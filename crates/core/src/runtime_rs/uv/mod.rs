@@ -27,7 +27,7 @@ pub use backend::libuv::main_loop;
 pub use backend::libuv::raw_main_loop;
 pub use backend::libuv::terminal_output::TerminalOutput;
 pub use backend::libuv::{
-    luv_fs, luv_handle, luv_loop, luv_pipe_tty, luv_process, luv_req, luv_stream, luv_watch,
+    luv_fs, luv_loop, luv_pipe_tty, luv_process, luv_req, luv_stream, luv_watch,
 };
 pub use connect::tcp_connect_host;
 pub use timer::timer_once;

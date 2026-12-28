@@ -10,8 +10,6 @@ use core::{
     ffi::c_void,
     ptr::{self, NonNull},
 };
-#[cfg(target_os = "macos")]
-use std::{fs::File, mem::ManuallyDrop, os::fd::FromRawFd as _};
 
 /// How long [`run`] stays in the loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,9 +82,7 @@ pub(super) fn now_or_zero() -> u64 {
 #[cfg(target_os = "macos")]
 pub fn kernel_event_waits() -> bool {
     let fd = with_live(|loop_| ffi::uv_backend_fd(loop_));
-    // SAFETY: the live loop has an open queue, which it keeps: the file is only looked at and never closed.
-    let queue = unsafe { ManuallyDrop::new(File::from_raw_fd(fd)) };
-    queue.metadata().map_or(true, |stat| stat.len() != 0)
+    super::fstat(fd).map_or(true, |stat| stat.size != 0)
 }
 
 /// Closes every handle of the loop that is not closing yet.

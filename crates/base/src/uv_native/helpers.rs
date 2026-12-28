@@ -133,15 +133,8 @@ pub fn pipe_owned(read_flags: i32, write_flags: i32) -> Result<[OwnedFd; 2], i32
     if (read_flags & !UV_NONBLOCK_PIPE) != 0 || (write_flags & !UV_NONBLOCK_PIPE) != 0 {
         return Err(-EINVAL);
     }
-    let mut raw = [-1i32; 2];
-    // SAFETY: `raw` is a writable `[i32; 2]`; on success both fresh fds are immediately
-    // wrapped in `OwnedFd` so any subsequent error automatically closes them.
-    let pair = unsafe {
-        if libc_ext::pipe(raw.as_mut_ptr()) != 0 {
-            return Err(last_neg_errno());
-        }
-        [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])]
-    };
+    let (reader, writer) = std::io::pipe().map_err(|e| -e.raw_os_error().unwrap_or(EINVAL))?;
+    let pair = [OwnedFd::from(reader), OwnedFd::from(writer)];
     let rc = configure_fd_pair(&pair, read_flags, write_flags);
     if rc != 0 {
         return Err(rc);

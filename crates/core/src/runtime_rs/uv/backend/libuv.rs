@@ -329,7 +329,6 @@ pub(in crate::runtime_rs::uv) mod fs_extra;
 pub mod handles;
 pub mod legacy;
 pub mod luv_fs;
-pub mod luv_handle;
 pub mod luv_loop;
 pub mod luv_pipe_tty;
 pub mod luv_process;

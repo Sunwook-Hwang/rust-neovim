@@ -204,136 +204,21 @@ pub fn arena_slots<T>(arena: Option<&mut Arena>, count: usize) -> &mut [MaybeUni
 fn arena_malloc(size: usize) -> *mut c_void {
     alloc_or_exit(size)
 }
-#[cfg(not(test))]
-pub mod ops {
-    use core::ffi::{CStr, c_void};
-    #[inline(always)]
-    pub fn malloc(n: usize) -> *mut c_void {
-        #[cfg(feature = "alloc-hooks")]
-        {
-            // SAFETY: The hook has the contract of `malloc`; tests set it before they allocate.
-            unsafe { (*crate::foundations::memory_retired::mem_malloc.get())(n) }
-        }
-        #[cfg(not(feature = "alloc-hooks"))]
-        {
-            // SAFETY: `malloc()` takes any size.
-            unsafe { crate::ffi::libc_ext::malloc(n) }
-        }
-    }
-
-    #[inline(always)]
-    pub fn calloc(n: usize, size: usize) -> *mut c_void {
-        #[cfg(feature = "alloc-hooks")]
-        {
-            // SAFETY: The hook has the contract of `calloc`; tests set it before they allocate.
-            unsafe { (*crate::foundations::memory_retired::mem_calloc.get())(n, size) }
-        }
-        #[cfg(not(feature = "alloc-hooks"))]
-        {
-            crate::ffi::libc_ext::calloc(n, size)
-        }
-    }
-
-    #[inline(always)]
-    pub unsafe fn realloc(p: *mut c_void, n: usize) -> *mut c_void {
-        // SAFETY: Forwards to the configured editor allocator.
-        unsafe {
-            #[cfg(feature = "alloc-hooks")]
-            {
-                (*crate::foundations::memory_retired::mem_realloc.get())(p, n)
-            }
-            #[cfg(not(feature = "alloc-hooks"))]
-            {
-                crate::ffi::libc_ext::realloc(p, n)
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub unsafe fn free(p: *mut c_void) {
-        // SAFETY: Forwards to the configured editor allocator.
-        unsafe {
-            #[cfg(feature = "alloc-hooks")]
-            {
-                (*crate::foundations::memory_retired::mem_free.get())(p)
-            }
-            #[cfg(not(feature = "alloc-hooks"))]
-            {
-                crate::ffi::libc_ext::free(p)
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub fn release_scrollback(force: bool) {
-        crate::upcalls::clear_sb_text(force)
-    }
-
-    #[inline(always)]
-    pub fn release_memfiles() -> bool {
-        crate::upcalls::mf_release_all()
-    }
-
-    #[inline(always)]
-    pub fn exit(msg: &CStr) -> ! {
-        crate::upcalls::preserve_exit(Some(crate::cstr_arg::CStrArg::new(msg)))
-    }
-
-    #[inline(always)]
-    pub fn report(size: usize) {
-        crate::foundations::memory_retired::reovim_allocation_report(size)
-    }
-
-    #[inline(always)]
-    pub fn out_of_memory() -> &'static CStr {
-        crate::errors::E_OUTOFMEM
-    }
-
-    #[inline(always)]
-    pub fn too_large() -> &'static CStr {
-        c"Nvim: Data too large to fit into virtual memory space\n"
-    }
-
-    #[inline(always)]
-    pub fn try_enter_free() -> bool {
-        crate::foundations::memory_retired::try_enter_free()
-    }
-
-    #[inline(always)]
-    pub fn leave_free() {
-        crate::foundations::memory_retired::leave_free()
-    }
-
-    #[inline(always)]
-    pub fn mark_outofmem_reported() -> bool {
-        if crate::editor_globals::did_outofmem_msg() {
-            return false;
-        }
-        crate::editor_globals::set_emsg_silent(0);
-        crate::editor_globals::set_did_outofmem_msg(true);
-        true
-    }
-
-    #[inline(always)]
-    pub fn inc_allocated() {
-        crate::editor_globals::inc_arena_alloc_count();
-    }
-}
-
 #[cfg(test)]
 static TEST_FREE_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-#[cfg(test)]
 pub mod ops {
+    #[cfg(test)]
     use super::TEST_FREE_CALLS;
-    use crate::ffi::libc_ext;
-    use core::cell::Cell;
+    use core::ffi::{CStr, c_void};
+    #[cfg(test)]
     use core::{
-        ffi::{CStr, c_void},
+        cell::Cell,
         ptr,
         sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
     };
 
+    #[cfg(test)]
     pub(super) struct TestAllocState {
         pub(super) trying: AtomicBool,
         pub(super) reported: AtomicBool,
@@ -341,6 +226,7 @@ pub mod ops {
         pub(super) allocated: AtomicUsize,
     }
 
+    #[cfg(test)]
     impl TestAllocState {
         const fn new() -> Self {
             Self {
@@ -352,84 +238,139 @@ pub mod ops {
         }
     }
 
+    #[cfg(test)]
     static TEST_STATE: TestAllocState = TestAllocState::new();
+    #[cfg(test)]
     pub(super) static MOCK_STATE: TestAllocState = TestAllocState::new();
 
+    #[cfg(test)]
     std::thread_local! {
         static MOCK_MODE: Cell<bool> = const { Cell::new(false) };
     }
 
+    #[cfg(test)]
     pub(super) struct MockGuard;
+    #[cfg(test)]
     impl MockGuard {
         pub(super) fn enter() -> Self {
             MOCK_MODE.with(|m| m.set(true));
             Self
         }
     }
+    #[cfg(test)]
     impl Drop for MockGuard {
         fn drop(&mut self) {
             MOCK_MODE.with(|m| m.set(false));
         }
     }
 
+    #[cfg(test)]
     #[inline(always)]
     fn is_mock() -> bool {
         MOCK_MODE.with(|m| m.get())
     }
 
+    #[cfg(test)]
     #[inline(always)]
     fn state() -> &'static TestAllocState {
         if is_mock() { &MOCK_STATE } else { &TEST_STATE }
     }
+
     #[inline(always)]
-    pub(crate) fn malloc(n: usize) -> *mut c_void {
+    pub fn malloc(n: usize) -> *mut c_void {
+        #[cfg(test)]
         if is_mock() {
-            ptr::null_mut()
-        } else {
-            // SAFETY: Test host forwards to `libc_ext::malloc`.
-            unsafe { libc_ext::malloc(n) }
+            return ptr::null_mut();
+        }
+        // SAFETY: Forwards to the configured editor allocator; `malloc()` takes any size.
+        unsafe {
+            #[cfg(all(not(test), feature = "alloc-hooks"))]
+            {
+                (*crate::foundations::memory_retired::mem_malloc.get())(n)
+            }
+            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
+            {
+                crate::ffi::libc_ext::malloc(n)
+            }
         }
     }
 
     #[inline(always)]
-    pub(crate) fn calloc(n: usize, size: usize) -> *mut c_void {
+    pub fn calloc(n: usize, size: usize) -> *mut c_void {
+        #[cfg(test)]
         if is_mock() {
-            ptr::null_mut()
-        } else {
-            libc_ext::calloc(n, size)
+            return ptr::null_mut();
+        }
+        #[cfg(all(not(test), feature = "alloc-hooks"))]
+        {
+            // SAFETY: The hook has the contract of `calloc`; tests set it before they allocate.
+            unsafe { (*crate::foundations::memory_retired::mem_calloc.get())(n, size) }
+        }
+        #[cfg(not(all(not(test), feature = "alloc-hooks")))]
+        {
+            crate::ffi::libc_ext::calloc(n, size)
         }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn realloc(p: *mut c_void, n: usize) -> *mut c_void {
+    pub unsafe fn realloc(p: *mut c_void, n: usize) -> *mut c_void {
+        #[cfg(test)]
         if is_mock() {
-            ptr::null_mut()
-        } else {
-            // SAFETY: Test host forwards to `libc_ext::realloc`.
-            unsafe { libc_ext::realloc(p, n) }
+            return ptr::null_mut();
+        }
+        // SAFETY: Forwards to the configured editor allocator.
+        unsafe {
+            #[cfg(all(not(test), feature = "alloc-hooks"))]
+            {
+                (*crate::foundations::memory_retired::mem_realloc.get())(p, n)
+            }
+            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
+            {
+                crate::ffi::libc_ext::realloc(p, n)
+            }
         }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn free(p: *mut c_void) {
+    pub unsafe fn free(p: *mut c_void) {
+        #[cfg(test)]
         if is_mock() {
             super::tests::record_mock_free();
         } else {
             TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
         }
-        // SAFETY: Test host frees allocations obtained from `libc_ext::malloc`.
-        unsafe { libc_ext::free(p) };
+        // SAFETY: Forwards to the configured editor allocator.
+        unsafe {
+            #[cfg(all(not(test), feature = "alloc-hooks"))]
+            {
+                (*crate::foundations::memory_retired::mem_free.get())(p)
+            }
+            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
+            {
+                crate::ffi::libc_ext::free(p)
+            }
+        }
     }
 
     #[inline(always)]
-    pub(crate) fn release_scrollback(force: bool) {
+    pub fn release_scrollback(force: bool) {
+        #[cfg(not(test))]
+        {
+            crate::upcalls::clear_sb_text(force)
+        }
+        #[cfg(test)]
         if is_mock() {
             super::tests::mock_release_scrollback(force);
         }
     }
 
     #[inline(always)]
-    pub(crate) fn release_memfiles() -> bool {
+    pub fn release_memfiles() -> bool {
+        #[cfg(not(test))]
+        {
+            crate::upcalls::mf_release_all()
+        }
+        #[cfg(test)]
         if is_mock() {
             super::tests::mock_release_memfiles()
         } else {
@@ -438,49 +379,113 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) fn exit(_msg: &CStr) -> ! {
-        if is_mock() {
-            panic!("unexpected oom exit");
+    pub fn exit(msg: &CStr) -> ! {
+        #[cfg(not(test))]
+        {
+            crate::upcalls::preserve_exit(Some(crate::cstr_arg::CStrArg::new(msg)))
         }
-        std::process::abort();
-    }
-
-    #[inline(always)]
-    pub(crate) fn report(_size: usize) {}
-
-    #[inline(always)]
-    pub(crate) fn out_of_memory() -> &'static CStr {
-        c"out of memory"
-    }
-
-    #[inline(always)]
-    pub(crate) fn too_large() -> &'static CStr {
-        c"too large"
-    }
-
-    #[inline(always)]
-    pub(crate) fn try_enter_free() -> bool {
-        !state().trying.swap(true, Ordering::AcqRel)
-    }
-
-    #[inline(always)]
-    pub(crate) fn leave_free() {
-        state().trying.store(false, Ordering::Release);
-    }
-
-    #[inline(always)]
-    pub(crate) fn mark_outofmem_reported() -> bool {
-        let state = state();
-        if state.reported.swap(true, Ordering::AcqRel) {
-            return false;
+        #[cfg(test)]
+        {
+            let _ = msg;
+            if is_mock() {
+                panic!("unexpected oom exit");
+            }
+            std::process::abort();
         }
-        state.silent.store(0, Ordering::Release);
-        true
     }
 
     #[inline(always)]
-    pub(crate) fn inc_allocated() {
-        state().allocated.fetch_add(1, Ordering::Relaxed);
+    pub fn report(size: usize) {
+        #[cfg(not(test))]
+        {
+            crate::foundations::memory_retired::reovim_allocation_report(size)
+        }
+        #[cfg(test)]
+        {
+            let _ = size;
+        }
+    }
+
+    #[inline(always)]
+    pub fn out_of_memory() -> &'static CStr {
+        #[cfg(not(test))]
+        {
+            crate::errors::E_OUTOFMEM
+        }
+        #[cfg(test)]
+        {
+            c"out of memory"
+        }
+    }
+
+    #[inline(always)]
+    pub fn too_large() -> &'static CStr {
+        #[cfg(not(test))]
+        {
+            c"Nvim: Data too large to fit into virtual memory space\n"
+        }
+        #[cfg(test)]
+        {
+            c"too large"
+        }
+    }
+
+    #[inline(always)]
+    pub fn try_enter_free() -> bool {
+        #[cfg(not(test))]
+        {
+            crate::foundations::memory_retired::try_enter_free()
+        }
+        #[cfg(test)]
+        {
+            !state().trying.swap(true, Ordering::AcqRel)
+        }
+    }
+
+    #[inline(always)]
+    pub fn leave_free() {
+        #[cfg(not(test))]
+        {
+            crate::foundations::memory_retired::leave_free()
+        }
+        #[cfg(test)]
+        {
+            state().trying.store(false, Ordering::Release);
+        }
+    }
+
+    #[inline(always)]
+    pub fn mark_outofmem_reported() -> bool {
+        #[cfg(not(test))]
+        {
+            if crate::editor_globals::did_outofmem_msg() {
+                return false;
+            }
+            crate::editor_globals::set_emsg_silent(0);
+            crate::editor_globals::set_did_outofmem_msg(true);
+            true
+        }
+        #[cfg(test)]
+        {
+            let state = state();
+            if state.reported.swap(true, Ordering::AcqRel) {
+                return false;
+            }
+            state.silent.store(0, Ordering::Release);
+            true
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_allocated() {
+        #[cfg(not(test))]
+        {
+            crate::editor_globals::inc_arena_alloc_count();
+        }
+        #[cfg(test)]
+        {
+            state().allocated.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 

@@ -222,26 +222,12 @@ impl Deref for LentText<'_> {
 
 /// The bytes of a text, without its NUL. They stay valid and the same until this is dropped, as with
 /// [`OptionTextRef`].
-#[derive(Debug)]
-pub struct OptionBytes {
-    bytes: NonNull<[u8]>,
-    /// `None` when `bytes` is the empty constant.
-    _reader: Option<Reader>,
-}
+#[derive(Debug, Default)]
+pub struct OptionBytes(Option<OptionTextRef>);
 
 impl From<OptionBytes> for Vec<u8> {
     fn from(text: OptionBytes) -> Self {
         text.to_vec()
-    }
-}
-
-impl Default for OptionBytes {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            bytes: NonNull::from(&[]),
-            _reader: None,
-        }
     }
 }
 
@@ -250,9 +236,7 @@ impl Deref for OptionBytes {
 
     #[inline]
     fn deref(&self) -> &[u8] {
-        // SAFETY: `bytes` is a constant, or text that `StringOption::read_bytes` loaded after it had
-        // counted `_reader`, so it is not freed before `self` is dropped.
-        unsafe { self.bytes.as_ref() }
+        self.0.as_ref().map_or(&[], |text| text.to_bytes())
     }
 }
 
@@ -309,11 +293,7 @@ impl StringOption {
         if self.first_byte() == 0 {
             return OptionBytes::default();
         }
-        let reader = Reader::begin();
-        OptionBytes {
-            bytes: NonNull::from(self.0.text(Ordering::SeqCst).to_bytes()),
-            _reader: Some(reader),
-        }
+        OptionBytes(Some(self.read()))
     }
 
     /// Whether the value contains the flag character `flag`.

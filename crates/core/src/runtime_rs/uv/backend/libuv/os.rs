@@ -208,8 +208,7 @@ pub fn cpu_info() -> UvResult<Vec<CpuInfo>> {
         entries: ptr::null_mut(),
         count: 0,
     };
-    // SAFETY: Both output pointers are writable for uv_cpu_info.
-    UvError::from_status(unsafe { ffi::uv_cpu_info(&mut list.entries, &mut list.count) })?;
+    UvError::from_status(ffi::uv_cpu_info(&mut list.entries, &mut list.count))?;
     if list.count <= 0 || list.entries.is_null() {
         return Ok(Vec::new());
     }

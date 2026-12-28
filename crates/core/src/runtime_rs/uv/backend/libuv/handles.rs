@@ -9,8 +9,8 @@ pub(in crate::runtime_rs::uv) mod wakeup;
 
 use super::{
     ffi::{
-        self, Async, ClosedHandle, ClosingHandle, Idle, Loop, Native, Open, OpenHandle, Pipe,
-        Process, Signal, Stream, Tcp, Timer, Tty,
+        self, ClosedHandle, ClosingHandle, Idle, Loop, Native, Open, OpenHandle, Pipe, Process,
+        Signal, Stream, Tcp, Timer, Tty,
     },
     raw_main_loop,
 };
@@ -58,18 +58,6 @@ pub(in crate::runtime_rs::uv) trait HandleMeta: Sized {
     fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>>;
 }
 
-impl HandleMeta for Async {
-    const KIND: HandleKind = HandleKind::Async;
-    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
-        LiveHandle::Async(handle)
-    }
-    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
-        match handle {
-            LiveHandle::Async(h) => Some(h),
-            _ => None,
-        }
-    }
-}
 impl HandleMeta for Idle {
     const KIND: HandleKind = HandleKind::Idle;
     fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
@@ -156,7 +144,7 @@ impl HandleMeta for Signal {
 }
 
 pub(in crate::runtime_rs::uv) enum LiveHandle {
-    Async(OpenHandle<Async>),
+    Async(ffi::AsyncHandle),
     Idle(OpenHandle<Idle>),
     Pipe(OpenHandle<Pipe>),
     Process(OpenHandle<Process>),
@@ -266,8 +254,6 @@ struct Entry {
     event: CallbackSlot<EventCallback>,
     /// Runs once when libuv has let go of the handle.
     closed: Option<Box<dyn FnOnce()>>,
-    /// What other threads wake this handle with.
-    waker: Option<wakeup::Waker>,
     /// Set for a byte stream of the editor.
     stream: Option<pipe::StreamPart>,
     /// Hears of each client of a server.
@@ -375,7 +361,6 @@ pub(in crate::runtime_rs::uv) fn register_handle<K: HandleMeta>(
                     handle: None,
                     event: CallbackSlot::new(),
                     closed: None,
-                    waker: None,
                     stream: None,
                     clients: None,
                 })
@@ -390,6 +375,41 @@ pub(in crate::runtime_rs::uv) fn register_handle<K: HandleMeta>(
                     }
                 });
                 Ok(id)
+            }
+            Err(code) => {
+                let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
+                drop(entry);
+                Err(UvError(code))
+            }
+        }
+    })
+}
+
+pub(in crate::runtime_rs::uv) fn register_async(
+    init: impl FnOnce(Loop<'_>) -> Result<ffi::AsyncHandle, i32>,
+) -> UvResult<(HandleId, ffi::AsyncWaker)> {
+    with_loop(|loop_| {
+        let id = MAIN
+            .with_borrow_mut(|state| {
+                state.handles.insert(Entry {
+                    handle: None,
+                    event: CallbackSlot::new(),
+                    closed: None,
+                    stream: None,
+                    clients: None,
+                })
+            })
+            .ok_or(NO_SLOTS)?;
+        match init(loop_) {
+            Ok(handle) => {
+                handle.set_data(ptr::without_provenance_mut(id.token()));
+                let waker = handle.waker();
+                MAIN.with_borrow_mut(|state| {
+                    if let Some(entry) = state.handles.get_mut(id) {
+                        entry.handle = Some(LiveHandle::Async(handle));
+                    }
+                });
+                Ok((id, waker))
             }
             Err(code) => {
                 let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
@@ -538,9 +558,6 @@ fn begin_close(entry: &mut Entry) {
             entry.handle = Some(LiveHandle::Closing(closing));
         }
         open => {
-            if let Some(waker) = entry.waker.take() {
-                waker.disarm();
-            }
             entry.handle = Some(LiveHandle::Closing(open.begin_close(handle_closed)));
         }
     }

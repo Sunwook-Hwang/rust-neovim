@@ -2,9 +2,16 @@
 
 use crate::runtime_rs::uv::backend::libuv::handles::stream::SocketStorage;
 use crate::runtime_rs::uv::luv_stream::Buffer;
-use core::{cell::UnsafeCell, ffi::c_void, marker::PhantomData, ptr::NonNull};
+use core::{
+    any::Any,
+    cell::{RefCell, UnsafeCell},
+    ffi::c_void,
+    marker::PhantomData,
+    ptr::NonNull,
+};
 use reovim_base::cstr_arg::CStrArg;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 const UV_ASYNC: i32 = 1;
 const UV_IDLE: i32 = 6;
@@ -271,12 +278,83 @@ impl OpenHandle<Async> {
     pub fn init_async(loop_: Loop<'_>, cb: OnEvent<Async>) -> Result<Self, i32> {
         Self::init_with(UV_ASYNC, |fresh| uv_async_init_typed(loop_, fresh, cb))
     }
+}
 
-    /// # Safety
-    /// Caller must ensure any cross-thread holder stops calling `uv_async_send` before `begin_close`.
+/// The address of an open `uv_async_t` shared with cross-thread [`AsyncWaker`] holders.
+struct OpenAsync(Native<'static, Async>);
+
+// SAFETY: `uv_async_send` is the one function of libuv that any thread may call, and
+// `AsyncWaker::wake` calls no other.
+unsafe impl Send for OpenAsync {}
+
+/// Wakes the main loop from any thread. Disarmed structurally before the owning [`AsyncHandle`]
+/// begins closing, so a waker that outlives the handle does nothing.
+#[derive(Clone)]
+pub struct AsyncWaker(Arc<Mutex<Option<OpenAsync>>>);
+
+impl AsyncWaker {
+    pub fn wake(&self) {
+        if let Some(handle) = &*self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            uv_async_send_typed(handle.0);
+        }
+    }
+
+    fn disarm(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// Owns an open `uv_async_t` paired with its cross-thread [`AsyncWaker`]. Closing or dropping
+/// disarms the waker before `uv_close`, making use-after-close from another thread impossible.
+pub struct AsyncHandle {
+    handle: Option<OpenHandle<Async>>,
+    waker: AsyncWaker,
+}
+
+impl AsyncHandle {
+    pub fn init(loop_: Loop<'_>, cb: OnEvent<Async>) -> Result<Self, i32> {
+        let handle = OpenHandle::init_async(loop_, cb)?;
+        let target = OpenAsync(Native(handle.non_null(), PhantomData, PhantomData));
+        let waker = AsyncWaker(Arc::new(Mutex::new(Some(target))));
+        Ok(Self {
+            handle: Some(handle),
+            waker,
+        })
+    }
+
     #[inline]
-    pub unsafe fn detach_async(&self) -> Native<'static, Async> {
-        Native(self.non_null(), PhantomData, PhantomData)
+    pub fn waker(&self) -> AsyncWaker {
+        self.waker.clone()
+    }
+
+    #[inline]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.handle
+            .as_ref()
+            .expect("AsyncHandle is live until closed")
+            .as_ptr()
+    }
+
+    #[inline]
+    pub fn set_data(&self, data: *mut c_void) {
+        self.handle
+            .as_ref()
+            .expect("AsyncHandle is live until closed")
+            .set_data(data);
+    }
+
+    pub fn begin_close(mut self, cb: OnClose) -> ClosingHandle {
+        self.waker.disarm();
+        self.handle
+            .take()
+            .expect("AsyncHandle is live until closed")
+            .begin_close(cb)
+    }
+}
+
+impl Drop for AsyncHandle {
+    fn drop(&mut self) {
+        self.waker.disarm();
     }
 }
 
@@ -669,53 +747,108 @@ impl<T> DoneFn<T> for ReqDone<T> {}
 impl<T> DoneFn<T> for DnsDone<T> {}
 
 struct ReqEnvelope<T, Cb> {
-    _raw: Storage,
     on_done: Cb,
     data: T,
 }
 
-fn submit_envelope<K, T: 'static, Cb: DoneFn<T>>(
+struct PendingReq {
+    _raw: Storage,
+    payload: Box<dyn Any>,
+}
+
+struct PendingReqTable {
+    slots: Vec<Option<PendingReq>>,
+    free: Vec<usize>,
+}
+
+impl PendingReqTable {
+    const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, req: PendingReq) -> usize {
+        if let Some(index) = self.free.pop() {
+            self.slots[index] = Some(req);
+            index + 1
+        } else {
+            self.slots.push(Some(req));
+            self.slots.len()
+        }
+    }
+
+    fn remove(&mut self, token: usize) -> Option<PendingReq> {
+        let index = token.checked_sub(1)?;
+        let entry = self.slots.get_mut(index)?.take()?;
+        self.free.push(index);
+        Some(entry)
+    }
+}
+
+thread_local! {
+    static PENDING_REQS: RefCell<PendingReqTable> = const { RefCell::new(PendingReqTable::new()) };
+}
+
+fn take_pending_req(token: usize) -> Option<PendingReq> {
+    PENDING_REQS
+        .try_with(|table| table.borrow_mut().remove(token))
+        .ok()
+        .flatten()
+}
+
+fn submit_envelope<K, T: 'static, Cb: DoneFn<T> + 'static>(
     kind: i32,
     data: T,
     on_done: Cb,
     call: impl FnOnce(ReadyReq<'_, K>) -> i32,
 ) -> Result<(), (i32, T)> {
     let raw = Storage::new(uv_req_size(kind));
-    let boxed = Box::new(ReqEnvelope {
+    let req = raw.non_null();
+    let pending = PendingReq {
         _raw: raw,
-        on_done,
-        data,
-    });
-    let req = boxed._raw.non_null();
-    let ptr = Box::into_raw(boxed);
-    // SAFETY: `req` is freshly allocated with `uv_req_size(kind)` bytes and `ptr` is the sole
-    // `Box<ReqEnvelope<T, Cb>>` owned by this request until completion or synchronous rejection.
-    unsafe {
-        uv_req_set_data_typed(Req(req, PhantomData), ptr.cast());
-    }
+        payload: Box::new(ReqEnvelope { on_done, data }),
+    };
+    let token = PENDING_REQS.with(|table| table.borrow_mut().insert(pending));
+    uv_req_set_data_typed(
+        Req(req, PhantomData),
+        core::ptr::without_provenance_mut(token),
+    );
     let code = call(ReadyReq(req, PhantomData, PhantomData));
     if code != 0 {
-        // SAFETY: libuv rejected submission synchronously and will not invoke the callback.
-        let reclaimed = unsafe { Box::from_raw(ptr) };
-        return Err((code, reclaimed.data));
+        let pending = take_pending_req(token).expect("rejected request must still be registered");
+        let env = pending
+            .payload
+            .downcast::<ReqEnvelope<T, Cb>>()
+            .expect("request payload type matches submission");
+        return Err((code, env.data));
     }
     Ok(())
 }
 
-extern "C" fn on_req_done<T>(req: DoneReq<'_>, status: i32) {
-    let data = uv_req_get_data_typed(req.as_req());
-    // SAFETY: `submit_envelope` wrote `Box::into_raw(Box::new(ReqEnvelope<T, ReqDone<T>>))` and
-    // paired it with `on_req_done::<T>`, and libuv invokes the completion callback once.
-    let boxed = unsafe { Box::<ReqEnvelope<T, ReqDone<T>>>::from_raw(data.cast()) };
-    (boxed.on_done)(boxed.data, status);
+extern "C" fn on_req_done<T: 'static>(req: DoneReq<'_>, status: i32) {
+    let token = uv_req_get_data_typed(req.as_req()).addr();
+    let Some(pending) = take_pending_req(token) else {
+        return;
+    };
+    let env = pending
+        .payload
+        .downcast::<ReqEnvelope<T, ReqDone<T>>>()
+        .expect("request payload type matches on_req_done");
+    (env.on_done)(env.data, status);
 }
 
-extern "C" fn on_dns_done<T>(req: DoneReq<'_>, status: i32, addresses: *mut c_void) {
-    let data = uv_req_get_data_typed(req.as_req());
-    // SAFETY: `submit_getaddrinfo` wrote `Box::into_raw(Box::new(ReqEnvelope<T, DnsDone<T>>))`
-    // and paired it with `on_dns_done::<T>`, and libuv invokes the completion callback once.
-    let boxed = unsafe { Box::<ReqEnvelope<T, DnsDone<T>>>::from_raw(data.cast()) };
-    (boxed.on_done)(boxed.data, status, addresses);
+extern "C" fn on_dns_done<T: 'static>(req: DoneReq<'_>, status: i32, addresses: *mut c_void) {
+    let token = uv_req_get_data_typed(req.as_req()).addr();
+    let Some(pending) = take_pending_req(token) else {
+        return;
+    };
+    let env = pending
+        .payload
+        .downcast::<ReqEnvelope<T, DnsDone<T>>>()
+        .expect("request payload type matches on_dns_done");
+    (env.on_done)(env.data, status, addresses);
 }
 
 pub(crate) fn submit_tcp_connect<T: 'static>(
@@ -911,7 +1044,7 @@ unsafe extern "C" {
         nbufs: u32,
         cb: *const c_void,
     ) -> i32;
-    pub fn uv_cpu_info(info: *mut *mut c_void, count: *mut i32) -> i32;
+    pub safe fn uv_cpu_info(info: &mut *mut c_void, count: &mut i32) -> i32;
     pub fn uv_free_cpu_info(info: *mut c_void, count: i32);
     pub safe fn uv_accept(server: Native<'_, Stream>, client: Open<'_, Stream>) -> i32;
     pub fn uv_async_init(
@@ -978,7 +1111,7 @@ unsafe extern "C" {
     pub safe fn uv_handle_set_data_typed(handle: Native<'_>, data: *mut c_void);
     pub safe fn uv_handle_get_loop(handle: Native<'_>) -> *mut c_void;
     #[link_name = "uv_req_set_data"]
-    pub fn uv_req_set_data_typed(req: Req<'_>, data: *mut c_void);
+    pub safe fn uv_req_set_data_typed(req: Req<'_>, data: *mut c_void);
     #[link_name = "uv_req_get_data"]
     pub safe fn uv_req_get_data_typed(req: Req<'_>) -> *mut c_void;
     pub fn uv_freeaddrinfo(ai: *mut c_void);
@@ -1118,7 +1251,7 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub fn uv_thread_detach(thread: *mut *mut c_void) -> i32;
 
-    pub fn uv_interface_addresses(addresses: *mut *mut c_void, count: *mut i32) -> i32;
+    pub safe fn uv_interface_addresses(addresses: &mut *mut c_void, count: &mut i32) -> i32;
     pub fn uv_free_interface_addresses(addresses: *mut c_void, count: i32);
 
     pub fn uv_fs_get_type(req: *const c_void) -> i32;
