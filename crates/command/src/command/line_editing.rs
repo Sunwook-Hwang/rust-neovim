@@ -319,7 +319,7 @@ fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
         e.split_arg_at(0);
         return Some(line);
     }
-    if e.source.get().is_none() {
+    if e.source().is_none() {
         return e.take_next_line();
     }
     let saved = normal_native::state();
@@ -327,8 +327,7 @@ fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
     let in_loop = e.conditionals().loop_level > 0;
     let first_char = if in_loop { -1 } else { 0 };
     let line = e
-        .source
-        .get()
+        .source()
         .and_then(|source| source.next_line(first_char, indent, true))
         .map(|line| line.to_bytes().to_vec());
     normal_native::set_state(saved);
@@ -392,7 +391,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
             }
         }
         let read = next_appended_line(e, indent);
-        if read.is_some() || e.source.get().is_some() {
+        if read.is_some() || e.source().is_some() {
             reovim_base::editor_globals::set_lines_left(
                 super::ex_cmds_retired::printing_native::rows() - 1,
             );

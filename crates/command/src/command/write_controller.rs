@@ -246,7 +246,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 false
             } else {
                 let name = e.arg_cstr().to_owned();
-                let expanded = super::ex_cmds_retired::fix_fname(e.arg);
+                let expanded = super::ex_cmds_retired::fix_fname(e.arg_start());
                 let full = if expanded.is_null() {
                     name.clone()
                 } else {

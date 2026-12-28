@@ -1,20 +1,355 @@
-//! The Ex command a handler runs for: `exarg_T` behind a borrow, with its text as slices.
-use super::abi_types::{Exarg, Text};
-use core::{ffi::CStr, marker::PhantomData, ops::Deref, ptr};
+//! One Ex command: the record that owns its line, and the borrow of it that a handler runs with.
+use core::{any::Any, ffi::CStr, ops::Deref, ops::Range};
+use reovim_base::line_source::{LineSource, SourceKind};
 use std::borrow::Cow;
 
-/// One Ex command being executed.
+/// Where the words of an argument are in the line of their command; never empty.
+struct Words(Vec<Range<usize>>);
+
+/// The record of one Ex command: its line, where the parts of the command are in it, and what was read
+/// from them.
 ///
-/// The scalar fields and raw text pointers of the C record are readable through `Deref`. There is
-/// no `DerefMut`: `arg` and `cmd` can only move along the text they already point to, so the slices
-/// from [`ExCommand::arg`] and [`ExCommand::cmd`] stay inside a NUL-terminated line.
+/// The line is the record's own text, and a part is an offset in it. So nothing that runs while the
+/// command runs, an autocommand or `:normal`, can move or free a part, and a part that moves is a number
+/// that changes.
+pub struct Exarg {
+    /// The line of the command with the NUL that ends it; empty for a command without text. Texts that
+    /// stand in for a part of the line are put behind it.
+    line: Vec<u8>,
+    /// Where the line that is reported in an error starts: a command after a `|` starts a line.
+    line_at: usize,
+    cmd: Option<usize>,
+    arg: Option<usize>,
+    next: Option<usize>,
+    plus_cmd: Option<PlusCmd>,
+    /// The first NUL after the start of the command, when it is known, so that nobody has to look
+    /// for it again. Whoever moves or cuts the text moves it too or forgets it.
+    end: Option<usize>,
+    /// The NUL that ends the line with the commands behind this one, when that was known before the
+    /// argument was cut off from them.
+    line_end: Option<usize>,
+    /// Where the text starts that [`ExCommand::set_cmd_constant`] put in place of the command.
+    stand_in: Option<usize>,
+    /// Where the words of the argument are in the line, when the caller gave them one by one and
+    /// they are not to be split again.
+    words: Option<Box<Words>>,
+    error: Option<Cow<'static, CStr>>,
+    pub cmdidx: i32,
+    pub argt: u32,
+    pub skip: i32,
+    pub forceit: i32,
+    pub addr_count: i32,
+    pub line1: i32,
+    pub line2: i32,
+    pub addr_type: i32,
+    pub flags: i32,
+    pub do_ecmd_lnum: i32,
+    pub append: i32,
+    pub usefilter: i32,
+    pub amount: i32,
+    pub regname: i32,
+    pub force_bin: i32,
+    pub read_edit: i32,
+    pub mkdir_p: i32,
+    pub force_ff: i32,
+    pub force_enc: i32,
+    pub bad_char: i32,
+    pub useridx: i32,
+}
+
+/// The `+cmd` of a command.
+#[derive(Clone, Copy)]
+enum PlusCmd {
+    InLine(usize),
+    Constant(&'static CStr),
+}
+
+/// The parts of a command.
+#[derive(Clone, Copy)]
+enum Text {
+    Arg,
+    Cmd,
+    Next,
+    /// The whole line that holds the command.
+    Line,
+}
+
+/// The place `at` after `cut` bytes before it became `put` bytes.
+const fn moved(at: usize, cut: usize, put: usize) -> usize {
+    (at + put).saturating_sub(cut)
+}
+
+/// The text of `bytes` up to its first NUL.
+fn text_with_nul(bytes: &[u8]) -> &CStr {
+    CStr::from_bytes_until_nul(bytes).unwrap_or_default()
+}
+
+impl Exarg {
+    /// A command without text, range or flags.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            line: Vec::new(),
+            line_at: 0,
+            cmd: None,
+            arg: None,
+            next: None,
+            plus_cmd: None,
+            end: None,
+            line_end: None,
+            stand_in: None,
+            words: None,
+            error: None,
+            cmdidx: 0,
+            argt: 0,
+            skip: 0,
+            forceit: 0,
+            addr_count: 0,
+            line1: 0,
+            line2: 0,
+            addr_type: 0,
+            flags: 0,
+            do_ecmd_lnum: 0,
+            append: 0,
+            usefilter: 0,
+            amount: 0,
+            regname: 0,
+            force_bin: 0,
+            read_edit: 0,
+            mkdir_p: 0,
+            force_ff: 0,
+            force_enc: 0,
+            bad_char: 0,
+            useridx: 0,
+        }
+    }
+
+    /// Gives the record the text `line`, whose command starts at byte `cmd` and ends at the NUL `end`
+    /// when that is known. A NUL is put behind a line that has none.
+    pub fn set_line(&mut self, mut line: Vec<u8>, cmd: usize, end: Option<usize>) {
+        if line.last() != Some(&0) {
+            line.push(0);
+        }
+        assert!(cmd < line.len() && end.is_none_or(|end| line.get(end) == Some(&0)));
+        *self = Self {
+            line,
+            line_at: cmd,
+            cmd: Some(cmd),
+            end,
+            words: None,
+            error: self.error.take(),
+            arg: None,
+            next: None,
+            plus_cmd: None,
+            line_end: None,
+            stand_in: None,
+            ..*self
+        };
+    }
+
+    /// Gives the record the text `line` with the command name at byte `cmd` and the argument at byte
+    /// `arg`, whose words are `words` when they are not to be split again.
+    ///
+    /// # Panics
+    /// When one of the places is not in the line.
+    pub fn set_line_of_words(
+        &mut self,
+        line: Vec<u8>,
+        cmd: usize,
+        arg: usize,
+        words: Option<Vec<Range<usize>>>,
+    ) {
+        assert!(cmd.max(arg) < line.len());
+        self.set_line(line, 0, None);
+        (self.cmd, self.arg) = (Some(cmd), Some(arg));
+        self.set_words(words);
+    }
+
+    /// The text from the address `at` on, up to its NUL; `None` when `at` is not in the line.
+    #[must_use]
+    pub fn text_at(&self, at: *const u8) -> Option<&CStr> {
+        let from = at.addr().checked_sub(self.line.as_ptr().addr())?;
+        CStr::from_bytes_until_nul(self.line.get(from..)?).ok()
+    }
+
+    /// Takes the line out of the record, where the next command starts in it, and the NUL that ends that
+    /// command when it is known.
+    pub fn take_line(&mut self) -> (Vec<u8>, Option<usize>, Option<usize>) {
+        let next = self.next.take();
+        // A handler may have put more text behind the line, with the next command in it.
+        let end = self.line_end.take().or(self.end.take());
+        let end = end.filter(|&end| next.is_some_and(|next| next <= end));
+        (self.cmd, self.arg, self.plus_cmd, self.words) = (None, None, None, None);
+        (core::mem::take(&mut self.line), next, end)
+    }
+
+    /// Puts `text` up to its first NUL behind the line and gives its place.
+    fn append(&mut self, text: &[u8]) -> usize {
+        let at = self.line.len();
+        self.line.extend(text.iter().take_while(|&&byte| byte != 0));
+        self.line.push(0);
+        at
+    }
+
+    /// The text after the command name, up to its NUL; empty when there is none.
+    #[must_use]
+    pub fn argument(&self) -> &CStr {
+        self.cstr(Text::Arg, 0)
+    }
+
+    /// Whether the command has an argument, which can be empty.
+    #[must_use]
+    pub const fn has_argument(&self) -> bool {
+        self.arg.is_some()
+    }
+
+    /// Whether a command follows this one.
+    #[must_use]
+    pub const fn has_next(&self) -> bool {
+        self.next.is_some()
+    }
+
+    /// Whether the handler left an error.
+    #[must_use]
+    pub const fn has_error(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// The words of the argument when the caller gave them one by one.
+    #[must_use]
+    pub fn words(&self) -> Option<impl ExactSizeIterator<Item = &[u8]>> {
+        let line = self.line.get(self.line_at..).unwrap_or_default();
+        self.words
+            .as_ref()
+            .map(|words| words.0.iter().map(move |word| &line[word.clone()]))
+    }
+
+    /// Says where the words of the argument are in the line of the command.
+    ///
+    /// # Panics
+    /// When a word is not in the line.
+    fn set_words(&mut self, words: Option<Vec<Range<usize>>>) {
+        let line = self.line.get(self.line_at..).unwrap_or_default();
+        if let Some(words) = &words {
+            assert!(words.iter().all(|word| line.get(word.clone()).is_some()));
+        }
+        self.words = words.map(|words| Box::new(Words(words)));
+    }
+
+    /// The `cut` bytes at `at` of the line became `put` bytes. Like in Neovim a word keeps its length,
+    /// also the one that holds the change.
+    /// The text that holds the change ends at byte `len` now.
+    fn move_words(&mut self, len: usize, at: usize, cut: usize, put: usize) {
+        for word in self.words.iter_mut().flat_map(|words| &mut words.0) {
+            if word.start > at {
+                *word = moved(word.start, cut, put)..moved(word.end, cut, put);
+            }
+            word.end = word.end.min(len);
+            word.start = word.start.min(word.end);
+        }
+    }
+
+    /// Drops the first word; the argument starts at the next one, or after the last.
+    fn drop_first_word(&mut self) {
+        if let Some(Words(words)) = self.words.as_deref_mut() {
+            let first = words.remove(0);
+            self.arg = Some(self.line_at + words.first().map_or(first.end, |next| next.start));
+            if words.is_empty() {
+                self.words = None;
+            }
+        }
+    }
+
+    /// The argument starts later now: a first word that ended before is dropped, else it loses
+    /// what is before the argument.
+    fn words_follow_argument(&mut self) {
+        let Some(at) = self.arg.map(|arg| arg.saturating_sub(self.line_at)) else {
+            return;
+        };
+        match self.words.as_mut().and_then(|words| words.0.first_mut()) {
+            Some(first) if at < first.end => first.start = at,
+            Some(_) => self.drop_first_word(),
+            None => {}
+        }
+    }
+
+    /// Whether the caller gave the words of the argument one by one.
+    #[must_use]
+    pub const fn has_words(&self) -> bool {
+        self.words.is_some()
+    }
+
+    /// The line from the command name on, up to its NUL; empty when there is none.
+    #[must_use]
+    pub fn command_text(&self) -> &CStr {
+        self.cstr(Text::Cmd, 0)
+    }
+
+    /// Where `text` starts in the line; `None` when the command has no such text.
+    #[inline]
+    const fn place(&self, text: Text) -> Option<usize> {
+        match text {
+            Text::Arg => self.arg,
+            Text::Cmd => self.cmd,
+            Text::Next => self.next,
+            Text::Line => Some(self.line_at),
+        }
+    }
+
+    /// `text` from byte `from` on, up to the NUL that comes next.
+    fn bytes(&self, text: Text, from: usize) -> &[u8] {
+        let Some(start) = self.place(text).map(|at| at + from) else {
+            return &[];
+        };
+        match (self.cmd, self.end) {
+            (Some(cmd), Some(end)) if (cmd..=end).contains(&start) => &self.line[start..end],
+            _ => text_with_nul(self.line.get(start..).unwrap_or_default()).to_bytes(),
+        }
+    }
+
+    /// The same text with its NUL.
+    fn cstr(&self, text: Text, from: usize) -> &CStr {
+        self.place(text)
+            .and_then(|at| self.line.get(at + from..))
+            .map_or(c"", text_with_nul)
+    }
+
+    /// The first byte of `text`; 0 when it is empty.
+    #[inline]
+    fn first(&self, text: Text) -> u8 {
+        let at = self.place(text);
+        at.and_then(|at| self.line.get(at)).map_or(0, |byte| *byte)
+    }
+
+    /// The name that `++enc=` gives.
+    #[must_use]
+    pub fn forced_encoding(&self) -> Option<&CStr> {
+        // Each value of a `++opt` ends in a NUL, so it can stand after the end of the first one.
+        let at = usize::try_from(self.force_enc).ok().filter(|&at| at != 0)?;
+        Some(self.cstr(Text::Cmd, at))
+    }
+}
+
+/// How many bytes at the start of `text`, before its NUL, `skips` names.
+#[inline]
+fn leading(text: &[u8], skips: impl Fn(u8) -> bool) -> usize {
+    text.iter()
+        .position(|&byte| byte == 0 || !skips(byte))
+        .unwrap_or_default()
+}
+
+/// The conditionals of a command loop, a type of the crate that runs it.
+pub type LoopStack = dyn Any;
+
+/// One Ex command being executed: its record, the source its lines come from, and the stack of
+/// conditionals of the command loop that runs it.
 ///
-/// It is passed as the `exarg_T *` it holds, so a C entry point can take it by value; the C caller then
-/// owes what [`ExCommand::new`] asks for.
-#[repr(transparent)]
+/// The numbers of the record are readable through `Deref`. There is no `DerefMut`: the parts of the text
+/// change only through the methods here.
 pub struct ExCommand<'a> {
     raw: &'a mut Exarg,
-    text: PhantomData<&'a mut [u8]>,
+    source: Option<&'a dyn LineSource>,
+    stack: Option<&'a mut LoopStack>,
 }
 
 impl Deref for ExCommand<'_> {
@@ -26,36 +361,22 @@ impl Deref for ExCommand<'_> {
 }
 
 impl<'a> ExCommand<'a> {
-    /// Borrows the record that `do_one_cmd` hands to a command handler.
-    ///
-    /// # Safety
-    /// While the result lives, `raw` is accessed only through it and [`ExCommand::as_mut_ptr`].
-    /// Its `arg`, `cmd` and `nextcmd` are each null or point into writable NUL-terminated text that
-    /// stays allocated for `'a`; its `do_ecmd_cmd` is such text too, or a constant. Its `cmdlinep` is null, or points to null or to the start of the line
-    /// that holds `cmd`. Its `cstack` is null or the `ConditionalStack` of the command loop that runs
-    /// the command, which is there for `'a`.
-    pub unsafe fn new(raw: &'a mut Exarg) -> Self {
-        Self {
-            raw,
-            text: PhantomData,
-        }
+    /// The command of `raw` whose further lines come from `source`.
+    pub fn new(
+        raw: &'a mut Exarg,
+        source: Option<&'a dyn LineSource>,
+        stack: Option<&'a mut LoopStack>,
+    ) -> Self {
+        Self { raw, source, stack }
     }
 
-    /// Points `raw` at the command text `line`, whose argument starts at byte `arg_at`.
+    /// Gives `raw` the command text `line`, whose argument starts at byte `arg_at`.
     /// Returns `None` when no NUL ends the argument.
-    pub fn with_line(raw: &'a mut Exarg, line: &'a mut [u8], arg_at: usize) -> Option<Self> {
+    pub fn with_line(raw: &'a mut Exarg, line: Vec<u8>, arg_at: usize) -> Option<Self> {
         line.get(arg_at..)?.contains(&0).then(|| {
-            raw.cmd = line.as_mut_ptr();
-            raw.arg = raw.cmd.wrapping_add(arg_at);
-            raw.nextcmd = ptr::null_mut();
-            raw.do_ecmd_cmd = ptr::null_mut();
-            raw.cmdlinep = ptr::null_mut();
-            raw.cstack = ptr::null_mut();
-            raw.set_words(&[], None);
-            Self {
-                raw,
-                text: PhantomData,
-            }
+            raw.set_line(line, 0, None);
+            raw.arg = Some(arg_at);
+            Self::new(raw, None, None)
         })
     }
 
@@ -63,23 +384,50 @@ impl<'a> ExCommand<'a> {
     pub fn reborrow(&mut self) -> ExCommand<'_> {
         ExCommand {
             raw: self.raw,
-            text: PhantomData,
+            source: self.source,
+            stack: self.stack.as_deref_mut(),
         }
     }
 
-    /// The record for a callee that still takes `exarg_T *`.
+    /// The same command in the command loop of `stack`.
+    pub fn in_loop<'b>(&'b mut self, stack: &'b mut LoopStack) -> ExCommand<'b> {
+        ExCommand {
+            raw: self.raw,
+            source: self.source,
+            stack: Some(stack),
+        }
+    }
+
+    /// The stack of the command loop that runs the command.
+    pub fn stack(&mut self) -> Option<&mut LoopStack> {
+        self.stack.as_deref_mut()
+    }
+
+    /// Where the command reads the lines that belong to it; `None` when whatever needs more lines fails or
+    /// asks the user.
+    pub fn source(&self) -> Option<&'a dyn LineSource> {
+        self.source
+    }
+
+    /// Whether the command is read from a script that is being sourced.
+    pub fn reads_script(&self) -> bool {
+        self.source
+            .is_some_and(|source| source.kind() == SourceKind::Script)
+    }
+
+    /// The record itself, for a callee that still takes `exarg_T *`.
     pub fn as_mut_ptr(&mut self) -> *mut Exarg {
         self.raw
     }
 
     /// The argument text after the command name; empty when there is none.
     pub fn arg(&self) -> &[u8] {
-        self.text(Text::Arg, 0)
+        self.bytes(Text::Arg, 0)
     }
 
     /// The command line from the command name on; empty when there is none.
     pub fn cmd(&self) -> &[u8] {
-        self.text(Text::Cmd, 0)
+        self.bytes(Text::Cmd, 0)
     }
 
     /// The command line from the command name on, with its NUL.
@@ -90,16 +438,15 @@ impl<'a> ExCommand<'a> {
     /// The part of the command line before the command name: its range and modifiers. `None` when
     /// the command starts the line.
     pub fn text_before_cmd(&self) -> Option<&[u8]> {
-        let line = self.raw.start(Text::Line);
-        let len = self.raw.cmd.addr().checked_sub(line.addr())?;
-        self.text(Text::Line, 0)
+        let len = self.raw.cmd?.checked_sub(self.raw.line_at)?;
+        self.bytes(Text::Line, 0)
             .get(..len)
             .filter(|text| !text.is_empty())
     }
 
     /// The whole line that holds this command; empty when it is not known.
     pub fn line(&self) -> &[u8] {
-        self.text(Text::Line, 0)
+        self.bytes(Text::Line, 0)
     }
 
     /// The argument text with its NUL.
@@ -109,31 +456,10 @@ impl<'a> ExCommand<'a> {
 
     /// The `+cmd` that the command runs in the file it opens; `None` when there is none.
     pub fn plus_cmd(&self) -> Option<&CStr> {
-        (!self.raw.do_ecmd_cmd.is_null()).then(|| self.cstr(Text::PlusCmd, 0))
-    }
-
-    fn text(&self, text: Text, from: usize) -> &[u8] {
-        self.cstr(text, from).to_bytes()
-    }
-
-    /// `text` from byte `from` on; `from` is at most one past a NUL that [`ExCommand::put`] wrote.
-    fn cstr(&self, text: Text, from: usize) -> &CStr {
-        let start = self.raw.start(text).cast_const();
-        if start.is_null() {
-            return c"";
-        }
-        let text = start.wrapping_add(from);
-        let (cmd, end) = (self.raw.cmd.cast_const(), self.raw.line_end.cast_const());
-        let known = (cmd..=end)
-            .contains(&text)
-            .then(|| end.addr() - text.addr());
-        // SAFETY: Both constructors require `arg`, `cmd`, `nextcmd` and `do_ecmd_cmd` to be
-        // NUL-terminated for `'a`, a handler leaves such an `errmsg`, and every method that changes them stays at or before that NUL. `line_end` is the
-        // NUL of the text that starts at `cmd`.
-        unsafe {
-            let len = known.unwrap_or_else(|| CStr::from_ptr(text.cast()).count_bytes());
-            CStr::from_bytes_with_nul_unchecked(core::slice::from_raw_parts(text, len + 1))
-        }
+        self.raw.plus_cmd.map(|command| match command {
+            PlusCmd::InLine(at) => text_with_nul(&self.raw.line[at..]),
+            PlusCmd::Constant(text) => text,
+        })
     }
 
     /// The first byte of the argument; 0 when it is empty. Finding the end of the argument for
@@ -149,33 +475,19 @@ impl<'a> ExCommand<'a> {
         self.first(Text::Cmd)
     }
 
-    #[inline]
-    fn first(&self, text: Text) -> u8 {
-        // SAFETY: As for `cstr`: the text is null or ends in a NUL, so that it has a first byte.
-        unsafe { self.raw.start(text).as_ref() }.map_or(0, |byte| *byte)
-    }
-
     /// Drops the bytes in front of the argument that `skips` names.
     #[inline]
     pub fn skip_in_arg(&mut self, skips: impl Fn(u8) -> bool) {
-        loop {
-            let byte = self.first_of_arg();
-            if byte == 0 || !skips(byte) {
-                return;
-            }
-            self.raw.arg = self.raw.arg.wrapping_add(1);
+        if let Some(at) = &mut self.raw.arg {
+            *at += leading(&self.raw.line[*at..], skips);
         }
     }
 
     /// Drops the bytes in front of the command name that `skips` names.
     #[inline]
     pub fn skip_in_cmd(&mut self, skips: impl Fn(u8) -> bool) {
-        loop {
-            let byte = self.first_of_cmd();
-            if byte == 0 || !skips(byte) {
-                return;
-            }
-            self.raw.cmd = self.raw.cmd.wrapping_add(1);
+        if let Some(at) = &mut self.raw.cmd {
+            *at += leading(&self.raw.line[*at..], skips);
         }
     }
 
@@ -187,19 +499,15 @@ impl<'a> ExCommand<'a> {
         result
     }
 
-    /// Runs `run` with `text`, which ends in a NUL, in place of the argument. A next command that
+    /// Runs `run` with `text`, which ends at its first NUL, in place of the argument. A next command that
     /// `run` finds in `text` is dropped, as `text` ends with the call.
-    ///
-    /// # Panics
-    /// When `text` holds no NUL.
-    pub fn with_arg<R>(&mut self, text: &mut [u8], run: impl FnOnce(&mut Self) -> R) -> R {
-        assert!(text.contains(&0));
-        let typed = core::mem::replace(&mut self.raw.arg, text.as_mut_ptr());
+    pub fn with_arg<R>(&mut self, text: &[u8], run: impl FnOnce(&mut Self) -> R) -> R {
+        let at = self.raw.append(text);
+        let typed = self.raw.arg.replace(at);
         let result = run(self);
         self.raw.arg = typed;
-        if text.as_ptr_range().contains(&self.raw.nextcmd.cast_const()) {
-            self.raw.nextcmd = ptr::null_mut();
-        }
+        self.raw.line.truncate(at);
+        self.raw.next = self.raw.next.filter(|&next| next < at);
         result
     }
 
@@ -213,24 +521,22 @@ impl<'a> ExCommand<'a> {
 
     /// Writes `byte` over byte `at` of `text`.
     fn put(&mut self, text: Text, at: usize, byte: u8) {
+        assert!(at < self.bytes(text, 0).len(), "byte {at} is past the text");
         if byte == 0 {
             // The text ends here now.
-            self.raw.line_end = ptr::null_mut();
+            self.raw.end = None;
         }
-        let bytes = self.text_mut(text);
-        assert!(at + 1 < bytes.len(), "byte {at} is past the text");
-        bytes[at] = byte;
+        let start = self.raw.place(text).unwrap_or_default();
+        self.raw.line[start + at] = byte;
     }
 
-    /// The text with its NUL; empty when there is none.
-    fn text_mut(&mut self, text: Text) -> &mut [u8] {
-        let len = self.text(text, 0).len() + 1;
-        let start = self.raw.start(text);
-        if start.is_null() {
-            return &mut [];
+    /// The argument with its NUL; empty when there is none.
+    fn arg_mut(&mut self) -> &mut [u8] {
+        let len = self.arg().len();
+        match self.raw.arg {
+            Some(at) => &mut self.raw.line[at..=at + len],
+            None => &mut [],
         }
-        // SAFETY: Each text is writable up to and with its NUL, and only `self` refers to it.
-        unsafe { core::slice::from_raw_parts_mut(start, len) }
     }
 
     /// Drops the first `count` bytes of the argument.
@@ -239,7 +545,7 @@ impl<'a> ExCommand<'a> {
     /// When the argument is shorter than `count`.
     pub fn advance_arg(&mut self, count: usize) {
         assert!(count <= self.arg().len());
-        self.raw.arg = self.raw.arg.wrapping_add(count);
+        self.raw.arg = self.raw.arg.map(|at| at + count);
     }
 
     /// Lets `edit` change the bytes of the argument, with the NUL behind it. It may end the text
@@ -248,15 +554,15 @@ impl<'a> ExCommand<'a> {
     /// # Panics
     /// When the last byte is no NUL any more or the argument would start after it.
     pub fn edit_arg<R>(&mut self, edit: impl FnOnce(&mut [u8]) -> (R, usize)) -> R {
-        let text = self.text_mut(Text::Arg);
+        let text = self.arg_mut();
         let len = text.len();
         if len == 0 {
             return edit(&mut [0]).0;
         }
         let (result, count) = edit(text);
         assert!(text[len - 1] == 0 && count < len);
-        self.raw.line_end = ptr::null_mut();
-        self.raw.arg = self.raw.arg.wrapping_add(count);
+        self.raw.end = None;
+        self.raw.arg = self.raw.arg.map(|at| at + count);
         result
     }
 
@@ -266,17 +572,17 @@ impl<'a> ExCommand<'a> {
     /// When that is before the command.
     pub fn set_plus_cmd_before_arg(&mut self, back: usize) {
         assert!(back <= self.arg_at());
-        self.raw.do_ecmd_cmd = self.raw.arg.wrapping_sub(back);
+        self.raw.plus_cmd = self.raw.arg.map(|at| PlusCmd::InLine(at - back));
     }
 
-    /// Makes a text that is not part of the line, or null for none, the `+cmd` of the command.
+    /// Makes a text that is not part of the line, or `None` for none, the `+cmd` of the command.
     pub fn set_plus_cmd_constant(&mut self, text: Option<&'static CStr>) {
-        self.raw.do_ecmd_cmd = text.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast());
+        self.raw.plus_cmd = text.map(PlusCmd::Constant);
     }
 
     /// Where the argument starts, counted from the start of the command.
-    fn arg_at(&self) -> usize {
-        self.raw.arg.addr() - self.raw.cmd.addr()
+    pub fn arg_at(&self) -> usize {
+        self.raw.arg.unwrap_or_default() - self.raw.cmd.unwrap_or_default()
     }
 
     /// Stores what the `++opt` just before the argument asks for.
@@ -297,19 +603,17 @@ impl<'a> ExCommand<'a> {
     /// When the command line is shorter than `at`.
     pub fn set_arg_in_cmd(&mut self, at: usize) {
         assert!(at <= self.cmd().len());
-        self.raw.arg = self.raw.cmd.wrapping_add(at);
+        self.raw.arg = self.raw.cmd.map(|cmd| cmd + at);
     }
 
-    /// Ends the argument before byte `at`, a separator; the command after it is next. Returns the
-    /// NUL that ends the line, or null when it is not known.
+    /// Ends the argument before byte `at`, a separator; the command after it is next.
     ///
     /// # Panics
     /// When the argument has no byte `at`.
-    pub fn end_arg_before_next(&mut self, at: usize) -> *mut u8 {
-        let line_end = self.raw.line_end;
+    pub fn end_arg_before_next(&mut self, at: usize) {
+        self.raw.line_end = self.raw.end;
         self.put(Text::Arg, at, 0);
-        self.raw.nextcmd = self.raw.arg.wrapping_add(at + 1);
-        line_end
+        self.raw.next = self.raw.arg.map(|arg| arg + at + 1);
     }
 
     /// Takes byte `at` out of the argument.
@@ -317,29 +621,90 @@ impl<'a> ExCommand<'a> {
     /// # Panics
     /// When the argument has no byte `at`.
     pub fn drop_arg_byte(&mut self, at: usize) {
-        self.text_mut(Text::Arg).copy_within(at + 1.., at);
-        if !self.raw.line_end.is_null() {
-            self.raw.line_end = self.raw.line_end.wrapping_sub(1);
+        self.arg_mut().copy_within(at + 1.., at);
+        self.raw.end = self.raw.end.map(|end| end - 1);
+    }
+
+    /// Ends the argument before the blanks at its end that no backslash or CTRL-V keeps.
+    pub fn trim_arg_end(&mut self) {
+        let text = self.arg_mut();
+        if let Some((_, text)) = text.split_last_mut() {
+            reovim_base::text::clear_trailing_blanks(text);
         }
+        self.raw.line_end = self.raw.end.take().or(self.raw.line_end);
+    }
+
+    /// Takes the backslash in front of byte `at` of the argument out of the line, also one that is the last
+    /// byte before the argument. False when there is none.
+    pub fn drop_backslash_before(&mut self, at: usize) -> bool {
+        let Some(before) = self.raw.arg.and_then(|arg| (arg + at).checked_sub(1)) else {
+            return false;
+        };
+        if self.raw.line[before] != b'\\' {
+            return false;
+        }
+        let end = self.raw.arg.unwrap_or_default() + self.arg().len();
+        self.raw.line.copy_within(before + 1..=end, before);
+        self.raw.end = self.raw.end.map(|end| end - 1);
+        true
+    }
+
+    /// Looks for the end of the text, so that nobody has to look for it at each step.
+    pub fn find_end(&mut self) {
+        if self.raw.end.is_none() {
+            self.raw.end = self.raw.cmd.map(|cmd| cmd + self.cmd().len());
+        }
+    }
+
+    /// Puts `text` in place of the `cut` bytes at byte `at` of the argument. What is behind them, also the
+    /// next command, moves along.
+    ///
+    /// # Panics
+    /// When the argument has no such bytes.
+    pub fn replace_in_arg(&mut self, at: usize, cut: usize, text: &[u8]) {
+        let left = self.arg().len() - (at + cut);
+        let Some(start) = self.raw.arg.map(|arg| arg + at) else {
+            return;
+        };
+        self.raw
+            .line
+            .splice(start..start + cut, text.iter().copied());
+        let len = start + text.len() + left - self.raw.line_at;
+        let at = start - self.raw.line_at;
+        self.raw.move_words(len, at, cut, text.len());
+        self.raw.next = self.raw.next.map(|next| moved(next, cut, text.len()));
+        self.raw.line_end = self.raw.line_end.map(|end| moved(end, cut, text.len()));
+        self.raw.end = None;
+    }
+
+    /// Makes `line` the line of the command and, from its start on, both the command and the argument.
+    pub fn replace_line(&mut self, line: &[u8]) {
+        let at = self.raw.append(line);
+        self.raw.line_at = at;
+        (self.raw.cmd, self.raw.arg) = (Some(at), Some(at));
+        self.raw.words = None;
+        self.raw.end = None;
+    }
+
+    /// Reports errors with `line` from now on and continues with the command at byte `next` of it: the
+    /// handler read `line` itself.
+    pub fn continue_in(&mut self, line: &[u8], next: usize) {
+        let at = self.raw.append(line);
+        self.raw.line_at = at;
+        self.raw.next = Some(at + next);
     }
 
     /// Drops as many bytes in front of the next command, if there is one, as `blanks` counts.
     pub fn skip_before_next(&mut self, blanks: impl FnOnce(&[u8]) -> usize) {
-        if !self.raw.nextcmd.is_null() {
-            let next = self.text(Text::Next, 0);
-            let count = blanks(next).min(next.len());
-            self.raw.nextcmd = self.raw.nextcmd.wrapping_add(count);
+        if let Some(at) = self.raw.next {
+            let next = self.bytes(Text::Next, 0);
+            self.raw.next = Some(at + blanks(next).min(next.len()));
         }
     }
 
     pub fn set_lines(&mut self, (line1, line2): (i32, i32)) {
         self.raw.line1 = line1;
         self.raw.line2 = line2;
-    }
-
-    /// Puts the command in the command loop of `stack` and gives the stack it had.
-    pub fn replace_stack(&mut self, stack: *mut core::ffi::c_void) -> *mut core::ffi::c_void {
-        core::mem::replace(&mut self.raw.cstack, stack)
     }
 
     pub fn set_append(&mut self) {
@@ -355,21 +720,43 @@ impl<'a> ExCommand<'a> {
         self.raw.amount = amount;
     }
 
-    /// Whether the next command is an empty one.
-    pub fn at_end_of_line(&self) -> bool {
-        !self.raw.nextcmd.is_null() && self.text(Text::Next, 0).is_empty()
+    /// The number of the line to go to in the file that the command opens.
+    pub fn set_file_line(&mut self, line: i32) {
+        self.raw.do_ecmd_lnum = line;
     }
 
-    /// Where the line of the command starts.
-    pub fn line_start(&self) -> *const u8 {
-        self.raw.start(Text::Line)
+    /// The start of the argument in the line, for a handler that still walks over it by address. Such a
+    /// place is good until the line gets more text.
+    pub fn arg_start(&mut self) -> *mut u8 {
+        let at = self.raw.arg.unwrap_or_else(|| self.raw.append(b""));
+        self.raw.line[at..].as_mut_ptr()
+    }
+
+    /// Continues with the command at `place`, an address in the line, or with none for null.
+    ///
+    /// # Panics
+    /// When `place` is not in the line.
+    pub fn set_next_at(&mut self, place: *const u8) {
+        self.raw.next = (!place.is_null()).then(|| {
+            let at = place.addr() - self.raw.line.as_ptr().addr();
+            assert!(at < self.raw.line.len());
+            at
+        });
+    }
+
+    /// Whether the next command is an empty one.
+    pub fn at_end_of_line(&self) -> bool {
+        self.has_next() && self.first(Text::Next) == 0
+    }
+
+    /// The text of the next command; `None` when there is none.
+    pub fn next_text(&self) -> Option<&CStr> {
+        self.has_next().then(|| self.cstr(Text::Next, 0))
     }
 
     /// Takes the text of the error that the handler left.
     pub fn take_error(&mut self) -> Option<Cow<'static, CStr>> {
-        let text = (!self.raw.errmsg.is_null()).then(|| self.cstr(Text::Error, 0).to_owned());
-        self.raw.errmsg = ptr::null_mut();
-        text.map(Cow::Owned)
+        self.raw.error.take()
     }
 
     /// Drops the first `count` bytes of the argument and the words that end in them.
@@ -383,20 +770,20 @@ impl<'a> ExCommand<'a> {
 
     /// Puts the start of the argument back to its first word, which a `+cmd` before it moved.
     pub fn restart_at_first_word(&mut self) {
-        let first = self.words().and_then(|mut words| words.next());
-        if let Some(start) = first.map(<[u8]>::as_ptr) {
-            self.raw.arg = start.cast_mut();
+        let words = self.raw.words.as_ref();
+        if let Some(first) = words.and_then(|words| words.0.first()) {
+            self.raw.arg = Some(self.raw.line_at + first.start);
         }
     }
 
     /// The line from word `at` of the argument on; empty when there is no such word.
     pub fn text_from_word(&self, at: usize) -> &CStr {
-        let line = self.raw.start(Text::Line).cast_const();
-        let word = self.words().and_then(|mut words| words.nth(at));
-        word.map_or(c"", |word| {
-            self.cstr(Text::Line, word.as_ptr().addr() - line.addr())
-        })
+        let words = self.raw.words.as_ref();
+        words
+            .and_then(|words| words.0.get(at))
+            .map_or(c"", |word| self.cstr(Text::Line, word.start))
     }
+
     /// Drops the first `count` bytes of the command line, and ends the text at each of `ends`: two
     /// places in the command line, the second not before the first.
     ///
@@ -406,16 +793,16 @@ impl<'a> ExCommand<'a> {
     pub fn advance_cmd(&mut self, count: usize, ends: Option<(usize, usize)>) {
         assert!(count <= self.cmd().len());
         if let Some((first, last)) = ends {
-            let line_end = self.raw.line_end;
+            let end = self.raw.end;
             self.put(Text::Cmd, last, 0);
             if first < last {
                 self.put(Text::Cmd, first, 0);
             }
             if last < count {
-                self.raw.line_end = line_end;
+                self.raw.end = end;
             }
         }
-        self.raw.cmd = self.raw.cmd.wrapping_add(count);
+        self.raw.cmd = self.raw.cmd.map(|at| at + count);
     }
 
     /// Writes `text`, which holds no NUL, over the start of the command line.
@@ -428,18 +815,27 @@ impl<'a> ExCommand<'a> {
         }
     }
 
-    /// Runs `text` instead of the rest of the line. Nothing can write into it: it must be a command
-    /// without argument whose name stays.
+    /// Runs `text` instead of the rest of the line.
     pub fn set_cmd_constant(&mut self, text: &'static CStr) {
-        self.raw.cmd = text.as_ptr().cast_mut().cast();
-        self.raw.line_end = ptr::null_mut();
+        let at = self.raw.append(text.to_bytes());
+        self.raw.cmd = Some(at);
+        self.raw.stand_in = Some(at);
+        self.raw.end = None;
+    }
+
+    /// Whether the command line is at byte `at` of the text that [`ExCommand::set_cmd_constant`] put
+    /// there, which tells it from the same text typed.
+    pub fn is_at_constant(&self, at: usize) -> bool {
+        self.raw
+            .stand_in
+            .is_some_and(|start| self.raw.cmd == Some(start + at))
     }
 
     /// Continues with the command `offset` bytes into the command line, or with none.
     pub fn set_next_in_cmd(&mut self, offset: Option<usize>) {
-        self.raw.nextcmd = offset.map_or(ptr::null_mut(), |offset| {
+        self.raw.next = offset.and_then(|offset| {
             assert!(offset <= self.cmd().len());
-            self.raw.cmd.wrapping_add(offset)
+            Some(self.raw.cmd? + offset)
         });
     }
 
@@ -449,46 +845,43 @@ impl<'a> ExCommand<'a> {
     /// When the argument has no byte `at`.
     pub fn split_arg_at(&mut self, at: usize) -> &[u8] {
         self.put(Text::Arg, at, 0);
-        self.text(Text::Arg, at + 1)
+        self.bytes(Text::Arg, at + 1)
     }
 
     /// Continues with the command `offset` bytes into the text [`ExCommand::split_arg_at`]
     /// returned, or with none.
     pub fn set_next_after_split(&mut self, offset: Option<usize>) {
-        let tail = self.raw.arg.wrapping_add(self.arg().len() + 1);
-        self.raw.nextcmd = offset.map_or(ptr::null_mut(), |offset| tail.wrapping_add(offset));
+        let tail = self.raw.arg.map(|arg| arg + self.arg().len() + 1);
+        self.raw.next = offset.and_then(|offset| Some(tail? + offset));
     }
 
     /// Continues with the command `offset` bytes into the argument, or with none.
     pub fn set_next_in_arg(&mut self, offset: Option<usize>) {
-        self.raw.nextcmd = offset.map_or(ptr::null_mut(), |offset| {
+        self.raw.next = offset.and_then(|offset| {
             assert!(offset <= self.arg().len());
-            self.raw.arg.wrapping_add(offset)
+            Some(self.raw.arg? + offset)
         });
     }
 
     /// Takes the first line of the text after this command; the command after that line is next.
     /// `None` when no command follows.
     pub fn take_next_line(&mut self) -> Option<Vec<u8>> {
-        let next = self.raw.nextcmd;
-        if next.is_null() {
-            return None;
-        }
-        let text = self.text(Text::Next, 0);
+        let next = self.raw.next?;
+        let text = self.bytes(Text::Next, 0);
         let end = text.iter().position(|&byte| byte == b'\n');
         let line = text[..end.unwrap_or(text.len())].to_vec();
-        self.raw.nextcmd = end.map_or(ptr::null_mut(), |end| next.wrapping_add(end + 1));
+        self.raw.next = end.map(|end| next + end + 1);
         Some(line)
     }
 
     /// Reports `message` when the handler returns.
     pub fn set_error(&mut self, message: &'static CStr) {
-        self.raw.errmsg = message.as_ptr().cast_mut().cast();
+        self.raw.error = Some(Cow::Borrowed(message));
     }
 
-    /// Reports the text a callee returned, or nothing for null.
-    pub fn set_error_ptr(&mut self, message: *mut u8) {
-        self.raw.errmsg = message;
+    /// Reports the text a callee returned, or nothing.
+    pub fn set_error_text(&mut self, message: Option<Cow<'static, CStr>>) {
+        self.raw.error = message;
     }
 
     pub fn set_line1(&mut self, line: i32) {
@@ -522,6 +915,10 @@ impl<'a> ExCommand<'a> {
     /// Adds the print flags in `flags` to those the command has.
     pub fn add_flags(&mut self, flags: i32) {
         self.raw.flags |= flags;
+    }
+
+    pub fn set_flags(&mut self, flags: i32) {
+        self.raw.flags = flags;
     }
 
     pub fn set_cmdidx(&mut self, cmdidx: i32) {

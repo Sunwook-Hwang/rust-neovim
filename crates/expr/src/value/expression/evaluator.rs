@@ -16,7 +16,7 @@ use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use scope::{VarScope, Variable, find_variable};
-use source::{Cursor, Name, NameError, command_argument, command_text, with_cursor};
+use source::{Cursor, Name, NameError, command_argument, with_cursor};
 use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
@@ -634,7 +634,7 @@ fn eval0_of_command<'t>(
 }
 /// Where `rest`, a part of the argument of `command`, starts in it.
 fn offset_in_argument(command: &userfunc::Exarg, rest: Option<&CStr>) -> Option<usize> {
-    rest.map(|rest| rest.as_ptr().addr() - command.arg.addr())
+    rest.map(|rest| rest.as_ptr().addr() - command.argument().as_ptr().addr())
 }
 /// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
 /// is skipped, and notes where the next command starts.
@@ -1327,6 +1327,12 @@ fn eval_number(
 fn skip_expression(e: &EvaluatorFrame, cursor: &mut Cursor<'_>) -> bool {
     cursor.skip_white();
     eval1(e, cursor, &mut empty_value(), None)
+}
+/// How many bytes of `text` the expression at its start has. It is not evaluated.
+pub fn expression_length(text: &CStr) -> usize {
+    let mut cursor = Cursor::new(text);
+    skip_expression(&EvaluatorFrame::new(), &mut cursor);
+    cursor.pos()
 }
 /// # Safety
 /// `*arg` is NUL-terminated.

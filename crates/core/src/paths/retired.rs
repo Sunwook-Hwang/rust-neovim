@@ -115,6 +115,10 @@ entry!("FullName_save", entry_full_name_save, (fname: *const u8, force: bool) ->
     resolve::reovim_path_save_full_name(fname, force, PLATFORM));
 entry!("save_abs_path", entry_save_abs_path, (name: *const u8) -> *mut u8,
     resolve::reovim_path_save_absolute(name, PLATFORM));
+/// Whether `text` has a character that asks for the files that match.
+pub fn has_wildcard(text: &CStr) -> bool {
+    wild_bytes(text.to_bytes(), PLATFORM, 0)
+}
 entry!("path_has_wildcard", entry_path_has_wildcard, (p: *const u8) -> bool,
     wild_bytes(CStr::from_ptr(p.cast()).to_bytes(), PLATFORM, 0));
 entry!("gettail_dir", entry_gettail_dir, (fname: *const u8) -> *const u8,

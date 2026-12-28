@@ -213,7 +213,7 @@ fn emit_source_message(command: &CStr) {
 
 /// `ex_debug()`: `:debug`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_debug(command: ExCommand<'_>) {
+pub fn ex_debug(command: ExCommand<'_>) {
     let saved = reovim_base::editor_globals::debug_break_level();
     reovim_base::editor_globals::set_debug_break_level(9999);
     retired::do_cmdline_cmd(command.arg_cstr());
@@ -222,7 +222,7 @@ pub extern "C-unwind" fn ex_debug(command: ExCommand<'_>) {
 
 /// `ex_debuggreedy()`: `:debuggreedy`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_debuggreedy(command: ExCommand<'_>) {
+pub fn ex_debuggreedy(command: ExCommand<'_>) {
     let greedy = command.addr_count == 0 || command.line2 != 0;
     retired::debug_greedy_set(greedy);
 }
@@ -598,7 +598,7 @@ fn resolve_break_spec(arg: &CStr, table: BreakTable) -> Option<ResolvedSpec> {
 
 /// `ex_breakadd()`: `:breakadd` and `:profile`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_breakadd(command: ExCommand<'_>) {
+pub fn ex_breakadd(command: ExCommand<'_>) {
     let arg = command.arg_cstr();
     let (cmd_index, force) = (command.cmdidx, command.forceit != 0);
     let table = if cmd_index == CMD_PROFILE {
@@ -694,7 +694,7 @@ pub(super) fn find_delete_index<'a>(
 
 /// `ex_breakdel()`: `:breakdel` and `:profdel`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_breakdel(command: ExCommand<'_>) {
+pub fn ex_breakdel(command: ExCommand<'_>) {
     let arg = command.arg_cstr();
     let cmd_index = command.cmdidx;
     let arg_bytes = arg.to_bytes();
@@ -765,7 +765,7 @@ pub extern "C-unwind" fn ex_breakdel(command: ExCommand<'_>) {
 
 /// `ex_breaklist()`: `:breaklist`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_breaklist(_command: ExCommand<'_>) {
+pub fn ex_breaklist(_command: ExCommand<'_>) {
     let snapshot: Vec<BreakKey> = retired::with_table(BreakTable::Breakpoints, |entries| {
         entries.iter().map(|e| e.key.clone()).collect()
     });

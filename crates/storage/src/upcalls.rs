@@ -173,15 +173,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
     // PR A4k (`paths` core 9 modules)
     pub fn reovim_upcall_l4e_e_eval_to_string(a: *mut c_void, b: bool, c: bool) -> *mut c_void;
-    pub fn reovim_upcall_l4e_eval_filename(
-        a: *mut u8,
-        b: *const u8,
-        c: *mut usize,
-        d: *mut i32,
-        e: *mut *const u8,
-        f: *mut i32,
-        g: bool,
-    ) -> *mut u8;
     pub fn reovim_upcall_l2_path_get_cmd_output(
         cmd: *mut u8,
         infile: *mut u8,
@@ -377,4 +368,12 @@ unsafe extern "Rust" {
         options: i32,
         directories: bool,
     );
+}
+
+unsafe extern "Rust" {
+    /// What the special name at the start of `text` stands for; see `eval_vars()` of nvim.
+    pub safe fn reovim_upcall_l4e_eval_filename(
+        text: &core::ffi::CStr,
+        empty_error: bool,
+    ) -> Result<reovim_base::ex_scan::SpecialName, &'static core::ffi::CStr>;
 }

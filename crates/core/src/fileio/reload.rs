@@ -1,7 +1,6 @@
 //! Reload a buffer with undo, recover its old content on failure and restore window views.
 use super::retired;
 use crate::{
-    allocation::reovim_xfree,
     autocmd::context,
     storage::{
         buffer,
@@ -147,7 +146,6 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 reovim_upcall_l6s_redraw_curbuf_later(retired::UPD_NOT_VALID);
             }
         }
-        reovim_xfree(ea.cmd.cast());
         if backup_id.is_live() {
             window::wipe_buffer(backup_id.get_mut(), false);
         }

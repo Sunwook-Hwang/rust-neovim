@@ -3,7 +3,7 @@ use super::global::{LineCommand, MarkedLines, run_on_marked};
 use super::ranges::cur_window as window;
 use super::{
     arguments::check_nextcmd_offset, ex_docmd_retired::feature_native as native, ranges::Exarg,
-    services::format_error_buffer,
+    services::error_with_arg,
 };
 use crate::value::mbyte::Position;
 use core::ptr;
@@ -108,11 +108,15 @@ fn name(e: &Exarg) -> &'static [u8] {
         .to_bytes()
 }
 
-fn tag_command(ex: &Exarg, cmd_name: &[u8]) {
+fn tag_command(ex: &mut ExCommand<'_>, cmd_name: &[u8]) {
     let command = tag_command_kind(cmd_name);
     let count = if ex.addr_count > 0 { ex.line2 } else { 1 };
     reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(
-        ex.arg, command, count, ex.forceit, true,
+        ex.arg_start(),
+        command,
+        count,
+        ex.forceit,
+        true,
     );
 }
 
@@ -129,7 +133,7 @@ pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
 
 pub(crate) fn reovim_ex_doautocmd(e: &mut ExCommand<'_>) {
     let nomodeline = reovim_base::text::strip_nomodeline_prefix(e.arg());
-    let arg = e.arg.wrapping_add(nomodeline.unwrap_or(0));
+    let arg = e.arg_start().wrapping_add(nomodeline.unwrap_or(0));
     let mut did = false;
     // SAFETY: `arg` is the NUL-terminated argument after its `<nomodeline>`.
     unsafe { crate::command::ex_docmd_retired::do_doautocmd(arg, false, &raw mut did) };
@@ -207,8 +211,9 @@ pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
             let tail = e.split_arg_at(pattern_len);
             match classify_findpat_tail(tail) {
                 FindpatTail::TrailingChars { arg_offset } => {
-                    let err = trailing_chars_error(&tail[arg_offset..]);
-                    e.set_error_ptr(err);
+                    let error =
+                        error_with_arg(b"E488: Trailing characters: %s", &tail[arg_offset..]);
+                    e.set_error_text(Some(error));
                 }
                 FindpatTail::NextCmd(offset) => e.set_next_after_split(offset),
             }
@@ -229,10 +234,6 @@ pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
             false,
         );
     }
-}
-
-fn trailing_chars_error(text: &[u8]) -> *mut u8 {
-    format_error_buffer(b"E488: Trailing characters: %s", Some(text))
 }
 
 pub(crate) fn reovim_ex_psearch(e: &mut ExCommand<'_>) {

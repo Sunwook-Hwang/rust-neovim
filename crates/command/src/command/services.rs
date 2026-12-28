@@ -25,12 +25,6 @@ pub(crate) fn error_buffer() -> *mut u8 {
 pub(crate) fn error_capacity() -> usize {
     super::ex_docmd_retired::MSG_BUF_LEN
 }
-pub(crate) fn format_error_buffer(format: &[u8], arg: Option<&[u8]>) -> *mut u8 {
-    EX_ERROR_BUF.with(|buf| {
-        format_single_string_into(buf.borrow_mut().as_mut_slice(), format, arg);
-        buf.as_ptr().cast::<u8>()
-    })
-}
 pub(crate) fn format_single_string_into(
     out: &mut [u8],
     format: &[u8],
@@ -98,8 +92,8 @@ pub(crate) fn run_command_with(text: &CStr, flags: i32) -> i32 {
     super::commandline::run_lines(Some(text), None, flags)
 }
 /// `message` with `arg` in place of its `%s`, in the buffer for error texts.
-pub fn reovim_ex_errmsg(message: &CStr, arg: Option<&CStr>) -> *mut u8 {
-    format_error_buffer(message.to_bytes(), arg.map(CStr::to_bytes))
+pub fn reovim_ex_errmsg(message: &CStr, arg: Option<&CStr>) -> super::parser::CommandError {
+    error_with_arg(message.to_bytes(), arg.unwrap_or_default().to_bytes())
 }
 /// `format` with `arg` in it, cut like any other error message.
 pub(super) fn error_with_arg(format: &[u8], arg: &[u8]) -> super::parser::CommandError {
@@ -127,7 +121,7 @@ pub(crate) fn reovim_ex_fclose(e: &mut ExCommand<'_>) {
 }
 pub(crate) fn reovim_ex_popup(e: &mut ExCommand<'_>) {
     // SAFETY: `arg` is the NUL-terminated argument of the live command.
-    unsafe { super::ex_docmd_retired::pum_make_popup(e.arg, e.forceit) };
+    unsafe { super::ex_docmd_retired::pum_make_popup(e.arg_start(), e.forceit) };
 }
 pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
     // SAFETY: The current buffer is live.

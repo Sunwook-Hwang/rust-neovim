@@ -795,8 +795,8 @@ pub fn reovim_keymap_init() -> *mut u8 {
     ptr::null_mut()
 }
 /// `:loadkeymap`: the lines after it, up to the end of the script, are the keymap of the buffer.
-pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
-    let Some(source) = command.source.get().filter(|_| command.reads_script()) else {
+pub fn reovim_ex_loadkeymap(command: &crate::value::ex_command::ExCommand<'_>) {
+    let Some(source) = command.source().filter(|_| command.reads_script()) else {
         error(c"E105: Using :loadkeymap not in a sourced file");
         return;
     };

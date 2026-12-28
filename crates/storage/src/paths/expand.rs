@@ -5,9 +5,7 @@ use super::resolve::save_full_name_bytes;
 use super::retired::{MAXPATHL, PATHSEP_BYTE, globpath, os_can_exe, os_dirname};
 use super::search::expand_option;
 use super::{BACKSLASH, is_absolute_bytes};
-use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
-use core::{ffi::CStr, ptr};
-use reovim_base::allocation::reovim_xfree;
+use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
 use reovim_base::text::strlcpy_bytes;
 use std::ffi::CString;
@@ -135,28 +133,11 @@ pub fn expand_eval(pattern: &CStr, expand: i32, platform: u32) -> Option<FoundNa
 
 /// What the special name at the start of `pattern` stands for, and the length of that name.
 fn evaluated_start(pattern: &CStr) -> Option<(CString, usize)> {
-    let start = pattern.as_ptr().cast_mut().cast::<u8>();
-    let mut used = 0;
-    let mut ignored = ptr::null();
     reovim_base::editor_globals::add_emsg_off(1);
-    // SAFETY: `pattern` ends with a NUL and is only read. The result is null or an allocated
-    // string, which is freed after it was copied.
-    let name = unsafe {
-        let name = reovim_eval_filename(
-            start,
-            start,
-            &mut used,
-            ptr::null_mut(),
-            &mut ignored,
-            ptr::null_mut(),
-            true,
-        );
-        let copy = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned());
-        reovim_xfree(name.cast());
-        copy
-    };
+    let found = crate::upcalls::reovim_upcall_l4e_eval_filename(pattern, true);
     reovim_base::editor_globals::add_emsg_off(-1);
-    Some((name?, used))
+    let found = found.ok()?;
+    Some((CString::new(found.text?).ok()?, found.used))
 }
 
 /// Writes to `buf` where the program `name` is likely to be: below the current directory when it has a

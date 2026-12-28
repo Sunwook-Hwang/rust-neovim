@@ -4429,8 +4429,8 @@ pub fn ex_set(command: &crate::value::abi_types::Exarg) {
     if command.forceit != 0 {
         flags |= 0x20;
     }
-    // SAFETY: The argument ends in a NUL in the writable line of the command.
-    unsafe { reovim_do_set(command.arg, flags) };
+    // SAFETY: The argument ends in a NUL, and `reovim_do_set` only reads it.
+    unsafe { reovim_do_set(command.argument().as_ptr().cast_mut().cast(), flags) };
 }
 
 export!(reovim_did_set_cedit, (_arguments:&mut OptionSet<'_>) -> *const u8, { store_cedit_key() });

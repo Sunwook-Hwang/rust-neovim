@@ -23,7 +23,6 @@ use crate::{
         pending::{Held, reovim_report_make_pending},
         reovim_aborting, rewind_conditionals,
     },
-    garray::string_len,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -44,37 +43,35 @@ fn commandline_error_text(kind: i32) -> &'static CStr {
 }
 /// `do_profiling` while a profile is taken.
 const PROF_YES: i32 = 1;
-/// The line whose commands run now. They write into it, and may put another allocation in its place.
+/// The line whose commands run now, and where the next one starts. The commands write into it.
 #[derive(Default)]
-struct WorkingLine {
-    text: Option<SourceLine>,
-    /// The size of the allocation when it is known; a line of a loop goes where the last one was.
-    capacity: usize,
+pub(super) struct WorkingLine {
+    /// Ends in a NUL; empty when there is no line.
+    pub text: Vec<u8>,
+    /// Where the next command starts; `None` when the line has no more commands.
+    pub next: Option<usize>,
+    /// The NUL that ends the next command, when it is known.
+    pub end: Option<usize>,
 }
 impl WorkingLine {
-    fn start(&mut self) -> *mut u8 {
-        self.text
-            .as_mut()
-            .map_or(ptr::null_mut(), SourceLine::as_mut_ptr)
+    /// Puts a copy of `line` here, in the memory of the last one.
+    fn hold(&mut self, line: &CStr) {
+        self.text.clear();
+        self.text.extend_from_slice(line.to_bytes_with_nul());
+        self.next = Some(0);
+        self.end = Some(self.text.len() - 1);
     }
-    /// Puts a copy of `line` here, and returns its start and the NUL that ends it.
-    fn hold(&mut self, line: &CStr) -> (*mut u8, *mut u8) {
-        let size = line.to_bytes_with_nul().len();
-        if self.capacity < size {
-            self.text = Some(SourceLine::copy_of(line.to_bytes()));
-            self.capacity = size;
-            let start = self.start();
-            return (start, start.wrapping_add(size - 1));
-        }
-        let start = self.start();
-        // SAFETY: `text` is this line's own allocation of `capacity` bytes, and `line` lies outside it.
-        unsafe { ptr::copy_nonoverlapping(line.as_ptr().cast(), start, size) };
-        (start, start.wrapping_add(size - 1))
+    /// Takes over the line of a source.
+    fn adopt(&mut self, line: SourceLine) {
+        self.text = line.into_bytes_with_nul();
+        self.next = Some(0);
+        self.end = memchr::memchr(0, &self.text);
     }
-    /// Takes over `text` and returns its start.
-    fn adopt(&mut self, text: SourceLine) -> *mut u8 {
-        self.capacity = 0;
-        self.text.insert(text).as_mut_ptr()
+    /// The next command and what follows it in the line; empty when there is none.
+    fn next_text(&self) -> &CStr {
+        let rest = self.next.and_then(|at| self.text.get(at..));
+        rest.and_then(|rest| CStr::from_bytes_until_nul(rest).ok())
+            .unwrap_or_default()
     }
 }
 /// The function whose lines `source` gives.
@@ -201,11 +198,11 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
         if flags & 8 == 0 && !from_ex_prompt {
             reovim_base::editor_globals::set_key_typed(false);
         }
-        // `next` is the rest of the line `copy` has in use; it ends at `line_end`, null when not known.
-        let (mut next, mut line_end) =
-            cmdline.map_or((ptr::null_mut(), ptr::null_mut()), |line| copy.hold(line));
+        if let Some(line) = cmdline {
+            copy.hold(line);
+        }
         loop {
-            if next.is_null()
+            if copy.next.is_none()
                 && !reovim_base::editor_globals::force_abort()
                 && stack.is_empty()
                 && !aborts
@@ -235,7 +232,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 }
                 let stored = &in_loop.lines.get_mut()[current_line];
                 let number = stored.number;
-                (next, line_end) = copy.hold(stored.text());
+                copy.hold(stored.text());
                 execution_stack::set_line(number);
                 if let Some(body) = body.filter(|body| body.state.stops_at(|| number)) {
                     with_debugger_name(body, |name| {
@@ -253,7 +250,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                     }
                 }
             }
-            if next.is_null() {
+            if copy.next.is_none() {
                 let indent = if stack.is_empty() {
                     0
                 } else {
@@ -271,10 +268,11 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                     }
                     reovim_base::editor_globals::set_msg_didout(true);
                 }
-                next = source
-                    .and_then(|source| source.next_line(i32::from(b':'), indent, true))
-                    .map_or(ptr::null_mut(), |line| copy.adopt(line));
-                if next.is_null() {
+                let line =
+                    source.and_then(|source| source.next_line(i32::from(b':'), indent, true));
+                if let Some(line) = line {
+                    copy.adopt(line);
+                } else {
                     if reovim_base::editor_globals::key_typed() && flags & 4 == 0 {
                         reovim_base::editor_globals::set_need_wait_return(false);
                     }
@@ -286,32 +284,30 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                     && count > 0
                     && from_ex_prompt
                 {
-                    super::ex_docmd_retired::ui_ext_cmdline_block_append(indent as usize, next);
-                }
-                if flags & 0x20 != 0 {
-                    reovim_base::editor_globals::REPEAT_CMDLINE.replace(
-                        (count == 0).then(|| core::ffi::CStr::from_ptr(next.cast()).to_owned()),
+                    super::ex_docmd_retired::ui_ext_cmdline_block_append(
+                        indent as usize,
+                        copy.next_text().as_ptr().cast(),
                     );
                 }
+                if flags & 0x20 != 0 {
+                    reovim_base::editor_globals::REPEAT_CMDLINE
+                        .replace((count == 0).then(|| copy.next_text().to_owned()));
+                }
             }
-            if line_end.is_null() {
-                line_end = next.add(string_len(next));
-            }
+            let start = copy.next.unwrap_or_default();
+            let end = *copy.end.get_or_insert_with(|| {
+                memchr::memchr(0, &copy.text[start..]).map_or(start, |len| start + len)
+            });
             let mut before = 0;
             let mut command_source = source;
-            if stack.loop_level > 0
-                || has_loop_cmd(core::slice::from_raw_parts(
-                    next,
-                    line_end.offset_from(next) as usize,
-                ))
-            {
+            if stack.loop_level > 0 || has_loop_cmd(&copy.text[start..end]) {
                 // After ":silent! while", which has_loop_cmd() does not know, the numbers run ahead
                 // of the kept lines: a line kept then would run again without its condition.
                 if current_line == in_loop.lines.get_mut().len() {
-                    in_loop.lines.get_mut().push(StoredLine::new(
-                        CStr::from_ptr(next.cast()),
-                        execution_stack::line(),
-                    ));
+                    in_loop
+                        .lines
+                        .get_mut()
+                        .push(StoredLine::new(copy.next_text(), execution_stack::line()));
                 }
                 before = current_line as i32;
                 in_loop.current.set(current_line);
@@ -333,30 +329,18 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             if (reovim_base::option_values::VERBOSE.get() >= 15 && execution_stack::has_name())
                 || reovim_base::option_values::VERBOSE.get() >= 16
             {
-                reovim_verbose_command(execution_stack::line(), next);
+                reovim_verbose_command(execution_stack::line(), copy.next_text());
             }
             commandline_native::add_depth(1);
-            let kept = next;
-            let mut line = next;
-            next = reovim_do_one_cmd(&mut line, &mut line_end, flags, &mut stack, command_source);
-            if line != kept && line != copy.start() {
-                // The command put a text of its own in place of the line.
-                copy.text = SourceLine::from_raw(line);
-                copy.capacity = 0;
-            }
+            reovim_do_one_cmd(&mut copy, flags, &mut stack, command_source);
             commandline_native::add_depth(-1);
             // Outside a loop it stays 0.
             current_line = in_loop.current.get();
-            if next.is_null() {
-                line_end = ptr::null_mut();
-                if from_ex_prompt
-                    && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
-                {
-                    reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
-                }
-            } else if line_end.is_null() {
-                ptr::copy(next, copy.start(), string_len(next) + 1);
-                next = copy.start();
+            if copy.next.is_none()
+                && from_ex_prompt
+                && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
+            {
+                reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
             }
             if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()
@@ -437,7 +421,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                     && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
                     && used_getter
                     && from_ex_prompt)
-                || (next.is_null() && stack.is_empty() && flags & 4 == 0)
+                || (copy.next.is_none() && stack.is_empty() && flags & 4 == 0)
             {
                 break;
             }

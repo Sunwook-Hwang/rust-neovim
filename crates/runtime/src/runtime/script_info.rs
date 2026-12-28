@@ -16,7 +16,7 @@ use std::ffi::CString;
 /// `:scriptnames`.
 pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
     if e.addr_count > 0 || !e.arg().is_empty() {
-        let mut name = if e.addr_count > 0 {
+        let name = if e.addr_count > 0 {
             let Some(script) = script_table::find(e.line2) else {
                 retired::script_id_error(None);
                 return;
@@ -25,11 +25,9 @@ pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
             let name = script.name.as_deref().unwrap_or_default();
             name.to_bytes_with_nul().to_vec()
         } else {
-            let mut name = expand_env_owned(e.arg_cstr());
-            name.push(0);
-            name
+            expand_env_owned(e.arg_cstr())
         };
-        e.with_arg(&mut name, |e| reovim_do_exedit(e, ptr::null_mut()));
+        e.with_arg(&name, |e| reovim_do_exedit(e, ptr::null_mut()));
         return;
     }
     message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);

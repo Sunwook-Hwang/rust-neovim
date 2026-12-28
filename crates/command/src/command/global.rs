@@ -241,7 +241,7 @@ fn old_file_count() -> Option<i32> {
 
 /// The name at `index` in `v:oldfiles` as it is now: showing a name can run a callback that
 /// changes the list.
-fn old_file(index: i32) -> Option<CString> {
+pub(super) fn old_file(index: i32) -> Option<CString> {
     with_old_files(|list| {
         if !(0..list.len()).contains(&index) {
             return None;
@@ -295,13 +295,10 @@ pub(crate) fn reovim_ex_oldfiles(e: &mut ExCommand<'_>) {
     let Some(name) = number.checked_sub(1).and_then(old_file) else {
         return;
     };
-    let mut name = crate::environment::expand::expand_env_owned(&name);
-    name.push(0);
+    let name = crate::environment::expand::expand_env_owned(&name);
     e.set_cmdidx(CMD_EDIT);
     set_modifier_flags(modifier_flags() & !CMOD_BROWSE);
-    e.with_arg(&mut name, |e| {
-        super::editing::edit_command(e, ptr::null_mut())
-    });
+    e.with_arg(&name, |e| super::editing::edit_command(e, ptr::null_mut()));
 }
 
 pub(crate) fn reovim_ex_substitute_entry(e: &mut ExCommand<'_>) {

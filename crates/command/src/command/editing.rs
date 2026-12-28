@@ -290,8 +290,8 @@ pub(crate) fn reovim_ex_find(e: &mut ExCommand<'_>) {
         return;
     }
     let nth = if e.addr_count > 0 { e.line2 } else { 1 };
-    if let Some(mut file) = find_command_file(e, nth) {
-        e.with_arg(&mut file, |e| edit_command(e, ptr::null_mut()));
+    if let Some(file) = find_command_file(e, nth) {
+        e.with_arg(&file, |e| edit_command(e, ptr::null_mut()));
     }
 }
 pub(crate) fn reovim_ex_preview_edit(e: &mut ExCommand<'_>) {
@@ -463,8 +463,8 @@ pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
     }
     let open = if tab { open_in_tab } else { open_in_split };
     if matches_command(e.cmdidx, &[31, 30]) {
-        if let Some(mut file) = find_command_file(e, 1) {
-            e.with_arg(&mut file, |e| open(e, old));
+        if let Some(file) = find_command_file(e, 1) {
+            e.with_arg(&file, |e| open(e, old));
         }
     } else {
         open(e, old);
@@ -479,7 +479,7 @@ fn open_in_tab(e: &mut ExCommand<'_>, old: *mut c_void) {
     } else {
         e.line2 + 1
     };
-    let name = (!e.arg.is_null()).then(|| e.arg_cstr());
+    let name = e.has_argument().then(|| e.arg_cstr());
     if super::ex_docmd_retired::win_new_tabpage(after, name, true, None).is_none() {
         return;
     }

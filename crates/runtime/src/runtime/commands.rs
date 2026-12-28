@@ -83,7 +83,7 @@ fn reovim_cmd_source(name: &CStr, command: Option<&mut ExCommand<'_>>) {
         if e.forceit != 0 {
             let busy = reovim_base::editor_globals::global_busy() != 0
                 || reovim_base::editor_globals::listcmd_busy()
-                || !e.nextcmd.is_null();
+                || e.has_next();
             let nested = !e.conditionals().is_empty();
             reovim_edit::input::buffer::reovim_openscript(name, busy || nested);
             return;
@@ -160,8 +160,11 @@ pub(super) fn reovim_do_source_buffer_init(
 }
 
 /// `:scriptencoding`.
-pub fn reovim_ex_scriptencoding(e: &Exarg) {
-    let Some(script) = (e.source.get()).filter(|source| source.kind() == SourceKind::Script) else {
+pub fn reovim_ex_scriptencoding(e: &ExCommand<'_>) {
+    let Some(script) = e
+        .source()
+        .filter(|source| source.kind() == SourceKind::Script)
+    else {
         retired::source_command_error(3, None);
         return;
     };
@@ -175,8 +178,8 @@ pub fn reovim_ex_scriptencoding(e: &Exarg) {
 }
 
 /// Marks the script that `e` is read from as finished or not.
-fn set_script_finished(e: &Exarg, finished: bool) {
-    if let Some(body) = e.source.get().and_then(LineSource::body) {
+fn set_script_finished(e: &ExCommand<'_>, finished: bool) {
+    if let Some(body) = e.source().and_then(LineSource::body) {
         body.state.finished.set(finished);
     }
 }

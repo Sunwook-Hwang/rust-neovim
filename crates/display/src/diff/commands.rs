@@ -34,7 +34,8 @@ fn select_other(e: &Exarg) -> Option<usize> {
     unsafe {
         let buffers = current_diff(|diff| diff.buffers);
         let commands = diff_command_host();
-        if *e.arg == 0 {
+        let bytes = e.argument().to_bytes();
+        if bytes.is_empty() {
             let mut result = None;
             let mut readonly = false;
             for (slot, buf) in buffers.into_iter().enumerate() {
@@ -61,7 +62,6 @@ fn select_other(e: &Exarg) -> Option<usize> {
             }
             return result;
         }
-        let bytes = CStr::from_ptr(e.arg.cast()).to_bytes();
         let len = bytes
             .iter()
             .rposition(|b| !matches!(*b, b' ' | b'\t'))
@@ -234,8 +234,7 @@ pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
             crate::value::window::host::win_cursor(),
         );
         e.line2 = e.line1;
-        let mut command =
-            ExCommand::with_line(&mut e, &mut arg, 0).expect("the count ends in a NUL");
+        let mut command = ExCommand::with_line(&mut e, arg, 0).expect("the count ends in a NUL");
         reovim_ex_diffgetput(&mut command);
     }
 }

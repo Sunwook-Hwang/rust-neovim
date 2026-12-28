@@ -1016,7 +1016,7 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
 }
 /// `ex_let()`: `:let` and `:const`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_let(mut command: ExCommand<'_>) {
+pub fn ex_let(mut command: ExCommand<'_>) {
     let constant = command.cmdidx == retired::CMD_CONST;
     let skip = command.skip != 0;
     let text = command.arg_cstr();
@@ -1258,12 +1258,10 @@ fn parse_heredoc_header_bytes(
 }
 
 /// The next line of the script or the command line that `command` comes from.
-fn source_line(command: &mut ExCommand<'_>) -> userfunc::OwnedXString {
-    let line = command
-        .source
-        .get()
-        .and_then(|source| source.next_line(0, 0, false));
-    userfunc::OwnedXString::from_raw(line.map_or(ptr::null_mut(), SourceLine::into_raw))
+fn source_line(command: &mut ExCommand<'_>) -> Option<SourceLine> {
+    command
+        .source()
+        .and_then(|source| source.next_line(0, 0, false))
 }
 /// `heredoc_get()`: the lines after `=<<`, whose header starts at `at` of the argument of `command`.
 /// `None` after an error. `script` is for `:lua << marker`.
@@ -1271,7 +1269,7 @@ pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<O
     // With line breaks in the command itself, the lines come from there.
     let inline = memchr::memchr(b'\n', &command.arg()[at..])
         .map(|line_break| command.split_arg_at(at + line_break).to_vec());
-    if inline.is_none() && command.source.get().is_none() {
+    if inline.is_none() && command.source().is_none() {
         safe_tv::emit_error(c"E991: Cannot use =<< here");
         return None;
     }
@@ -1316,7 +1314,7 @@ pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<O
     } else {
         while !ended {
             let line = source_line(command);
-            let Some(line) = line.as_cstr() else {
+            let Some(line) = line else {
                 break;
             };
             ended = reader.ends_at(line.to_bytes());
@@ -1656,7 +1654,7 @@ pub fn assert_error(text: &[u8]) {
 
 /// `ex_unlet()`: `:unlet`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_unlet(mut command: ExCommand<'_>) {
+pub fn ex_unlet(mut command: ExCommand<'_>) {
     let force = command.forceit != 0;
     let flags = if force { retired::GLV_QUIET } else { 0 };
     let skip = command.skip != 0;
@@ -1672,7 +1670,7 @@ fn next_offset(arg: &CStr, end: usize) -> Option<usize> {
 }
 /// `ex_lockvar()`: `:lockvar` and `:unlockvar`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_lockvar(mut command: ExCommand<'_>) {
+pub fn ex_lockvar(mut command: ExCommand<'_>) {
     let arg = command.arg_cstr();
     let mut cursor = Cursor::new(arg);
     let deep = if command.forceit != 0 {

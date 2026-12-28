@@ -95,7 +95,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand<'_>) {
 }
 
 /// What `:execute`, `:echomsg` or `:echoerr` does with its joined values.
-fn run_joined(command: &Exarg, text: &CStr) {
+fn run_joined(command: &ExCommand<'_>, text: &CStr) {
     match command.cmdidx {
         CMD_ECHOMSG => {
             hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echomsg);
@@ -111,7 +111,7 @@ fn run_joined(command: &Exarg, text: &CStr) {
         CMD_EXECUTE => {
             crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
                 Some(text),
-                command.source.get(),
+                command.source(),
                 hosts::DOCMD_NOWAIT_VERBOSE,
             );
         }
@@ -169,10 +169,8 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_message_highlight(command: &Exarg) {
-    // SAFETY: `command` is a live `Exarg` passed by the ex dispatcher on the main thread.
-    let name = unsafe { CStr::from_ptr(command.arg.cast()) };
     hosts::echo_hl_id_set(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(
-        name,
+        command.argument(),
     ));
 }
 

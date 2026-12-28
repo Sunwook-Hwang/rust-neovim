@@ -488,28 +488,22 @@ pub extern "C" fn reovim_ex_syncbind() {
         }
     }
 }
-/// # Safety
-/// Verbose callbacks borrow the original command and preserve scroll/no-wait accounting.
-pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) {
-    // SAFETY: `cmd` is a NUL-terminated command string and main-thread message globals are live.
-    unsafe {
-        reovim_base::editor_globals::adjust_no_wait_return(1);
-        super::ex_docmd_retired::verbose_enter_scroll();
-        if line == 0 {
-            smsg_fmt(0, c"Executing: %s", &[FormatArg::from_ptr(cmd)]);
-        } else {
-            smsg_fmt(
-                0,
-                c"line %llu: %s",
-                &[FormatArg::Unsigned(line as u64), FormatArg::from_ptr(cmd)],
-            );
-        }
-        if reovim_base::editor_globals::msg_silent() == 0 {
-            crate::message::msg_puts_bytes(b"\n");
-        }
-        super::ex_docmd_retired::verbose_leave_scroll();
-        reovim_base::editor_globals::adjust_no_wait_return(-1);
+/// Shows the command `text` of line `line` of a script, for 'verbose'.
+pub fn reovim_verbose_command(line: i32, text: &CStr) {
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    super::ex_docmd_retired::verbose_enter_scroll();
+    let text = FormatArg::Str(text);
+    if line == 0 {
+        smsg_fmt(0, c"Executing: %s", &[text]);
+    } else {
+        let line = FormatArg::Unsigned(line as u64);
+        smsg_fmt(0, c"line %llu: %s", &[line, text]);
     }
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        crate::message::msg_puts_bytes(b"\n");
+    }
+    super::ex_docmd_retired::verbose_leave_scroll();
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
 }
 /// Counts the command `ex` in the profile of the script or function that runs.
 pub(super) fn reovim_ex_profile_command(e: &mut ExCommand<'_>, source: Option<&dyn LineSource>) {

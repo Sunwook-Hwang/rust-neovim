@@ -97,7 +97,10 @@ pub fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B) {
 }
 e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a));
 e_safe!(reovim_upcall_l4e_check_arg_idx, (a: LiveWindow<'_>), ar::check_arg_idx(a));
-e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_sfile(text: &CStr) -> Option<std::ffi::CString> {
+    cfn::reovim_expand_sfile(text)
+}
 e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
 e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
 #[unsafe(no_mangle)]
@@ -138,7 +141,10 @@ pub fn reovim_upcall_l4e_expand_filename(
     cfn::reovim_expand_filename(command)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_ex_errmsg(message: &CStr, arg: Option<&CStr>) -> *mut u8 {
+pub fn reovim_upcall_l4e_ex_errmsg(
+    message: &CStr,
+    arg: Option<&CStr>,
+) -> std::borrow::Cow<'static, CStr> {
     csv::reovim_ex_errmsg(message, arg)
 }
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
@@ -174,7 +180,18 @@ e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a))
 pub fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N {
     clk::reovim_cmd_get_cmdidx(name, length)
 }
-e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(&mut reovim_features::ex_command::ExCommand::new(&mut *a.cast::<Exarg>()), b.cast::<cm::dispatch::NativeModifiers>().read(), c));
+/// # Safety
+/// `parsed` starts with the modifiers that `reovim_upcall_l4e_parse_cmdline` stored; they end here.
+#[unsafe(no_mangle)]
+pub unsafe fn reovim_upcall_l4e_execute_cmd(
+    command: &mut ExCommand<'_>,
+    parsed: V,
+    preview: B,
+) -> N {
+    // SAFETY: the caller keeps the contract above.
+    let modifiers = unsafe { parsed.cast::<cm::dispatch::NativeModifiers>().read() };
+    edr::execute_cmd(command, modifiers, preview)
+}
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_expand_argopt(
@@ -195,7 +212,13 @@ e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_
 e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(&mut *a.cast()));
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
-e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_eval_filename(
+    text: &CStr,
+    empty_error: B,
+) -> Result<reovim_base::ex_scan::SpecialName, &'static CStr> {
+    cfn::reovim_eval_filename(text, empty_error)
+}
 e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {

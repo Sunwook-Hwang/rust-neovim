@@ -151,7 +151,7 @@ pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
     let failed = unsafe {
         super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
             reovim_base::editor_globals::current_ui(),
-            e.arg,
+            e.arg_start(),
             &mut error,
         );
         let failed = error.kind != -1;
@@ -209,7 +209,7 @@ pub(crate) fn reovim_ex_lsp(e: &mut ExCommand<'_>) {
     }
 }
 pub(crate) fn reovim_ex_nogui(e: &mut ExCommand<'_>) {
-    e.set_error_ptr(super::filename::filename_error_text(16).cast_mut());
+    e.set_error(super::filename::filename_error_cstr(16));
 }
 pub(crate) fn reovim_ex_cquit(e: &mut ExCommand<'_>) {
     let status = cquit_exit_status(e.addr_count, e.line2, id(1));

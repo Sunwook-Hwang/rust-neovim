@@ -633,22 +633,16 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                 set_source_line(*line_no);
                 pc += 1;
                 body.run(if *is_const { c"const" } else { c"let" }, || {
-                    with_mut_cstr(arg, |p| {
-                        let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
-                        let mut cmd = Exarg::new();
-                        cmd.arg = p;
-                        cmd.cstack = (&raw mut cstack).cast();
-                        cmd.cmdidx = if *is_const {
-                            vars::retired::CMD_CONST
-                        } else {
-                            0
-                        };
-                        // SAFETY: `cmd` points to NUL-terminated `arg` and live stack `cstack`.
-                        unsafe {
-                            let cmd = &mut *(&raw mut cmd).cast();
-                            vars::ex_let(reovim_features::ex_command::ExCommand::new(cmd));
-                        }
-                    })
+                    let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
+                    let mut cmd = Exarg::new();
+                    cmd.cmdidx = if *is_const {
+                        vars::retired::CMD_CONST
+                    } else {
+                        0
+                    };
+                    if let Some(mut cmd) = ExCommand::with_line(&mut cmd, arg.to_vec(), 0) {
+                        vars::ex_let(cmd.in_loop(&mut cstack));
+                    }
                 })
             }
             Stmt::LetLocal { line_no, let_ } => {
@@ -661,16 +655,15 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                 pc += 1;
                 body.run(c"call", || match expr {
                     // Source text: ex_call (E129/E107/E488, range = cursor line).
-                    expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
+                    expr::Expr::Raw(src) => {
                         let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
                         let mut cmd = Exarg::new();
-                        cmd.arg = p;
-                        cmd.cstack = (&raw mut cstack).cast();
                         cmd.line1 = super::eval_host::cursor_line();
                         cmd.line2 = cmd.line1;
-                        // SAFETY: `cmd` points to NUL-terminated `src` and live stack `cstack`.
-                        super::userfunc::ex_call(&mut unsafe { ExCommand::new(&mut cmd) });
-                    }),
+                        if let Some(mut cmd) = ExCommand::with_line(&mut cmd, src.to_vec(), 0) {
+                            super::userfunc::ex_call(&mut cmd.in_loop(&mut cstack));
+                        }
+                    }
                     _ => {
                         let mut tv = super::empty_value();
                         if expr::eval(&mut ctx, expr, &mut tv) {
@@ -812,9 +805,8 @@ mod userfunc_vm_safe_tests {
     #[test]
     fn a_new_command_record_is_empty() {
         let cmd = Exarg::new();
-        assert!(cmd.arg.is_null());
-        assert!(cmd.nextcmd.is_null());
-        assert!(cmd.source.get().is_none());
+        assert!(!cmd.has_argument());
+        assert!(!cmd.has_next());
         assert_eq!(cmd.cmdidx, 0);
         assert_eq!(cmd.line1, 0);
         assert_eq!(cmd.line2, 0);

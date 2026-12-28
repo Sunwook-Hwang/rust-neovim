@@ -68,17 +68,13 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
             current.text_ptr(buf::FNAME),
         )
     } else {
-        (e.arg, ptr::null_mut())
+        (e.arg_start(), ptr::null_mut())
     };
     // SAFETY: 'cpoptions', the argument and the buffer names are NUL-terminated, and `e` is the
     // running command.
     let result = unsafe {
         if !e.arg().is_empty() && reovim_base::option_values::CPOPTIONS.has_flag(ALTERNATE_READ) {
-            super::ex_docmd_retired::setaltfname(
-                (!e.arg.is_null()).then(|| core::ffi::CStr::from_ptr(e.arg.cast())),
-                (!e.arg.is_null()).then(|| core::ffi::CStr::from_ptr(e.arg.cast())),
-                1,
-            );
+            super::ex_docmd_retired::setaltfname(Some(e.arg_cstr()), Some(e.arg_cstr()), 1);
         }
         crate::fileio::read::readfile(full, short, e.line2, 0, i32::MAX, e.as_mut_ptr(), 0, false)
     };
@@ -133,7 +129,7 @@ fn is_other_file(name: Option<&CStr>) -> bool {
     )
 }
 pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
-    let filename = (e.cmdidx != id(2) && !e.arg.is_null()).then(|| e.arg_cstr());
+    let filename = (e.cmdidx != id(2) && e.has_argument()).then(|| e.arg_cstr());
     if e.cmdidx != id(3)
         && e.cmdidx != id(4)
         && is_other_file(filename)

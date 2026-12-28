@@ -660,8 +660,7 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
         let mut out = CommandOptions::default();
         let mut ea = Exarg::new();
         let mut info = empty_parse_info();
-        let line = helpers::arena_bytes(a.as_deref_mut(), input).data;
-        let line = slice::from_raw_parts_mut(line, input.len() + 1);
+        let line = [input, b"\0"].concat();
         let mut command =
             ExCommand::with_line(&mut ea, line, 0).expect("the copy of the line ends in a NUL");
         if let Err(error) = parser::reovim_parse_cmdline(&mut command, &mut info) {
@@ -674,7 +673,14 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
             return out;
         }
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let arg_bytes = if ea.arg.is_null() { &[] } else { bytes(ea.arg) };
+        // The words given out below are places in this copy.
+        let argument = ea.argument().to_bytes();
+        let arg_bytes = helpers::arena_bytes(a.as_deref_mut(), argument).data;
+        let arg_bytes = if argument.is_empty() {
+            &[][..]
+        } else {
+            slice::from_raw_parts(arg_bytes, argument.len())
+        };
         let length = arg_bytes.len();
         let mut args = helpers::empty_array();
         if ea.cmdidx != usercmd_retired::CMD_SIZE
@@ -751,7 +757,10 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
         out.nargs = helpers::string(helpers::arena_bytes(a.as_deref_mut(), &chars));
         out.present |= CMD_BITS[8];
         out.addr = cstr_api_string(addr_type_name(ea.addr_type));
-        out.nextcmd = helpers::borrowed(ea.nextcmd);
+        let next = ExCommand::new(&mut ea, None, None);
+        if let Some(text) = next.next_text() {
+            out.nextcmd = helpers::arena_bytes(a.as_deref_mut(), text.to_bytes());
+        }
         out.present |= CMD_BITS[9] | CMD_BITS[10];
         let filter_pattern = helpers::arena_string(
             a.as_deref_mut(),
@@ -914,39 +923,28 @@ fn format_command_line(spec: CommandLineSpec<'_>, addr_count: &mut i32) -> Built
     }
 }
 
-fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
-    // SAFETY: `e.cmd` is NUL-terminated and `args` holds `args.size` initialized `String` objects.
-    unsafe {
-        let arg_items = helpers::array_items(&args);
-        let arg_slices: Vec<&[u8]> = helpers::string_contents(arg_items).collect();
-        let built = format_command_line(
-            CommandLineSpec {
-                cmd_name: bytes(e.cmd),
-                argt: e.argt,
-                line1: e.line1,
-                line2: e.line2,
-                forceit: e.forceit,
-                regname: e.regname,
-                cm: &info.modifiers,
-                arg_slices: &arg_slices,
-            },
-            &mut e.addr_count,
-        );
-        let len = built.bytes.len();
-        let storage = allocation::reovim_xmemdup(built.bytes.as_ptr().cast(), len).cast::<u8>();
-        drop(built.bytes);
-        e.cmd = storage.add(built.name_index);
-        *line = storage;
-        e.cmdlinep = line;
-        let first = built.words.first().map_or(len - 1, |word| word.start);
-        e.arg = storage.add(first);
-        let words = (!built.words.is_empty()).then_some(built.words);
-        e.set_words(slice::from_raw_parts(storage, len), words);
-        crate::command::filename::reovim_replace_makeprg(&mut ExCommand::new(e));
-        if *line != storage {
-            e.set_words(&[], None);
-        }
-    }
+fn build(e: &mut Exarg, info: &ParseInfo, args: Array) {
+    let arg_items = helpers::array_items(&args);
+    let name = e.command_text().to_bytes().to_vec();
+    let arg_slices: Vec<&[u8]> = helpers::string_contents(arg_items).collect();
+    let built = format_command_line(
+        CommandLineSpec {
+            cmd_name: &name,
+            argt: e.argt,
+            line1: e.line1,
+            line2: e.line2,
+            forceit: e.forceit,
+            regname: e.regname,
+            cm: &info.modifiers,
+            arg_slices: &arg_slices,
+        },
+        &mut e.addr_count,
+    );
+    let last = built.bytes.len() - 1;
+    let first = built.words.first().map_or(last, |word| word.start);
+    let words = (!built.words.is_empty()).then_some(built.words);
+    e.set_line_of_words(built.bytes, built.name_index, first, words);
+    crate::command::filename::reovim_replace_makeprg(&mut ExCommand::new(e, None, None));
 }
 pub use reovim_state::script::keyset::KeyDict_cmd_opts as ExecuteOptions;
 
@@ -1083,7 +1081,6 @@ fn execute(
         use crate::command::{arguments, ranges};
         let mut ea = Exarg::new();
         let mut info = empty_parse_info();
-        let mut line = ptr::null_mut();
         let mut args = helpers::empty_array();
         let mut ret = helpers::empty_string();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
@@ -1093,10 +1090,9 @@ fn execute(
                 helpers::expect_cstr_bytes(e, c"cmd", b"non-empty String", None);
                 break 'command;
             }
-            let name = helpers::arena_bytes(a.as_deref_mut(), helpers::string_bytes(&cmd.cmd)).data;
-            ea.cmd = name;
-            let mut found =
-                lookup::reovim_cmd_find_ex_command(cmd_bytes).store(&mut ExCommand::new(&mut ea));
+            ea.set_line(cmd_bytes.to_vec(), 0, None);
+            let mut found = lookup::reovim_cmd_find_ex_command(cmd_bytes)
+                .store(&mut ExCommand::new(&mut ea, None, None));
             if found.is_some()
                 && ea.cmdidx == usercmd_retired::CMD_SIZE
                 && cmd_bytes.first().is_some_and(u8::is_ascii_uppercase)
@@ -1116,7 +1112,7 @@ fn execute(
                 );
                 found = if did && !crate::ex_eval::reovim_aborting() {
                     lookup::reovim_cmd_find_ex_command(cmd_bytes)
-                        .store(&mut ExCommand::new(&mut ea))
+                        .store(&mut ExCommand::new(&mut ea, None, None))
                 } else {
                     Some(0)
                 };
@@ -1407,19 +1403,20 @@ fn execute(
                     break 'command;
                 }
             }
-            build(&mut line, &mut ea, &info, args);
+            build(&mut ea, &info, args);
             if ea.argt & EXTRA_FLAGS[1] != 0 {
-                while !ea.arg.is_null() && bytes(ea.arg).starts_with(b"++") {
-                    let old = ea.arg;
-                    let known = arguments::reovim_cmd_getargopt(&mut ExCommand::new(&mut ea));
+                while ea.argument().to_bytes().starts_with(b"++") {
+                    let old = ea.argument().to_bytes().to_vec();
+                    let known =
+                        arguments::reovim_cmd_getargopt(&mut ExCommand::new(&mut ea, None, None));
                     if !known && !lookup::reovim_cmd_is_ni(ea.cmdidx) {
-                        helpers::invalid_cstr(e, c"argument ", Some(bytes(old)), 0, true);
+                        helpers::invalid_cstr(e, c"argument ", Some(&old), 0, true);
                         break 'command;
                     }
                 }
             }
             if ea.argt & EXTRA_FLAGS[2] != 0 && ea.usefilter == 0 {
-                arguments::reovim_cmd_getargcmd(&mut ExCommand::new(&mut ea));
+                arguments::reovim_cmd_getargcmd(&mut ExCommand::new(&mut ea, None, None));
             }
             let (capture, old_silent, old_redir, old_col) = (
                 opts.output.then(Capture::start),
@@ -1434,7 +1431,11 @@ fn execute(
                 reovim_base::editor_globals::set_msg_col(0);
             }
             let context = helpers::sctx(id);
-            dispatch::reovim_execute_cmd(&mut ExCommand::new(&mut ea), info.modifiers, false);
+            dispatch::reovim_execute_cmd(
+                &mut ExCommand::new(&mut ea, None, None),
+                info.modifiers,
+                false,
+            );
             reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
             let output = capture.map(Capture::finish);
             if opts.output {
@@ -1450,7 +1451,6 @@ fn execute(
                 ret = helpers::arena_bytes(a, trimmed);
             }
         }
-        allocation::reovim_xfree(line.cast());
         ret
     }
 }
@@ -1598,7 +1598,7 @@ mod tests {
     #[test]
     fn safe_defaults_and_validators_without_unsafe() {
         let ea = super::Exarg::new();
-        assert!(ea.cmd.is_null());
+        assert!(ea.command_text().is_empty());
         assert!(!ea.has_words());
         let info = super::empty_parse_info();
         assert!(!info.file && !info.bar);

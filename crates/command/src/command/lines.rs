@@ -1,6 +1,5 @@
 //! The sources of command lines, and the lines a loop keeps to run them again.
 use super::ex_docmd_retired::line_native as native;
-use crate::completion::boundary::reovim_getcmdline;
 use crate::value::execution_stack;
 use core::{
     cell::{Cell, RefCell},
@@ -64,8 +63,7 @@ impl LineSource for LoopSource<'_> {
         }
         let line = match self.inner {
             Some(inner) => inner.next_line(prompt, indent, join),
-            // SAFETY: The prompt returns null or a line of its own.
-            None => unsafe { SourceLine::from_raw(reovim_getcmdline(prompt, 0, indent)) },
+            None => reovim_features::completion::typed_line(prompt, indent),
         }?;
         let kept = StoredLine::new(&line, source_line(None));
         self.lines.borrow_mut().push(kept);

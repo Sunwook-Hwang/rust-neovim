@@ -22,7 +22,7 @@ mod encoding {
             .copied()
             .unwrap_or(0);
         let built = build_enc_cmd(&enc_bytes);
-        e.cmd = crate::value::duplicate_bytes(&built);
+        e.set_line(built, 0, None);
         e.force_enc = 8;
         e.bad_char = buf.read(bf::BAD_CHAR);
         e.force_ff = i32::from(format);
@@ -67,12 +67,12 @@ mod encoding {
     /// Sets the option `id` to the encoding that `++enc` gave to `e`, if any.
     pub(super) fn reovim_fileio_set_encoding(e: &crate::value::abi_types::Exarg, id: i32) {
         use crate::options::{GivenValue, set_direct};
-        // SAFETY: `force_enc` is the offset in `cmd` of a name that ends in a NUL.
+        let Some(name) = e.forced_encoding() else {
+            return;
+        };
+        // SAFETY: The name ends in a NUL; the canonical one is freed here.
         unsafe {
-            if e.force_enc == 0 {
-                return;
-            }
-            let name = reovim_enc_canonize(e.cmd.add(e.force_enc as usize));
+            let name = reovim_enc_canonize(name.as_ptr().cast_mut().cast());
             let encoding = GivenValue::Text(core::ffi::CStr::from_ptr(name.cast()));
             set_direct(id, encoding, 2, 0);
             reovim_xfree(name.cast());

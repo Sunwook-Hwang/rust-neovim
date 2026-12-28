@@ -9,18 +9,18 @@ fn exarg() -> Exarg {
 #[test]
 fn text_is_empty_without_an_argument_and_a_line_needs_a_nul() {
     let mut raw = exarg();
-    assert!(ExCommand::with_line(&mut raw, &mut b"tabn".to_vec(), 4).is_none());
-    assert!(ExCommand::with_line(&mut raw, &mut b"tabn\0".to_vec(), 6).is_none());
-    let mut line = *b"tabn\0";
-    let command = ExCommand::with_line(&mut raw, &mut line, 4).unwrap();
+    assert!(ExCommand::with_line(&mut raw, b"tabn".to_vec(), 4).is_none());
+    assert!(ExCommand::with_line(&mut raw, b"tabn\0".to_vec(), 6).is_none());
+    let line = b"tabn\0".to_vec();
+    let command = ExCommand::with_line(&mut raw, line, 4).unwrap();
     assert_eq!((command.cmd(), command.arg()), (&b"tabn"[..], &b""[..]));
 }
 
 #[test]
 fn splitting_the_argument_ends_it_and_locates_the_next_command() {
     let mut raw = exarg();
-    let mut line = *b"isearch 2/pat/|echo\0";
-    let mut command = ExCommand::with_line(&mut raw, &mut line, 8).unwrap();
+    let line = b"isearch 2/pat/|echo\0".to_vec();
+    let mut command = ExCommand::with_line(&mut raw, line, 8).unwrap();
     command.advance_arg(2);
     assert_eq!(command.arg(), b"pat/|echo");
     assert_eq!(command.split_arg_at(3), b"|echo");
@@ -29,18 +29,17 @@ fn splitting_the_argument_ends_it_and_locates_the_next_command() {
         (&b"pat"[..], &b"isearch 2/pat"[..])
     );
     command.set_next_after_split(Some(1));
-    let next = command.nextcmd as usize - command.cmd as usize;
+    assert_eq!(command.next_text(), Some(c"echo"));
     command.set_next_in_arg(None);
-    assert!(command.nextcmd.is_null());
-    assert_eq!(line[next..], *b"echo\0");
+    assert!(!command.has_next());
 }
 
 #[test]
 #[should_panic(expected = "count <= self.arg().len()")]
 fn advancing_past_the_argument_panics() {
     let mut raw = exarg();
-    let mut line = *b"a\0b\0";
-    ExCommand::with_line(&mut raw, &mut line, 0)
+    let line = b"a\0b\0".to_vec();
+    ExCommand::with_line(&mut raw, line, 0)
         .unwrap()
         .advance_arg(2);
 }
@@ -48,10 +47,9 @@ fn advancing_past_the_argument_panics() {
 #[test]
 fn another_text_stands_in_for_the_argument_and_the_typed_one_comes_back() {
     let mut raw = exarg();
-    let mut line = *b"find x.c\0";
-    let mut command = ExCommand::with_line(&mut raw, &mut line, 5).unwrap();
-    let mut found = *b"src/x.c\0";
-    let seen = command.with_arg(&mut found, |command| {
+    let line = b"find x.c\0".to_vec();
+    let mut command = ExCommand::with_line(&mut raw, line, 5).unwrap();
+    let seen = command.with_arg(b"src/x.c", |command| {
         assert_eq!(command.cmd(), b"find x.c");
         command.arg().to_vec()
     });
@@ -61,30 +59,30 @@ fn another_text_stands_in_for_the_argument_and_the_typed_one_comes_back() {
 #[test]
 fn a_command_without_its_line_has_nothing_before_it() {
     let mut raw = exarg();
-    let mut line = *b"tabn\0";
-    let command = ExCommand::with_line(&mut raw, &mut line, 4).unwrap();
+    let line = b"tabn\0".to_vec();
+    let command = ExCommand::with_line(&mut raw, line, 4).unwrap();
     assert_eq!(command.text_before_cmd(), None);
 }
 
 #[test]
 fn a_next_command_in_borrowed_text_ends_with_that_text() {
     let mut raw = exarg();
-    let mut line = *b"edit x\0";
-    let mut command = ExCommand::with_line(&mut raw, &mut line, 5).unwrap();
-    command.with_arg(&mut b"y|echo\0".to_vec(), |command| {
+    let line = b"edit x\0".to_vec();
+    let mut command = ExCommand::with_line(&mut raw, line, 5).unwrap();
+    command.with_arg(b"y|echo", |command| {
         command.set_next_in_arg(Some(2));
         assert_eq!(command.take_next_line().as_deref(), Some(&b"echo"[..]));
         command.set_next_in_arg(Some(2));
     });
-    assert!(command.nextcmd.is_null());
+    assert!(!command.has_next());
     assert_eq!(command.arg(), b"x");
 }
 
 #[test]
 fn lines_are_taken_from_the_text_after_the_command_until_it_ends() {
     let mut raw = exarg();
-    let mut line = *b"append\0first\n\nlast\0";
-    let mut command = ExCommand::with_line(&mut raw, &mut line, 6).unwrap();
+    let line = b"append\0first\n\nlast\0".to_vec();
+    let mut command = ExCommand::with_line(&mut raw, line, 6).unwrap();
     assert_eq!(command.take_next_line(), None);
     command.set_next_after_split(Some(0));
     let taken: Vec<_> = std::iter::from_fn(|| command.take_next_line()).collect();
@@ -94,8 +92,8 @@ fn lines_are_taken_from_the_text_after_the_command_until_it_ends() {
 #[test]
 fn the_argument_returns_to_its_start_and_the_name_can_change() {
     let mut raw = exarg();
-    let mut line = *b"next a b\0";
-    let mut command = ExCommand::with_line(&mut raw, &mut line, 5).unwrap();
+    let line = b"next a b\0".to_vec();
+    let mut command = ExCommand::with_line(&mut raw, line, 5).unwrap();
     let rest = command.restoring_arg(|command| {
         command.advance_arg(2);
         command.arg().to_vec()
@@ -109,7 +107,62 @@ fn the_argument_returns_to_its_start_and_the_name_can_change() {
 #[should_panic(expected = "byte 0 is past the text")]
 fn a_missing_command_name_cannot_change() {
     let mut raw = exarg();
-    ExCommand::with_line(&mut raw, &mut [0], 0)
+    ExCommand::with_line(&mut raw, vec![0], 0)
         .unwrap()
         .set_cmd_byte(b's');
+}
+
+#[test]
+fn a_replaced_part_of_the_argument_moves_what_is_behind_it() {
+    let mut raw = exarg();
+    let mut command = ExCommand::with_line(&mut raw, b"edit % x|echo\0".to_vec(), 5).unwrap();
+    command.end_arg_before_next(3);
+    command.replace_in_arg(0, 1, b"long/name");
+    assert_eq!(command.arg(), b"long/name x");
+    assert_eq!(command.cmd(), b"edit long/name x");
+    assert_eq!(command.next_text(), Some(c"echo"));
+    command.replace_in_arg(0, 9, b"");
+    assert_eq!(
+        (command.arg(), command.next_text()),
+        (&b" x"[..], Some(c"echo"))
+    );
+}
+
+#[test]
+fn the_words_of_an_argument_follow_a_replacement() {
+    let mut raw = exarg();
+    let words = vec![5..6, 7..8];
+    raw.set_line_of_words(b"edit % x\0".to_vec(), 0, 5, Some(words));
+    let mut command = ExCommand::new(&mut raw, None, None);
+    command.replace_in_arg(0, 1, b"ab");
+    // Like in Neovim the word that holds the change keeps its length.
+    let words: Vec<_> = command.words().unwrap().map(<[u8]>::to_vec).collect();
+    assert_eq!(words, [b"a".to_vec(), b"x".to_vec()]);
+    command.replace_line(b"make x");
+    assert_eq!(
+        (command.arg(), command.line()),
+        (&b"make x"[..], &b"make x"[..])
+    );
+    assert!(!command.has_words());
+}
+
+#[test]
+fn a_backslash_before_a_separator_is_taken_out_of_the_line() {
+    let mut raw = exarg();
+    let mut command = ExCommand::with_line(&mut raw, b"x a\\|b\0".to_vec(), 2).unwrap();
+    command.find_end();
+    assert!(!command.drop_backslash_before(1));
+    assert!(command.drop_backslash_before(2));
+    assert_eq!((command.arg(), command.cmd()), (&b"a|b"[..], &b"x a|b"[..]));
+}
+
+#[test]
+fn a_text_that_stands_in_for_the_command_is_told_from_a_typed_one() {
+    let mut raw = exarg();
+    let mut command = ExCommand::with_line(&mut raw, b"+\0".to_vec(), 1).unwrap();
+    assert!(!command.is_at_constant(0));
+    command.set_cmd_constant(c"+");
+    assert_eq!(command.cmd(), b"+");
+    command.advance_cmd(1, None);
+    assert!(command.is_at_constant(1));
 }

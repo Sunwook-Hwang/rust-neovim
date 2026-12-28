@@ -151,8 +151,13 @@ impl CommandLine {
         read: impl FnOnce(&mut ExCommand<'_>) -> R,
     ) -> Option<R> {
         let mut text = self.text.borrow_mut();
-        let mut command = ExCommand::with_line(ex, text.as_mut()?, 0)?;
-        Some(read(&mut command))
+        if !text.as_ref()?.contains(&0) {
+            return None;
+        }
+        let lent = ExCommand::with_line(ex, text.take()?, 0);
+        let result = lent.map(|mut command| read(&mut command));
+        *text = Some(ex.take_line().0);
+        result
     }
 
     /// Puts `with` in place of the bytes in `range`, as far as the text has them.

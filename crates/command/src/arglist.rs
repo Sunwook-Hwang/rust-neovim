@@ -247,7 +247,7 @@ pub mod retired {
         reovim_arglist_adjust_slashes as alist_slash_adjust,
         reovim_arglist_expand_startup as alist_expand,
     };
-    pub use query::reovim_arglist_all_default as arg_all;
+    pub(crate) use query::all_arguments;
     pub use query::{f_argc, f_argidx, f_arglistid, f_argv};
 }
 

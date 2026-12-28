@@ -60,7 +60,7 @@ impl OptionText {
     /// A heap copy of `text`. C readers see it up to the first NUL.
     pub fn copy_of(text: &[u8]) -> Self {
         Self(AtomicPtr::new(
-            crate::line_source::SourceLine::copy_of(text).into_raw(),
+            crate::heap_text::HeapText::copy_of(text).into_raw(),
         ))
     }
 

@@ -3226,8 +3226,8 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
     };
     if range > 0 {
         // A search in the range may draw the command line, so it reads a copy.
-        let mut typed = [&line.text()[range_at..], &[0]].concat();
-        if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut ex, &mut typed, 0) {
+        let typed = [&line.text()[range_at..], &[0]].concat();
+        if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut ex, typed, 0) {
             // A wrong range counts as far as it is right.
             let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address(&mut command, true);
         }
@@ -3449,7 +3449,7 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
 pub fn reovim_script_get(command: &mut ExCommand<'_>) -> Option<Vec<u8>> {
     let skip = command.skip != 0;
     let argument = command.arg();
-    if !argument.starts_with(b"<<") || command.source.get().is_none() {
+    if !argument.starts_with(b"<<") || command.source().is_none() {
         return (!skip).then(|| argument.to_vec());
     }
     let list = crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command, 2, true)?;
@@ -4290,16 +4290,16 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     let mut command=crate::value::abi_types::Exarg::new();
     let mut parsed_storage=[0usize; 128];
     let parsed=parsed_storage.as_mut_ptr().cast::<c_void>();
-    let mut text=copy_text(line.text_ptr());
-    command.cmd=text;command.cmdlinep=&raw mut text;
+    let text=CStr::from_bytes_until_nul(&line.text()).unwrap_or_default().to_bytes_with_nul().to_vec();
+    command.set_line(text,0,None);
     reovim_base::editor_globals::add_emsg_off(1);
-    let valid=crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline(&mut crate::ex_command::ExCommand::new(&mut command),parsed);
+    let valid=crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline(&mut crate::ex_command::ExCommand::new(&mut command,None,None),parsed);
     reovim_base::editor_globals::add_emsg_off(-(1));
-    if !valid { crate::allocation::xfree(text.cast());return false; }
+    if !valid { return false; }
     let flags=command.argt;
     if flags & crate::options::CMDPREVIEW_PREVIEW_FLAG==0 {
         crate::options::retired::undo_cmdmod(parsed.cast());
-        crate::allocation::xfree(text.cast());return false;
+        return false;
     }
     reovim_cursorcmd(line);reovim_cmdline_ui_flush();
     if flags & crate::options::CMDPREVIEW_RANGE_FLAG!=0 && command.line1>command.line2 { core::mem::swap(&mut command.line1,&mut command.line2); }
@@ -4323,7 +4323,7 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut preview=0;
     crate::upcalls_l6_api::reovim_upcall_l6a_try_call(&mut error, &mut || {
-        preview=crate::options::retired::execute_cmd((&raw mut command).cast(),parsed,true);
+        preview=crate::options::retired::execute_cmd(&mut crate::ex_command::ExCommand::new(&mut command,None,None),parsed,true);
     });
     if error.kind!= -1 { crate::options::host::command_clear_error(&mut error);preview=0; }
     if split && preview==2 {
@@ -4341,7 +4341,6 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     crate::options::host::cmdpreview_unblock_events();
     reovim_base::editor_globals::add_msg_silent(-(1));reovim_base::editor_globals::adjust_emsg_silent(-(1));
     reovim_redrawcmdline();
-    crate::allocation::xfree(text.cast());
     preview!=0
 });
 
@@ -4955,6 +4954,11 @@ safe_export!(reovim_redraw_wildmenu, (xp:&Expand,found:&FoundNames,selected:i32,
 });
 
 // Small public adapters are migrated support, excluded from new body counts.
+/// A line that the user types after `prompt`; none when it was left.
+pub fn typed_line(prompt: i32, indent: i32) -> Option<reovim_base::line_source::SourceLine> {
+    reovim_command_line_enter(prompt, 0, indent, true)
+        .map(|text| reovim_base::line_source::SourceLine::copy_of(text.bytes()))
+}
 /// A line of the `:` prompt; none when it was left.
 pub(crate) fn ex_prompt_line(
     prompt: i32,

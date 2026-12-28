@@ -1862,7 +1862,7 @@ pub fn ex_return(command: &mut ExCommand<'_>) {
     }
     if returning {
         command.set_next_in_arg(None);
-    } else if command.nextcmd.is_null() {
+    } else if !command.has_next() {
         let next = offset_in_argument(command, next_command(command_argument(command)));
         command.set_next_in_arg(next);
     }
@@ -2005,7 +2005,7 @@ pub fn ex_call(command: &mut ExCommand<'_>) {
         }
         return;
     }
-    let in_try = !command.cstack.is_null() && command.conditionals().try_level > 0;
+    let in_try = command.stack().is_some() && command.conditionals().try_level > 0;
     if let Some(next) = call_or_defer(command, in_try) {
         command.set_next_in_arg(next);
     }
@@ -2256,10 +2256,10 @@ fn adjust_body_indent(indent: i32, p_bytes: &[u8]) -> i32 {
 }
 
 unsafe fn get_function_body(
-    command: &mut Exarg,
+    command: &mut ExCommand<'_>,
     lines: &mut Vec<Option<CString>>,
     mut input: *mut u8,
-    to_free: &mut *mut u8,
+    to_free: &mut Option<SourceLine>,
     show: bool,
 ) -> bool {
     // SAFETY: `input`, and `to_free` satisfy the `:function` body reader ABI contract.
@@ -2299,15 +2299,14 @@ unsafe fn get_function_body(
                     left = 0;
                 }
             } else {
-                crate::allocation::xfree((*to_free).cast());
-                line = if let Some(source) = command.source.get() {
-                    source
-                        .next_line(i32::from(b':'), indent, concatenate)
-                        .map_or(ptr::null_mut(), SourceLine::into_raw)
+                *to_free = if let Some(source) = command.source() {
+                    source.next_line(i32::from(b':'), indent, concatenate)
                 } else {
-                    retired::getcmdline(i32::from(b':'), 0, indent, concatenate)
+                    reovim_features::completion::typed_line(i32::from(b':'), indent)
                 };
-                *to_free = line;
+                line = to_free
+                    .as_mut()
+                    .map_or(ptr::null_mut(), SourceLine::as_mut_ptr);
             }
             if reovim_base::editor_globals::key_typed() {
                 reovim_base::editor_globals::set_lines_left(
@@ -2332,8 +2331,7 @@ unsafe fn get_function_body(
             }
             let current = execution_stack::line();
             let sourced = command
-                .source
-                .get()
+                .source()
                 .and_then(LineSource::line_number)
                 .unwrap_or(current);
             let offset = if current < sourced {
@@ -2371,13 +2369,11 @@ unsafe fn get_function_body(
                             end_warning(Some(CStr::from_ptr(line.add(at).cast())));
                         }
                         if !next.is_null() {
-                            command.nextcmd = next;
-                            if !(*to_free).is_null() {
-                                if *command.cmdlinep != command.line_kept {
-                                    crate::allocation::xfree((*command.cmdlinep).cast());
-                                }
-                                *command.cmdlinep = *to_free;
-                                *to_free = ptr::null_mut();
+                            if let Some(text) = to_free.take() {
+                                let at = next.offset_from(line) as usize;
+                                command.continue_in(text.to_bytes(), at);
+                            } else {
+                                command.set_next_at(next);
                             }
                         }
                         if reovim_base::editor_globals::did_emsg() == 0 {
@@ -2559,7 +2555,7 @@ const fn line_number_pad_spaces(index: usize) -> usize {
     }
 }
 
-unsafe fn list_one_function(command: &mut Exarg, name: &CStr, cursor: *mut u8) {
+unsafe fn list_one_function(command: &mut ExCommand<'_>, name: &CStr, cursor: *mut u8) {
     // SAFETY: `key` and `cursor` satisfy the `:function` listing ABI contract on the main thread.
     unsafe {
         if !super::eval_host::ends_command(i32::from(*body_white(cursor))) {
@@ -2569,7 +2565,7 @@ unsafe fn list_one_function(command: &mut Exarg, name: &CStr, cursor: *mut u8) {
             );
             return;
         }
-        command.nextcmd = super::eval_host::next_command(cursor);
+        command.set_next_at(super::eval_host::next_command(cursor));
         if command.skip != 0 || reovim_base::editor_globals::got_int() {
             return;
         }
@@ -2747,10 +2743,10 @@ pub(super) fn whole_function_name(text: &CStr) -> (Option<CString>, bool) {
     (name, cursor.peek() == 0)
 }
 
-unsafe fn list_functions_matching_pat(command: &Exarg) -> *mut u8 {
-    // SAFETY: `command.arg` is a valid NUL-terminated string starting with `/`.
+unsafe fn list_functions_matching_pat(command: &mut ExCommand<'_>) -> *mut u8 {
+    // SAFETY: the argument is a valid NUL-terminated string starting with `/`.
     unsafe {
-        let start = command.arg.add(1);
+        let start = command.arg_start().add(1);
         let text = CStr::from_ptr(start.cast()).to_bytes();
         let len = crate::regex::split_pattern(text, b'/', true).end;
         let mut cursor = start.add(len);
@@ -3155,24 +3151,23 @@ fn autoload_tail_candidate<'a, 'b>(
 }
 
 /// `:function`.
-pub fn ex_function(command: &mut ExCommand<'_>) {
-    let command = command.as_mut_ptr();
+pub fn ex_function(cmd: &mut ExCommand<'_>) {
     // SAFETY: `ExCommand` holds a live record whose texts end in a NUL.
     unsafe {
-        let cmd = &mut *command;
-        if super::eval_host::ends_command(i32::from(*cmd.arg)) {
+        let arg = cmd.arg_start();
+        if super::eval_host::ends_command(i32::from(*arg)) {
             if cmd.skip == 0 {
                 list_functions(None);
             }
-            cmd.nextcmd = super::eval_host::next_command(cmd.arg);
+            cmd.set_next_at(super::eval_host::next_command(arg));
             return;
         }
-        if *cmd.arg == b'/' {
+        if *arg == b'/' {
             let cursor = list_functions_matching_pat(cmd);
-            cmd.nextcmd = super::eval_host::next_command(cursor);
+            cmd.set_next_at(super::eval_host::next_command(cursor));
             return;
         }
-        let mut cursor = cmd.arg;
+        let mut cursor = arg;
         let mut dictionary = FunctionDict::default();
         let skip = cmd.skip != 0;
         let mut key = with_cursor(&mut cursor, None, |cursor| {
@@ -3186,11 +3181,11 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 }
                 return;
             }
-            cmd.skip = 1;
+            cmd.set_skip(1);
         }
         let saved_error = reovim_base::editor_globals::take_did_emsg();
         let mut show = false;
-        let mut line_free = OwnedXString::null();
+        let mut line_free = None;
         let mut lines = Vec::new();
         'define: {
             if !paren {
@@ -3200,10 +3195,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
             cursor = body_white(cursor);
             if *cursor != b'(' {
                 if cmd.skip == 0 {
-                    safe_tv::emit_string_error(
-                        c"E124: Missing '(': %s",
-                        CStr::from_ptr(cmd.arg.cast()),
-                    );
+                    safe_tv::emit_string_error(c"E124: Missing '(': %s", cmd.arg_cstr());
                     break 'define;
                 }
                 if let Some(off) = find_byte_offset(CStr::from_ptr(cursor.cast()).to_bytes(), b'(')
@@ -3234,7 +3226,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
             };
             if reovim_base::editor_globals::key_typed() && retired::reovim_userfunc_command_ui() {
                 show = true;
-                retired::ui_ext_cmdline_block_append(0, cmd.cmd);
+                retired::ui_ext_cmdline_block_append(0, cmd.cmd_cstr().as_ptr().cast());
             }
             let cursor_bytes = CStr::from_ptr(cursor.cast()).to_bytes();
             let (mut flags, consumed, closure_err) =
@@ -3284,9 +3276,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             }
             let top = execution_stack::line();
-            if !get_function_body(cmd, &mut lines, input, line_free.slot_mut(), show)
-                || cmd.skip != 0
-            {
+            if !get_function_body(cmd, &mut lines, input, &mut line_free, show) || cmd.skip != 0 {
                 break 'define;
             }
             // While the body is typed scripts can run, which may have removed or added the item.
@@ -3340,12 +3330,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                     (Some(value), _) => value.lock,
                     (None, dict) => dict.as_ref().map_or(0, |dict| dict.lock),
                 };
-                if lock != 0
-                    && crate::value::refusal::refuse_locked(
-                        lock,
-                        CStr::from_ptr(cmd.arg.cast()).to_bytes(),
-                    )
-                {
+                if lock != 0 && crate::value::refusal::refuse_locked(lock, cmd.arg()) {
                     break 'define;
                 }
                 key = function_text(def_host::next_number().to_string().as_bytes());

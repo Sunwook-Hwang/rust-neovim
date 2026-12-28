@@ -408,7 +408,7 @@ pub fn ex_match(e: &mut ExCommand<'_>) {
                     c"E488: Trailing characters: %s",
                     CStr::from_bytes_until_nul(&arg_text.to_bytes_with_nul()[end..]).ok(),
                 );
-                e.set_error_ptr(message);
+                e.set_error_text(Some(message));
                 return;
             }
             if at(end) != delimiter {

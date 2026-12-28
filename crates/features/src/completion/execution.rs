@@ -115,7 +115,7 @@ pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
     });
     crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
         CStr::from_bytes_until_nul(&command).ok(),
-        record.source.get(),
+        record.source(),
         retired::DOCMD_FLAGS,
     );
     drop(script);

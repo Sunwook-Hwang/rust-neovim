@@ -17,6 +17,7 @@ use super::{
     substitution::{find_vimgrep_pattern, skip_pattern},
 };
 use crate::ex_eval::is_no_modifier;
+pub(super) use crate::value::expression::evaluator::expression_length;
 use crate::{
     allocation::reovim_xmemdupz,
     regex::{Match, Program},
@@ -34,9 +35,8 @@ use reovim_state::typed_refs::win;
 use std::{borrow::Cow, ffi::CString};
 /// Whether `e` was typed at the `:` prompt of Ex mode.
 #[cold]
-fn reads_from_ex_prompt(e: &Exarg) -> bool {
-    e.source
-        .get()
+fn reads_from_ex_prompt(e: &ExCommand<'_>) -> bool {
+    e.source()
         .is_some_and(|source| source.kind() == SourceKind::ExPrompt)
 }
 #[repr(C)]
@@ -46,8 +46,8 @@ pub struct ParseInfo {
     pub bar: bool,
 }
 const E_LINE_NUMBER_OUT_OF_RANGE: &CStr = c"E1247: Line number out of range";
-/// The command that an empty line in Ex mode runs; only its place tells it from a typed `+`.
-pub(super) static EXMODE_PLUS: &CStr = c"+";
+/// The command that an empty line in Ex mode runs.
+static EXMODE_PLUS: &CStr = c"+";
 pub(super) const E_AMBIGUOUS: &CStr = c"E464: Ambiguous use of user-defined command";
 pub(super) const E_NOT_A_COMMAND: &CStr = c"E492: Not an editor command";
 fn id(i: usize) -> i32 {
@@ -609,13 +609,13 @@ pub fn reovim_parse_cmdline(
     super::ex_docmd_retired::save_last_search_pattern();
     e.set_line1(1);
     e.set_line2(1);
-    let start = e.cmd;
+    let start = e.cmd().len();
     let mut mods = None;
     let parsed = reovim_parse_modifiers(e, &mut mods, false);
     if let Some(mods) = mods {
         mods.store(&mut info.modifiers);
     }
-    let no_modifiers = e.cmd == start;
+    let no_modifiers = e.cmd().len() == start;
     let result = if parsed != Ok(true) && no_modifiers {
         Err(None)
     } else {
@@ -716,15 +716,6 @@ fn end_after_expressions(e: &mut ExCommand<'_>) {
     if at < e.arg().len() {
         e.end_arg_before_next(at);
     }
-}
-
-/// How many bytes of `text` the expression at its start has.
-fn expression_length(text: &CStr) -> usize {
-    let start = text.as_ptr().cast_mut().cast::<u8>();
-    let mut end = start;
-    // SAFETY: `text` ends in a NUL, and the evaluator only reads it and moves `end` along it.
-    unsafe { super::ex_docmd_retired::skip_expr((&raw mut end).cast(), ptr::null_mut()) };
-    end.addr() - start.addr()
 }
 
 /// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` (nvim's `get_address()`). Only the

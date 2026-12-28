@@ -43,8 +43,8 @@ fn restore(start: &CStr) {
 pub(super) fn change_directory(directory: &CStr, of_window: bool) {
     let mut e = Exarg::new();
     e.cmdidx = IDS[usize::from(of_window)];
-    let mut path = directory.to_bytes_with_nul().to_vec();
-    if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut e, &mut path, 0) {
+    let path = directory.to_bytes_with_nul().to_vec();
+    if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut e, path, 0) {
         crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&mut command);
     }
 }

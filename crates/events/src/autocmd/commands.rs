@@ -278,11 +278,12 @@ pub(crate) fn group(arg: &CStr, delete: bool) {
 }
 /// `:autocmd`
 pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
-    let (mut arg, force) = (e.arg, e.forceit);
+    let (mut arg, force) = (e.arg_start(), e.forceit);
     // SAFETY: Caller guarantees `arg` is a mutable NUL-terminated C string.
     unsafe {
         let mut environment = ptr::null_mut::<u8>();
-        let mut need_free = false;
+        let arg_start = arg;
+        let expanded;
         let mut once = false;
         let mut nested = false;
         let group;
@@ -303,7 +304,7 @@ pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
         let mut pattern = crate::text::reovim_text_skipwhite(arg.add(event_end));
         let mut cmd;
         if *pattern == b'|' {
-            e.set_next_in_arg(Some(pattern.add(1).offset_from(e.arg) as usize));
+            e.set_next_in_arg(Some(pattern.add(1).offset_from(arg_start) as usize));
             pattern = c"".as_ptr().cast_mut().cast();
             cmd = pattern;
         } else {
@@ -347,11 +348,11 @@ pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
             }
             cmd = cmd.add(cmd_bytes.len() - cmd_tail.len());
             if *cmd != 0 {
-                cmd = super::retired::expand_sfile(cmd);
-                if cmd.is_null() {
+                let Some(text) = super::retired::expand_sfile(CStr::from_ptr(cmd.cast())) else {
                     return;
-                }
-                need_free = true;
+                };
+                expanded = text;
+                cmd = expanded.as_ptr().cast_mut().cast();
             }
         }
         let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
@@ -403,9 +404,6 @@ pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
                     break;
                 }
             }
-        }
-        if need_free {
-            reovim_base::array_host::free(cmd.cast());
         }
         reovim_base::array_host::free(environment.cast());
     }

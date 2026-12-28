@@ -357,7 +357,7 @@ pub(super) fn open_patch(e: &mut ExCommand<'_>, old: *mut c_void, path: &CStr) -
             return false;
         }
         e.set_cmdidx(diff_window_host().split_command);
-        e.with_arg(&mut path.to_bytes_with_nul().to_vec(), |e| {
+        e.with_arg(path.to_bytes(), |e| {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
         });
         if reovim_base::live_state::current_window_ptr() == old

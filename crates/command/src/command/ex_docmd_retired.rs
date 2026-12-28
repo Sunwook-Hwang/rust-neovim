@@ -293,46 +293,20 @@ pub(crate) use crate::value::window::retired::window_layout_locked;
 fn get_vim_var_list(index: i32) -> *mut List {
     crate::value::expression::evaluator::vars::get_vim_var_list(index).cast()
 }
-pub(super) use crate::arglist::retired::arg_all;
+pub(super) use crate::arglist::retired::all_arguments;
 pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
 use crate::paths::file_search::file_name_at_cursor;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
-use crate::upcalls_features::reovim_upcall_feat_qf_grep_internal as grep_internal;
-pub(super) use crate::upcalls_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
-use crate::value::mbyte::retired::get_encoding_name;
-pub(super) use crate::value::mbyte::retired::utf_head_off;
-#[inline]
-pub(super) extern "C" fn expand_env_save(src: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated string on the editor main thread.
-    unsafe { crate::environment::expand::expand_env_save_c(src.cast_const().cast()) }
-}
-#[inline]
-pub(super) extern "C" fn expand_env_esc(
-    srcp: *const u8,
-    dst: *mut u8,
-    dstlen: i32,
-    esc: bool,
-    one: bool,
-    prefix: *mut u8,
-) -> usize {
-    // SAFETY: Caller passes valid source/destination buffers on the editor main thread.
-    unsafe {
-        crate::environment::expand::reovim_expand_env_esc(
-            srcp,
-            dst,
-            dstlen,
-            esc,
-            one,
-            prefix.cast_const().cast(),
-        )
-    }
-}
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5c_setmouse as setmouse;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
+use crate::upcalls_features::reovim_upcall_feat_qf_grep_internal as grep_internal;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
+use crate::value::mbyte::retired::get_encoding_name;
+pub(super) use crate::value::mbyte::retired::utf_head_off;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 #[inline]
 pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &mut bool) -> usize {
@@ -1004,12 +978,10 @@ pub mod filename_native {
         // SAFETY: Caller passes a valid NUL-terminated error message on the editor main thread.
         unsafe { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(text.cast())) }
     }
-    /// The file name under the cursor, allocated for the caller; null when there is none.
-    pub(crate) fn cursor_filename(options: i32) -> *mut u8 {
+    /// The file name under the cursor; `None` when there is none.
+    pub(crate) fn cursor_filename(options: i32) -> Option<Vec<u8>> {
         let (name, _) = file_name_at_cursor(options, 1);
-        name.map_or(core::ptr::null_mut(), |name| {
-            crate::value::duplicate_bytes(name.to_bytes())
-        })
+        name.map(std::ffi::CString::into_bytes)
     }
 }
 
@@ -1207,8 +1179,6 @@ pub(super) use crate::fold::retired::entry_foldCreate as foldCreate;
 pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
 pub(super) use crate::fold::retired::entry_opFoldRange as opFoldRange;
 pub(super) use crate::options::option_retired::c_get_option as get_option;
-pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
-pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 use crate::script::api_own::{OwnedError, OwnedObject};
 use crate::script::api_value::array_items;
 use crate::script::{Call, Keep};
@@ -1241,7 +1211,6 @@ pub(super) use crate::upcalls_l5_input::{
 };
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as draw_tabline;
 pub(super) use crate::value::expression::evaluator::next_copy_id as get_copyID;
-pub(super) use crate::value::expression::evaluator::retired::skip_expr;
 use crate::value::mbyte::retired::utf8len_tab;
 pub(super) use crate::value::window::retired::win_new_tabpage;
 
@@ -1284,9 +1253,6 @@ pub use crate::command::settings::{
     reovim_filetype_plugin_enable as filetype_plugin_enable,
     reovim_set_no_hlsearch as set_no_hlsearch,
 };
-
-const _: () = assert!(core::mem::size_of::<Exarg>() == 184);
-const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
 
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn did_set_findfunc(
@@ -1341,7 +1307,7 @@ mod tests {
         assert_eq!(some_str.size, 3);
 
         let ex = Exarg::new();
-        assert!(ex.arg.is_null());
+        assert!(!ex.has_argument());
         assert_eq!(ex.cmdidx, 0);
         assert!(!ex.has_words());
 

@@ -143,58 +143,50 @@ pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut buffer))
         .unwrap_or(c"");
-    let mut command = crate::value::duplicate_bytes(text.to_bytes());
     let mut ex = crate::value::abi_types::Exarg::new();
-    ex.cmd = command;
-    ex.arg = command;
     ex.cmdidx = EXPAND_USER_COMMAND;
     ex.argt |= WILD_NOSPACE;
-    ex.cmdlinep = &raw mut command;
     let _emsg_guard = EmsgOffGuard::enter(silent);
-    // SAFETY: The texts of `ex` are in the line `command`, which ends in a NUL.
-    let mut line = unsafe { crate::value::ex_command::ExCommand::new(&mut ex) };
+    let typed = text.to_bytes_with_nul().to_vec();
+    let mut line = crate::value::ex_command::ExCommand::with_line(&mut ex, typed, 0)
+        .expect("the text ends in a NUL");
     if let Err(Some(error)) = crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(&mut line)
         && !silent
         && !error.is_empty()
     {
         safe_tv::emit_error(error);
     }
-    ValueMut::from_value(result).set_owned_string(command);
+    ValueMut::from_value(result).set_owned_string(crate::value::duplicate_bytes(line.line()));
 }
 
 fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
     let silent_verbose = reovim_base::option_values::VERBOSE.get() == 0;
     let emsg_guard = EmsgOffGuard::enter(silent_verbose);
-    let mut length = 0;
-    let mut message = ptr::null();
-    // SAFETY: `text` is a valid `CStr`; `eval_vars` returns an owned string or null and sets `message` to a NUL-terminated error string or null.
-    let output = unsafe {
-        let out = funcs_retired::native::eval_vars(
-            text.as_ptr().cast_mut().cast(),
-            text.as_ptr().cast(),
-            &mut length,
-            ptr::null_mut(),
-            &mut message,
-            ptr::null_mut(),
-            false,
-        );
-        drop(emsg_guard);
-        if !silent_verbose && !message.is_null() {
-            safe_tv::emit_error(CStr::from_ptr(message.cast()));
-        }
-        if want_list {
-            if let Some(mut list) =
-                ValueMut::from_value(result).alloc_list(isize::from(!out.is_null()))
-                && !out.is_null()
-            {
-                list.append_bytes(CStr::from_ptr(out.cast()).to_bytes());
+    let found = crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename(text, false);
+    drop(emsg_guard);
+    let name = match found {
+        Ok(found) => found.text,
+        Err(error) => {
+            if !silent_verbose {
+                safe_tv::emit_error(error);
             }
-            crate::allocation::xfree(out.cast());
-            return;
+            None
         }
-        out
     };
-    ValueMut::from_value(result).set_owned_string(output);
+    if want_list {
+        if let Some(mut list) = ValueMut::from_value(result).alloc_list(isize::from(name.is_some()))
+            && let Some(name) = name
+        {
+            list.append_bytes(&name);
+        }
+        return;
+    }
+    match name {
+        Some(name) => {
+            ValueMut::from_value(result).set_owned_string(crate::value::duplicate_bytes(&name))
+        }
+        None => ValueMut::from_value(result).set_owned_string(ptr::null_mut()),
+    }
 }
 
 use crate::upcalls_features::{

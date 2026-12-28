@@ -2449,7 +2449,6 @@ pub fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer
                 line += 1;
             }
         }
-        crate::allocation::xfree(args.cmd.cast());
         crate::autocmd::context::aucmd_restbuf(&mut context);
         if reovim_base::live_state::current_buffer_ptr() != new_buffer {
             wipe_buffer(Some(new_live_buf), false);
@@ -2467,7 +2466,7 @@ pub fn do_bufdel(
     first_number: i32,
     last_number: i32,
     force: i32,
-) -> *mut u8 {
+) -> Option<std::borrow::Cow<'static, CStr>> {
     let flags = if force != 0 {
         crate::value::window::FORCE_BUFFER_FLAG
     } else {
@@ -2481,12 +2480,12 @@ pub fn do_bufdel(
             0,
             flags,
         );
-        return ptr::null_mut();
+        return None;
     }
     let arg_cstr = argument.unwrap_or(c"");
     let mut number = if address_count == 2 {
         if !arg_cstr.to_bytes().is_empty() {
-            return super::host::buffer_trailing_error(arg_cstr);
+            return Some(super::host::buffer_trailing_error(arg_cstr));
         }
         first_number
     } else {
@@ -2565,12 +2564,12 @@ pub fn do_bufdel(
             deleted += 1;
         }
         if deleted == 0 {
-            super::host::buffer_delete_error(command).as_ptr().cast_mut().cast()
+            Some(super::host::buffer_delete_error(command).into())
         } else {
             if i64::from(deleted) >= reovim_base::option_values::REPORT.get() {
                 super::host::buffer_delete_report(command, deleted);
             }
-            ptr::null_mut()
+            None
         }
     }
 }

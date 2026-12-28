@@ -512,7 +512,7 @@ fn uniq_range(e: &mut ExCommand<'_>) -> Option<()> {
     let duplicates = e.forceit != 0;
     let mut span = KeySpan::default();
     let mut unique = false;
-    let may_continue = e.nextcmd.is_null();
+    let may_continue = !e.has_next();
     span.pattern = read_key_pattern_and_flags(e, may_continue, |action| {
         match action {
             SortFlagAction::IgnoreCase => ExCmdsRuntimeState::set_sort_ignore_case(),

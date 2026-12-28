@@ -1,6 +1,6 @@
 //! Where the command-line loop reads its lines, and what it knows about the script or the function
 //! whose lines it runs.
-use core::{any::Any, cell::Cell, ffi::CStr};
+use core::{any::Any, cell::Cell, ffi::CStr, ops::Deref};
 
 /// What a source reads, for the commands that behave differently in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,8 +13,39 @@ pub enum SourceKind {
     Other,
 }
 
-/// A line as its source hands it over. A command may put another text in its place.
-pub type SourceLine = crate::heap_text::HeapText;
+/// A line as its source hands it over: a text of its own that ends in a NUL. The command loop runs its
+/// commands in that same text.
+pub struct SourceLine(Vec<u8>);
+
+impl SourceLine {
+    /// A line with a copy of `text`.
+    #[must_use]
+    pub fn copy_of(text: &[u8]) -> Self {
+        let mut line = Vec::with_capacity(text.len() + 1);
+        line.extend_from_slice(text);
+        line.push(0);
+        Self(line)
+    }
+
+    /// The start of the line, for a reader that still cuts it in place.
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.0.as_mut_ptr()
+    }
+
+    /// The bytes of the line with the NUL at their end.
+    #[must_use]
+    pub fn into_bytes_with_nul(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl Deref for SourceLine {
+    type Target = CStr;
+
+    fn deref(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.0).unwrap_or_default()
+    }
+}
 
 /// The lines a command reads: the ones after it, and those of `:append`, `:function` and here-documents.
 ///

@@ -309,9 +309,9 @@ pub(crate) fn columns() -> i32 {
 pub(crate) fn rows() -> i32 {
     reovim_base::live_state::screen_rows()
 }
-fn nav_errmsg(kind: NavErrMsg, arg: &CStr) -> *mut u8 {
+fn nav_errmsg(kind: NavErrMsg, arg: &CStr) -> super::parser::CommandError {
     let fmt = match kind {
-        NavErrMsg::InvalidRange => return c"E16: Invalid range".as_ptr().cast_mut().cast(),
+        NavErrMsg::InvalidRange => return c"E16: Invalid range".into(),
         NavErrMsg::InvalidArg => c"E475: Invalid argument: %s",
         NavErrMsg::InvalidValue => c"E475: Invalid value for argument %s",
         NavErrMsg::TrailingChars => c"E488: Trailing characters: %s",
@@ -352,7 +352,7 @@ fn current_tab() -> i32 {
 pub(crate) fn reovim_ex_do_buffer(e: &mut ExCommand<'_>) {
     if !e.arg().is_empty() {
         let message = nav_errmsg(NavErrMsg::TrailingChars, e.argument());
-        e.set_error_ptr(message);
+        e.set_error_text(Some(message));
     } else if e.addr_count == 0 {
         buffer(e, 0, 1, false);
     } else {
@@ -390,7 +390,7 @@ pub(crate) fn reovim_ex_bunload(e: &mut ExCommand<'_>) {
         e.line2,
         e.forceit,
     );
-    e.set_error_ptr(error);
+    e.set_error_text(error);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
     if let Some(saved_ref) = WindowRef::from_raw(saved)
@@ -465,7 +465,7 @@ pub(crate) fn reovim_ex_resize(e: &mut ExCommand<'_>) {
         }) else {
             return;
         };
-        let arg_bytes = if e.arg.is_null() { &[][..] } else { e.arg() };
+        let arg_bytes = e.arg();
         if self::split() & id(15) != 0 {
             let n = compute_resize_target(arg_bytes, win_ref.width(), host::columns_val());
             super::ex_docmd_retired::win_setwidth_win(
@@ -533,19 +533,19 @@ fn reovim_ex_tab_argument(e: &mut ExCommand<'_>) -> i32 {
         TabArgOutcome::Ok(number) => number,
         TabArgOutcome::Err { kind, number } => {
             let message = nav_errmsg(kind, e.argument());
-            e.set_error_ptr(message);
+            e.set_error_text(Some(message));
             number
         }
     }
 }
 pub(crate) fn reovim_ex_tabmove(e: &mut ExCommand<'_>) {
     let n = reovim_ex_tab_argument(e);
-    if e.errmsg.is_null() {
+    if !e.has_error() {
         frame::tabpage_move(n);
     }
 }
 pub(crate) fn reovim_ex_tabnext(e: &mut ExCommand<'_>) {
-    let arg = (!e.arg.is_null()).then(|| e.arg());
+    let arg = e.has_argument().then(|| e.arg());
     let ids = TabNextCmdIds {
         tabfirst: id(7),
         tabrewind: id(8),
@@ -557,13 +557,13 @@ pub(crate) fn reovim_ex_tabnext(e: &mut ExCommand<'_>) {
         TabNextAction::Goto(n) => frame::goto_tabpage(n),
         TabNextAction::ResolveTabArg => {
             let n = reovim_ex_tab_argument(e);
-            if e.errmsg.is_null() {
+            if !e.has_error() {
                 frame::goto_tabpage(n);
             }
         }
         TabNextAction::Err(kind) => {
             let message = nav_errmsg(kind, e.argument());
-            e.set_error_ptr(message);
+            e.set_error_text(Some(message));
         }
     }
 }
@@ -655,7 +655,7 @@ pub(crate) fn reovim_ex_tabclose(e: &mut ExCommand<'_>) {
         return;
     }
     let n = reovim_ex_tab_argument(e);
-    if !e.errmsg.is_null() {
+    if e.has_error() {
         return;
     }
     let Some(tab) = super::ex_docmd_retired::find_tabpage(n) else {
@@ -682,7 +682,7 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
         return;
     }
     let n = reovim_ex_tab_argument(e);
-    if !e.errmsg.is_null() {
+    if e.has_error() {
         return;
     }
     frame::goto_tabpage(n);
@@ -705,8 +705,8 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
 pub extern "C-unwind" fn reovim_ex_new_tab() {
     let mut e = Exarg::new();
     e.cmdidx = id(18);
-    let mut line = *b"tabn\0";
-    let mut command = ExCommand::with_line(&mut e, &mut line, 4).expect("line ends with NUL");
+    let mut command =
+        ExCommand::with_line(&mut e, b"tabn\0".to_vec(), 4).expect("line ends with NUL");
     super::editing::reovim_ex_splitview(&mut command);
 }
 

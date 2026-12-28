@@ -470,31 +470,6 @@ pub(crate) fn skip_pattern(text: &CStr, delimiter: u8, magic: bool) -> usize {
 }
 
 /// # Safety
-/// Pattern is writable and optional output/flags slots follow Native caller contracts.
-pub(crate) fn reovim_vimgrep_pattern(
-    p: *mut u8,
-    subject: *mut *mut u8,
-    flags: *mut i32,
-) -> *mut u8 {
-    // SAFETY: `p` is a writable NUL-terminated C string; `subject`/`flags` are null or writable.
-    unsafe {
-        let text = CStr::from_ptr(p.cast());
-        let len = text.count_bytes();
-        let Some(pattern) = find_vimgrep_pattern(text, !subject.is_null()) else {
-            return ptr::null_mut();
-        };
-        if !subject.is_null() {
-            *subject = p.add(pattern.start);
-            if pattern.end < len {
-                *p.add(pattern.end) = 0;
-            }
-        }
-        if !flags.is_null() {
-            *flags |= pattern.flags;
-        }
-        p.add(pattern.next)
-    }
-}
 pub(crate) fn reovim_filter_has_previous() -> i32 {
     if native::has_previous_command() {
         1

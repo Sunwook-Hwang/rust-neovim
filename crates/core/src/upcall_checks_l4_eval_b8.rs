@@ -47,7 +47,7 @@ c!(
     reovim_upcall_l4e_check_arg_idx,
     (reovim_base::typed_refs::LiveWindow<'_>)
 );
-c!(reovim_upcall_l4e_expand_sfile, (*mut u8) -> *mut u8);
+r!(reovim_upcall_l4e_expand_sfile, (&core::ffi::CStr) -> Option<std::ffi::CString>);
 c!(reovim_upcall_l4e_get_pressedreturn, () -> B);
 c!(reovim_upcall_l4e_set_pressedreturn, (B));
 r!(
@@ -68,7 +68,7 @@ r!(
     reovim_upcall_l4e_do_exedit,
     (&mut reovim_state::value::ex_command::ExCommand<'_>, V)
 );
-r!(reovim_upcall_l4e_ex_errmsg, (&core::ffi::CStr, Option<&core::ffi::CStr>) -> *mut u8);
+r!(reovim_upcall_l4e_ex_errmsg, (&core::ffi::CStr, Option<&core::ffi::CStr>) -> std::borrow::Cow<'static, core::ffi::CStr>);
 c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_check_nextcmd, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_set_no_hlsearch, (B));
@@ -87,7 +87,10 @@ c!("Rust" reovim_upcall_l4e_parse_cmdline, (&mut crate::value::ex_command::ExCom
 c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
 r!(reovim_upcall_l4e_excmd_get_cmdidx, (&[u8], usize) -> N);
-c!(reovim_upcall_l4e_execute_cmd, (V, V, B) -> N);
+const _: unsafe fn(&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N =
+    crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd;
+const _: unsafe fn(&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N =
+    reovim_command::upcall_exports::reovim_upcall_l4e_execute_cmd;
 r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
 r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
 c!(reovim_upcall_l4e_skip_cmd_arg, (*mut u8, B) -> *mut u8);
@@ -95,7 +98,7 @@ c!(reovim_upcall_l4e_undo_cmdmod, (V));
 c!(reovim_upcall_l4e_write_secure, () -> B);
 c!(reovim_upcall_l4e_filter_command, (*mut u8, *mut u8, *mut u8, B) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_autowrite_all, ());
-c!(reovim_upcall_l4e_eval_filename, (*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8);
+r!(reovim_upcall_l4e_eval_filename, (&core::ffi::CStr, B) -> Result<reovim_base::ex_scan::SpecialName, &'static core::ffi::CStr>);
 c!(reovim_upcall_l4e_cmd_is_loclist, (N) -> B);
 r!(
     reovim_upcall_l4e_ex_cd,

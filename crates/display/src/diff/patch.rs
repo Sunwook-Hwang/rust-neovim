@@ -159,9 +159,9 @@ pub fn reovim_ex_diffpatch(e: &mut ExCommand<'_>) {
             .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::FNAME))
             .map(|name| [name.to_bytes(), b".new\0"].concat());
         if windows::open_patch(e, old, new.as_cstr())
-            && let Some(mut name) = name
+            && let Some(name) = name
         {
-            e.with_arg(&mut name, crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file);
+            e.with_arg(&name, crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file);
             if groups::reovim_autocmd_group_exists(
                 c"filetypedetect".as_ptr().cast(),
                 core::ptr::null(),

@@ -1,20 +1,17 @@
 //! One-command execution composes Rust parsing, range, argument and dispatch controllers.
 use super::{
-    arguments::*, dispatch::*, filename::*, lookup::*, normal::reovim_ex_profile_command,
-    parser::*, ranges::*,
+    arguments::*, commandline::WorkingLine, dispatch::*, filename::*, lookup::*,
+    normal::reovim_ex_profile_command, parser::*, ranges::*,
 };
 use crate::command::ex_docmd_retired::dispatch_native;
-use crate::value::abi_types::SourceSlot;
-use crate::{
-    allocation::reovim_xfree,
-    ex_eval::{
-        cleanup::reovim_do_throw,
-        conditionals::{ConditionalStack, flag},
-        lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
-        pending::Return,
-        reovim_aborting,
-    },
+use crate::ex_eval::{
+    cleanup::reovim_do_throw,
+    conditionals::{ConditionalStack, flag},
+    lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
+    pending::Return,
+    reovim_aborting,
 };
+use crate::value::ex_command::Exarg;
 use core::{ffi::CStr, ptr};
 use reovim_base::{
     line_source::{LineSource, SourceKind},
@@ -56,38 +53,27 @@ fn refused(text: &'static CStr) -> Refused {
     Some(Cow::Borrowed(text))
 }
 
-/// # Safety
-/// `*line_end` is the NUL that ends `*cmdline`; it is left as the end of the returned command, or null
-/// when that is not known. The caller frees `*cmdline`, and also what the command replaced it with.
-/// `stack` is the live stack of the command loop.
-pub(super) unsafe fn reovim_do_one_cmd(
-    cmdline: *mut *mut u8,
-    line_end: &mut *mut u8,
+/// Runs the next command of `line` and leaves there where the one after it starts. `stack` is the one of
+/// the command loop.
+pub(super) fn reovim_do_one_cmd(
+    line: &mut WorkingLine,
     flags: i32,
-    stack: *mut ConditionalStack,
+    stack: &mut ConditionalStack,
     source: Option<&dyn LineSource>,
-) -> *mut u8 {
+) {
     let frame = CommandFrame::enter();
-    let mut record = crate::value::abi_types::Exarg::new();
+    let mut record = Exarg::new();
     record.line1 = 1;
     record.line2 = 1;
-    record.cmdlinep = cmdline;
-    record.line_end = *line_end;
-    record.cstack = stack.cast();
-    // SAFETY: The record ends with this call, before `source`. Its texts are in the line that the
-    // caller owns, and its stack is the one of the command loop.
-    let mut e = unsafe {
-        record.cmd = *cmdline;
-        record.line_kept = *cmdline;
-        record.source = SourceSlot::lend(&source);
-        ExCommand::new(&mut record)
-    };
-    let start = e.line_kept;
+    record.set_line(
+        core::mem::take(&mut line.text),
+        line.next.unwrap_or_default(),
+        line.end,
+    );
+    let mut e = ExCommand::new(&mut record, source, Some(stack));
     let saved_mods = replace_modifiers(super::ex_docmd_retired::empty_native_modifiers());
     count_down_quit_more(source);
-    // The end of the next command when the argument is cut off from it.
-    let mut rest_end = ptr::null_mut();
-    let error = match run_command(&mut e, flags, source, &mut rest_end) {
+    let error = match run_command(&mut e, flags, source) {
         Ok(error) | Err(error) => error,
     };
     let mut position = window_cursor::cursor();
@@ -116,20 +102,8 @@ pub(super) unsafe fn reovim_do_one_cmd(
     if e.at_end_of_line() {
         e.set_next_in_cmd(None);
     }
-    if rest_end.is_null() {
-        rest_end = e.line_end;
-    }
-    let kept = e.line_start() == start.cast_const();
-    *line_end = if kept && (start..=rest_end).contains(&e.nextcmd) {
-        rest_end
-    } else {
-        ptr::null_mut()
-    };
     frame.leave();
-    let next = e.nextcmd;
-    // SAFETY: Null or the line that `:function` gave to the record; nothing uses it any more.
-    unsafe { reovim_xfree(e.cmdline_tofree.cast()) };
-    next
+    (line.text, line.next, line.end) = record.take_line();
 }
 
 /// One command less until `:quit` asks again about the files that were not edited yet.
@@ -147,7 +121,6 @@ fn run_command(
     e: &mut ExCommand<'_>,
     flags: i32,
     source: Option<&dyn LineSource>,
-    rest_end: &mut *mut u8,
 ) -> Result<Refused, Refused> {
     if e.first_of_cmd() == b'#' && e.cmd().starts_with(b"#!") {
         return Err(None);
@@ -182,7 +155,7 @@ fn run_command(
     if super::filename::may_run_program(e.cmdidx) {
         reovim_replace_makeprg(e);
     }
-    take_argument(e, ni, rest_end)?;
+    take_argument(e, ni)?;
     if reovim_skip_command(e) {
         return Err(None);
     }
@@ -378,7 +351,7 @@ pub(super) fn range_over_folds(e: &mut ExCommand<'_>) {
 
 /// Reads what the command takes in front of its argument and ends the argument before the next
 /// command.
-fn take_argument(e: &mut ExCommand<'_>, ni: bool, rest_end: &mut *mut u8) -> Result<(), Refused> {
+fn take_argument(e: &mut ExCommand<'_>, ni: bool) -> Result<(), Refused> {
     if e.cmdidx == id(5) && e.first_of_arg() != 0 && dispatch_native::buffer_locked() {
         return Err(None);
     }
@@ -394,9 +367,9 @@ fn take_argument(e: &mut ExCommand<'_>, ni: bool, rest_end: &mut *mut u8) -> Res
         reovim_cmd_getargcmd(e);
     }
     if e.argt & 0x100 != 0 && e.usefilter == 0 {
-        *rest_end = reovim_separate_nextcmd(e);
+        reovim_separate_nextcmd(e);
     } else if e.cmdidx == id(6) || (12..15).any(|i| e.cmdidx == id(i)) || e.usefilter != 0 {
-        *rest_end = end_at_newline(e);
+        end_at_newline(e);
     }
     if e.argt & 0x20 != 0 && e.addr_count == 0 {
         e.set_lines(reovim_cmd_all_range(e));
@@ -462,16 +435,16 @@ fn take_filter_or_amount(e: &mut ExCommand<'_>) -> Result<(), Refused> {
 }
 
 /// Ends the argument of a command that takes a `|` as text at the first newline without a
-/// backslash; the backslash of any other one is dropped. Returns the end of the line when it cuts.
-fn end_at_newline(e: &mut ExCommand<'_>) -> *mut u8 {
+/// backslash; the backslash of any other one is dropped.
+fn end_at_newline(e: &mut ExCommand<'_>) {
     let mut from = 0;
     while let Some(found) = e.arg()[from..].iter().position(|&byte| byte == b'\n') {
         let at = from + found;
         if at == 0 || e.arg()[at - 1] != b'\\' {
-            return e.end_arg_before_next(at);
+            e.end_arg_before_next(at);
+            return;
         }
         e.drop_arg_byte(at - 1);
         from = at;
     }
-    ptr::null_mut()
 }

@@ -944,7 +944,7 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     #[inline]
-    pub(crate) fn buffer_trailing_error(argument: &CStr) -> *mut u8 {
+    pub(crate) fn buffer_trailing_error(argument: &CStr) -> std::borrow::Cow<'static, CStr> {
         crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
             c"E488: Trailing characters: %s",
             Some(argument),

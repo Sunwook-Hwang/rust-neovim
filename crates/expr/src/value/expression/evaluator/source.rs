@@ -161,28 +161,9 @@ pub(super) enum NameError {
     Expansion,
 }
 
-/// The text from `at` to the end of the line of `command`. A line of many commands has one end, and
-/// looking for it at every command would read the whole line each time. `None` when the end is not
-/// known or `at` is not in the line.
-pub(super) fn command_text(command: Option<&Exarg>, at: *const u8) -> Option<&CStr> {
-    let command = command?;
-    let end = command.line_end.cast_const();
-    let line = command.cmd.cast_const()..=end;
-    if !line.contains(&at) {
-        return None;
-    }
-    let len = end.addr() - at.addr() + 1;
-    // SAFETY: `command..=line_end` is one NUL-terminated text, by the contract of `line_end`, and
-    // `at` is an address in it.
-    unsafe {
-        let text = core::slice::from_raw_parts(end.sub(len - 1), len);
-        Some(CStr::from_bytes_with_nul_unchecked(text))
-    }
-}
-
-/// The argument of `command`, up to the end of its line.
+/// The argument of `command`.
 pub(super) fn command_argument(command: &Exarg) -> &CStr {
-    command_text(Some(command), command.arg).unwrap_or_else(|| command.argument())
+    command.argument()
 }
 
 /// Runs `parse` on the text at `*arg` and moves `*arg` to where it stopped. The text may belong to
@@ -199,7 +180,8 @@ pub(super) unsafe fn with_cursor<R>(
     // SAFETY: the caller vouches for the string; the cursor stays inside it.
     unsafe {
         let start = *arg;
-        let text = command_text(command, start).unwrap_or_else(|| CStr::from_ptr(start.cast()));
+        let text = command.and_then(|command| command.text_at(start));
+        let text = text.unwrap_or_else(|| CStr::from_ptr(start.cast()));
         let mut cursor = Cursor::new(text);
         let result = parse(&mut cursor);
         *arg = start.add(cursor.pos());

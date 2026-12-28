@@ -568,7 +568,7 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
                 let mut path = [0u8; 4096];
                 assert!(id(15) as usize <= path.len());
                 super::ex_cmds_retired::reovim_buffer_full_name(
-                    e.arg,
+                    e.arg_cstr().as_ptr().cast_mut().cast(),
                     path.as_mut_ptr(),
                     id(15) as usize,
                     false,
@@ -583,7 +583,7 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
                 let args = crate::value::List::alloc_new(3);
                 args.append_number(i64::from(e.line1));
                 args.append_number(i64::from(e.line2));
-                args.append_text((!e.arg.is_null()).then(|| CStr::from_ptr(e.arg.cast())));
+                args.append_text(e.has_argument().then(|| e.arg_cstr()));
                 (c"do_range", args)
             }
         };
@@ -854,7 +854,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
             }
             i += 1;
             if execute {
-                super::commandline::run_lines(Some(e.arg_cstr()), e.source.get(), id(14));
+                super::commandline::run_lines(Some(e.arg_cstr()), e.source(), id(14));
             }
             if e.cmdidx == id(7) {
                 if next_number < 0 || next_number > e.line2 || !has_buf_nr(next_number) {

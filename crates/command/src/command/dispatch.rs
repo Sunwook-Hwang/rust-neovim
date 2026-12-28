@@ -156,8 +156,7 @@ pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
 }
 pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> Option<&'static CStr> {
     if e.cmd().first() == Some(&b'|')
-        || (reovim_base::editor_globals::exmode_active()
-            && e.cmd.cast_const() != super::parser::EXMODE_PLUS.as_ptr().wrapping_add(1).cast())
+        || (reovim_base::editor_globals::exmode_active() && !e.is_at_constant(1))
     {
         e.set_cmdidx(id(5));
         e.set_argt(id(6) as u32);
@@ -239,7 +238,7 @@ pub(crate) fn reovim_execute_cmd_body(
     if e.cmdidx < 0 {
         return Ok((super::ex_docmd_retired::do_ucmd(e, preview), None));
     }
-    e.set_error_ptr(ptr::null_mut());
+    e.set_error_text(None);
     let mut result = 0;
     let definition = &super::lookup::commands()[e.cmdidx as usize];
     if !preview {

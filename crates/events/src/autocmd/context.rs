@@ -374,7 +374,7 @@ fn restore(save: &mut AutoCommandSave) {
 fn all(command: &crate::value::abi_types::Exarg) {
     // SAFETY: Main thread; the argument of the command ends in a NUL.
     unsafe {
-        let mut arg = command.arg;
+        let mut arg = command.argument().as_ptr().cast_mut().cast::<u8>();
         let modelines =
             match reovim_base::text::strip_nomodeline_prefix(CStr::from_ptr(arg.cast()).to_bytes())
             {

@@ -8,6 +8,18 @@ fn skip_white_offset(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
+/// What a `%`, `#`, `<cword>` or the like in a command line stands for.
+pub struct SpecialName {
+    /// The name; `None` when the text is not special after all.
+    pub text: Option<Vec<u8>>,
+    /// How many bytes of the command line it takes.
+    pub used: usize,
+    /// It names another file, to be opened at its last known line.
+    pub last_line: bool,
+    /// The special characters of the name have their backslashes.
+    pub escaped: bool,
+}
+
 /// Skips optional leading spaces/tabs and any sequence of `:` followed by spaces/tabs.
 pub fn skip_colon_white(bytes: &[u8], leading: bool) -> usize {
     let mut i = if leading {

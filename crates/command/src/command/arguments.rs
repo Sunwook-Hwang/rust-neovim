@@ -435,7 +435,9 @@ pub(crate) fn reovim_cmd_parse_register(e: &mut ExCommand<'_>) {
         // SAFETY: The offset is inside the NUL-terminated argument, and the register takes over
         // the allocated copy.
         unsafe {
-            super::ex_docmd_retired::set_expr_line(reovim_xstrdup(e.arg.add(expr_offset)));
+            super::ex_docmd_retired::set_expr_line(reovim_xstrdup(
+                e.arg_cstr()[expr_offset..].as_ptr().cast(),
+            ));
         }
     }
     e.advance_arg(parsed.advance);

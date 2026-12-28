@@ -831,10 +831,10 @@ pub(crate) fn reovim_sub_join_lines(
     // SAFETY: `ex` is only borrowed between the calls that may run callbacks, and `pat` is a
     // NUL-terminated text that is only read.
     unsafe {
-        let ex = &mut *e.as_mut_ptr();
+        let ex = &mut *e;
         set_cursor_line(ex.line1);
         if let Some(flag) = flag.ex_flag() {
-            ex.flags = flag;
+            ex.set_flags(flag);
         }
         let count = ex.line2 - ex.line1 + 1 + i32::from(ex.line2 < super::ranges::lines());
         if count > 1 {

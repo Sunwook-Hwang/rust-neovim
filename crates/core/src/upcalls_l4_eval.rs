@@ -40,7 +40,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_viml_init_simple(a: V, b: V, c: V);
 
     // C6b-1b: command
-    pub fn reovim_upcall_l4e_expand_sfile(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_get_pressedreturn() -> B;
     pub safe fn reovim_upcall_l4e_set_pressedreturn(a: B);
     pub fn reovim_upcall_l4e_cmd_find_nextcmd(a: U) -> *mut u8;
@@ -50,21 +49,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
-    pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
     pub fn reovim_upcall_l4e_filter_command(a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_autowrite_all();
-    pub fn reovim_upcall_l4e_eval_filename(
-        a: *mut u8,
-        b: U,
-        c: *mut usize,
-        d: *mut N,
-        e: *mut U,
-        f: *mut N,
-        g: B,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_can_abandon(a: LiveBuffer<'_>, b: B) -> B;
     pub safe fn reovim_upcall_l4e_sub_message(a: B) -> B;
@@ -204,7 +193,23 @@ unsafe extern "Rust" {
     /// `execute()` with these arguments.
     pub safe fn reovim_upcall_l4e_e_execute(args: &mut [Tv], ret: &mut Tv);
     /// `a` with `b` in place of its `%s`, in the buffer for error texts.
-    pub safe fn reovim_upcall_l4e_ex_errmsg(a: &CStr, b: Option<&CStr>) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_ex_errmsg(
+        a: &CStr,
+        b: Option<&CStr>,
+    ) -> std::borrow::Cow<'static, CStr>;
+    /// What the special name at the start of `text` stands for; see `eval_vars()` of nvim.
+    pub safe fn reovim_upcall_l4e_eval_filename(
+        text: &core::ffi::CStr,
+        empty_error: bool,
+    ) -> Result<reovim_base::ex_scan::SpecialName, &'static core::ffi::CStr>;
+    /// Runs `command`, which was parsed into `parsed`, whose modifiers end with the call.
+    pub fn reovim_upcall_l4e_execute_cmd(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+        parsed: V,
+        preview: B,
+    ) -> N;
+    /// `text` with each `<sfile>` replaced; `None` after an error.
+    pub safe fn reovim_upcall_l4e_expand_sfile(text: &CStr) -> Option<std::ffi::CString>;
     /// nvim's `do_ecmd()` without a command: buffer `number`, or the file `name` when it is 0.
     pub safe fn reovim_upcall_l4e_do_ecmd(
         number: N,
@@ -583,6 +588,25 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    unsafe fn reovim_upcall_l4e_execute_cmd(
+        _: &mut crate::value::ex_command::ExCommand<'_>,
+        _: V,
+        _: B,
+    ) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_expand_sfile(_: &CStr) -> Option<std::ffi::CString> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_eval_filename(
+        _: &CStr,
+        _: bool,
+    ) -> Result<reovim_base::ex_scan::SpecialName, &'static CStr> {
+        Err(c"")
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_cmd_exists(_: &[u8]) -> N {
         0
     }
@@ -814,8 +838,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
-        reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
-        reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
         reovim_upcall_l4e_skip_cmd_arg(*mut u8, B) -> *mut u8;
