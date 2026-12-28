@@ -727,6 +727,43 @@ pub struct PtsNameCap(usize);
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub const PTSNAME_CAP: PtsNameCap = PtsNameCap(128);
 
+/// Linear token for an open `iconv_t` descriptor, consumed once by `iconv_close` on drop.
+#[repr(transparent)]
+#[derive(Debug)]
+struct OwnedIconv(core::ptr::NonNull<c_void>);
+
+/// Owns an open `iconv_t` conversion descriptor and closes it on drop.
+#[derive(Debug)]
+pub struct IconvHandle(Option<OwnedIconv>);
+
+impl IconvHandle {
+    /// Opens an `iconv` descriptor from `from` to `to`, returning `None` on failure.
+    pub fn open(to: &core::ffi::CStr, from: &core::ffi::CStr) -> Option<Self> {
+        let descriptor = iconv_open(to.into(), from.into());
+        if descriptor.addr() == usize::MAX {
+            return None;
+        }
+        core::ptr::NonNull::new(descriptor).map(|raw| Self(Some(OwnedIconv(raw))))
+    }
+
+    #[inline]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.0
+            .as_ref()
+            .expect("IconvHandle is open until drop")
+            .0
+            .as_ptr()
+    }
+}
+
+impl Drop for IconvHandle {
+    fn drop(&mut self) {
+        if let Some(cd) = self.0.take() {
+            let _ = iconv_close(cd);
+        }
+    }
+}
+
 /// Standard POSIX signal disposition (`SIG_DFL` or `SIG_IGN`) for [`signal`].
 #[cfg(unix)]
 #[repr(transparent)]
@@ -777,8 +814,8 @@ unsafe extern "C" {
         outbuf: *mut *mut u8,
         outbytesleft: *mut usize,
     ) -> usize;
-    pub fn iconv_close(cd: *mut c_void) -> i32;
-    pub safe fn iconv_open(
+    safe fn iconv_close(cd: OwnedIconv) -> i32;
+    safe fn iconv_open(
         tocode: crate::cstr_arg::CStrArg<'_>,
         fromcode: crate::cstr_arg::CStrArg<'_>,
     ) -> *mut c_void;
@@ -1288,4 +1325,16 @@ unsafe extern "C" {
     ) -> c_int;
     #[cfg(target_os = "macos")]
     safe fn mach_port_deallocate(task: c_uint, name: MachPortRight) -> c_int;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iconv_handle_opens_and_rejects_unknown_encoding() {
+        assert!(IconvHandle::open(c"utf-8", c"no-such-encoding").is_none());
+        let handle = IconvHandle::open(c"utf-8", c"latin1").expect("latin1 -> utf-8");
+        assert!(!handle.as_ptr().is_null());
+    }
 }

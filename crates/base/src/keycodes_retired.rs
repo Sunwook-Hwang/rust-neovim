@@ -1314,11 +1314,10 @@ pub unsafe extern "C" fn entry_trans_special(
     if simplified && let Some(slot) = did_simplify {
         *slot = true;
     }
-    // SAFETY: `after <= src_len` stays within the caller's source buffer, and `dst` has room for `n` bytes.
-    unsafe {
-        *srcp = base.add(after);
-        core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
-    }
+    assert!(after <= src_len);
+    *srcp = base.wrapping_add(after);
+    // SAFETY: caller guarantees `dst` has room for `n` writable bytes.
+    unsafe { core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]) };
     n as u32
 }
 
@@ -1362,8 +1361,8 @@ pub unsafe extern "C" fn entry_find_special_key(
         *slot = true;
     }
     *modp = mods;
-    // SAFETY: `after <= src_len` stays within the caller's source buffer.
-    *srcp = unsafe { base.add(after) };
+    assert!(after <= src_len);
+    *srcp = base.wrapping_add(after);
     c
 }
 entry_safe!("find_special_key_in_table", entry_find_special_key_in_table, (c: i32) -> i32,

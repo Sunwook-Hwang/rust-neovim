@@ -39,13 +39,6 @@ unsafe extern "C-unwind" {
     pub safe fn vim_isprintc(c: i32) -> bool;
     /// Writes the text shown for `c` into `text`, up to a NUL.
     pub safe fn reovim_upcall_l4e_t_transchar(c: i32, text: &mut [u8; 11]);
-    /// `utf16_to_utf8(...)` callback for `environment_{identity,users}` on Windows.
-    #[cfg(windows)]
-    pub fn reovim_upcall_l0_utf16_to_utf8(
-        input: *const u16,
-        length: i32,
-        output: *mut *mut u8,
-    ) -> i32;
 }
 
 /// Emits an error message already in its final form (nvim's `semsg`).

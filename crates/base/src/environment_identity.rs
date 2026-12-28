@@ -29,32 +29,24 @@ fn write_windows_hostname(dst: &mut [u8], wide: &mut [u16]) {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetComputerNameW(buf: *mut u16, size: *mut u32) -> i32;
-        fn GetLastError() -> u32;
     }
     if dst.is_empty() {
         return;
     }
     let mut size = wide.len() as u32;
-    // SAFETY: `wide` and `dst` are valid writable slices for Win32 and editor upcall FFI.
-    unsafe {
-        if GetComputerNameW(wide.as_mut_ptr(), &mut size) == 0 {
-            dst[0] = 0;
-            let err = GetLastError();
-            let msg = format!("GetComputerNameW failed: {}", err as i32);
-            crate::upcalls::semsg(msg);
-            return;
-        }
-        wide[size as usize] = 0;
-        let mut utf8 = core::ptr::null_mut();
-        let status = crate::upcalls::reovim_upcall_l0_utf16_to_utf8(wide.as_ptr(), -1, &mut utf8);
-        if status != 0 {
-            let msg = format!("utf16_to_utf8 failed: {status}");
-            crate::upcalls::semsg(msg);
-            return;
-        }
-        strlcpy_bytes(dst, core::ffi::CStr::from_ptr(utf8.cast()).to_bytes());
-        crate::allocation::xfree(utf8.cast());
+    // SAFETY: `wide` is a valid writable buffer of `size` UTF-16 code units; on nonzero return,
+    // Win32 writes `size < wide.len()` UTF-16 code units plus a trailing NUL.
+    let ok = unsafe { GetComputerNameW(wide.as_mut_ptr(), &mut size) };
+    if ok == 0 {
+        dst[0] = 0;
+        let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        let msg = format!("GetComputerNameW failed: {err}");
+        crate::upcalls::semsg(msg.as_bytes());
+        return;
     }
+    let len = (size as usize).min(wide.len());
+    let utf8 = String::from_utf16_lossy(&wide[..len]);
+    strlcpy_bytes(dst, utf8.as_bytes());
 }
 
 pub fn write_hostname(dst: &mut [u8]) {

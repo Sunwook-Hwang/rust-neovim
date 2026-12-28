@@ -1,12 +1,9 @@
 //! Directory components and construction of editor-owned pathnames.
 use super::{ends_with_separator, separator, text_len};
-use crate::allocation::reovim_xrealloc;
 use crate::grapheme::{cluster_len_slice, stateful_break};
-use crate::text::length;
-use std::ffi::c_char;
 
 #[inline]
-fn write_concat_suffix(
+pub fn write_concat_suffix(
     dest: &mut [u8],
     len1: usize,
     suffix: &[u8],
@@ -66,34 +63,6 @@ pub fn concat(first: &[u8], second: &[u8], sep: bool, flags: u32, pathsep: u8) -
     }
     path.extend_from_slice(second);
     path
-}
-
-/// # Safety
-/// first is an owned, terminated host allocation. second is terminated and
-/// lives outside that allocation. The returned pointer replaces first.
-pub unsafe fn reovim_path_concat_realloc(
-    first: *mut u8,
-    second: *const u8,
-    sep: bool,
-    flags: u32,
-    pathsep: c_char,
-) -> *mut u8 {
-    // SAFETY: `first` is an owned host allocation, `second` is disjoint and NUL-terminated; `dest` holds `len1 + len2 + 3` bytes.
-    unsafe {
-        let (len1, len2) = (length(first), length(second));
-        let cap = len1 + len2 + 3;
-        let dest = reovim_xrealloc(first.cast(), cap).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(dest, cap);
-        write_concat_suffix(
-            dst,
-            len1,
-            core::slice::from_raw_parts(second, len2),
-            sep,
-            flags,
-            pathsep as u8,
-        );
-        dest
-    }
 }
 
 /// Adds a separator to the NUL-terminated path in `path` when it has none; `false` when it has no room.

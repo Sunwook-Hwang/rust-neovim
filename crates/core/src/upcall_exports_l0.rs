@@ -53,16 +53,3 @@ pub fn reovim_upcall_l0_getenv(name: &core::ffi::CStr) -> Option<Vec<u8>> {
 pub fn reovim_upcall_l0_semsg_bytes(bytes: &[u8]) {
     crate::message::semsg_bytes(bytes);
 }
-
-/// # Safety
-/// Forwards `utf16_to_utf8` for `reovim-base::environment_{identity,users}` on Windows.
-#[cfg(windows)]
-#[unsafe(export_name = "reovim_upcall_l0_utf16_to_utf8")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf16_to_utf8(
-    input: *const u16,
-    length: i32,
-    output: *mut *mut u8,
-) -> i32 {
-    // SAFETY: caller upholds `utf16_to_utf8` buffer contract.
-    unsafe { crate::value::mbyte::utf16_to_utf8(input, length, output) }
-}

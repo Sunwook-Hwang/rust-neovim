@@ -3,16 +3,12 @@ use crate::{
     cells::{char_cells, utf_first_cells},
     encoding::{self, ENC_LATIN1, ENC_LATIN9, ENC_UNICODE},
     errno::current_errno,
-    libc_ext::{iconv, iconv_close, iconv_open},
+    libc_ext::{IconvHandle, iconv},
     mbyte::cluster_len,
     text_unicode::ascii_run_bytes,
     utf8::{byte_length_slice, decode_with_length_slice, lead_length},
 };
-use std::{
-    cell::Cell,
-    ffi::{CString, c_void},
-    ptr,
-};
+use std::{cell::Cell, ffi::CString, ptr};
 
 const E2BIG: i32 = 7;
 const EINVAL: i32 = 22;
@@ -47,7 +43,7 @@ pub struct Step {
 
 /// A descriptor of iconv(), closed when it is dropped.
 #[derive(Debug)]
-pub struct Iconv(ptr::NonNull<c_void>);
+pub struct Iconv(IconvHandle);
 
 thread_local! {
     /// Whether iconv() is known to work here. `None` before the first descriptor.
@@ -62,11 +58,7 @@ impl Iconv {
         }
         let to = CString::new(encoding::without_kind(to)).ok()?;
         let from = CString::new(encoding::without_kind(from)).ok()?;
-        let descriptor = iconv_open(to.as_c_str().into(), from.as_c_str().into());
-        if descriptor.addr() == usize::MAX {
-            return None;
-        }
-        let opened = Self(ptr::NonNull::new(descriptor)?);
+        let opened = Self(IconvHandle::open(to.as_c_str(), from.as_c_str())?);
         if WORKS.get().is_none() {
             // The iconv() of an old system clears the place of the result here and then does not
             // write anything.
@@ -115,13 +107,6 @@ impl Iconv {
             stop,
         };
         (step, to.is_null())
-    }
-}
-
-impl Drop for Iconv {
-    fn drop(&mut self) {
-        // SAFETY: The descriptor is open, and nothing uses it after this.
-        unsafe { iconv_close(self.0.as_ptr()) };
     }
 }
 

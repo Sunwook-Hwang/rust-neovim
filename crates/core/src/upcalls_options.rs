@@ -54,11 +54,6 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_opt_reovim_makefoldset() -> Vec<u8>;
     /// Builds `:set` / `:setlocal` commands for options matching `flags` and `local_only`.
     pub safe fn reovim_upcall_opt_reovim_makeset(flags: i32, local_only: i32) -> Vec<u8>;
-    /// File format index for `buffer`, respecting `++ff` / `++bin` from `command`.
-    pub safe fn reovim_upcall_opt_reovim_get_fileformat_force(
-        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-        command: Option<&crate::value::abi_types::Exarg>,
-    ) -> i32;
     /// Gives `buffer` the values that the global options have for new buffers.
     pub safe fn reovim_upcall_opt_reovim_buf_copy_options(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -209,14 +204,6 @@ mod link_test_stubs_split {
         _: i32,
     ) -> *mut u8 {
         core::ptr::null_mut()
-    }
-
-    #[unsafe(no_mangle)]
-    pub fn reovim_upcall_opt_reovim_get_fileformat_force(
-        _: reovim_base::typed_refs::LiveBuffer<'_>,
-        _: Option<&crate::value::abi_types::Exarg>,
-    ) -> i32 {
-        0
     }
 
     #[allow(unused_imports)]

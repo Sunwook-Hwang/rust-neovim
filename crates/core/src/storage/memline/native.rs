@@ -130,13 +130,7 @@ pub(super) use crate::filesystem::os_isdir;
 use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
 pub(crate) use crate::os_time::entry_os_time as os_time;
-pub(super) use crate::paths::retired::{
-    entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
-};
-pub(crate) use crate::paths::retired::{
-    entry_path_tail as path_tail, entry_vim_full_name as vim_FullName,
-    entry_vim_ispathsep as vim_ispathsep, same_directory,
-};
+pub(crate) use crate::paths::retired::same_directory;
 use crate::storage::buffer_retired::open_buffer;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::upcalls_l4_eval::{

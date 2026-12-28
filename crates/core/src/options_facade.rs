@@ -62,7 +62,6 @@ pub use up::reovim_upcall_opt_reovim_can_bs as reovim_can_bs;
 pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_options;
 pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
 pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
-pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force;
 
 pub use up::reovim_upcall_opt_didset_window_options as didset_window_options;
 pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;

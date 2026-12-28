@@ -676,38 +676,6 @@ pub fn reovim_get_fileformat(buffer: LiveBuffer<'_>) -> i32 {
         1
     }
 }
-pub fn reovim_get_fileformat_force(
-    buffer: LiveBuffer<'_>,
-    command: Option<&crate::value::abi_types::Exarg>,
-) -> i32 {
-    let (format, binary) = command.map_or((0, 0), |cmd| (cmd.force_ff, cmd.force_bin));
-    let character = if format != 0 {
-        format
-    } else {
-        let binary = if binary != 0 {
-            binary == 1
-        } else {
-            buffer.read(buf::BINARY) != 0
-        };
-        if binary {
-            return 0;
-        }
-        i32::from(
-            buffer
-                .read_cstr_bytes(buf::FORMAT)
-                .first()
-                .copied()
-                .unwrap_or(0),
-        )
-    };
-    if character == b'u' as i32 {
-        0
-    } else if character == b'm' as i32 {
-        2
-    } else {
-        1
-    }
-}
 /// Index of the first entry of 'fileformats': 0 for unix, 1 for dos, 2 for mac.
 pub extern "C" fn reovim_default_fileformat() -> i32 {
     match reovim_base::option_values::FILEFORMATS.first_byte() {

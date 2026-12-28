@@ -80,13 +80,6 @@ macro_rules! check_rust_upcall_opt {
     };
 }
 check_rust_upcall_opt!(
-    reovim_upcall_opt_reovim_get_fileformat_force,
-    fn(
-        reovim_base::typed_refs::LiveBuffer<'_>,
-        Option<&reovim_state::value::abi_types::Exarg>,
-    ) -> i32
-);
-check_rust_upcall_opt!(
     reovim_upcall_opt_was_set_insecurely,
     fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool
 );

@@ -175,18 +175,20 @@ fn collect_usernames() -> Vec<CString> {
             ) == 0
             {
                 for i in 0..count as usize {
-                    let mut name = ptr::null_mut();
-                    let status =
-                        crate::upcalls::reovim_upcall_l0_utf16_to_utf8(*info.add(i), -1, &mut name);
-                    if status != 0 {
-                        let msg = format!("utf16_to_utf8 failed: {status}");
-                        crate::upcalls::semsg(msg);
-                        break;
+                    let wide_ptr = *info.add(i);
+                    if !wide_ptr.is_null() {
+                        let mut len = 0;
+                        while *wide_ptr.add(len) != 0 {
+                            len += 1;
+                        }
+                        if len > 0 {
+                            let wide = core::slice::from_raw_parts(wide_ptr, len);
+                            let utf8 = String::from_utf16_lossy(wide);
+                            if let Ok(name) = CString::new(utf8) {
+                                collected.push(name);
+                            }
+                        }
                     }
-                    if !name.is_null() && *name != 0 {
-                        collected.push(CStr::from_ptr(name.cast()).to_owned());
-                    }
-                    crate::allocation::xfree(name.cast());
                 }
                 NetApiBufferFree(info.cast());
             }

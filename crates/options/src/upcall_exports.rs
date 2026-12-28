@@ -174,13 +174,6 @@ pub fn reovim_upcall_opt_do_set(argument: &core::ffi::CStr, flags: i32) -> bool 
 pub fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)> {
     crate::options::find_option_end(text)
 }
-#[unsafe(no_mangle)]
-pub fn reovim_upcall_opt_reovim_get_fileformat_force(
-    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-    command: Option<&reovim_state::value::abi_types::Exarg>,
-) -> i32 {
-    crate::options::reovim_get_fileformat_force(buffer, command)
-}
 
 #[unsafe(export_name = "reovim_upcall_opt_reovim_get_winbuf_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
