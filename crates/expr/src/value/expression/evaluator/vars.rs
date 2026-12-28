@@ -859,8 +859,7 @@ fn let_one(
         safe_tv::clear_val(input);
         *input = value.into_inner();
     }
-    // SAFETY: the target was resolved just now.
-    unsafe { target.assign(input, copy, mode.constant, mode.op) };
+    target.assign(input, copy, mode.constant, mode.op);
     true
 }
 
@@ -1003,12 +1002,9 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
         if let Some(target) = target
             && !failed
         {
-            // SAFETY: the target was resolved just now.
-            let done = unsafe {
-                match action {
-                    VarAction::Unlet { force } => parser::unlet_lvalue(&target, force),
-                    VarAction::Lock { lock, deep } => lock_lvalue(&target, lock, deep),
-                }
+            let done = match action {
+                VarAction::Unlet { force } => parser::unlet_lvalue(&target, force),
+                VarAction::Lock { lock, deep } => lock_lvalue(&target, lock, deep),
             };
             failed = !done;
         }

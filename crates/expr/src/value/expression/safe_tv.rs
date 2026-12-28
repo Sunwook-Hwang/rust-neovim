@@ -649,6 +649,13 @@ pub(crate) fn dict_ref(v: &Value) -> Option<&Dict> {
     v.as_dict()
 }
 
+/// Runs `f` on a dictionary, unless `v` is no dictionary or a null one. `f` runs no script.
+#[inline]
+pub(crate) fn with_dict_mut<R>(v: &Value, f: impl FnOnce(&mut Dict) -> R) -> Option<R> {
+    let mut same = *v;
+    same.as_dict_mut().map(f)
+}
+
 /// Returns the lock level of a `DICT` `Value` (`2` when null).
 #[inline]
 pub(crate) fn dict_lock_val(v: &Value) -> i32 {

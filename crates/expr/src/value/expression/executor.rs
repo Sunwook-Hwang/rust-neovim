@@ -178,24 +178,19 @@ pub(crate) fn mod_op_in_place(a: &mut Value, b: &Value, op: &core::ffi::CStr) ->
     scalar(a) && scalar(b) && !(float && refuses_float) && mod_op_value(a, b, op) == 1
 }
 
-expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
-    let same = ptr::eq(a, b);
-    // SAFETY: `a` and `b` are live values and `op` is NUL-terminated; `b` is borrowed only when it
-    // is not `a`.
-    let (a, b, op) = unsafe {
-        let right = (!same).then(|| &*b);
+/// `eexe_mod_op()`, for code that calls the C name.
+///
+/// # Safety
+/// `a` and `b` are live values, which may be the same one, and `op` is a C string.
+#[unsafe(export_name = "eexe_mod_op")]
+pub unsafe extern "C" fn entry_eexe_mod_op(a: *mut Value, b: *const Value, op: *const u8) -> i32 {
+    // SAFETY: the caller's contract. `right` is a copy, as the operator moves or frees what `a` has.
+    let (a, right, op) = unsafe {
+        let right = evaluator::lvalue::OwnedValue::copy_of(&*b);
         (&mut *a, right, core::ffi::CStr::from_ptr(op.cast()))
     };
-    if let Some(b) = b {
-        return mod_op_value(a, b, op);
-    }
-    // `let l[0:1] .= l`: the operator moves or frees what `a` holds while it reads the right side.
-    let mut own = empty_value();
-    safe_tv::copy_temporary(a, &mut own);
-    let result = mod_op_value(a, &own, op);
-    safe_tv::clear_val(&mut own);
-    result
-});
+    mod_op_value(a, right.as_ref(), op)
+}
 
 #[cfg(test)]
 mod numeric_op_tests {

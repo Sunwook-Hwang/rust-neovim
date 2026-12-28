@@ -1595,20 +1595,20 @@ fn function_of_value<'t>(
     partial: Option<&mut Option<OwnedPartial>>,
 ) -> Option<CString> {
     let mut place = FunctionDict::default();
-    // SAFETY: the target was found just now, and no script ran since.
-    let mut value = unsafe {
-        match &lv.target {
-            Target::Item { item, .. } => {
-                let item = &**item;
-                place.item = Some(item.name().to_owned());
-                Some(&item.value)
-            }
-            Target::Lua(found) | Target::Variable(found) => Some(&**found),
-            _ => None,
-        }
+    let of_variable = match &lv.target {
+        Target::Lua | Target::Variable => lv
+            .slot()
+            .and_then(|slot| slot.with(|value| OwnedValue::copy_of(value))),
+        _ => None,
     };
+    let mut value = of_variable.as_ref().map(OwnedValue::as_ref);
     match &lv.target {
-        Target::Item { dict, .. } => place.dict = dict.as_ref().share_dict(),
+        Target::Item { dict, at } => {
+            let item = dict.as_ref().as_dict().and_then(|dict| dict.item_at(*at));
+            place.item = item.map(|item| item.name().to_owned());
+            place.dict = dict.as_ref().share_dict();
+            value = item.map(|item| &item.value);
+        }
         Target::NewKey { dict, key } => {
             place.dict = dict.as_ref().share_dict();
             place.new_key = Some(key.clone());

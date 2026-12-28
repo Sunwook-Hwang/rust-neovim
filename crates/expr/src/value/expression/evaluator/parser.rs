@@ -1497,74 +1497,68 @@ pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMod
     true
 }
 /// Removes what `lv` names; `force` is the `!` of `:unlet!`. False when that failed.
-///
-/// # Safety
-/// No script ran since `lv` was resolved.
-pub(super) unsafe fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
+pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
     let name = lv.name.bytes();
-    // SAFETY: the caller vouches for the containers of the target.
-    unsafe {
-        match &lv.target {
-            Target::Environment => {
-                // The name begins with the `$`.
+    match &lv.target {
+        Target::Environment => {
+            // The name begins with the `$`.
+            lv.with_terminated_name(|name| {
+                crate::environment::access::vim_unsetenv(&name[1..]);
+            });
+            true
+        }
+        Target::Whole => lv.with_terminated_name(|name| unlet_variable(name, force)),
+        Target::BlobIndex { .. } | Target::BlobRange { .. } => {
+            if !force {
                 lv.with_terminated_name(|name| {
-                    crate::environment::access::vim_unsetenv(&name[1..]);
+                    safe_tv::emit_string_error(c"E108: No such variable: \"%s\"", name);
                 });
             }
-            Target::Whole => {
-                return lv.with_terminated_name(|name| unlet_variable(name, force));
-            }
-            Target::BlobIndex { .. } | Target::BlobRange { .. } => {
-                if !force {
-                    lv.with_terminated_name(|name| {
-                        safe_tv::emit_string_error(c"E108: No such variable: \"%s\"", name);
-                    });
-                }
-                return force;
-            }
-            Target::ListRange { list, first, last } => {
-                let Some(list) = list.list_ptr() else {
-                    return false;
-                };
-                if refuse_locked((*list).lock, name) {
-                    return false;
-                }
-                tv_list_unlet_range(&mut (*list).items, *first, *last);
-            }
-            Target::ListItem { list, at } => {
-                let Some(list) = list.list_ptr() else {
-                    return false;
-                };
-                if refuse_locked((*list).lock, name) {
-                    return false;
-                }
-                if let Some(mut value) = (*list).items.remove(*at) {
-                    value.clear();
-                }
-            }
-            Target::Item { dict, item } => {
-                let (Some(dict), item) = (dict.dict_ptr(), *item) else {
-                    return false;
-                };
-                if refuse_locked((*dict).lock, name) {
-                    return false;
-                }
-                let name = (*item).name();
-                let watched_name = (*dict).is_watched().then(|| name.to_owned());
-                let place = (*dict).place_of(name.to_bytes());
-                if let Some(mut old) = place.and_then(|at| (*dict).take_at(at)) {
-                    if let Some(name) = watched_name {
-                        let change = watcher_change(None, Some(&old));
-                        notify_watchers(&mut OwnedDict::share(&mut *dict), &name, &change);
-                    }
-                    old.clear();
-                }
-            }
-            // `:unlet` does not resolve to a missing key.
-            Target::NewKey { .. } | Target::Lua(_) | Target::Variable(_) => return false,
+            force
         }
+        Target::ListRange { list, first, last } => {
+            if refuse_locked(safe_tv::list_lock_val(list.as_ref()), name) {
+                return false;
+            }
+            safe_tv::with_list_items(list.as_ref(), |items| {
+                tv_list_unlet_range(items, *first, *last);
+            })
+            .is_some()
+        }
+        Target::ListItem { list, at } => {
+            if refuse_locked(safe_tv::list_lock_val(list.as_ref()), name) {
+                return false;
+            }
+            let removed = safe_tv::with_list_items(list.as_ref(), |items| items.remove(*at));
+            if let Some(Some(mut value)) = removed {
+                value.clear();
+            }
+            removed.is_some()
+        }
+        Target::Item { dict, at } => {
+            if refuse_locked(safe_tv::dict_lock_val(dict.as_ref()), name) {
+                return false;
+            }
+            let removed = safe_tv::with_dict_mut(dict.as_ref(), |dict| {
+                let item = dict.item_at(*at)?;
+                let watched_name = dict.is_watched().then(|| item.name().to_owned());
+                Some((watched_name, dict.take_at(*at)?))
+            });
+            let Some(Some((watched_name, mut old))) = removed else {
+                return removed.is_some();
+            };
+            if let Some(name) = watched_name
+                && let Some(mut dict) = dict.as_ref().share_dict()
+            {
+                let change = watcher_change(None, Some(&old));
+                notify_watchers(&mut dict, &name, &change);
+            }
+            old.clear();
+            true
+        }
+        // `:unlet` does not resolve to a missing key.
+        Target::NewKey { .. } | Target::Lua | Target::Variable => false,
     }
-    true
 }
 /// `do_unlet()`: removes the variable `name`; `force` is the `!` of `:unlet!`. False when that failed.
 pub fn unlet_variable(name: &CStr, force: bool) -> bool {

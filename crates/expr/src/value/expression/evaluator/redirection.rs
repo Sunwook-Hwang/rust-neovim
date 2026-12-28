@@ -71,6 +71,5 @@ fn assign(lv: &LValue<'_>, text: &[u8], op: &CStr) {
     let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
     let mut value = OwnedValue::empty();
     safe_tv::set_string_bytes(value.as_mut(), text);
-    // SAFETY: both callers resolved `lv` just before.
-    unsafe { lv.assign(value.as_mut(), false, false, Some(op)) };
+    lv.assign(value.as_mut(), false, false, Some(op));
 }

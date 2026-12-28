@@ -3261,62 +3261,56 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(i64::from(result));
 }
 /// Locks or unlocks `lv`, `deep` levels down. False when there is nothing to lock there.
-///
-/// # Safety
-/// No script ran since `lv` was resolved.
-unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
+fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
     let name = lv.name.as_cstr();
-    // SAFETY: the caller vouches for the containers of the target.
-    unsafe {
-        match &lv.target {
-            lvalue::Target::Environment => {
+    let lock_slot = |slot: lvalue::Slot<'_>| {
+        slot.with(|value| item_lock(value, deep, lock, false));
+    };
+    match &lv.target {
+        lvalue::Target::Environment => {
+            safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
+            return false;
+        }
+        lvalue::Target::Whole | lvalue::Target::Variable => {
+            let Some(variable) = find_variable(lv.name.bytes(), false) else {
+                return false;
+            };
+            let fixed = |item: &mut DictItem| {
+                item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST)
+            };
+            if variable.with(fixed) {
                 safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                 return false;
             }
-            lvalue::Target::Whole | lvalue::Target::Variable(_) => {
-                let Some(variable) = find_variable(lv.name.bytes(), false) else {
-                    return false;
-                };
-                let fixed = |item: &mut DictItem| {
-                    item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST)
-                };
-                if variable.with(fixed) {
-                    safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
-                    return false;
+            variable.with(|item| {
+                if lock {
+                    item.flags |= 8;
+                } else {
+                    item.flags &= !8;
                 }
-                let value = variable.with(|item| {
-                    if lock {
-                        item.flags |= 8;
-                    } else {
-                        item.flags &= !8;
-                    }
-                    ptr::from_mut(&mut item.value)
-                });
                 if deep != 0 {
-                    item_lock(&mut *value, deep, lock, false);
+                    item_lock(&mut item.value, deep, lock, false);
                 }
+            });
+        }
+        _ if deep == 0 && lv.is_place() => {}
+        lvalue::Target::ListRange { list, first, last } => {
+            let len = safe_tv::list_ref(list.as_ref()).map_or(0, |list| list.items.len());
+            let end = last.map_or(len, |last| len.min(last + 1));
+            for at in *first..end {
+                lock_slot(lvalue::Slot::ListItem { list, at });
             }
-            _ if deep == 0 && lv.is_place() => {}
-            lvalue::Target::ListRange { list, first, last } => {
-                let len = safe_tv::list_ref(list.as_ref()).map_or(0, |list| list.items.len());
-                let end = last.map_or(len, |last| len.min(last + 1));
-                for at in *first..end {
-                    let value = lvalue::list_place(list.as_ref(), at);
-                    item_lock(&mut *value, deep, lock, false);
-                }
+        }
+        lvalue::Target::ListItem { .. } | lvalue::Target::Item { .. } | lvalue::Target::Lua => {
+            if let Some(slot) = lv.slot() {
+                lock_slot(slot);
             }
-            lvalue::Target::ListItem { list, at } => {
-                let value = lvalue::list_place(list.as_ref(), *at);
-                item_lock(&mut *value, deep, lock, false);
-            }
-            lvalue::Target::Item { item, .. } => item_lock(&mut (**item).value, deep, lock, false),
-            lvalue::Target::Lua(value) => item_lock(&mut **value, deep, lock, false),
-            // `:lockvar` does not resolve to a missing key.
-            lvalue::Target::BlobIndex { .. }
-            | lvalue::Target::BlobRange { .. }
-            | lvalue::Target::NewKey { .. } => {
-                return false;
-            }
+        }
+        // `:lockvar` does not resolve to a missing key.
+        lvalue::Target::BlobIndex { .. }
+        | lvalue::Target::BlobRange { .. }
+        | lvalue::Target::NewKey { .. } => {
+            return false;
         }
     }
     true
