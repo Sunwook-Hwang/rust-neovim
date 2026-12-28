@@ -453,17 +453,15 @@ mod owned_uv_storage_safe_tests {
 
     #[test]
     fn owned_uv_storage_is_16_byte_aligned_and_stable_across_move() {
-        let mut s0 = OwnedUvStorage::new_zeroed(0);
-        assert_eq!(s0.byte_len(), 16);
-        assert_eq!(s0.as_mut_ptr().addr() % 16, 0);
+        let mut small = OwnedUvStorage::new_zeroed(0);
+        assert_eq!(small.0.len(), 1);
+        assert_eq!(small.as_non_null().addr().get() % 16, 0);
 
-        let mut s1 = OwnedUvStorage::new_zeroed(97);
-        assert_eq!(s1.byte_len(), 112);
-        let ptr_before = s1.as_mut_ptr();
-        assert_eq!(ptr_before.addr() % 16, 0);
-        let mut moved = s1;
-        assert_eq!(moved.as_mut_ptr(), ptr_before);
-        assert_eq!(moved.byte_len(), 112);
+        let mut large = OwnedUvStorage::new_zeroed(97);
+        assert_eq!(large.0.len(), 7);
+        let before = large.as_non_null();
+        let mut moved = large;
+        assert_eq!(moved.as_non_null(), before);
     }
 
     #[test]

@@ -2692,44 +2692,31 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
     const HI: u64 = 0x8080_8080_8080_8080;
     const CASE: u64 = 0x2020_2020_2020_2020;
     let target = LO * u64::from(lower);
+    let hits = |word: &[u8; 8]| {
+        let word = u64::from_le_bytes(*word);
+        let other = (word | CASE) ^ target;
+        (other.wrapping_sub(LO) & !other & HI) | (word & HI)
+    };
+    let (words, rest) = haystack.as_chunks::<8>();
+    let (pairs, single) = words.as_chunks::<2>();
     let mut base = 0usize;
-    let mut chunks16 = haystack.chunks_exact(16);
-    for chunk in &mut chunks16 {
-        let w0 = u64::from_le_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
-        let w1 = u64::from_le_bytes([
-            chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15],
-        ]);
-        let d0 = (w0 | CASE) ^ target;
-        let d1 = (w1 | CASE) ^ target;
-        let h0 = (d0.wrapping_sub(LO) & !d0 & HI) | (w0 & HI);
-        let h1 = (d1.wrapping_sub(LO) & !d1 & HI) | (w1 & HI);
-        if (h0 | h1) != 0 {
-            return if h0 != 0 {
-                Some(base + (h0.trailing_zeros() >> 3) as usize)
-            } else {
-                Some(base + 8 + (h1.trailing_zeros() >> 3) as usize)
-            };
+    for [first, second] in pairs {
+        let (first, second) = (hits(first), hits(second));
+        if (first | second) != 0 {
+            let (lane, word) = if first != 0 { (0, first) } else { (8, second) };
+            return Some(base + lane + (word.trailing_zeros() >> 3) as usize);
         }
         base += 16;
     }
-
-    let rem = chunks16.remainder();
-    let mut chunks8 = rem.chunks_exact(8);
-    for chunk in &mut chunks8 {
-        let w = u64::from_le_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
-        let d = (w | CASE) ^ target;
-        let h = (d.wrapping_sub(LO) & !d & HI) | (w & HI);
-        if h != 0 {
-            return Some(base + (h.trailing_zeros() >> 3) as usize);
+    for word in single {
+        let word = hits(word);
+        if word != 0 {
+            return Some(base + (word.trailing_zeros() >> 3) as usize);
         }
         base += 8;
     }
 
-    for (offset, &b) in chunks8.remainder().iter().enumerate() {
+    for (offset, &b) in rest.iter().enumerate() {
         if (b | 0x20) == lower || b >= 0x80 {
             return Some(base + offset);
         }

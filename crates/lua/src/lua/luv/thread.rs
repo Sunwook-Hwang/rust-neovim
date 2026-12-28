@@ -265,12 +265,15 @@ fn luv_thread_gc(s: LuvStack) -> i32 {
     0
 }
 
+/// The stack of a new thread. Without a size libuv takes the limit of the process (`RLIMIT_STACK`),
+/// 8 MiB unless somebody changed it; the default of Rust is a quarter of that.
 fn requested_stack_size(opts: &ThreadOptions) -> usize {
-    if (opts.flags & 1) == 0 || opts.stack_size == 0 {
-        return 0;
-    }
+    const DEFAULT: usize = 8 << 20;
     const PAGE_SIZE: usize = 16384;
     const MIN_STACK: usize = 65536;
+    if (opts.flags & 1) == 0 || opts.stack_size == 0 {
+        return DEFAULT;
+    }
     let rounded = opts.stack_size.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     rounded.max(MIN_STACK)
 }
@@ -326,11 +329,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
     let worker_notify = Arc::clone(&notify_storage);
     let worker_args = captured.args;
 
-    let mut builder = std::thread::Builder::new();
-    let stack_size = requested_stack_size(&options);
-    if stack_size != 0 {
-        builder = builder.stack_size(stack_size);
-    }
+    let builder = std::thread::Builder::new().stack_size(requested_stack_size(&options));
     let join_handle = match builder.spawn(move || {
         let tid = native_thread::uv_thread_self();
         {
