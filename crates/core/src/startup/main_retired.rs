@@ -87,7 +87,6 @@ use crate::ffi::libc_ext::tcdrain;
 use crate::ffi::libc_ext::{setbuf, stdout};
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
 use crate::options::option_retired::c_set_options_bin as set_options_bin;
-use crate::runtime_rs::uv::error::UvError;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
@@ -301,13 +300,9 @@ pub(super) fn scan_buffer_readonly() {
 }
 
 pub(super) fn scan_api_info() {
-    use std::io::Write;
     let data = crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_metadata_raw();
     let bytes = crate::script::api_value::string_bytes(&data);
-    if let Err(err) = std::io::stdout().write_all(bytes) {
-        let code = err
-            .raw_os_error()
-            .map_or(UvError::INVALID, UvError::from_sys_error);
+    if let Err(code) = crate::runtime_rs::uv::fs::write_all(1, bytes) {
         crate::message::semsg_fmt(
             c"E5420: Failed to write to file: %s",
             &[Some(code.text()).into()],

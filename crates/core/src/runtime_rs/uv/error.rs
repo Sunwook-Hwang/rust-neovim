@@ -12,6 +12,14 @@ impl UvError {
     pub const BUSY: Self = Self(if cfg!(windows) { -4082 } else { -16 });
     pub(crate) const NO_MEMORY: Self = Self(if cfg!(windows) { -4057 } else { -12 });
     pub const BROKEN_PIPE: Self = Self(if cfg!(windows) { -4047 } else { -32 });
+    pub const TRY_AGAIN: Self = Self(if cfg!(windows) {
+        -4088
+    } else if cfg!(any(target_os = "linux", target_os = "android")) {
+        -11
+    } else {
+        -35
+    });
+    pub const UNKNOWN: Self = Self(-4094);
     pub const NOT_FOUND: Self = Self(if cfg!(windows) { -4058 } else { -2 });
     pub const NO_BUFFER_SPACE: Self = Self(if cfg!(windows) {
         -4060

@@ -5,7 +5,7 @@ pub use super::backend::libuv::{
     open, realpath, rename, rmdir, stat, unlink, utime,
 };
 
-pub use super::backend::libuv::fs_extra::write;
+pub use super::backend::libuv::fs_extra::{write, write_all};
 
 pub fn open_flags(flags: &str) -> Option<i32> {
     // UV_FS_O_SYNC uses each target's O_SYNC, or FILE_FLAG_WRITE_THROUGH on Windows.
