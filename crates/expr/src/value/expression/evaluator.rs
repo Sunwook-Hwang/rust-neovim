@@ -2476,13 +2476,10 @@ fn callback_of_name(arg: &Value) -> Option<Callback> {
         None => return Some(Callback::None),
         Some(_) => {}
     }
-    let script_local = userfunc::OwnedXString::from_raw(if arg.kind == STRING {
-        // SAFETY: the name is NUL-terminated; the answer is null or a new allocation of ours.
-        unsafe { userfunc::reovim_user_get_scriptlocal_funcname(name.as_ptr().cast_mut().cast()) }
-    } else {
-        ptr::null_mut()
-    });
-    let name = FuncName::new(script_local.as_cstr().unwrap_or(name));
+    let script_local = (arg.kind == STRING)
+        .then(|| userfunc::scriptlocal_function_name(name))
+        .flatten();
+    let name = FuncName::new(script_local.as_deref().unwrap_or(name));
     Some(Callback::Func(name.referenced()))
 }
 /// The callback `arg` stands for, with a reference of its own; `None` after the error E921.
@@ -3047,7 +3044,7 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     };
     let translated = (args[0].kind == STRING).then(|| userfunc::leading_function_name(name, 3).0);
     let name = match &translated {
-        Some(translated) => match translated.as_cstr() {
+        Some(translated) => match translated.as_deref() {
             Some(translated) => translated,
             None => {
                 userfunc::emit_funcname_error(c"E117: Unknown function: %s", name);
@@ -3951,20 +3948,18 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                     .cast_mut()
             }
         };
-        let mut translated = userfunc::OwnedXString::null();
+        let mut translated = None;
         if (string && !CStr::from_ptr(name.cast()).to_bytes().contains(&b'#')) || funcref {
-            let mut p = name;
-            translated = userfunc::OwnedXString::from_raw(
-                userfunc::reovim_user_save_function_name(&mut p, false, 15, ptr::null_mut()),
-            );
-            if *p != 0 {
+            let (found, whole) = userfunc::whole_function_name(CStr::from_ptr(name.cast()));
+            translated = found;
+            if !whole {
                 name = ptr::null_mut();
             }
         }
         if name.is_null()
             || *name == 0
             || (string && (*name).is_ascii_digit())
-            || (funcref && translated.is_null())
+            || (funcref && translated.is_none())
         {
             let detail = if string {
                 safe_tv::get_string_buf(&args[0], &mut buf)
@@ -3975,32 +3970,21 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                 name
             };
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), detail);
-        } else if !translated.is_null()
-            && if funcref {
-                !crate::value::function::exists(
-                    CStr::from_ptr(translated.as_ptr().cast()).to_bytes(),
-                )
+        } else if translated.as_ref().is_some_and(|name| {
+            if funcref {
+                !crate::value::function::exists(name.to_bytes())
             } else {
-                !translated
-                    .as_cstr()
-                    .is_some_and(|name| userfunc::translated_function_exists(name.to_bytes()))
+                !userfunc::translated_function_exists(name.to_bytes())
             }
-        {
+        }) {
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E700: Unknown function: %s".as_ptr().cast(),
                 name,
             );
         } else {
             let written = CStr::from_ptr(name.cast());
-            let bytes = written.to_bytes();
-            let script_local = if bytes.starts_with(b"s:") || bytes.starts_with(b"<SID>") {
-                userfunc::OwnedXString::from_raw(userfunc::reovim_user_get_scriptlocal_funcname(
-                    name,
-                ))
-            } else {
-                userfunc::OwnedXString::null()
-            };
-            let written = script_local.as_cstr().unwrap_or(written);
+            let script_local = userfunc::scriptlocal_function_name(written);
+            let written = script_local.as_deref().unwrap_or(written);
             let plan = match plan_common_function_args(args) {
                 Ok(plan) => Some(plan),
                 Err(CommonFuncArgError::InvalidDict) => None,
@@ -4028,9 +4012,9 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                     let function = if let Some(old @ PartialFunction::Bound(_)) = old_function {
                         old.clone()
                     } else if funcref
-                        && let Some(found) = crate::value::function::find(
-                            CStr::from_ptr(translated.as_ptr().cast()).to_bytes(),
-                        )
+                        && let Some(found) = translated
+                            .as_ref()
+                            .and_then(|name| crate::value::function::find(name.to_bytes()))
                     {
                         PartialFunction::Bound(found)
                     } else {

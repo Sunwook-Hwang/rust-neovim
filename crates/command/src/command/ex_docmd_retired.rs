@@ -417,7 +417,7 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as stat
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_throwpoint as v_throwpoint;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
-pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname as get_scriptlocal_funcname;
+pub(super) use crate::value::expression::evaluator::userfunc::scriptlocal_function_name;
 pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
 /// Sets the global value of a string option as the editor itself, not a script, would.

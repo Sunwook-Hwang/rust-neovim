@@ -86,6 +86,12 @@ pub fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]) {
     eu::add_defer(name, args);
 }
 #[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_scriptlocal_function_name(
+    name: &core::ffi::CStr,
+) -> Option<std::ffi::CString> {
+    eu::scriptlocal_function_name(name)
+}
+#[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef> {
     eu::current_call()
 }
@@ -371,7 +377,7 @@ mod c6b {
         ee::userfunc::invoke_all_defer_native()
     );
     e!(safe reovim_upcall_l4e_e_user_can_add_defer, () -> B, ee::userfunc::reovim_user_can_add_defer());
-    e!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (a: *mut u8) -> *mut u8, ee::userfunc::reovim_user_get_scriptlocal_funcname(a));
+
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr) {
         ee::userfunc::func_ref(name);

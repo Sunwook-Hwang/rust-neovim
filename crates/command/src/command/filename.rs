@@ -1048,16 +1048,9 @@ pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *con
         return filename_error_text(13);
     }
     let option = optset.text();
-    let text = option.read();
-    // SAFETY: the text is held while its script-local name is built, and that is an allocation of
-    // its own.
-    let name = unsafe {
-        let name =
-            super::ex_docmd_retired::get_scriptlocal_funcname(text.as_ptr().cast_mut().cast());
-        (!name.is_null()).then(|| OptionText::from_raw(name))
-    };
+    let name = super::ex_docmd_retired::scriptlocal_function_name(option.read().as_ref());
     if let Some(name) = name {
-        drop(option.replace(name));
+        drop(option.replace(OptionText::copy_of(name.to_bytes())));
     }
     ptr::null()
 }

@@ -152,7 +152,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_dump_userfunc_stats();
     pub safe fn reovim_upcall_l4e_e_invoke_all_defer();
     pub safe fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
-    pub fn reovim_upcall_l4e_e_user_get_scriptlocal_funcname(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
@@ -308,6 +307,10 @@ unsafe extern "Rust" {
     ) -> Option<crate::value::owned::OwnedList>;
     /// Calls the function `name` with `args`, which it has from now on, when the running one ends.
     pub safe fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]);
+    /// The function `name` with its `s:` or `<SID>` spelled out; `None` when it has none.
+    pub safe fn reovim_upcall_l4e_e_scriptlocal_function_name(
+        name: &core::ffi::CStr,
+    ) -> Option<std::ffi::CString>;
     pub safe fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef>;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     /// Reads the command line of `command`; `parsed` is the parse information of the command crate.
@@ -650,6 +653,12 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_clear_function(_: &Function) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_scriptlocal_function_name(
+        _: &core::ffi::CStr,
+    ) -> Option<std::ffi::CString> {
+        None
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef> {
         None
     }
@@ -710,7 +719,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
         reovim_upcall_l4e_e_tv_dict_watcher_notify(crate::value::DictHandle, U, *mut Tv, *mut Tv);
-        reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);

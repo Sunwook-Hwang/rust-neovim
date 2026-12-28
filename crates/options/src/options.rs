@@ -432,17 +432,23 @@ pub extern "C" fn reovim_did_set_filetype_or_syntax(args: &mut OptionSet<'_>) ->
     args.value_checked = true;
     ptr::null()
 }
-option_cb!(reovim_did_set_optexpr, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_optexpr(args: &mut OptionSet<'_>) -> *const u8 {
     let option = args.text();
-    let name = crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_get_scriptlocal_funcname(option.read().as_ptr().cast_mut().cast());
-    if !name.is_null() { drop(option.replace(OptionText::from_raw(name))); }
+    let name = crate::upcalls_l4_eval::reovim_upcall_l4e_e_scriptlocal_function_name(
+        option.read().as_ref(),
+    );
+    if let Some(name) = name {
+        drop(option.replace(OptionText::copy_of(name.to_bytes())));
+    }
     ptr::null()
-});
-option_cb!(reovim_did_set_foldexpr, (args:&mut OptionSet<'_>) -> *const u8, {
+}
+pub extern "C" fn reovim_did_set_foldexpr(args: &mut OptionSet<'_>) -> *const u8 {
     reovim_did_set_optexpr(args);
-    if crate::upcalls_l2::reovim_upcall_l2_fold_method_expr(args.window.as_ref()) { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut args.window); }
+    if crate::upcalls_l2::reovim_upcall_l2_fold_method_expr(args.window.as_ref()) {
+        crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut args.window);
+    }
     ptr::null()
-});
+}
 pub extern "C" fn reovim_did_set_foldignore(args: &mut OptionSet<'_>) -> *const u8 {
     if crate::upcalls_l2::reovim_upcall_l2_fold_method_indent(args.window.as_ref()) {
         crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut args.window);

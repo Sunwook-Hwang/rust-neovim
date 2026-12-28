@@ -164,7 +164,7 @@ c!(reovim_upcall_l4e_e_set_reg_var, (N));
 c!(reovim_upcall_l4e_e_dump_userfunc_stats, ());
 c!(reovim_upcall_l4e_e_invoke_all_defer, ());
 c!(reovim_upcall_l4e_e_user_can_add_defer, () -> B);
-c!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (*mut u8) -> *mut u8);
+r!(reovim_upcall_l4e_e_scriptlocal_function_name, (&core::ffi::CStr) -> Option<std::ffi::CString>);
 r!(reovim_upcall_l4e_e_func_ref, (&core::ffi::CStr));
 r!(reovim_upcall_l4e_e_func_unref, (&core::ffi::CStr));
 r!(reovim_upcall_l4e_x_refuses_function, (&Dict, &core::ffi::CStr) -> B);
