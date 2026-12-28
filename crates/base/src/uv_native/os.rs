@@ -30,17 +30,8 @@ fn last_errno() -> i32 {
 }
 
 fn clear_errno() {
-    // SAFETY: Platform errno pointer is always valid for the current thread.
-    unsafe {
-        #[cfg(target_os = "macos")]
-        {
-            *libc_ext::__error() = 0;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            *libc_ext::__errno_location() = 0;
-        }
-    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    libc_ext::errno_cell().set(0);
 }
 
 #[derive(Default)]

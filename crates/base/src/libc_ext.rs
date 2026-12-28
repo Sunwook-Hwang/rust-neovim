@@ -551,39 +551,119 @@ fn dl_last_error() -> Option<std::ffi::CString> {
     (!text.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(text) }.to_owned())
 }
 
-/// Owned, initialized `pthread_attr_t` that destroys itself on drop.
+/// A borrowed reference to a live `pthread_t` guaranteed to remain alive for `'a`.
+///
+/// Constructible only via [`LiveThread::from_raw`], which places the liveness obligation
+/// on the caller (analogous to `std::os::fd::BorrowedFd::borrow_raw`).
 #[cfg(unix)]
-#[repr(C, align(8))]
-pub struct PthreadAttr([u8; 64]);
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct LiveThread<'a> {
+    tid: usize,
+    _life: core::marker::PhantomData<(*const (), &'a ())>,
+}
 
 #[cfg(unix)]
-impl PthreadAttr {
-    pub fn with_stack_size(stack_size: usize) -> Result<Self, i32> {
-        let mut attr = Self([0u8; 64]);
-        let init_rc = pthread_attr_init(&mut attr);
-        if init_rc != 0 {
-            core::mem::forget(attr);
-            return Err(-init_rc);
-        }
-        let set_rc = pthread_attr_setstacksize(&mut attr, stack_size);
-        if set_rc != 0 {
-            return Err(-set_rc);
-        }
-        Ok(attr)
-    }
-
+impl<'a> LiveThread<'a> {
+    /// # Safety
+    /// `tid` must identify a live `pthread_t` for the entire lifetime `'a`.
     #[inline]
-    pub const fn as_ptr(&self) -> *const c_void {
-        (&raw const self.0).cast()
+    pub const unsafe fn from_raw(tid: usize) -> Self {
+        Self {
+            tid,
+            _life: core::marker::PhantomData,
+        }
     }
 }
 
-#[cfg(unix)]
-impl Drop for PthreadAttr {
-    fn drop(&mut self) {
-        let _ = pthread_attr_destroy(self);
+/// The calling thread's `pthread_t`; `!Send + !Sync` so it is always live on the thread
+/// that created it.
+#[cfg(target_os = "linux")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CurrentThread {
+    tid: usize,
+    _not_send_sync: core::marker::PhantomData<*const ()>,
+}
+
+#[cfg(target_os = "linux")]
+impl CurrentThread {
+    #[inline]
+    pub fn current() -> Self {
+        Self {
+            tid: pthread_self(),
+            _not_send_sync: core::marker::PhantomData,
+        }
     }
 }
+
+/// ABI-compatible `struct sched_param` buffer (8 bytes on macOS, 4 bytes on Linux).
+#[cfg(unix)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SchedParam {
+    pub sched_priority: c_int,
+    _opaque: [u8; 4],
+}
+
+#[cfg(unix)]
+impl SchedParam {
+    #[inline]
+    pub const fn zeroed() -> Self {
+        Self {
+            sched_priority: 0,
+            _opaque: [0; 4],
+        }
+    }
+}
+
+/// 64-byte buffer for `pthread_getname_np`.
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ThreadNameBuf(pub [u8; 64]);
+
+/// Exact length parameter (`64`) paired with [`ThreadNameBuf`].
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ThreadNameLen(usize);
+
+#[cfg(unix)]
+pub const THREAD_NAME_LEN: ThreadNameLen = ThreadNameLen(64);
+
+/// 128-byte, 8-byte-aligned `cpu_set_t` buffer (`CPU_SETSIZE = 1024` bits on Linux).
+#[cfg(target_os = "linux")]
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct LinuxCpuSet(pub [u8; 128]);
+
+/// Exact size parameter (`128`) paired with [`LinuxCpuSet`].
+#[cfg(target_os = "linux")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CpuSetSize(usize);
+
+#[cfg(target_os = "linux")]
+pub const LINUX_CPU_SET_SIZE: CpuSetSize = CpuSetSize(128);
+
+/// Socket option name known to take a single `c_int` value in `setsockopt`.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SockOptIntName(c_int);
+
+#[cfg(target_os = "macos")]
+pub const SO_NOSIGPIPE: SockOptIntName = SockOptIntName(0x1022);
+
+/// Exact option length (`size_of::<c_int>()`) paired with `&c_int` in `setsockopt_int`.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SockOptIntLen(u32);
+
+#[cfg(target_os = "macos")]
+pub const SOCKOPT_INT_LEN: SockOptIntLen = SockOptIntLen(core::mem::size_of::<c_int>() as u32);
 
 /// 72-byte, 8-byte-aligned buffer matching `struct termios` on Unix targets
 /// (`sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
@@ -749,8 +829,14 @@ unsafe extern "C" {
     pub fn _NSGetEnviron() -> *mut *mut *mut u8;
     #[cfg(target_os = "macos")]
     pub safe fn __error() -> *mut i32;
+    #[cfg(target_os = "macos")]
+    #[link_name = "__error"]
+    pub safe fn errno_cell() -> &'static core::cell::Cell<i32>;
     #[cfg(target_os = "linux")]
     pub safe fn __errno_location() -> *mut i32;
+    #[cfg(target_os = "linux")]
+    #[link_name = "__errno_location"]
+    pub safe fn errno_cell() -> &'static core::cell::Cell<i32>;
     #[cfg(any(target_os = "ios", target_os = "freebsd"))]
     pub safe fn __error() -> *mut i32;
     #[cfg(target_os = "android")]
@@ -1024,47 +1110,57 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn pthread_self() -> usize;
     #[cfg(unix)]
-    pub fn pthread_create(
-        thread: *mut usize,
-        attr: *const c_void,
-        start_routine: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-        arg: *mut c_void,
+    pub safe fn pthread_getschedparam(
+        thread: LiveThread<'_>,
+        policy: &mut c_int,
+        param: &mut SchedParam,
     ) -> c_int;
     #[cfg(unix)]
-    pub fn pthread_join(thread: usize, retval: *mut *mut c_void) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_detach(thread: usize) -> c_int;
-    #[cfg(unix)]
-    safe fn pthread_attr_init(attr: &mut PthreadAttr) -> c_int;
-    #[cfg(unix)]
-    safe fn pthread_attr_destroy(attr: &mut PthreadAttr) -> c_int;
-    #[cfg(unix)]
-    safe fn pthread_attr_setstacksize(attr: &mut PthreadAttr, stacksize: usize) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_getschedparam(thread: usize, policy: *mut c_int, param: *mut c_void) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_setschedparam(thread: usize, policy: c_int, param: *const c_void) -> c_int;
+    pub safe fn pthread_setschedparam(
+        thread: LiveThread<'_>,
+        policy: c_int,
+        param: &SchedParam,
+    ) -> c_int;
     #[cfg(unix)]
     pub safe fn sched_get_priority_min(policy: c_int) -> c_int;
     #[cfg(unix)]
     pub safe fn sched_get_priority_max(policy: c_int) -> c_int;
     #[cfg(unix)]
-    pub fn pthread_getname_np(thread: usize, name: *mut c_char, len: usize) -> c_int;
+    pub safe fn pthread_getname_np(
+        thread: LiveThread<'_>,
+        name: &mut ThreadNameBuf,
+        len: ThreadNameLen,
+    ) -> c_int;
     #[cfg(target_os = "macos")]
     pub safe fn pthread_setname_np(name: crate::cstr_arg::CStrArg<'_>) -> c_int;
     #[cfg(target_os = "linux")]
-    pub fn pthread_setname_np(thread: usize, name: *const c_char) -> c_int;
+    pub safe fn pthread_setname_np(
+        thread: CurrentThread,
+        name: crate::cstr_arg::CStrArg<'_>,
+    ) -> c_int;
     #[cfg(target_os = "linux")]
     pub safe fn sched_getcpu() -> c_int;
     #[cfg(target_os = "linux")]
-    pub fn pthread_getaffinity_np(thread: usize, cpusetsize: usize, cpuset: *mut c_void) -> c_int;
+    pub safe fn pthread_getaffinity_np(
+        thread: LiveThread<'_>,
+        cpusetsize: CpuSetSize,
+        cpuset: &mut LinuxCpuSet,
+    ) -> c_int;
     #[cfg(target_os = "linux")]
-    pub fn pthread_setaffinity_np(thread: usize, cpusetsize: usize, cpuset: *const c_void)
-    -> c_int;
+    pub safe fn pthread_setaffinity_np(
+        thread: LiveThread<'_>,
+        cpusetsize: CpuSetSize,
+        cpuset: &LinuxCpuSet,
+    ) -> c_int;
     #[cfg(unix)]
     pub fn pipe(fds: *mut c_int) -> c_int;
     #[cfg(unix)]
-    pub fn socketpair(domain: c_int, kind: c_int, protocol: c_int, sv: *mut c_int) -> c_int;
+    pub safe fn socketpair(
+        domain: c_int,
+        kind: c_int,
+        protocol: c_int,
+        sv: &mut [c_int; 2],
+    ) -> c_int;
     #[cfg(unix)]
     pub safe fn isatty(fd: c_int) -> c_int;
     #[cfg(unix)]
@@ -1075,18 +1171,19 @@ unsafe extern "C" {
         value: *mut c_void,
         option_len: *mut u32,
     ) -> c_int;
-    #[cfg(unix)]
-    pub fn setsockopt(
+    #[cfg(target_os = "macos")]
+    #[link_name = "setsockopt"]
+    pub safe fn setsockopt_int(
         socket: c_int,
         level: c_int,
-        name: c_int,
-        value: *const c_void,
-        option_len: u32,
+        name: SockOptIntName,
+        value: &c_int,
+        option_len: SockOptIntLen,
     ) -> c_int;
     #[cfg(unix)]
     pub fn getsockname(socket: c_int, address: *mut c_void, address_len: *mut u32) -> c_int;
     #[cfg(target_os = "macos")]
-    pub fn arc4random_buf(buf: *mut c_void, nbytes: usize);
+    pub safe fn arc4random() -> u32;
     #[cfg(unix)]
     pub safe fn tzset();
     #[cfg(unix)]

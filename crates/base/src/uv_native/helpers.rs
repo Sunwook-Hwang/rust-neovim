@@ -5,11 +5,10 @@
 
 #![allow(dead_code)]
 
-use core::ffi::{c_int, c_void};
+use core::ffi::c_int;
 use core::mem::ManuallyDrop;
-use core::ptr;
 use std::fs::File;
-use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 
 use crate::ffi::libc_ext;
@@ -55,9 +54,6 @@ const SO_TYPE: c_int = 0x1008;
 const SO_TYPE: c_int = 3;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SO_TYPE: c_int = 3;
-
-#[cfg(target_os = "macos")]
-const SO_NOSIGPIPE: c_int = 0x1022;
 
 // libuv handle kind discriminants
 const UV_UNKNOWN_HANDLE: i32 = 0;
@@ -153,27 +149,24 @@ pub fn socketpair_owned(
         return Err(-EINVAL);
     }
     let mut raw = [-1i32; 2];
-    // SAFETY: `raw` is a writable `[i32; 2]`; on success both fresh sockets are wrapped in
-    // `OwnedFd` (closing automatically on error) and marked `SO_NOSIGPIPE` on macOS.
-    let pair = unsafe {
-        if libc_ext::socketpair(AF_UNIX, kind, protocol, raw.as_mut_ptr()) != 0 {
-            return Err(last_neg_errno());
+    if libc_ext::socketpair(AF_UNIX, kind, protocol, &mut raw) != 0 {
+        return Err(last_neg_errno());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let one: c_int = 1;
+        for fd in raw {
+            let _ = libc_ext::setsockopt_int(
+                fd,
+                SOL_SOCKET,
+                libc_ext::SO_NOSIGPIPE,
+                &one,
+                libc_ext::SOCKOPT_INT_LEN,
+            );
         }
-        #[cfg(target_os = "macos")]
-        {
-            let one: c_int = 1;
-            for fd in raw {
-                let _ = libc_ext::setsockopt(
-                    fd,
-                    SOL_SOCKET,
-                    SO_NOSIGPIPE,
-                    (&raw const one).cast(),
-                    core::mem::size_of::<c_int>() as u32,
-                );
-            }
-        }
-        [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])]
-    };
+    }
+    // SAFETY: `socketpair` just created two fresh, uniquely owned descriptors in `raw`.
+    let pair = unsafe { [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])] };
     let rc = configure_fd_pair(&pair, flags0, flags1);
     if rc != 0 {
         return Err(rc);
@@ -251,8 +244,10 @@ pub fn random_fill(slice: &mut [u8]) -> i32 {
     }
     #[cfg(target_os = "macos")]
     {
-        // SAFETY: `slice` is a valid writable slice of `slice.len()` bytes.
-        unsafe { libc_ext::arc4random_buf(slice.as_mut_ptr().cast(), slice.len()) };
+        for chunk in slice.chunks_mut(4) {
+            let bytes = libc_ext::arc4random().to_ne_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
         0
     }
     #[cfg(not(target_os = "macos"))]

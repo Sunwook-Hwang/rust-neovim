@@ -5,12 +5,11 @@
 
 #![allow(dead_code)]
 
-use core::ffi::{CStr, c_int, c_void};
-use core::ptr;
+use core::ffi::{CStr, c_int};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::cstr_arg::CStrArg;
-use crate::ffi::libc_ext::{self, PthreadAttr};
+use crate::ffi::libc_ext::{self, LiveThread, SchedParam, THREAD_NAME_LEN, ThreadNameBuf};
 
 const EINVAL: i32 = 22;
 const ERANGE: i32 = 34;
@@ -21,9 +20,6 @@ const ENOTSUP: i32 = 45;
 const ENOTSUP: i32 = 95;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const ENOTSUP: i32 = 95;
-
-// libuv `uv_thread_create_flags`
-const UV_THREAD_HAS_STACK_SIZE: u32 = 1;
 
 // libuv `UV_THREAD_PRIORITY_*` levels (matched by `lua/luv/constants.rs`)
 const UV_THREAD_PRIORITY_HIGHEST: i32 = 2;
@@ -38,109 +34,27 @@ pub struct ThreadOptions {
     pub stack_size: usize,
 }
 
-#[repr(C)]
-struct SchedParam {
-    sched_priority: c_int,
-    _opaque: [u8; 4],
-}
-
 #[inline]
 fn neg_err(rc: c_int) -> i32 {
     if rc == 0 { 0 } else { -rc }
 }
 
 // ---------------------------------------------------------------------------
-// Thread lifecycle (`uv_thread_self/create_ex/join/detach`)
+// Thread identity (`uv_thread_self`)
 // ---------------------------------------------------------------------------
-
-struct ThreadStartPayload {
-    entry: unsafe extern "C" fn(*mut c_void),
-    arg: *mut c_void,
-}
-
-fn requested_stack_size(opts: &ThreadOptions) -> usize {
-    if (opts.flags & UV_THREAD_HAS_STACK_SIZE) == 0 || opts.stack_size == 0 {
-        return 0;
-    }
-    const PAGE_SIZE: usize = 16384;
-    const MIN_STACK: usize = 65536;
-    let rounded = opts.stack_size.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-    rounded.max(MIN_STACK)
-}
-
-unsafe extern "C" fn thread_trampoline(raw: *mut c_void) -> *mut c_void {
-    // SAFETY: `raw` was allocated via `Box::into_raw` in `uv_thread_create_ex` with a valid
-    // caller-supplied entry function and argument pointer.
-    unsafe {
-        let payload = Box::from_raw(raw.cast::<ThreadStartPayload>());
-        (payload.entry)(payload.arg);
-    }
-    ptr::null_mut()
-}
 
 pub fn uv_thread_self() -> usize {
     libc_ext::pthread_self()
-}
-
-/// # Safety
-/// `entry` and `arg` must be valid for the spawned thread.
-pub unsafe fn uv_thread_create_ex(
-    params: Option<&ThreadOptions>,
-    entry: unsafe extern "C" fn(*mut c_void),
-    arg: *mut c_void,
-) -> Result<usize, i32> {
-    let stack_size = params.map_or(0, requested_stack_size);
-    let attr_guard = if stack_size != 0 {
-        Some(PthreadAttr::with_stack_size(stack_size)?)
-    } else {
-        None
-    };
-
-    let payload = Box::into_raw(Box::new(ThreadStartPayload { entry, arg }));
-    let attr_ptr = attr_guard.as_ref().map_or(ptr::null(), PthreadAttr::as_ptr);
-    let mut tid = 0usize;
-    // SAFETY: `tid`, `attr_ptr`, `thread_trampoline`, and `payload` are valid for `pthread_create`;
-    // if creation fails, reclaim `payload` immediately.
-    let rc = unsafe {
-        let rc =
-            libc_ext::pthread_create(&raw mut tid, attr_ptr, thread_trampoline, payload.cast());
-        if rc != 0 {
-            drop(Box::from_raw(payload));
-        }
-        rc
-    };
-    if rc == 0 { Ok(tid) } else { Err(-rc) }
-}
-
-/// # Safety
-/// `tid` must be a joinable `pthread_t`.
-pub unsafe fn uv_thread_join(tid: usize) -> i32 {
-    // SAFETY: Caller supplies a valid joinable `pthread_t`.
-    neg_err(unsafe { libc_ext::pthread_join(tid, ptr::null_mut()) })
-}
-
-/// # Safety
-/// `tid` must be a detachable `pthread_t`.
-pub unsafe fn uv_thread_detach(tid: usize) -> i32 {
-    // SAFETY: Caller supplies a valid detachable `pthread_t`.
-    neg_err(unsafe { libc_ext::pthread_detach(tid) })
 }
 
 // ---------------------------------------------------------------------------
 // Thread priority (`uv_thread_getpriority`, `uv_thread_setpriority`)
 // ---------------------------------------------------------------------------
 
-/// # Safety
-/// `tid` must identify a live thread.
-unsafe fn get_thread_sched_param(tid: usize) -> Result<(c_int, SchedParam), i32> {
+fn get_thread_sched_param(thread: LiveThread<'_>) -> Result<(c_int, SchedParam), i32> {
     let mut policy: c_int = 0;
-    let mut param = SchedParam {
-        sched_priority: 0,
-        _opaque: [0; 4],
-    };
-    // SAFETY: `tid` is live and `policy`/`param` are valid writable buffers.
-    let rc =
-        unsafe { libc_ext::pthread_getschedparam(tid, &raw mut policy, (&raw mut param).cast()) };
+    let mut param = SchedParam::zeroed();
+    let rc = libc_ext::pthread_getschedparam(thread, &mut policy, &mut param);
     if rc != 0 {
         Err(-rc)
     } else {
@@ -166,8 +80,9 @@ fn map_thread_priority(priority: i32, min: c_int, max: c_int) -> Option<c_int> {
 /// # Safety
 /// `tid` must identify a live thread.
 pub unsafe fn uv_thread_getpriority(tid: usize) -> Result<i32, i32> {
-    // SAFETY: Caller guarantees `tid` identifies a live thread.
-    let (_, param) = unsafe { get_thread_sched_param(tid) }?;
+    // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
+    let thread = unsafe { LiveThread::from_raw(tid) };
+    let (_, param) = get_thread_sched_param(thread)?;
     Ok(param.sched_priority)
 }
 
@@ -177,8 +92,9 @@ pub unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> Result<(), i32
     if !(UV_THREAD_PRIORITY_LOWEST..=UV_THREAD_PRIORITY_HIGHEST).contains(&priority) {
         return Err(-EINVAL);
     }
-    // SAFETY: Caller guarantees `tid` identifies a live thread.
-    let (policy, mut param) = unsafe { get_thread_sched_param(tid) }?;
+    // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
+    let thread = unsafe { LiveThread::from_raw(tid) };
+    let (policy, mut param) = get_thread_sched_param(thread)?;
     let (min, max) = (
         libc_ext::sched_get_priority_min(policy),
         libc_ext::sched_get_priority_max(policy),
@@ -187,8 +103,7 @@ pub unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> Result<(), i32
         return Err(-EINVAL);
     };
     param.sched_priority = mapped;
-    // SAFETY: `param` has a valid priority within `[min, max]` for `policy`.
-    let rc = unsafe { libc_ext::pthread_setschedparam(tid, policy, (&raw const param).cast()) };
+    let rc = libc_ext::pthread_setschedparam(thread, policy, &param);
     if rc == 0 { Ok(()) } else { Err(-rc) }
 }
 
@@ -222,32 +137,36 @@ pub fn uv_thread_getcpu() -> i32 {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn get_thread_affinity(thread: LiveThread<'_>, cpumask: &mut [u8]) -> Result<(), i32> {
+    if cpumask.len() < LINUX_CPU_SET_BYTES * 8 {
+        return Err(-EINVAL);
+    }
+    let mut set = libc_ext::LinuxCpuSet([0u8; LINUX_CPU_SET_BYTES]);
+    let rc = libc_ext::pthread_getaffinity_np(thread, libc_ext::LINUX_CPU_SET_SIZE, &mut set);
+    if rc != 0 {
+        return Err(-rc);
+    }
+    for (i, slot) in cpumask.iter_mut().enumerate() {
+        let byte = i / 8;
+        let bit = i % 8;
+        *slot = if byte < LINUX_CPU_SET_BYTES && (set.0[byte] & (1u8 << bit)) != 0 {
+            1
+        } else {
+            0
+        };
+    }
+    Ok(())
+}
+
 /// # Safety
 /// `tid` must identify a live thread on Linux.
 pub unsafe fn uv_thread_getaffinity(tid: usize, cpumask: &mut [u8]) -> Result<(), i32> {
     #[cfg(target_os = "linux")]
     {
-        if cpumask.len() < LINUX_CPU_SET_BYTES * 8 {
-            return Err(-EINVAL);
-        }
-        let mut set = [0u8; LINUX_CPU_SET_BYTES];
-        // SAFETY: `tid` is a live thread and `set` is 128 bytes (`cpu_set_t`).
-        let rc = unsafe {
-            libc_ext::pthread_getaffinity_np(tid, LINUX_CPU_SET_BYTES, set.as_mut_ptr().cast())
-        };
-        if rc != 0 {
-            return Err(-rc);
-        }
-        for (i, slot) in cpumask.iter_mut().enumerate() {
-            let byte = i / 8;
-            let bit = i % 8;
-            *slot = if byte < LINUX_CPU_SET_BYTES && (set[byte] & (1u8 << bit)) != 0 {
-                1
-            } else {
-                0
-            };
-        }
-        Ok(())
+        // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
+        let thread = unsafe { LiveThread::from_raw(tid) };
+        get_thread_affinity(thread, cpumask)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -268,20 +187,18 @@ pub unsafe fn uv_thread_setaffinity(
         if cpumask.len() < LINUX_CPU_SET_BYTES * 8 {
             return Err(-EINVAL);
         }
+        // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
+        let thread = unsafe { LiveThread::from_raw(tid) };
         if let Some(old) = oldmask {
-            // SAFETY: Caller guarantees `tid` identifies a live thread.
-            unsafe { uv_thread_getaffinity(tid, old) }?;
+            get_thread_affinity(thread, old)?;
         }
-        let mut set = [0u8; LINUX_CPU_SET_BYTES];
+        let mut set = libc_ext::LinuxCpuSet([0u8; LINUX_CPU_SET_BYTES]);
         for (i, &val) in cpumask.iter().enumerate().take(LINUX_CPU_SET_BYTES * 8) {
             if val != 0 {
-                set[i / 8] |= 1u8 << (i % 8);
+                set.0[i / 8] |= 1u8 << (i % 8);
             }
         }
-        // SAFETY: `tid` is a live thread and `set` is a valid 128-byte `cpu_set_t`.
-        let rc = unsafe {
-            libc_ext::pthread_setaffinity_np(tid, LINUX_CPU_SET_BYTES, set.as_ptr().cast())
-        };
+        let rc = libc_ext::pthread_setaffinity_np(thread, libc_ext::LINUX_CPU_SET_SIZE, &set);
         if rc == 0 { Ok(()) } else { Err(-rc) }
     }
     #[cfg(not(target_os = "linux"))]
@@ -301,15 +218,20 @@ pub unsafe fn uv_thread_getname(tid: usize, out: &mut [u8]) -> Result<usize, i32
     if out.is_empty() {
         return Err(-EINVAL);
     }
-    let mut tmp = [0u8; 64];
-    // SAFETY: `tid` is a live thread ID and `tmp` is a 64-byte writable buffer.
-    let rc = unsafe { libc_ext::pthread_getname_np(tid, tmp.as_mut_ptr().cast(), tmp.len()) };
+    let mut tmp = ThreadNameBuf([0u8; 64]);
+    // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
+    let thread = unsafe { LiveThread::from_raw(tid) };
+    let rc = libc_ext::pthread_getname_np(thread, &mut tmp, THREAD_NAME_LEN);
     if rc != 0 && rc != ERANGE {
         return Err(-rc);
     }
-    let nul_pos = tmp.iter().position(|&b| b == 0).unwrap_or(tmp.len() - 1);
+    let nul_pos = tmp
+        .0
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(tmp.0.len() - 1);
     let copy_len = nul_pos.min(out.len() - 1);
-    out[..copy_len].copy_from_slice(&tmp[..copy_len]);
+    out[..copy_len].copy_from_slice(&tmp.0[..copy_len]);
     out[copy_len] = 0;
     Ok(copy_len)
 }
@@ -334,10 +256,11 @@ pub fn uv_thread_setname(name: &CStr) -> i32 {
     }
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: `pthread_self()` is valid and `buf` is <= 16 bytes NUL-terminated.
-        neg_err(unsafe {
-            libc_ext::pthread_setname_np(libc_ext::pthread_self(), buf.as_ptr().cast())
-        })
+        let cstr = CStr::from_bytes_until_nul(&buf).expect("buf is NUL-terminated");
+        neg_err(libc_ext::pthread_setname_np(
+            libc_ext::CurrentThread::current(),
+            CStrArg::new(cstr),
+        ))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -351,28 +274,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn priority_and_stack_size_mapping() {
-        assert_eq!(
-            requested_stack_size(&ThreadOptions {
-                flags: 0,
-                stack_size: 1024,
-            }),
-            0
-        );
-        assert_eq!(
-            requested_stack_size(&ThreadOptions {
-                flags: UV_THREAD_HAS_STACK_SIZE,
-                stack_size: 1024,
-            }),
-            65536
-        );
-        assert_eq!(
-            requested_stack_size(&ThreadOptions {
-                flags: UV_THREAD_HAS_STACK_SIZE,
-                stack_size: 65537,
-            }),
-            81920
-        );
+    fn priority_mapping() {
         assert_eq!(
             map_thread_priority(UV_THREAD_PRIORITY_LOWEST, 0, 100),
             Some(0)
@@ -397,7 +299,6 @@ mod tests {
         let handle = std::thread::spawn(|| {
             assert_ne!(uv_thread_self(), 0);
             assert_eq!(uv_thread_setname(c"rvi-test-th"), 0);
-            assert!(PthreadAttr::with_stack_size(256 * 1024).is_ok());
         });
         handle.join().unwrap();
     }
