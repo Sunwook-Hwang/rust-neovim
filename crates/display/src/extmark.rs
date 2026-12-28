@@ -177,10 +177,14 @@ fn extmark_setraw(buf: &mut LiveBufferMut<'_>, id: u64, row: i32, col: i32, inva
         let Pos { row, col } = key.pos;
         decoration::decor_redraw(buf.as_ref(), row, row, col, key.decor);
     }
-    let mut altitr = itr;
-    let alt = with_tree(buf, |tree| marktree_get_alt(tree, &key, Some(&mut altitr)));
     let count_signs =
         !invalid && key.flags & (1 << 9) != 0 && buf.as_ref().read(buf_sign_auto_offset());
+    if !invalid && !count_signs {
+        with_tree(buf, |tree| marktree_move(tree, &mut itr, row, col));
+        return;
+    }
+    let mut altitr = itr;
+    let alt = with_tree(buf, |tree| marktree_get_alt(tree, &key, Some(&mut altitr)));
     if invalid {
         with_tree(buf, |tree| {
             change_flags(tree, &itr, |flags| flags & !INVALID);
@@ -593,63 +597,70 @@ pub fn extmark_splice_delete(
     only_copy: bool,
     op: i32,
 ) {
+    let record = only_copy || op == 1;
     let mut itr = Iter::default();
     with_tree(buf, |tree| itr_get(tree, lrow, lcol, &mut itr));
     loop {
-        let mut enditr = Iter::default();
-        let (mark, end) = with_tree(buf, |tree| {
-            let mark = itr_current(tree, &itr);
-            let end = if !only_copy
-                && mark.flags & (INVALIDATE | INVALID | PAIRED | END) == INVALIDATE | PAIRED
-            {
-                marktree_get_altpos(tree, &mark, Some(&mut enditr))
-            } else {
-                enditr = itr;
-                mark.pos
-            };
-            (mark, end)
-        });
-        let Pos { row, col } = mark.pos;
-        let right = mark.flags & RIGHT != 0;
-        let mut copy = match classify_splice_delete_mark(row, col, right, lrow, lcol, urow, ucol) {
-            SpliceDeleteAction::Stop => break,
-            SpliceDeleteAction::SkipCopy => false,
-            SpliceDeleteAction::Copy => true,
-        };
-        let mut invalidated = false;
-        if !only_copy
-            && mark.flags & INVALID == 0
-            && mark.flags & INVALIDATE != 0
-            && mark.flags & END == 0
-        {
-            let paired = mark.flags & PAIRED != 0;
-            if should_invalidate_on_splice_delete(
-                row, col, end.row, end.col, paired, lrow, lcol, urow, ucol,
-            ) {
-                if mark.flags & NO_UNDO != 0 {
-                    extmark_del(buf, &mut itr, mark, true);
-                    continue;
+        // Goes on to the next mark that is lost with its text, which the buffer has to hear of.
+        let lost = with_tree(buf, |tree| {
+            while let Some((mark, pos)) = itr_key(tree, &itr) {
+                let (flags, right) = (mark.flags, mark.flags & RIGHT != 0);
+                let copy = match classify_splice_delete_mark(
+                    pos.row, pos.col, right, lrow, lcol, urow, ucol,
+                ) {
+                    SpliceDeleteAction::Stop => return None,
+                    SpliceDeleteAction::SkipCopy => false,
+                    SpliceDeleteAction::Copy => true,
+                };
+                let mut keep = |invalidated| {
+                    if record && (only_copy || flags & NO_UNDO == 0) {
+                        kept.push(UndoObject::SavePos(SavePos {
+                            mark: marktree::lookup_key(mark),
+                            old_row: pos.row,
+                            old_col: pos.col,
+                            invalidated,
+                        }));
+                    }
+                };
+                if !only_copy && flags & (INVALID | INVALIDATE | END) == INVALIDATE {
+                    let mark = itr_current(tree, &itr);
+                    let paired = flags & PAIRED != 0;
+                    let mut enditr = itr;
+                    let end = if paired {
+                        marktree_get_altpos(tree, &mark, Some(&mut enditr))
+                    } else {
+                        pos
+                    };
+                    if should_invalidate_on_splice_delete(
+                        pos.row, pos.col, end.row, end.col, paired, lrow, lcol, urow, ucol,
+                    ) {
+                        if flags & NO_UNDO == 0 {
+                            keep(true);
+                            marktree::note_invalidated_mark();
+                            change_flags(tree, &itr, |flags| flags | INVALID);
+                            change_flags(tree, &enditr, |flags| flags | INVALID);
+                            marktree_revise_meta(tree, &itr, &mark);
+                        }
+                        return Some((mark, end));
+                    }
                 }
-                copy = true;
-                invalidated = true;
-                marktree::note_invalidated_mark();
-                with_tree(buf, |tree| {
-                    change_flags(tree, &itr, |flags| flags | INVALID);
-                    change_flags(tree, &enditr, |flags| flags | INVALID);
-                    marktree_revise_meta(tree, &itr, &mark);
-                });
-                decoration::buf_decor_remove(buf, row, end.row, col, mark.decor, false);
+                if copy {
+                    keep(false);
+                }
+                itr_next(tree, &mut itr);
             }
+            None
+        });
+        let Some((mark, end)) = lost else {
+            return;
+        };
+        if mark.flags & NO_UNDO != 0 {
+            extmark_del(buf, &mut itr, mark, true);
+        } else {
+            let Pos { row, col } = mark.pos;
+            decoration::buf_decor_remove(buf, row, end.row, col, mark.decor, false);
+            with_tree(buf, |tree| itr_next(tree, &mut itr));
         }
-        if copy && (only_copy || (op == 1 && mark.flags & NO_UNDO == 0)) {
-            kept.push(UndoObject::SavePos(SavePos {
-                mark: marktree::lookup_key(&mark),
-                old_row: row,
-                old_col: col,
-                invalidated,
-            }));
-        }
-        with_tree(buf, |tree| itr_next(tree, &mut itr));
     }
 }
 fn resolve_undo_splice(s: Splice, undoing: bool) -> (i32, i32, isize, i32, i32, isize) {
@@ -687,7 +698,11 @@ fn resolve_undo_move(m: Move, undoing: bool) -> (i32, i32, isize, i32, i32, isiz
 }
 
 /// Applies an extmark undo or redo record to the current buffer.
-pub fn extmark_apply_undo(info: UndoObject, undoing: bool) {
+pub fn extmark_apply_undo(info: &UndoObject, undoing: bool) {
+    // A mark is put back only when the text is.
+    if !undoing && matches!(info, UndoObject::SavePos(_)) {
+        return;
+    }
     let mut buf = reovim_base::live_state::current_buffer_mut().expect("a current buffer");
     let buf = &mut buf;
     let apply_splice = |buf: &mut LiveBufferMut<'_>, s: Splice| {
@@ -706,12 +721,12 @@ pub fn extmark_apply_undo(info: UndoObject, undoing: bool) {
         };
         extmark_splice_impl(buf, splice, 2);
     };
-    match info {
+    match *info {
         UndoObject::Splice(s) => apply_splice(buf, s),
         // Nobody listens, or its size would have been counted.
         UndoObject::LineSplice(s) => apply_splice(buf, s.counted(0)),
         UndoObject::SavePos(p) => {
-            if undoing && p.old_row >= 0 {
+            if p.old_row >= 0 {
                 extmark_setraw(buf, p.mark, p.old_row, p.old_col, p.invalidated);
             }
         }

@@ -1092,24 +1092,30 @@ impl LargeFileStore {
         (slot.data[start as usize..].as_mut_ptr(), len as usize)
     }
 
-    /// A copy of the text of a line.
-    fn line_text(&mut self, lnum: i32) -> Vec<u8> {
+    /// The text of a line without its NUL. Empty if there is no such line or it cannot be read.
+    #[inline]
+    fn line_bytes(&mut self, lnum: i32) -> &[u8] {
         let Some((text, off)) = self.text_at(lnum) else {
-            return Vec::new();
+            return &[];
         };
         let orig_line = match text {
             SpanText::Page(page) => {
                 let line = self.pages.get(page).line_slice(off);
-                return line[..line.len() - 1].to_vec();
+                return &line[..line.len() - 1];
             }
             SpanText::File(orig_start) => orig_start + off as u32,
         };
         let Some((at, index)) = self.load(orig_line) else {
-            return Vec::new();
+            return &[];
         };
         let slot = &self.cache[at];
         let (start, len) = slot.lines[index];
-        slot.data[start as usize..][..len as usize - 1].to_vec()
+        &slot.data[start as usize..][..len as usize - 1]
+    }
+
+    /// A copy of the text of a line.
+    fn line_text(&mut self, lnum: i32) -> Vec<u8> {
+        self.line_bytes(lnum).to_vec()
     }
 
     /// Runs `ask` with the block layout, which reads the file through the store.
@@ -2444,6 +2450,24 @@ pub fn delete_range(buf: LiveBuffer<'_>, start: i32, end: i32) -> bool {
         s.delete_range(start, end);
     })
     .is_some()
+}
+
+/// Deletes line `lnum` (1-based) from `buf`'s `LargeFileStore` and gives its text with a NUL behind
+/// it, which `built` holds: nothing may be allocated for the editor while the store is in use.
+pub fn take_line<'b>(
+    buf: LiveBuffer<'_>,
+    lnum: i32,
+    built: &'b mut LineBuffer,
+) -> Option<&'b [u8]> {
+    with_store(StoreKey::of(buf), |s| {
+        let text = built.terminate(s.line_bytes(lnum));
+        s.log_edit(Edit::Delete {
+            first: lnum as u32,
+            count: 1,
+        });
+        s.delete_range(lnum, lnum);
+        text
+    })
 }
 
 /// The replacements that the count of deleted `text` has left open: nobody knows yet whether nvim

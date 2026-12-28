@@ -51,7 +51,7 @@ unsafe extern "C-unwind" {
         undo: i32,
     );
     pub safe fn reovim_upcall_l4d_em_apply_undo(
-        undo_info: reovim_storage::undo::UndoObject,
+        undo_info: &reovim_storage::undo::UndoObject,
         undo: B,
     );
     pub fn reovim_upcall_l4d_decor_free_all_mem();
@@ -175,7 +175,7 @@ mod link_test_stubs {
         reovim_upcall_l4d_em_splice_cols(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_em_replace_bytes(N, N, N);
         reovim_upcall_l4d_em_adjust(&mut LiveBufferMut<'_>, N, N, N, N, N);
-        reovim_upcall_l4d_em_apply_undo(reovim_storage::undo::UndoObject, B);
+        reovim_upcall_l4d_em_apply_undo(&reovim_storage::undo::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
         reovim_upcall_l4d_decor_free_all_mem();
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;

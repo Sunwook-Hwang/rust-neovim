@@ -979,7 +979,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(crate) fn apply_extmark(info: crate::storage::undo::UndoObject) {
-        reovim_display::extmark::extmark_apply_undo(info, true);
+        reovim_display::extmark::extmark_apply_undo(&info, true);
     }
 
     #[inline]

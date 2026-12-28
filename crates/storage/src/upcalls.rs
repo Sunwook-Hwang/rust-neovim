@@ -232,7 +232,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
-    pub safe fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);
+    pub safe fn reovim_upcall_l4d_em_apply_undo(undo_info: &crate::undo::UndoObject, undo: bool);
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;

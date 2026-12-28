@@ -152,7 +152,7 @@ e!(safe reovim_upcall_l4d_em_splice, (buf: &mut LiveBufferMut<'_>, row: N, col: 
 e!(safe reovim_upcall_l4d_em_splice_cols, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old_col: N, new_col: N, undo: N), crate::extmark::extmark_splice_cols(buf, row, col, old_col, new_col, undo));
 e!(safe reovim_upcall_l4d_em_replace_bytes, (row: N, col: N, count: N), crate::extmark::extmark_replace_bytes(row, col, count));
 e!(safe reovim_upcall_l4d_em_adjust, (buf: &mut LiveBufferMut<'_>, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
-e!(safe reovim_upcall_l4d_em_apply_undo, (undo_info: reovim_storage::undo::UndoObject, undo: B), crate::extmark::extmark_apply_undo(undo_info, undo));
+e!(safe reovim_upcall_l4d_em_apply_undo, (undo_info: &reovim_storage::undo::UndoObject, undo: B), crate::extmark::extmark_apply_undo(undo_info, undo));
 
 // Moved L2 decoration upcall exports.
 e!(safe reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {

@@ -110,9 +110,9 @@ fn apply_entry(
     let mut lines = core::mem::take(&mut entry.lines);
     if (old_size, new_size) == (1, 1) {
         // One line for one line: the list serves again.
-        let text = core::mem::replace(&mut lines[0], memline::ml_dup_line(buf, top + 1));
+        let text = lines.remove(0);
         was_empty = buf.as_ref().line_count() <= 1;
-        memline::delete_lines_backwards(buf, top + 1, 1);
+        memline::take_lines(buf, top + 1, 1, &mut lines);
         retired::check_cursor_lnum(crate::change::curwin());
         if was_empty && top == 0 {
             memline::replace_current_line(1, text.to_bytes());
@@ -122,11 +122,9 @@ fn apply_entry(
         entry.lines = lines;
     } else {
         if old_size > 0 {
-            entry.lines = (top + 1..bottom)
-                .map(|line| memline::ml_dup_line(buf, line))
-                .collect();
             was_empty = old_size >= buf.as_ref().line_count();
-            memline::delete_lines_backwards(buf, top + 1, old_size);
+            entry.lines.reserve_exact(old_size as usize);
+            memline::take_lines(buf, top + 1, old_size, &mut entry.lines);
         }
         retired::check_cursor_lnum(crate::change::curwin());
         restore_lines(buf, top, lines, was_empty);
@@ -233,11 +231,11 @@ pub fn undo_apply(undo: bool, event: bool) {
     }
     if undo {
         for extmark in extmarks.iter().rev() {
-            retired::extmark_apply_undo(*extmark, undo);
+            retired::extmark_apply_undo(extmark, undo);
         }
     } else {
         for extmark in &extmarks {
-            retired::extmark_apply_undo(*extmark, undo);
+            retired::extmark_apply_undo(extmark, undo);
         }
     }
     if old_flags & 4 != 0 {

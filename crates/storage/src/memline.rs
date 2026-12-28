@@ -2752,6 +2752,14 @@ fn record_large_file_deleted_line(buf: &mut LiveBufferMut<'_>, lnum: i32) {
     }
 }
 
+/// Counts `text`, a line that is deleted, for those who hear of the edit.
+fn count_deleted_line(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
+    if reovim_base::editor_globals::inhibit_delete_count() == 0 {
+        let wanted = buf.read(buf::DELETED).utf_sizes_wanted();
+        ml_add_deleted(buf, text.len(), wanted.then(|| utflen_slice(text)));
+    }
+}
+
 fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
     if lowest() != 0 && lowest() > n {
         set_lowest(lowest() - 1);
@@ -3193,17 +3201,7 @@ pub fn ml_delete_range_live(
                 }
             }
             if crate::large_file::delete_range(buf.as_ref(), first, end) {
-                if lowest() != 0 && lowest() > first {
-                    set_lowest((lowest() - k).max(first));
-                }
-                if buf.read(buf::PREV_LINE_COUNT) == 0 {
-                    buf.write(buf::PREV_LINE_COUNT, cur_count);
-                }
-                let l = lines_mut(buf);
-                l.lines_deleted(k);
-                l.number = 0;
-                l.set_cache(CacheFlags::BLOCK_CHANGED);
-                l.drop_chunks();
+                large_file_lines_deleted(buf, first, k);
                 deleted += k;
             }
         }
@@ -3320,9 +3318,44 @@ pub fn ml_delete_range_live(
     deleted
 }
 
+/// What follows when `count` lines from `first` on went out of the large-file store.
+fn large_file_lines_deleted(buf: &mut LiveBufferMut<'_>, first: i32, count: i32) {
+    if lowest() != 0 && lowest() > first {
+        set_lowest((lowest() - count).max(first));
+    }
+    let old_count = lines_mut(buf).count();
+    if buf.read(buf::PREV_LINE_COUNT) == 0 {
+        buf.write(buf::PREV_LINE_COUNT, old_count);
+    }
+    let l = lines_mut(buf);
+    l.lines_deleted(count);
+    l.number = 0;
+    l.set_cache(CacheFlags::BLOCK_CHANGED);
+    l.drop_chunks();
+}
+
+/// Moves `count` lines from `first` on out of the text to the end of `taken`, as undo does.
+pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &mut Vec<HeapText>) {
+    // The usual line of a long list of edits: it is looked up once for its text, size and end.
+    if count == 1 && is_large_file(buf) && lines_mut(buf).count() > 1 {
+        bump_edit_generation();
+        ml_flush_live(buf, false);
+        let mut built = LineBuffer::new();
+        if let Some(line) = crate::large_file::take_line(buf.as_ref(), first, &mut built) {
+            let text = &line[..line.len() - 1];
+            count_deleted_line(buf, text);
+            large_file_lines_deleted(buf, first, 1);
+            taken.push(HeapText::copy_of(text));
+            return;
+        }
+    }
+    taken.extend((first..first + count).map(|line| ml_dup_line(buf, line)));
+    delete_lines_backwards(buf, first, count);
+}
+
 /// Deletes `count` lines from `first` on as undo does, the last one first. It matters when that empties
 /// the buffer: line 1 is then the one that is not deleted but replaced by an empty line.
-pub fn delete_lines_backwards(buf: &mut LiveBufferMut<'_>, first: i32, count: i32) {
+fn delete_lines_backwards(buf: &mut LiveBufferMut<'_>, first: i32, count: i32) {
     if count >= lines_mut(buf).count() {
         ml_delete_range_live(buf, 2, count - 1, 0);
         ml_flush_live(buf, false);

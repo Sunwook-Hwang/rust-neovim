@@ -144,7 +144,7 @@ c!(
 );
 c!(
     reovim_upcall_l4d_em_apply_undo,
-    (reovim_storage::undo::UndoObject, B)
+    (&reovim_storage::undo::UndoObject, B)
 );
 
 // Moved L2/L3 decoration upcalls.
