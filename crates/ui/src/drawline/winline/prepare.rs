@@ -19,19 +19,17 @@ pub(super) fn reovim_winline_prepare(
     out: &mut State,
 ) {
     out.extra = w.read(reovim_state::typed_refs::win::LINEBREAK) != 0;
-    if crate::syntax::reovim_syntax_present(w) {
-        if crate::syntax::is_highlighting(w) && !foldtext {
-            let saved = reovim_base::editor_globals::did_emsg();
-            reovim_base::editor_globals::set_did_emsg(0);
-            crate::syntax::reovim_syntax_start(w, line.line);
-            if reovim_base::editor_globals::did_emsg() != 0 {
-                crate::syntax::stop_after_error(w);
-            } else {
-                reovim_base::editor_globals::set_did_emsg(saved);
-                if !crate::syntax::is_too_slow(w) {
-                    out.syntax = true;
-                    out.extra = true;
-                }
+    if crate::syntax::reovim_syntax_present(w) && crate::syntax::is_highlighting(w) && !foldtext {
+        let saved = reovim_base::editor_globals::did_emsg();
+        reovim_base::editor_globals::set_did_emsg(0);
+        crate::syntax::reovim_syntax_start(w, line.line);
+        if reovim_base::editor_globals::did_emsg() != 0 {
+            crate::syntax::stop_after_error(w);
+        } else {
+            reovim_base::editor_globals::set_did_emsg(saved);
+            if !crate::syntax::is_too_slow(w) {
+                out.syntax = true;
+                out.extra = true;
             }
         }
     }
