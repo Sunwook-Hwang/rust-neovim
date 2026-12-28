@@ -124,18 +124,12 @@ upcall_export!(
         error,
     )
 );
-/// # Safety
-/// `error` points to a writable `Error`.
-#[unsafe(export_name = "reovim_upcall_l6a_reovim_api_direct_nvim_create_buf")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
-    listed: bool,
-    scratch: bool,
-    error: *mut Error,
-) -> i32 {
-    // SAFETY: Caller provides a valid writable `Error` on the main thread.
-    let error = unsafe { &mut *error };
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_direct_nvim_create_buf,
+    safe,
+    (listed: bool, scratch: bool, error: &mut Error) -> i32,
     super::vim::create_buffer(listed, scratch, error)
-}
+);
 upcall_export!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect,
     rust(id: u64, address: &core::ffi::CStr, error: &mut Error) -> (),
@@ -217,17 +211,11 @@ upcall_export!(
     (),
     super::ui::remote_ui_wait_for_attach()
 );
-/// # Safety
-/// `value` is a valid NUL-terminated C string and `e` is writable.
-#[unsafe(export_name = "reovim_upcall_l6a_reovim_api_win_config_winborder")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6a_reovim_api_win_config_winborder(
-    value: *mut u8,
-    e: *mut Error,
-) -> bool {
-    // SAFETY: Caller passes a NUL-terminated option string and writable `Error`.
-    let (bytes, err) = unsafe { (core::ffi::CStr::from_ptr(value.cast()).to_bytes(), &mut *e) };
-    super::win_config::is_winborder(bytes, err)
-}
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_win_config_winborder,
+    rust(value: &[u8], error: &mut Error) -> bool,
+    super::win_config::is_winborder(value, error)
+);
 upcall_export!(
     reovim_upcall_l6a_dump_dispatch_stats,
     safe,

@@ -16,21 +16,12 @@ type B = bool;
 type N = i32;
 use crate::event::multiqueue::Queue;
 type V = *mut c_void;
-type U = *const u8;
 macro_rules! e {
     // For a definition that is itself a safe `fn` over scalars: a caller has nothing to uphold.
     (safe $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
             $b
-        }
-    };
-    ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
-            // SAFETY: Caller obeys target L5 normal_mode/input ABI contract; static host is a singleton.
-            unsafe { $b }
         }
     };
 }
@@ -223,7 +214,10 @@ pub fn reovim_upcall_l5i_map_set_context(
         command_index,
     );
 }
-e!(reovim_upcall_l5i_map_put_escstr, (a: V, b: U, c: N) -> N, im::put_escstr(a, b, c));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_map_escape_for_script(text: &[u8], what: N) -> Vec<u8> {
+    im::escaped_for_script(text, what)
+}
 pub use im::add_map as reovim_upcall_l5i_map_add;
 pub use im::check_abbr as reovim_upcall_l5i_map_check_abbr;
 pub use im::clear_buffer_mappings as reovim_upcall_l5i_map_clear_buffer;
@@ -267,7 +261,7 @@ pub fn reovim_upcall_l5i_reg_write_contents_lst(
 ) {
     ir::write_register_lines(register, lines, append, motion, width);
 }
-e!(reovim_upcall_l5i_reg_get_spec, (a: N, b: *mut *mut u8, c: *mut B, d: B) -> B, irr::entry_get_spec_reg(a, b, c, d));
+e!(safe reovim_upcall_l5i_reg_get_spec, (a: N, b: &mut *mut u8, c: &mut B, d: B) -> B, irr::entry_get_spec_reg(a, b, c, d));
 e!(safe reovim_upcall_l5i_reg_cmdline_paste, (a: N, b: B, c: B) -> B, irr::entry_cmdline_paste_reg(a, b, c));
 e!(safe reovim_upcall_l5i_reg_get_expr, () -> N, irr::entry_get_expr_register());
 e!(safe reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8, irr::entry_get_expr_line());

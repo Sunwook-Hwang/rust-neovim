@@ -134,7 +134,14 @@ pub(super) mod host_fns {
 
     // ── Direct Spell & API incoming / native exports ────────────────────────
     pub use crate::script::api_own::{clear_error, clear_error as command_clear_error};
-    host_forward!(call cmdpreview_create_buffer(listed: bool, scratch: bool, err: *mut ApiError) -> i64 => i64::from( crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_nvim_create_buf( listed, scratch, err, ), ));
+    #[inline]
+    pub fn cmdpreview_create_buffer(listed: bool, scratch: bool, err: &mut ApiError) -> i64 {
+        i64::from(
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
+                listed, scratch, err,
+            ),
+        )
+    }
     host_forward!(cmdpreview_create_namespace(name: ApiString) -> i64 => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native);
 
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
@@ -200,20 +207,10 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as completion_peek_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any as command_peek_any;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc as cmdline_unget_character;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_add as cmdwin_add_mapping;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr as cmdline_check_abbreviation;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_expand as completion_mappings;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context as completion_map_context;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode as command_language_mapping;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as cmdline_valid_register;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event as cmdline_handle_event;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as cmdline_mode_changed;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate as command_safe_state;
-    host_forward!(cmdline_special_register(reg: i32, output: *mut *mut u8, allocated: *mut bool, error: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec);
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore as cmdwin_restore_batch;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_cb_save as cmdwin_save_batch;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_add as cmdline_history_add;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type as cmdline_history_type;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_init as cmdline_history_initialize;
@@ -221,10 +218,20 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_line as cmdline_history_line;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_newest as cmdline_history_newest;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_step as cmdline_history_step;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_add as cmdwin_add_mapping;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr as cmdline_check_abbreviation;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_expand as completion_mappings;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context as completion_map_context;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode as command_language_mapping;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as cmdline_paste_breakcheck;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste as cmdline_register_paste;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr as cmdline_expression_register;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line as cmdline_expression_line;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec as cmdline_special_register;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as cmdline_valid_register;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event as cmdline_handle_event;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as cmdline_mode_changed;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate as command_safe_state;
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;

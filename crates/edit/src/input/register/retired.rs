@@ -60,32 +60,11 @@ pub(super) fn reovim_register_plural<'a>(
 // C entry points of the retired file.
 macro_rules! entry {
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [] $c,$name,($($arg:$ty),*)->$ret,$body);
-    };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [unsafe] $c,$name,($($arg:$ty),*)->$ret,{
-            // SAFETY: Caller upholds the C entry-point contract of the retired `register.c`.
-            unsafe{$body}
-        });
-    };
-    (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
         /// Retains the C entry point of the retired `register.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub $($uns)* extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
+        #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
 type Register = *mut YankRegister;
-/// The bytes of a C argument; none when `length` is 0.
-///
-/// # Safety
-/// `text` has `length` bytes that nothing changes during `'a`.
-unsafe fn bytes<'a>(text: *const u8, length: usize) -> &'a [u8] {
-    if length == 0 || text.is_null() {
-        return &[];
-    }
-    // SAFETY: as the caller promises.
-    unsafe { slice::from_raw_parts(text, length) }
-}
 
 entry!(safe "get_unname_register",entry_get_unname_register,()->i32,
     registers::previous().map_or(-1,|slot| slot.index() as i32));
@@ -94,11 +73,18 @@ entry!(safe "get_y_register",entry_get_y_register,(reg:i32)->Register,
 entry!(safe "get_y_previous",entry_get_y_previous,()->Register,
     registers::previous().map_or(ptr::null_mut(),registers::address));
 entry!(safe "get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
-entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),{
-    let line=(!new_line.is_null()).then(||
-        RegisterLine::from_raw(new_line,core::ffi::CStr::from_ptr(new_line.cast()).count_bytes()));
+
+/// # Safety
+/// `new_line` is null or an `xmalloc`-allocated NUL-terminated C string handed over for release.
+#[unsafe(export_name = "set_expr_line")]
+pub unsafe extern "C-unwind" fn entry_set_expr_line(new_line: *mut u8) {
+    let line = (!new_line.is_null()).then(|| {
+        // SAFETY: Caller hands over an `xmalloc`-allocated NUL-terminated string.
+        unsafe { RegisterLine::from_raw(new_line, CStr::from_ptr(new_line.cast()).count_bytes()) }
+    });
     super::set_expression(line.as_ref().map(RegisterLine::as_bytes));
-});
+}
+
 entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,
     super::expression_result().map_or(ptr::null_mut(),RegisterLine::into_raw));
 entry!(safe "get_expr_line_src",entry_get_expr_line_src,()->*mut u8,
@@ -107,42 +93,80 @@ entry!(safe "valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bo
     super::reovim_valid_yank_reg(regname,writing));
 entry!(safe "get_default_register_name",entry_get_default_register_name,()->i32,
     super::reovim_get_default_register_name());
-entry!("op_reg_iter",entry_op_reg_iter,
-    (iter:*const c_void,regs:*const YankRegister,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,{
-    *name=0;
-    let from=if iter.is_null() {0} else {iter.cast::<YankRegister>().offset_from(regs) as usize};
-    let all=slice::from_raw_parts(regs,Slot::OWN);
-    let next=|from:usize| (from..Slot::OWN).find(|&index| !all[index].is_empty());
-    let Some(slot)=next(from).and_then(Slot::at) else {return ptr::null();};
-    let found=&raw const all[slot.index()];
-    *name=slot.name();
-    ptr::copy_nonoverlapping(found,reg,1);
-    *is_unnamed=registers::previous().is_some_and(|slot| ptr::eq(registers::address(slot),found));
-    next(slot.index()+1).map_or(ptr::null(),|index| regs.add(index).cast())
-});
-// The iterator is the number of the next register: the table is not one array.
-entry!("op_global_reg_iter",entry_op_global_reg_iter,
-    (iter:*const c_void,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,{
-    *name=0;
-    let Some(slot)=super::next_filled(iter.addr()) else {return ptr::null();};
-    *name=slot.name();
-    ptr::copy_nonoverlapping(registers::address(slot),reg,1);
-    *is_unnamed=registers::previous()==Some(slot);
-    super::next_filled(slot.index()+1).map_or(ptr::null(),|slot| ptr::without_provenance(slot.index()))
-});
+
+/// # Safety
+/// `regs` points to an array of `Slot::OWN` initialized `YankRegister`s, `iter` is null or a
+/// pointer within `regs`, and `reg` is writable.
+#[unsafe(export_name = "op_reg_iter")]
+pub unsafe extern "C-unwind" fn entry_op_reg_iter(
+    iter: *const c_void,
+    regs: *const YankRegister,
+    name: &mut u8,
+    reg: Register,
+    is_unnamed: &mut bool,
+) -> *const c_void {
+    *name = 0;
+    // SAFETY: Caller provides a `Slot::OWN`-element register array, valid iterator, and writable `reg`.
+    unsafe {
+        let from = if iter.is_null() {
+            0
+        } else {
+            iter.cast::<YankRegister>().offset_from(regs) as usize
+        };
+        let all = slice::from_raw_parts(regs, Slot::OWN);
+        let next = |from: usize| (from..Slot::OWN).find(|&index| !all[index].is_empty());
+        let Some(slot) = next(from).and_then(Slot::at) else {
+            return ptr::null();
+        };
+        let found = &raw const all[slot.index()];
+        *name = slot.name();
+        ptr::copy_nonoverlapping(found, reg, 1);
+        *is_unnamed =
+            registers::previous().is_some_and(|slot| ptr::eq(registers::address(slot), found));
+        next(slot.index() + 1).map_or(ptr::null(), |index| regs.add(index).cast())
+    }
+}
+
+/// The iterator is the number of the next register: the table is not one array.
+///
+/// # Safety
+/// `reg` is writable for a shallow `YankRegister` copy.
+#[unsafe(export_name = "op_global_reg_iter")]
+pub unsafe extern "C-unwind" fn entry_op_global_reg_iter(
+    iter: *const c_void,
+    name: &mut u8,
+    reg: Register,
+    is_unnamed: &mut bool,
+) -> *const c_void {
+    *name = 0;
+    let Some(slot) = super::next_filled(iter.addr()) else {
+        return ptr::null();
+    };
+    *name = slot.name();
+    // SAFETY: Caller provides a writable `YankRegister` destination for a shallow snapshot.
+    unsafe {
+        ptr::copy_nonoverlapping(registers::address(slot), reg, 1);
+    }
+    *is_unnamed = registers::previous() == Some(slot);
+    super::next_filled(slot.index() + 1)
+        .map_or(ptr::null(), |slot| ptr::without_provenance(slot.index()))
+}
+
 entry!(safe "op_reg_amount",entry_op_reg_amount,()->usize,super::filled_count());
 entry!(safe "op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,
     Slot::of_name(i32::from(name)).map_or(ptr::null(),|slot| registers::address(slot).cast_const()));
 entry!(safe "op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,
     super::set_previous_by_name(name as i8));
-entry!("update_yankreg_width",entry_update_yankreg_width,(reg:Register)->(),super::widen_block(&mut *reg));
+entry!(safe "update_yankreg_width",entry_update_yankreg_width,(reg:&mut YankRegister)->(),
+    super::widen_block(reg));
 entry!(safe "get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,
     registers::address(super::yank_register(regname,mode)));
-entry!("yank_register_mline",entry_yank_register_mline,(regname:i32,reg:*mut Register)->bool,{
+entry!(safe "yank_register_mline",entry_yank_register_mline,(regname:i32,reg:&mut Register)->bool,{
     *reg=ptr::null_mut();
     if (regname!=0 && !super::reovim_valid_yank_reg(regname,false)) || regname==95 {return false;}
-    *reg=registers::address(super::yank_register(regname,0));
-    (**reg).motion==1
+    let slot=super::yank_register(regname,0);
+    *reg=registers::address(slot);
+    registers::get(slot).motion==1
 });
 entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
     let copy=YankRegister::clone(&registers::get(super::yank_register(name,0)));
@@ -156,9 +180,9 @@ entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
 entry!(safe "do_record",entry_do_record,(c:i32)->i32,i32::from(super::do_record(c)));
 entry!(safe "do_execreg",entry_do_execreg,(regname:i32,colon:i32,addcr:i32,silent:i32)->i32,
     i32::from(super::do_execreg(regname,colon!=0,addcr!=0,silent!=0)));
-entry!("insert_reg",entry_insert_reg,(regname:i32,reg:Register,literally_arg:bool)->i32,
-    i32::from(super::insert_reg(regname,reg.as_ref(),literally_arg)));
-entry!("get_spec_reg",entry_get_spec_reg,(regname:i32,argp:*mut *mut u8,allocated:*mut bool,errmsg:bool)->bool,{
+entry!(safe "insert_reg",entry_insert_reg,(regname:i32,reg:Option<&YankRegister>,literally_arg:bool)->i32,
+    i32::from(super::insert_reg(regname,reg,literally_arg)));
+entry!(safe "get_spec_reg",entry_get_spec_reg,(regname:i32,argp:&mut *mut u8,allocated:&mut bool,errmsg:bool)->bool,{
     let text=match super::special_register(regname,errmsg) {
         SpecialRegister::Text(text)=>text.into_raw(),
         SpecialRegister::Missing=>ptr::null_mut(),
@@ -171,50 +195,128 @@ entry!(safe "cmdline_paste_reg",entry_cmdline_paste_reg,(regname:i32,literally_a
     super::cmdline_paste_reg(regname,literally_arg,remcr));
 entry!(safe "shift_delete_registers",entry_shift_delete_registers,(y_append:bool)->(),
     super::reovim_shift_delete_registers(y_append));
-entry!("free_register",entry_free_register,(reg:Register)->(),(*reg).clear());
-entry!("op_yank_reg",entry_op_yank_reg,(oap:*mut OperatorArguments,message:bool,reg:Register,append:bool)->(),
-    controller::op_yank_into(&mut *oap,message,&mut *reg,append));
-entry!("format_reg_type",entry_format_reg_type,(reg_type:i32,reg_width:i32,buf:*mut u8,buf_len:usize)->(),{
+entry!(safe "free_register",entry_free_register,(reg:Option<&mut YankRegister>)->(),
+    if let Some(reg)=reg {reg.clear();});
+entry!(safe "op_yank_reg",entry_op_yank_reg,(oap:&mut OperatorArguments,message:bool,reg:&mut YankRegister,append:bool)->(),
+    controller::op_yank_into(oap,message,reg,append));
+
+/// # Safety
+/// `buf` points to at least `buf_len` writable bytes (`buf_len > 1`).
+#[unsafe(export_name = "format_reg_type")]
+pub unsafe extern "C-unwind" fn entry_format_reg_type(
+    reg_type: i32,
+    reg_width: i32,
+    buf: *mut u8,
+    buf_len: usize,
+) {
     debug_assert!(buf_len > 1);
-    let _ = controller::format_reg_type_into(reg_type,reg_width,slice::from_raw_parts_mut(buf,buf_len));
-});
-entry!("do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:*mut OperatorArguments,reg:Register)->(),
-    controller::do_autocmd_textyankpost(&*oap,&*reg));
-entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,
-    super::op_yank(&mut *oap.cast::<OperatorArguments>(),message));
-entry!("do_put",entry_do_put,(regname:i32,reg:Register,dir:i32,count:i32,flags:i32)->(),
-    put::do_put(regname,reg.as_ref(),dir,count,flags));
-entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,{
+    // SAFETY: Caller supplies a writable buffer of `buf_len` bytes.
+    let out = unsafe { slice::from_raw_parts_mut(buf, buf_len) };
+    let _ = controller::format_reg_type_into(reg_type, reg_width, out);
+}
+
+entry!(safe "do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:&OperatorArguments,reg:&YankRegister)->(),
+    controller::do_autocmd_textyankpost(oap,reg));
+entry!(safe "op_yank",entry_op_yank,(oap:&mut OperatorArguments,message:bool)->bool,
+    super::op_yank(oap,message));
+entry!(safe "do_put",entry_do_put,(regname:i32,reg:Option<&YankRegister>,dir:i32,count:i32,flags:i32)->(),
+    put::do_put(regname,reg,dir,count,flags));
+entry!(safe "get_reg_type",entry_get_reg_type,(regname:i32,reg_width:Option<&mut i32>)->i32,{
     let Some((motion,width))=super::register_type(regname) else {return -1;};
-    if let (Some(width),Some(output))=(width,reg_width.as_mut()) {*output=width;}
+    if let (Some(width),Some(output))=(width,reg_width) {*output=width;}
     motion
 });
 entry!(safe "get_reg_contents",entry_get_reg_contents,(regname:i32,flags:i32)->*mut c_void,
     super::register_contents_raw(regname,flags));
-entry!("write_reg_contents",entry_write_reg_contents,(name:i32,str:*const u8,len:isize,must_append:i32)->(),
-    entry_write_reg_contents_ex(name,str,len,must_append!=0,-1,-1));
-entry!("write_reg_contents_lst",entry_write_reg_contents_lst,
-    (name:i32,strings:*mut *mut u8,must_append:bool,yank_type:i32,block_len:i32)->(),{
-    let count=(0..).take_while(|&index| !(*strings.add(index)).is_null()).count();
-    let texts:Vec<&[u8]>=slice::from_raw_parts(strings,count).iter()
-        .map(|&text| CStr::from_ptr(text.cast()).to_bytes()).collect();
-    super::write_register_lines(name,&texts,must_append,yank_type,block_len);
-});
-entry!("write_reg_contents_ex",entry_write_reg_contents_ex,
-    (name:i32,str:*const u8,len:isize,must_append:bool,yank_type:i32,block_len:i32)->(),{
-    let length=usize::try_from(len).unwrap_or_else(|_| CStr::from_ptr(str.cast()).count_bytes());
-    super::write_register(name,bytes(str,length),must_append,yank_type,block_len);
-});
-// C fills in the lines afterwards, so the old fields are overwritten and not freed.
-entry!("prepare_yankreg_from_object",entry_prepare_yankreg_from_object,
-    (reg:Register,regtype:ApiString,_lines:usize)->bool,{
-    let register=super::prepare_register(bytes(regtype.data,regtype.size));
-    let valid=register.is_some();
-    if let Some(register)=register {reg.write(register);}
-    valid
-});
-entry!("finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:Register,clipboard_adjust:bool)->(),
-    super::finish_register(&mut *reg,clipboard_adjust));
+
+/// # Safety
+/// `str` points to `len` readable bytes (when `len >= 0`) or a NUL-terminated C string.
+#[unsafe(export_name = "write_reg_contents")]
+pub unsafe extern "C-unwind" fn entry_write_reg_contents(
+    name: i32,
+    str: *const u8,
+    len: isize,
+    must_append: i32,
+) {
+    // SAFETY: Same contract as `write_reg_contents_ex`.
+    unsafe { entry_write_reg_contents_ex(name, str, len, must_append != 0, -1, -1) }
+}
+
+/// # Safety
+/// `strings` points to a NULL-terminated array of NUL-terminated C strings.
+#[unsafe(export_name = "write_reg_contents_lst")]
+pub unsafe extern "C-unwind" fn entry_write_reg_contents_lst(
+    name: i32,
+    strings: *mut *mut u8,
+    must_append: bool,
+    yank_type: i32,
+    block_len: i32,
+) {
+    // SAFETY: Caller supplies a NULL-terminated list of valid C strings.
+    let texts: Vec<&[u8]> = unsafe {
+        let count = (0..)
+            .take_while(|&index| !(*strings.add(index)).is_null())
+            .count();
+        slice::from_raw_parts(strings, count)
+            .iter()
+            .map(|&text| CStr::from_ptr(text.cast()).to_bytes())
+            .collect()
+    };
+    super::write_register_lines(name, &texts, must_append, yank_type, block_len);
+}
+
+/// # Safety
+/// `str` points to `len` readable bytes (when `len >= 0`) or a NUL-terminated C string.
+#[unsafe(export_name = "write_reg_contents_ex")]
+pub unsafe extern "C-unwind" fn entry_write_reg_contents_ex(
+    name: i32,
+    str: *const u8,
+    len: isize,
+    must_append: bool,
+    yank_type: i32,
+    block_len: i32,
+) {
+    // SAFETY: Caller provides `len` readable bytes or a NUL-terminated string at `str`.
+    let text = unsafe {
+        let length =
+            usize::try_from(len).unwrap_or_else(|_| CStr::from_ptr(str.cast()).count_bytes());
+        if length == 0 || str.is_null() {
+            &[]
+        } else {
+            slice::from_raw_parts(str, length)
+        }
+    };
+    super::write_register(name, text, must_append, yank_type, block_len);
+}
+
+/// C fills in the lines afterwards, so the old fields are overwritten and not freed.
+///
+/// # Safety
+/// `reg` is writable and `regtype` borrows `regtype.size` readable bytes when non-empty.
+#[unsafe(export_name = "prepare_yankreg_from_object")]
+pub unsafe extern "C-unwind" fn entry_prepare_yankreg_from_object(
+    reg: Register,
+    regtype: ApiString,
+    _lines: usize,
+) -> bool {
+    // SAFETY: Caller provides a valid `ApiString` and writable `reg` slot.
+    unsafe {
+        let bytes = if regtype.size == 0 || regtype.data.is_null() {
+            &[]
+        } else {
+            slice::from_raw_parts(regtype.data, regtype.size)
+        };
+        let register = super::prepare_register(bytes);
+        let valid = register.is_some();
+        if let Some(register) = register {
+            reg.write(register);
+        }
+        valid
+    }
+}
+
+entry!(safe "finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:&mut YankRegister,clipboard_adjust:bool)->(),
+    super::finish_register(reg,clipboard_adjust));
 
 #[cfg(test)]
 mod tests {

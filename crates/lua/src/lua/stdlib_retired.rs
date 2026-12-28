@@ -5,9 +5,7 @@
 //! `static` callbacks live here.
 #![allow(non_upper_case_globals)]
 use super::*;
-pub(super) use crate::api::incoming::{
-    reovim_api_direct_api_clear_error, reovim_api_direct_dict_check_writable,
-};
+pub(super) use crate::api::incoming::{dict_check_writable, reovim_api_direct_api_clear_error};
 
 pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
 pub(super) use super::super::spell::entry_luaopen_spell as luaopen_spell;

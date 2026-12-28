@@ -103,6 +103,7 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
         }
     }
     cap.operator.operation = OP_NOP;
+    super::sync_op_pending(&cap.operator);
     false
 }
 

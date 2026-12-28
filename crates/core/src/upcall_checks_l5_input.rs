@@ -7,7 +7,6 @@ type B = bool;
 type N = i32;
 use crate::event::multiqueue::Queue;
 type V = *mut c_void;
-type U = *const u8;
 type P = Option<&'static [u8]>;
 macro_rules! c {
     ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
@@ -118,7 +117,7 @@ c!(
     reovim_upcall_l5i_map_makemap,
     rust(Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> (Vec<u8>, B)
 );
-c!(reovim_upcall_l5i_map_put_escstr, (V, U, N) -> N);
+c!(reovim_upcall_l5i_map_escape_for_script, rust (&[u8], N) -> Vec<u8>);
 c!(
     reovim_upcall_l5i_map_expand,
     rust(
@@ -152,7 +151,7 @@ c!(
     reovim_upcall_l5i_reg_write_contents_lst,
     rust(N, &[&[u8]], B, N, N) -> ()
 );
-c!(reovim_upcall_l5i_reg_get_spec, (N, *mut *mut u8, *mut B, B) -> B);
+c!(reovim_upcall_l5i_reg_get_spec, (N, &mut *mut u8, &mut B, B) -> B);
 c!(reovim_upcall_l5i_reg_cmdline_paste, (N, B, B) -> B);
 c!(reovim_upcall_l5i_reg_get_expr, () -> N);
 c!(reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8);

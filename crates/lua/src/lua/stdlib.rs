@@ -1,9 +1,9 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
 use crate::regex::{Match, Program};
+use crate::value::Dict;
 use crate::value::TypedPayload;
 use crate::value::expression::evaluator::vars;
-use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 use reovim_base::{conversion::Conversion, encoding};
 #[path = "stdlib_retired.rs"]
@@ -15,11 +15,6 @@ const FLAGS_OFFSET: usize = 0;
 #[inline(always)]
 fn clear_error() -> extern "C-unwind" fn(&mut ApiError) {
     retired::reovim_api_direct_api_clear_error
-}
-#[inline(always)]
-fn writable()
--> unsafe extern "C-unwind" fn(*mut Dict, ApiString, bool, *mut ApiError) -> *mut DictItem {
-    retired::reovim_api_direct_dict_check_writable
 }
 #[inline(always)]
 fn aborting() -> unsafe extern "C-unwind" fn() -> bool {
@@ -471,21 +466,14 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let dict = scope(lua);
     let key_slice = lua.check_lstring(3);
-    let (key, len) = (key_slice.as_ptr(), key_slice.len());
+    let key = key_slice.as_ptr();
     let del = lua.get_top() < 4 || lua.type_at(4) == NIL;
     let mut error = ApiError {
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let mut item = (writable())(
-        dict,
-        ApiString {
-            data: key.cast_mut(),
-            size: len,
-        },
-        del,
-        &mut error,
-    );
+    let mut item = retired::dict_check_writable(dict.as_mut(), key_slice, del, &mut error)
+        .map_or(ptr::null_mut(), core::ptr::from_mut);
     if error.kind != super::ERROR_NONE {
         let text = (!error.message.is_null())
             .then(|| core::ffi::CStr::from_ptr(error.message.cast()));

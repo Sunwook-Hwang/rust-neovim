@@ -296,12 +296,14 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 cap.character = i32::from(b'd');
                 cap.next = 0;
                 cap.operator.register = if cmd == b'P' { i32::from(b'_') } else { 0 };
+                super::sync_op_pending(&cap.operator);
                 reovim_base::editor_globals::add_msg_silent(1);
                 nv_operator(cap);
                 crate::value::operators::do_pending_operator(cap, 0, false);
                 empty = crate::cursor::curbuf().has_no_lines();
                 reovim_base::editor_globals::add_msg_silent(-(1));
                 cap.operator.register = name;
+                super::sync_op_pending(&cap.operator);
             }
             match reovim_base::editor_globals::visual_mode() {
                 VISUAL_LINE => flags |= PUT_LINE,

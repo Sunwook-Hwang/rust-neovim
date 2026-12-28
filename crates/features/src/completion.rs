@@ -4710,15 +4710,12 @@ fn reovim_cmdline_paste(register: i32, literally: bool, remove_carriage_return: 
     let mut argument = ptr::null_mut();
     let mut allocated = false;
     let lock = reovim_base::live_state::TextLock::enter();
-    // SAFETY: `argument` and `allocated` are valid out-parameters for `get_spec_reg`.
-    let special = unsafe {
-        crate::options::host::cmdline_special_register(
-            register,
-            &mut argument,
-            &mut allocated,
-            true,
-        )
-    };
+    let special = crate::options::host::cmdline_special_register(
+        register,
+        &mut argument,
+        &mut allocated,
+        true,
+    );
     drop(lock);
     if !special {
         return crate::options::host::cmdline_register_paste(
@@ -5313,9 +5310,7 @@ fn reovim_cmdpreview_open_buf() -> Option<BufferNumber> {
     };
     if buffer.is_null() {
         let mut error = crate::script::api_own::OwnedError::default();
-        // SAFETY: `error.slot()` is a valid out-parameter for `nvim_create_buf`.
-        let created =
-            unsafe { crate::options::host::cmdpreview_create_buffer(false, true, error.slot()) };
+        let created = crate::options::host::cmdpreview_create_buffer(false, true, error.slot());
         if error.has_error() {
             return None;
         }

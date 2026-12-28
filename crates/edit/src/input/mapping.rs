@@ -228,7 +228,6 @@ use reovim_state::script::keyset::bits::keymap;
 pub(crate) const COMMAND_MAP: i32 = 275;
 pub(crate) const COMMAND_UNMAP: i32 = 500;
 pub(crate) const SPECIAL_HIGHLIGHT: i32 = 1;
-use crate::ffi::libc_ext::fputc;
 
 const LUA_REF_NONE: i32 = -2;
 /// The `noremap` of a `<script>` mapping.
@@ -1473,7 +1472,7 @@ fn format_escstr_bytes(
 
 /// `text` with the escapes of a script that sets it: a left side (`what` 0), a right side (1) or an
 /// option value (2).
-fn escaped_for_script(text: &[u8], what: i32) -> Vec<u8> {
+pub(crate) fn escaped_for_script(text: &[u8], what: i32) -> Vec<u8> {
     format_escstr_bytes(
         text,
         what,
@@ -1487,19 +1486,6 @@ fn escaped_for_script(text: &[u8], what: i32) -> Vec<u8> {
         },
         append_special_key,
     )
-}
-
-/// Writes `text` for a script to the C stream `file`; 0 after an error.
-///
-/// # Safety
-/// `file` is an open C stream, and `text` is NUL-terminated.
-pub(crate) unsafe fn put_escstr(file: *mut c_void, text: *const u8, what: i32) -> i32 {
-    // SAFETY: as the caller promises.
-    let (text, put) = unsafe { (CStr::from_ptr(text.cast()), |byte| fputc(byte, file)) };
-    let written = escaped_for_script(text.to_bytes(), what)
-        .into_iter()
-        .all(|byte| put(i32::from(byte)) >= 0);
-    i32::from(written)
 }
 
 /// The commands that map again what `buffer` has, or what all buffers have (`makemap()`), and

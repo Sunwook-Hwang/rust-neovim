@@ -15,7 +15,6 @@ use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
 use reovim_state::typed_refs::LiveBuffer;
 type V = *mut c_void;
-type E = *mut Error;
 macro_rules! check_upcall_l6a {
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
@@ -93,7 +92,7 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_nvim_command,
     rust(&core::ffi::CStr, &mut Error) -> ()
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (bool, bool, E) -> i32);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (bool, bool, &mut Error) -> i32);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect,
     rust(u64, &core::ffi::CStr, &mut Error) -> ()
@@ -146,5 +145,5 @@ check_upcall_l6a!(
     (&mut Error, bool)
 );
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut u8, E) -> bool);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, rust(&[u8], &mut Error) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_dump_dispatch_stats, ());

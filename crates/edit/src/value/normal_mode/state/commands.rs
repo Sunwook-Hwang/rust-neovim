@@ -128,6 +128,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
             refresh_index(s);
         } else if s.ca.character == i32::from(b'g') && matches!(s.ca.next, 110 | 78) {
             s.ca.operator.operation = crate::value::operators::get_op_type(key, 0);
+            super::super::sync_op_pending(&s.ca.operator);
         } else if key == 28 {
             let mut wait = if reovim_base::option_values::TTIMEOUTLEN.get() >= 0 {
                 reovim_base::option_values::TTIMEOUTLEN.get()
@@ -396,6 +397,7 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
     if s.c == crate::input::state::EVENT_KEY {
         s.ca.operator.previous_operator_count = s.ca.operator_count;
         s.ca.operator.previous_count = s.ca.count;
+        super::super::sync_op_pending(&s.ca.operator);
     } else {
         s.ca.count = combine_operator_count(s.ca.count, s.ca.operator_count);
     }

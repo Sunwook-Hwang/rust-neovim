@@ -84,8 +84,85 @@ pub mod storage;
 
 pub mod message;
 
+/// Safe zero/empty default for `cfg(test)` link-stub return values, replacing `mem::zeroed()`.
+#[cfg(test)]
+pub(crate) trait StubDefault {
+    fn stub_default() -> Self;
+}
+
+#[cfg(test)]
+impl StubDefault for () {
+    fn stub_default() -> Self {}
+}
+#[cfg(test)]
+impl StubDefault for bool {
+    fn stub_default() -> Self {
+        false
+    }
+}
+#[cfg(test)]
+impl StubDefault for i32 {
+    fn stub_default() -> Self {
+        0
+    }
+}
+#[cfg(test)]
+impl StubDefault for i64 {
+    fn stub_default() -> Self {
+        0
+    }
+}
+#[cfg(test)]
+impl StubDefault for u32 {
+    fn stub_default() -> Self {
+        0
+    }
+}
+#[cfg(test)]
+impl StubDefault for usize {
+    fn stub_default() -> Self {
+        0
+    }
+}
+#[cfg(test)]
+impl<T> StubDefault for *const T {
+    fn stub_default() -> Self {
+        core::ptr::null()
+    }
+}
+#[cfg(test)]
+impl<T> StubDefault for *mut T {
+    fn stub_default() -> Self {
+        core::ptr::null_mut()
+    }
+}
+#[cfg(test)]
+impl StubDefault for crate::value::abi_types::BlockSpan {
+    fn stub_default() -> Self {
+        Self::default()
+    }
+}
+#[cfg(test)]
+impl StubDefault for reovim_base::MarkView {
+    fn stub_default() -> Self {
+        Self {
+            top_offset: 0,
+            skipcol: 0,
+        }
+    }
+}
+#[cfg(test)]
+impl StubDefault for crate::script::api_object::ApiObject {
+    fn stub_default() -> Self {
+        Self {
+            kind: 0,
+            data: crate::script::api_object::ApiData { integer: 0 },
+        }
+    }
+}
+
 /// Defines `cfg(test)` link stubs for upcalls whose real definitions live in upper crates, so
-/// `cargo test -p reovim-state` links. A stub returns the all-zero value of its return type; a
+/// `cargo test -p reovim-state` links. A stub returns the safe empty value of its return type; a
 /// `singleton` stub returns a pointer to its own zeroed cell, like the real singleton accessors.
 #[cfg(test)]
 macro_rules! upcall_link_test_stubs {
@@ -100,16 +177,14 @@ macro_rules! upcall_link_test_stubs {
         #[unsafe(export_name = stringify!($n))]
         #[allow(non_snake_case)]
         pub(crate) extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
-            // SAFETY: stub return types are plain C data (ints, bools, raw pointers, POD structs).
-            unsafe { core::mem::zeroed() }
+            crate::StubDefault::stub_default()
         }
     )*};
     ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
         #[unsafe(export_name = stringify!($n))]
         #[allow(non_snake_case)]
         pub(crate) unsafe extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
-            // SAFETY: stub return types are plain C data (ints, bools, raw pointers, POD structs).
-            unsafe { core::mem::zeroed() }
+            crate::StubDefault::stub_default()
         }
     )*};
 }

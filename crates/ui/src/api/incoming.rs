@@ -25,24 +25,16 @@ callback!(reovim_api_direct_api_metadata,safe,()->Object,{helpers::metadata_cach
 callback!(reovim_api_direct_copy_array,safe,(value:Array,arena:Option<&mut Arena>)->Array,{helpers::reovim_api_copy_array_native(value,arena)});
 callback!(reovim_api_direct_ns_initialized,safe,(ns:u32)->bool,{extmark::valid(ns)});
 
-/// # Safety
-/// `dict` is null or a live `VimDict`, `key` is a valid API string, and `error` is writable.
-pub unsafe extern "C-unwind" fn reovim_api_direct_dict_check_writable(
-    dict: *mut VimDict,
-    key: String,
+/// Checks whether `key` in `dict` can be written or deleted, reporting an API error otherwise.
+pub fn dict_check_writable<'a>(
+    dict: Option<&'a mut VimDict>,
+    key: &[u8],
     delete: bool,
-    error: *mut Error,
-) -> *mut DictItem {
-    // SAFETY: Caller supplies a live nullable `dict` and writable `error` on the main thread.
-    let (vars, error) = unsafe { (OwnedDict::share_raw(dict).map(Variables::from), &mut *error) };
-    vars.and_then(|mut variables| {
-        variables
-            .writable_item(&key, delete, error)
-            .ok()
-            .flatten()
-            .map(core::ptr::from_mut)
-    })
-    .unwrap_or(core::ptr::null_mut())
+    error: &mut Error,
+) -> Option<&'a mut DictItem> {
+    super::variables::writable_item_in_dict(dict?, key, delete, error)
+        .ok()
+        .flatten()
 }
 
 callback!(reovim_api_direct_api_set_sctx,safe,(id:u64)->ScriptContext,{helpers::sctx(id)});

@@ -471,21 +471,26 @@ mod showcmd_safe_tests {
         assert_eq!(len2, 2);
         assert_eq!(&tiny[..3], b"3d\0");
 
-        // CurrentOapGuard restores previous pointer even across unwind.
-        let sentinel = core::ptr::without_provenance_mut::<core::ffi::c_void>(0x1234);
+        // CurrentOapGuard mirrors pending operator fields and restores previous state on unwind.
         assert!(super::super::with_normal_runtime(|r| r
-            .current_oap
-            .is_null()));
+            .op_pending
+            .is_none()));
         let _ = std::panic::catch_unwind(|| {
-            let _guard = super::super::CurrentOapGuard::push(sentinel);
+            let mut op = crate::input::buffer::OperatorArguments::empty();
+            let _guard = super::super::CurrentOapGuard::push(&op);
+            assert!(super::super::with_normal_runtime(|r| r
+                .op_pending
+                .is_some()));
+            op.operation = super::super::OP_DELETE;
+            super::super::sync_op_pending(&op);
             assert_eq!(
-                super::super::with_normal_runtime(|r| r.current_oap),
-                sentinel
+                super::super::with_normal_runtime(|r| r.op_pending.map(|s| s.operation)),
+                Some(super::super::OP_DELETE)
             );
             panic!("simulated normal_enter panic");
         });
         assert!(super::super::with_normal_runtime(|r| r
-            .current_oap
-            .is_null()));
+            .op_pending
+            .is_none()));
     }
 }

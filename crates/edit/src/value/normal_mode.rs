@@ -23,10 +23,14 @@ const _: () = assert!(offset_of!(OperatorArguments, previous_count) == 76);
 
 /// Pure Safe Rust reset of the pending-operator fields on `OperatorArguments`.
 fn clear_op_fields(op: &mut OperatorArguments) {
+    let had_pending = op.operation != OP_NOP || op.register != 0;
     op.operation = OP_NOP;
     op.register = 0;
     op.force = 0;
     op.use_register_one = false;
+    if had_pending {
+        sync_op_pending(op);
+    }
 }
 
 use reovim_base::editor_globals::{set_visual_select, visual_select};
@@ -428,17 +432,42 @@ fn unshift_key_from_pairs(key: i32, pairs: &[i32]) -> i32 {
     key
 }
 
-/// Safe Rust runtime state for Normal-mode operator-pending pointer and saved Visual mode,
+/// Mirrored fields of the innermost live `normal_enter` `OperatorArguments`, keyed by address
+/// identity (never dereferenced) so `op_pending()` reads pending state without aliasing a stack
+/// `OperatorArguments` through a raw pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ActiveOpPending {
+    owner: usize,
+    pub(super) previous_operator_count: i32,
+    pub(super) previous_count: i32,
+    pub(super) operation: i32,
+    pub(super) register: i32,
+}
+
+impl ActiveOpPending {
+    #[inline]
+    fn from_op(op: &OperatorArguments) -> Self {
+        Self {
+            owner: core::ptr::from_ref(op).addr(),
+            previous_operator_count: op.previous_operator_count,
+            previous_count: op.previous_count,
+            operation: op.operation,
+            register: op.register,
+        }
+    }
+}
+
+/// Safe Rust runtime state for Normal-mode operator-pending snapshot and saved Visual mode,
 /// replacing `CURRENT_OAP` and `VISUAL_MODE_ORIG` `SyncCell`s in `normal_mode/retired.rs`.
 pub(super) struct NormalModeRuntimeState {
-    pub(super) current_oap: *mut c_void,
+    pub(super) op_pending: Option<ActiveOpPending>,
     pub(super) visual_mode_orig: i32,
 }
 
 impl NormalModeRuntimeState {
     const fn new() -> Self {
         Self {
-            current_oap: ptr::null_mut(),
+            op_pending: None,
             visual_mode_orig: 0,
         }
     }
@@ -454,14 +483,32 @@ pub(super) fn with_normal_runtime<R>(f: impl FnOnce(&mut NormalModeRuntimeState)
     NORMAL_RUNTIME.with(|cell| f(&mut cell.borrow_mut()))
 }
 
-/// Unwind-safe RAII guard swapping `current_oap` for the duration of `normal_enter`.
+/// Publishes changes to `op` when it is the active `normal_enter` operator record.
+#[inline]
+pub(crate) fn sync_op_pending(op: &OperatorArguments) {
+    let owner = core::ptr::from_ref(op).addr();
+    with_normal_runtime(|s| {
+        if let Some(active) = s.op_pending.as_mut()
+            && active.owner == owner
+        {
+            active.previous_operator_count = op.previous_operator_count;
+            active.previous_count = op.previous_count;
+            active.operation = op.operation;
+            active.register = op.register;
+        }
+    });
+}
+
+/// Unwind-safe RAII guard swapping the active operator-pending snapshot for the duration of
+/// `normal_enter`.
 pub(super) struct CurrentOapGuard {
-    previous: *mut c_void,
+    previous: Option<ActiveOpPending>,
 }
 
 impl CurrentOapGuard {
-    pub(super) fn push(next: *mut c_void) -> Self {
-        let previous = with_normal_runtime(|s| core::mem::replace(&mut s.current_oap, next));
+    pub(super) fn push(op: &OperatorArguments) -> Self {
+        let next = Some(ActiveOpPending::from_op(op));
+        let previous = with_normal_runtime(|s| core::mem::replace(&mut s.op_pending, next));
         Self { previous }
     }
 }
@@ -469,18 +516,16 @@ impl CurrentOapGuard {
 impl Drop for CurrentOapGuard {
     fn drop(&mut self) {
         let prev = self.previous;
-        with_normal_runtime(|s| s.current_oap = prev);
+        with_normal_runtime(|s| s.op_pending = prev);
     }
 }
 
 /// Check if an operator was started but not finished yet.
 /// Includes typing a count or a register name.
 pub fn reovim_op_pending() -> bool {
-    let cur = with_normal_runtime(|s| s.current_oap);
+    let active = with_normal_runtime(|s| s.op_pending);
     let finish_op = reovim_base::editor_globals::finish_op();
-    // SAFETY: `cur` is either null or points to a live `OperatorArguments` on the main thread.
-    let oap = unsafe { cur.cast::<OperatorArguments>().as_ref() };
-    let snapshot = match oap {
+    let snapshot = match active {
         None => OpPendingSnapshot {
             has_oap: false,
             finish_op,
@@ -605,8 +650,10 @@ pub fn reovim_nv_addsub(cap: &mut Command) {
             let g_arg = cap.argument != 0;
             with_operator_mut(cap, |o| {
                 o.operation = op;
+                sync_op_pending(o);
                 crate::value::operators::op_addsub(o, count_one, g_arg);
                 o.operation = OP_NOP;
+                sync_op_pending(o);
             });
         }
         AddSubAction::VisualOperator => {
@@ -1557,7 +1604,10 @@ pub fn reovim_nv_regname(cap: &mut Command) {
     }
     let nchar = cap.next;
     if nchar != 0 && retired::valid_yank_reg(nchar, false) {
-        with_operator_mut(cap, |o| o.register = nchar);
+        with_operator_mut(cap, |o| {
+            o.register = nchar;
+            sync_op_pending(o);
+        });
         cap.operator_count = cap.count; // remember count before '"'
         retired::set_reg_var(nchar);
     } else {
@@ -1684,6 +1734,7 @@ pub fn reovim_nv_operator(cap: &mut Command) {
         with_operator_mut(cap, |o| {
             o.start = pos;
             o.operation = op;
+            sync_op_pending(o);
         });
         set_op_var(op);
     }

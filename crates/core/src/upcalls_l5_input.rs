@@ -7,7 +7,6 @@ type B = bool;
 type N = i32;
 use crate::event::multiqueue::Queue;
 type V = *mut c_void;
-type U = *const u8;
 
 /// What a register holds for `get_reg_contents`: owned text (null when absent) or a list.
 pub enum RegisterContents {
@@ -94,13 +93,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_dig_do(a: N) -> N;
     pub safe fn reovim_upcall_l5i_dig_get(a: B) -> N;
     pub safe fn reovim_upcall_l5i_prompt_get_keystroke(a: Option<Queue>) -> N;
-    pub fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
     pub safe fn reovim_upcall_l5i_map_langmap_init();
     pub safe fn reovim_upcall_l5i_map_langmap_adjust_mb(a: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
-    pub fn reovim_upcall_l5i_reg_get_spec(a: N, b: *mut *mut u8, c: *mut B, d: B) -> B;
+    pub safe fn reovim_upcall_l5i_reg_get_spec(a: N, b: &mut *mut u8, c: &mut B, d: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_cmdline_paste(a: N, b: B, c: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_get_expr() -> N;
     pub safe fn reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
@@ -183,6 +181,8 @@ unsafe extern "Rust" {
 
 // Mappings: the texts are lent, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// Escapes `text` for a script (`:mkexrc` / `:mksession`), returning the bytes to write.
+    pub safe fn reovim_upcall_l5i_map_escape_for_script(text: &[u8], what: N) -> Vec<u8>;
     /// The commands that map again what `buffer` has, or what all buffers have, and whether every
     /// mapping could be written.
     pub safe fn reovim_upcall_l5i_map_makemap(
@@ -418,6 +418,11 @@ mod link_test_stubs {
     pub fn reovim_upcall_l5i_reg_do_put(_: N, _: N, _: N, _: N) {}
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_map_escape_for_script(_: &[u8], _: N) -> Vec<u8> {
+        Vec::new()
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_dig_get_for_char(_: N) -> Option<[u8; 2]> {
         None
     }
@@ -466,7 +471,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_h_init();
         reovim_upcall_l5i_h_len() -> N;
         reovim_upcall_l5i_map_langmap_adjust_mb(N) -> N;
-        reovim_upcall_l5i_map_put_escstr(V, U, N) -> N;
         reovim_upcall_l5i_nm_add_to_showcmd(N) -> B;
         reovim_upcall_l5i_nm_check_scrollbind(N, N);
         reovim_upcall_l5i_nm_check_text_or_curbuf_locked(Option<&mut OperatorArguments>) -> B;
@@ -496,7 +500,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_do_execreg(N, N, N, N) -> N;
         reovim_upcall_l5i_reg_get_expr() -> N;
         reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
-        reovim_upcall_l5i_reg_get_spec(N, *mut *mut u8, *mut B, B) -> B;
+        reovim_upcall_l5i_reg_get_spec(N, &mut *mut u8, &mut B, B) -> B;
         reovim_upcall_l5i_reg_get_unname() -> N;
         reovim_upcall_l5i_reg_get_yank(N, N) -> V;
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;

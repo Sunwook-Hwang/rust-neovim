@@ -101,6 +101,29 @@ pub(crate) fn report_missing_key(key: &String, err: &mut Error) {
     set_error(err, 1, &format_key_not_found(key_text(key)));
 }
 
+/// The entry of `key` in `dict`, if it exists; `Err` after reporting that it cannot be changed
+/// (or deleted).
+pub(crate) fn writable_item_in_dict<'a>(
+    dict: &'a mut Dict,
+    key: &[u8],
+    delete: bool,
+    err: &mut Error,
+) -> Result<Option<&'a mut DictItem>, ()> {
+    let locked = dict.lock != 0;
+    match dict.find_item_mut(key) {
+        Some(item) => match check_dict_item_writable(item.flags, delete, until_nul(key)) {
+            Ok(()) => Ok(Some(item)),
+            Err(message) => {
+                set_error(err, 0, &message);
+                Err(())
+            }
+        },
+        None => check_new_dict_key_writable(locked, key.len())
+            .map(|()| None)
+            .map_err(|(kind, message)| set_error(err, kind, message)),
+    }
+}
+
 impl Variables {
     /// The dictionary for code that still takes its address. The scope keeps it alive.
     pub(crate) fn as_ptr(&self) -> *mut Dict {

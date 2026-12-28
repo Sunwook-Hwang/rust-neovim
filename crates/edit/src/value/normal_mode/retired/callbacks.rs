@@ -11,7 +11,6 @@ use reovim_base::typed_refs::synblock;
 use reovim_state::key_lines::{CommandKeys, ExPrompt};
 // The C declarations live in the parent module.
 use super::*;
-use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::value::expression::evaluator::vars;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
@@ -166,51 +165,6 @@ const fn cursor_save_bounds(line: i32) -> (i32, i32) {
 /// Pure Safe Rust predicate for whether visual start/cursor line tracking needs invalidation.
 const fn should_invalidate_visual_lnums(redraw_type: i32) -> bool {
     redraw_type < UPD_INVERTED
-}
-
-/// Pure Safe Rust builder for the `msg_showcmd` UI array payload.
-#[cfg(test)]
-fn build_showcmd_content(
-    command: &CStr,
-    chunk: &mut [ApiObject; 3],
-    content: &mut [ApiObject; 1],
-) -> ApiArray {
-    let zero = ApiObject {
-        kind: OBJECT_INTEGER,
-        data: ApiData { integer: 0 },
-    };
-    *chunk = [zero; 3];
-    *content = [zero; 1];
-    let bytes = command.to_bytes();
-    let size = if bytes.is_empty() {
-        0
-    } else {
-        chunk[1] = ApiObject {
-            kind: OBJECT_STRING,
-            data: ApiData {
-                string: ApiString {
-                    data: command.as_ptr().cast_mut().cast(),
-                    size: bytes.len(),
-                },
-            },
-        };
-        content[0] = ApiObject {
-            kind: OBJECT_ARRAY,
-            data: ApiData {
-                array: ApiArray {
-                    size: chunk.len(),
-                    capacity: chunk.len(),
-                    items: chunk.as_mut_ptr(),
-                },
-            },
-        };
-        1
-    };
-    ApiArray {
-        size,
-        capacity: content.len(),
-        items: content.as_mut_ptr(),
-    }
 }
 
 fn emsg_cstr(msg: &CStr) {
@@ -914,8 +868,7 @@ pub(in crate::value::normal_mode) fn fold_erase_error() {
 #[cfg(test)]
 mod callbacks_safe_tests {
     use super::{
-        ApiData, ApiObject, MarkScope, OBJECT_ARRAY, OBJECT_INTEGER, OBJECT_STRING, Pos,
-        UPD_INVERTED, UPD_VALID, adjust_langmap_ascii, build_showcmd_content, can_insert_in_buffer,
+        MarkScope, Pos, UPD_INVERTED, UPD_VALID, adjust_langmap_ascii, can_insert_in_buffer,
         changelist_error_message, classify_mark_scope, compute_vcols_bounds, cursor_save_bounds,
         exit_hint_message, grapheme_cluster_len, hlsearch_active, langmap_should_adjust,
         lookup_hl_attr, normalize_select_register, order_pos_pair, resolve_ve_flags,
@@ -1081,23 +1034,5 @@ mod callbacks_safe_tests {
         assert_eq!(cursor_save_bounds(0), (0, 1));
         assert_eq!(cursor_save_bounds(1), (0, 2));
         assert_eq!(cursor_save_bounds(10), (9, 11));
-
-        let zero = ApiObject {
-            kind: OBJECT_INTEGER,
-            data: ApiData { integer: 0 },
-        };
-        let mut chunk = [zero; 3];
-        let mut content = [zero; 1];
-        let empty = build_showcmd_content(c"", &mut chunk, &mut content);
-        assert_eq!(empty.size, 0);
-        assert_eq!(empty.capacity, 1);
-
-        let non_empty = build_showcmd_content(c"dd", &mut chunk, &mut content);
-        assert_eq!(non_empty.size, 1);
-        assert_eq!(non_empty.capacity, 1);
-        assert_eq!(chunk[0].kind, OBJECT_INTEGER);
-        assert_eq!(chunk[1].kind, OBJECT_STRING);
-        assert_eq!(chunk[2].kind, OBJECT_INTEGER);
-        assert_eq!(content[0].kind, OBJECT_ARRAY);
     }
 }

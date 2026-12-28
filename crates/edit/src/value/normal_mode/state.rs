@@ -81,7 +81,7 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
     storage.cmdwin = cmdwin;
     storage.noexmode = noexmode;
     storage.toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
-    let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.ca.operator).cast());
+    let _oap_guard = super::CurrentOapGuard::push(&storage.ca.operator);
     let _keys = reovim_base::own_work::Keys::are_read();
     crate::input::state::reovim_state_enter(&mut storage);
 }
@@ -141,6 +141,7 @@ fn normal_prepare(s: &mut NormalState) {
         s.ca.count = s.ca.operator.previous_count;
         s.ca.operator.previous_operator_count = 0;
         s.ca.operator.previous_count = 0;
+        super::sync_op_pending(&s.ca.operator);
     }
     s.mapped_len = buffer::reovim_typebuf_maplen();
     let _ = replace_mode_state(0x1001); // MODE_NORMAL_BUSY

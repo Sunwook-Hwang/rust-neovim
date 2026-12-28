@@ -108,14 +108,18 @@ e!(safe reovim_upcall_l6u_c_grid_scroll, (g: I, t: I, b: I, l: I, r: I, rows: I,
 pub fn reovim_upcall_l6u_c_hl_attr_define(id: N, attrs: HlAttrs) {
     ur::ui_call_hl_attr_define(id, attrs);
 }
-#[unsafe(no_mangle)]
-pub fn reovim_upcall_l6u_c_msg_showcmd(command: &core::ffi::CStr) {
+/// Builds the `msg_showcmd` UI array payload into caller-owned stack slots.
+fn build_showcmd_content(
+    command: &core::ffi::CStr,
+    chunk: &mut [ApiObject; 3],
+    content: &mut [ApiObject; 1],
+) -> ApiArray {
     let zero = ApiObject {
         kind: 2,
         data: ApiData { integer: 0 },
     };
-    let mut chunk = [zero; 3];
-    let mut content = [zero; 1];
+    *chunk = [zero; 3];
+    *content = [zero; 1];
     let bytes = command.to_bytes();
     let size = if bytes.is_empty() {
         0
@@ -138,11 +142,23 @@ pub fn reovim_upcall_l6u_c_msg_showcmd(command: &core::ffi::CStr) {
         };
         1
     };
-    ur::ui_call_msg_showcmd(ApiArray {
+    ApiArray {
         size,
         capacity: content.len(),
         items: content.as_mut_ptr(),
-    });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_msg_showcmd(command: &core::ffi::CStr) {
+    let zero = ApiObject {
+        kind: 2,
+        data: ApiData { integer: 0 },
+    };
+    let mut chunk = [zero; 3];
+    let mut content = [zero; 1];
+    let array = build_showcmd_content(command, &mut chunk, &mut content);
+    ur::ui_call_msg_showcmd(array);
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_c_option_set(
@@ -451,4 +467,31 @@ mod safe_service_checks {
         };
     }
     reovim_command::safe_ui_services!(check_definitions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_showcmd_content;
+    use crate::script::api_object::{ApiData, ApiObject};
+
+    #[test]
+    fn build_showcmd_content_handles_empty_and_non_empty() {
+        let zero = ApiObject {
+            kind: 2,
+            data: ApiData { integer: 0 },
+        };
+        let mut chunk = [zero; 3];
+        let mut content = [zero; 1];
+        let empty = build_showcmd_content(c"", &mut chunk, &mut content);
+        assert_eq!(empty.size, 0);
+        assert_eq!(empty.capacity, 1);
+
+        let non_empty = build_showcmd_content(c"dd", &mut chunk, &mut content);
+        assert_eq!(non_empty.size, 1);
+        assert_eq!(non_empty.capacity, 1);
+        assert_eq!(chunk[0].kind, 2);
+        assert_eq!(chunk[1].kind, 4);
+        assert_eq!(chunk[2].kind, 2);
+        assert_eq!(content[0].kind, 5);
+    }
 }

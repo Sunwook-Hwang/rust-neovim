@@ -1527,6 +1527,7 @@ pub(crate) fn restore_lbr(lbr_saved: bool) {
 
 pub fn clear_oparg(oap: &mut OperatorArguments) {
     *oap = OperatorArguments::empty();
+    crate::value::normal_mode::sync_op_pending(oap);
 }
 
 /// @return  true if "cap" is the ":" or the "<Cmd>" command character.
@@ -3642,6 +3643,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                 pre_textlen -= t - oap.start_column;
                 oap.start_column = t;
                 oap.operation = OP_INSERT;
+                crate::value::normal_mode::sync_op_pending(oap);
             }
         }
 
@@ -3749,6 +3751,7 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
     // use the register given with CTRL_R, defaults to zero
     if reovim_base::editor_globals::visual_select() && oap.visual {
         oap.register = reovim_base::editor_globals::visual_select_reg();
+        crate::value::normal_mode::sync_op_pending(oap);
     }
 
     mb_adjust_opend(oap);

@@ -21,7 +21,6 @@ use crate::value::abi_types::VirtChunk;
 use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::LiveBuffer;
 type V = *mut c_void;
-type E = *mut Error;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
@@ -132,6 +131,10 @@ unsafe extern "Rust" {
         history: bool,
         clear: &mut bool,
     );
+    pub safe fn reovim_upcall_l6a_reovim_api_win_config_winborder(
+        value: &[u8],
+        error: &mut Error,
+    ) -> bool;
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -142,10 +145,10 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
     pub safe fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
-    pub fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
         listed: bool,
         scratch: bool,
-        error: E,
+        error: &mut Error,
     ) -> i32;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
@@ -177,7 +180,6 @@ unsafe extern "C-unwind" {
         last: bool,
     );
     pub safe fn reovim_upcall_l6a_remote_ui_wait_for_attach();
-    pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(value: *mut u8, e: E) -> bool;
     pub safe fn reovim_upcall_l6a_dump_dispatch_stats();
 }
 
@@ -320,6 +322,11 @@ mod rust_test_stubs {
         _: &mut bool,
     ) {
     }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(_: &[u8], _: &mut Error) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -339,17 +346,16 @@ mod link_test_stubs {
     crate::upcall_link_test_stubs! {
         safe:
         reovim_upcall_l6a_dump_dispatch_stats();
+        reovim_upcall_l6a_entry_find_buffer_by_handle(i32, &mut Error) -> V;
         reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
+        reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, &mut Error) -> i32;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, &mut Error) -> V;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(&mut Error, bool);
     }
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
         reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
         reovim_upcall_l6a_reovim_api_create_namespace_native(String) -> i64;
-        reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(i32) -> V;
-                reovim_upcall_l6a_reovim_api_win_config_winborder(*mut u8, E) -> bool;
     }
 }
