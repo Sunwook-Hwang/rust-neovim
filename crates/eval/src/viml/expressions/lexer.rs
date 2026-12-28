@@ -1,23 +1,30 @@
-//! Byte lexer shares the Rust reader and numeric/key kernels directly.
-use super::{quoted::*, *};
+//! Byte lexer over `&[u8]` slices with typed token payloads.
+use super::*;
+use core::ffi::CStr;
+
 fn identifier(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
-fn case_suffix(token: &mut Token, bytes: &[u8]) {
-    if token.length < bytes.len() && matches!(bytes[token.length], 0 | b'?' | b'#') {
-        token.data.comparison.case = i32::from(bytes[token.length]);
-        token.length += 1;
+
+fn consume_case_suffix(length: &mut usize, bytes: &[u8]) -> i32 {
+    if *length < bytes.len() && matches!(bytes[*length], 0 | b'?' | b'#') {
+        let case = i32::from(bytes[*length]);
+        *length += 1;
+        case
     } else {
-        token.data.comparison.case = 0;
+        0
     }
 }
-fn invalid_token(token: &mut Token, suggested: i32, message: &'static core::ffi::CStr) {
+
+fn invalid_token(token: &mut Token<'_>, suggested: i32, scope: i32, message: &'static CStr) {
     token.kind = 0;
-    token.data.error = LexError {
-        kind: suggested,
-        message: crate::viml::retired::reovim_text_gettext(message),
+    token.data = TokenData::Invalid {
+        suggested,
+        message,
+        scope,
     };
 }
+
 /// The value, the base Vim script reports for it and the length of the integer at the start of
 /// `bytes`.
 fn parse_viml_integer(bytes: &[u8]) -> (u64, u8, usize) {
@@ -33,14 +40,12 @@ fn parse_viml_integer(bytes: &[u8]) -> (u64, u8, usize) {
     (value, base, length)
 }
 
-fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
+fn lex_token<'a>(bytes: &'a [u8], start: Position, flags: i32) -> Option<Token<'a>> {
     let mut token = Token {
         start,
         length: 0,
         kind: 0,
-        data: TokenData {
-            raw: [core::mem::MaybeUninit::new(0); 3],
-        },
+        data: TokenData::None,
     };
     if bytes.is_empty() {
         token.kind = 3;
@@ -55,18 +60,18 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                 b'[' | b']' => 21,
                 _ => 22,
             };
-            token.data.closed = matches!(ch, b')' | b']' | b'}');
+            token.data = TokenData::Closed(matches!(ch, b')' | b']' | b'}'));
         }
         b'?' => token.kind = 4,
         b':' => token.kind = 5,
         b',' => token.kind = 24,
         b'*' | b'/' | b'%' => {
             token.kind = 12;
-            token.data.scalar = match ch {
+            token.data = TokenData::Scalar(match ch {
                 b'*' => 0,
                 b'/' => 1,
                 _ => 2,
-            };
+            });
         }
         b' ' | b'\t' => {
             token.kind = 2;
@@ -81,16 +86,12 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
             invalid_token(
                 &mut token,
                 2,
+                0,
                 c"E15: Invalid control character present in input: %.*s",
             );
         }
         b'0'..=b'9' => {
             token.kind = 14;
-            token.data.number = NumberToken {
-                value: 0,
-                base: 10,
-                float: false,
-            };
             while token.length < bytes.len() && bytes[token.length].is_ascii_digit() {
                 token.length += 1;
             }
@@ -109,7 +110,6 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                     fraction_start = token.length;
                     fraction_end = token.length;
                     is_float = true;
-                    token.data.number.float = true;
                     while token.length < bytes.len() && bytes[token.length].is_ascii_digit() {
                         if bytes[token.length] != b'0' {
                             fraction_end = token.length + 1;
@@ -172,13 +172,19 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                 } else {
                     exponent -= fractional_size as u64;
                 }
-                token.data.number.value =
-                    reovim_viml_scale(significand, 10, exponent, negative).to_bits();
+                token.data = TokenData::Number {
+                    value: scale(significand, 10, exponent, negative).to_bits(),
+                    base: 10,
+                    float: true,
+                };
             } else {
                 let (value, base, length) = parse_viml_integer(bytes);
                 token.length = length;
-                token.data.number.value = value;
-                token.data.number.base = base;
+                token.data = TokenData::Number {
+                    value,
+                    base,
+                    float: false,
+                };
             }
         }
         b'$' => {
@@ -189,21 +195,18 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
         }
         b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
             token.kind = 20;
-            token.data.identifier = Identifier {
-                scope: 0,
-                autoload: false,
-            };
             while token.length < bytes.len() && identifier(bytes[token.length]) {
                 token.length += 1;
             }
             if flags & 8 == 0 && matches!(&bytes[..token.length], b"is" | b"isnot") {
+                let inverted = token.length == 5;
+                let case = consume_case_suffix(&mut token.length, bytes);
                 token.kind = 8;
-                token.data.comparison = Comparison {
+                token.data = TokenData::Comparison(Comparison {
                     kind: 4,
-                    case: 0,
-                    inverted: token.length == 5,
-                };
-                case_suffix(&mut token, bytes);
+                    case,
+                    inverted,
+                });
             } else if token.length == 1
                 && bytes.len() > 1
                 && b"sgvbwtlba".contains(&ch)
@@ -211,20 +214,30 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                 && flags & 2 == 0
             {
                 token.length += 1;
-                token.data.identifier.scope = i32::from(ch);
                 while token.length < bytes.len()
                     && (identifier(bytes[token.length]) || bytes[token.length] == b'#')
                 {
                     token.length += 1;
                 }
-                token.data.identifier.autoload = bytes[2..token.length].contains(&b'#');
+                token.data = TokenData::Identifier {
+                    scope: i32::from(ch),
+                    autoload: bytes[2..token.length].contains(&b'#'),
+                };
             } else if bytes.len() > token.length && bytes[token.length] == b'#' {
-                token.data.identifier.autoload = true;
                 while token.length < bytes.len()
                     && (identifier(bytes[token.length]) || bytes[token.length] == b'#')
                 {
                     token.length += 1;
                 }
+                token.data = TokenData::Identifier {
+                    scope: 0,
+                    autoload: true,
+                };
+            } else {
+                token.data = TokenData::Identifier {
+                    scope: 0,
+                    autoload: false,
+                };
             }
         }
         b'&' => {
@@ -232,7 +245,7 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                 token.kind = 7;
                 token.length += 1;
             } else if bytes.len() == 1 || !bytes[1].is_ascii_alphabetic() {
-                invalid_token(&mut token, 17, c"E112: Option name missing: %.*s");
+                invalid_token(&mut token, 17, 0, c"E112: Option name missing: %.*s");
             } else {
                 token.kind = 17;
                 let (offset, scope) =
@@ -252,26 +265,25 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                         length += 1;
                     }
                 }
-                token.data.option = OptionToken {
-                    name: bytes[offset..].as_ptr(),
-                    length,
-                    scope,
-                };
                 if length == 0 {
-                    invalid_token(&mut token, 17, c"E112: Option name missing: %.*s");
+                    invalid_token(&mut token, 17, scope, c"E112: Option name missing: %.*s");
                 } else {
                     token.length += length;
+                    token.data = TokenData::Option {
+                        name: &bytes[offset..offset + length],
+                        scope,
+                    };
                 }
             }
         }
         b'@' => {
             token.kind = 18;
-            token.data.scalar = if bytes.len() > 1 {
+            token.data = TokenData::Scalar(if bytes.len() > 1 {
                 token.length += 1;
                 i32::from(bytes[1])
             } else {
                 -1
-            };
+            });
         }
         b'\'' | b'"' => {
             token.kind = if ch == b'\'' { 15 } else { 16 };
@@ -294,34 +306,35 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                 }
                 token.length += 1;
             }
-            token.data.closed = closed;
+            token.data = TokenData::Closed(closed);
         }
         b'!' | b'=' => {
             if bytes.len() == 1 {
                 token.kind = if ch == b'!' { 13 } else { 26 };
-                token.data.scalar = 0;
+                token.data = TokenData::Scalar(0);
             } else {
-                token.kind = 8;
-                token.data.comparison.inverted = ch == b'!';
                 match bytes[1] {
-                    b'=' => {
-                        token.data.comparison.kind = 0;
+                    b'=' | b'~' => {
+                        let cmp_kind = if bytes[1] == b'=' { 0 } else { 1 };
                         token.length += 1;
-                    }
-                    b'~' => {
-                        token.data.comparison.kind = 1;
-                        token.length += 1;
+                        let case = consume_case_suffix(&mut token.length, bytes);
+                        token.kind = 8;
+                        token.data = TokenData::Comparison(Comparison {
+                            kind: cmp_kind,
+                            case,
+                            inverted: ch == b'!',
+                        });
                     }
                     _ => {
+                        let _ = consume_case_suffix(&mut token.length, bytes);
                         if ch == b'!' {
                             token.kind = 13;
                         } else {
                             token.kind = 26;
-                            token.data.scalar = 0;
+                            token.data = TokenData::Scalar(0);
                         }
                     }
                 }
-                case_suffix(&mut token, bytes);
             }
         }
         b'<' | b'>' => {
@@ -330,9 +343,12 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
             if equal {
                 token.length += 1;
             }
-            case_suffix(&mut token, bytes);
-            token.data.comparison.inverted = ch == b'<';
-            token.data.comparison.kind = if (ch == b'<') ^ equal { 3 } else { 2 };
+            let case = consume_case_suffix(&mut token.length, bytes);
+            token.data = TokenData::Comparison(Comparison {
+                kind: if (ch == b'<') ^ equal { 3 } else { 2 },
+                case,
+                inverted: ch == b'<',
+            });
         }
         b'-' => {
             if bytes.get(1) == Some(&b'>') {
@@ -341,7 +357,7 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
             } else if bytes.get(1) == Some(&b'=') {
                 token.length += 1;
                 token.kind = 26;
-                token.data.scalar = 2;
+                token.data = TokenData::Scalar(2);
             } else {
                 token.kind = 10;
             }
@@ -350,14 +366,14 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
             if bytes.get(1) == Some(&b'=') {
                 token.length += 1;
                 token.kind = 26;
-                token.data.scalar = if ch == b'+' { 1 } else { 3 };
+                token.data = TokenData::Scalar(if ch == b'+' { 1 } else { 3 });
             } else {
                 token.kind = if ch == b'+' { 9 } else { 11 };
             }
         }
         0 | b'\n' => {
             if flags & 16 != 0 {
-                invalid_token(&mut token, 2, c"E15: Unexpected EOC character: %.*s");
+                invalid_token(&mut token, 2, 0, c"E15: Unexpected EOC character: %.*s");
             } else {
                 token.kind = 3;
             }
@@ -367,7 +383,7 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
                 token.length += 1;
                 token.kind = 6;
             } else if flags & 16 != 0 {
-                invalid_token(&mut token, 6, c"E15: Unexpected EOC character: %.*s");
+                invalid_token(&mut token, 6, 0, c"E15: Unexpected EOC character: %.*s");
             } else {
                 token.kind = 3;
             }
@@ -377,16 +393,14 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
     Some(token)
 }
 
-pub(crate) fn reovim_viml_next_token(state: &mut State, flags: i32) -> Token {
+pub(crate) fn next_token<'a>(state: &mut State<'a>, flags: i32) -> Token<'a> {
     let start = state.position;
-    let Some((bytes, full_line_size)) = super::super::reovim_viml_remaining_line(state) else {
+    let Some((bytes, full_line_size)) = state.remaining_line() else {
         return Token {
             start,
             length: 0,
             kind: 3,
-            data: TokenData {
-                raw: [core::mem::MaybeUninit::new(0); 3],
-            },
+            data: TokenData::None,
         };
     };
     let token = if let Some(token) = lex_token(bytes, start, flags) {
@@ -401,15 +415,13 @@ pub(crate) fn reovim_viml_next_token(state: &mut State, flags: i32) -> Token {
             start,
             length,
             kind: 0,
-            data: TokenData {
-                raw: [core::mem::MaybeUninit::new(0); 3],
-            },
+            data: TokenData::None,
         };
-        invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s");
+        invalid_token(&mut token, 20, 0, c"E15: Unidentified character: %.*s");
         token
     };
     if flags & 1 == 0 {
-        super::super::reovim_viml_advance(state, full_line_size, token.length);
+        state.advance(full_line_size, token.length);
     }
     token
 }

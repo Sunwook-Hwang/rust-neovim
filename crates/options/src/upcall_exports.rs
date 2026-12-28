@@ -11,7 +11,7 @@ use reovim_base::options_consts::*;
 use reovim_state::script::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString,
 };
-use reovim_state::value::abi_types::{CommandContextRule, CommandExprAst};
+use reovim_state::value::abi_types::CommandContextRule;
 
 macro_rules! upcall_opt {
     ($name:ident, ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)?, $target:path) => {

@@ -15,37 +15,18 @@ macro_rules! e {
 e!(reovim_upcall_l4e_put_eol, (a: V) -> N, crate::ex_session::reovim_put_eol(a));
 e!(reovim_upcall_l4e_put_line, (a: V, b: U) -> N, crate::ex_session::reovim_put_line(a, b));
 
-use crate::value::abi_types::CommandExprAst;
 use crate::viml as vl;
 
-#[unsafe(export_name = "reovim_upcall_l4e_viml_free_ast")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_free_ast(a: CommandExprAst) {
-    // SAFETY: Caller obeys target L4 viml ABI contract.
-    unsafe {
-        vl::expressions::reovim_viml_free_ast(core::mem::transmute::<
-            CommandExprAst,
-            vl::expressions::Ast,
-        >(a))
-    }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_viml_parse")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_parse(a: V, b: N) -> CommandExprAst {
-    // SAFETY: Caller obeys target L4 viml ABI contract.
-    unsafe {
-        core::mem::transmute::<vl::expressions::Ast, CommandExprAst>(
-            vl::expressions::reovim_viml_parse(a.cast(), b),
-        )
-    }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_viml_destroy")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_destroy(a: V) {
-    // SAFETY: Caller obeys target L4 viml ABI contract.
-    unsafe { vl::reovim_viml_destroy(a.cast()) }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_viml_init_simple")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_init_simple(a: V, b: V, c: V) {
-    // SAFETY: Caller obeys target L4 viml ABI contract.
-    unsafe { vl::reovim_viml_init(a.cast(), vl::reovim_viml_simple_line, b, c.cast()) }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expression_highlights(
+    line: &[u8],
+    flags: N,
+) -> Vec<(usize, usize, &'static core::ffi::CStr)> {
+    vl::expressions::Parsed::parse(line, flags, true)
+        .highlights
+        .into_iter()
+        .map(|span| (span.start.column, span.end, span.group))
+        .collect()
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_list_version")]

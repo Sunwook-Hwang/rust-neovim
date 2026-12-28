@@ -8,7 +8,7 @@
     unused_imports
 )]
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
-use crate::value::abi_types::{CommandContextRule, CommandExprAst, SyncWrap};
+use crate::value::abi_types::{CommandContextRule, SyncWrap};
 use core::ffi::{CStr, c_void};
 pub use reovim_base::option_table::{OptionKind, VimOption};
 pub use reovim_base::options_consts::*;
@@ -166,10 +166,6 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
     pub use crate::upcalls_l4_eval::{
         reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir,
         reovim_upcall_l4e_expand_rt_dir as ExpandRTDir,

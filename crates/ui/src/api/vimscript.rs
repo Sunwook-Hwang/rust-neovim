@@ -1,9 +1,6 @@
 //! Vimscript API execution and AST object conversion share canonical Rust owners.
 use super::helpers::{ApiOwned, try_enter as begin, try_leave as end};
-use super::{
-    converter, helpers,
-    parsed_expression::{self, Content, Parsed},
-};
+use super::{converter, helpers};
 use crate::value::TypedPayload;
 use crate::{
     allocation::Arena,
@@ -19,7 +16,7 @@ use crate::{
         Value,
         expression::evaluator::{self, EvalArg},
     },
-    viml::expressions as ast,
+    viml::expressions::{self as ast, Content, Parsed},
 };
 use core::{cell::Cell, ffi::CStr, ptr};
 use reovim_features::safe_facade::TypvalRef;
@@ -530,7 +527,7 @@ fn asgn_type_name(kind: i32) -> &'static CStr {
 
 /// The dictionary of one node, whose children are already converted. `pairs` is scratch space.
 fn ast_node_dict(
-    node: &ast::Node,
+    node: &ast::Node<'_>,
     children: &[Object],
     pairs: &mut Vec<Pair>,
     mut a: Option<&mut Arena>,
@@ -553,7 +550,7 @@ fn ast_node_dict(
         helpers::pair(c"len", integer(node.length as i64)),
     ]);
     let mut text = |bytes| string(helpers::arena_bytes(a.as_deref_mut(), bytes));
-    match Content::of(node) {
+    match node.content() {
         Content::Text(value) => pairs.push(helpers::pair(c"svalue", text(value))),
         Content::Option { scope, name } | Content::Identifier { scope, name } => pairs.extend([
             helpers::pair(c"scope", integer(scope.into())),
@@ -598,25 +595,30 @@ fn ast_node_dict(
     dictionary(helpers::arena_dict_of(a, pairs.len(), pairs))
 }
 
-/// The tree below `root` as nested dictionaries. It walks with a stack of its own, because the
-/// nesting of an expression has no limit.
-fn ast_dict(root: Option<&ast::Node>, mut a: Option<&mut Arena>) -> Object {
+/// The tree below `parsed.root()` as nested dictionaries. It walks with a stack of its own,
+/// because the nesting of an expression has no limit.
+fn ast_dict(parsed: &Parsed<'_>, mut a: Option<&mut Arena>) -> Object {
     // A node is visited first to push its children, then with their count to be converted.
-    let mut stack: Vec<_> = root.map(|root| (root, None)).into_iter().collect();
+    let mut stack: Vec<_> = parsed.root().map(|root| (root, None)).into_iter().collect();
     let mut values: Vec<Object> = Vec::new();
     let mut pairs = Vec::new();
-    while let Some((node, children)) = stack.pop() {
+    while let Some((node_id, children)) = stack.pop() {
         let Some(count) = children else {
             let node_at = stack.len();
-            stack.push((node, None));
-            stack.extend(parsed_expression::children(node).map(|child| (child, None)));
+            stack.push((node_id, None));
+            stack.extend(parsed.children(node_id).map(|child| (child, None)));
             let children = &mut stack[node_at + 1..];
             children.reverse();
             stack[node_at].1 = Some(stack.len() - node_at - 1);
             continue;
         };
         let first = values.len() - count;
-        let value = ast_node_dict(node, &values[first..], &mut pairs, a.as_deref_mut());
+        let value = ast_node_dict(
+            parsed.node(node_id),
+            &values[first..],
+            &mut pairs,
+            a.as_deref_mut(),
+        );
         values.truncate(first);
         values.push(value);
     }
@@ -637,7 +639,7 @@ fn parse(
             return helpers::empty_dict();
         }
     };
-    let parsed = Parsed::new(helpers::string_bytes(expr), bits, highlight);
+    let parsed = Parsed::parse(helpers::string_bytes(expr), bits, highlight);
     let mut pairs: Vec<Pair> = Vec::with_capacity(4);
     pairs.push(helpers::pair(c"len", integer(parsed.length as i64)));
     if let Some(error) = &parsed.error {
@@ -668,7 +670,7 @@ fn parse(
             array(helpers::arena_array_of(a.as_deref_mut(), &rows)),
         ));
     }
-    let tree = ast_dict(parsed.root(), a.as_deref_mut());
+    let tree = ast_dict(&parsed, a.as_deref_mut());
     pairs.push(helpers::pair(c"ast", tree));
     helpers::arena_dict_of(a, pairs.len(), &pairs)
 }
@@ -790,17 +792,20 @@ mod tests {
 
     #[test]
     fn a_parsed_tree_is_read_by_type() {
-        use super::{Content, Parsed, parsed_expression};
-        let parsed = Parsed::new(b"g:var ==# 12", 0, true);
+        use super::{Content, Parsed};
+        let parsed = Parsed::parse(b"g:var ==# 12", 0, true);
         assert!(parsed.error.is_none());
         assert_eq!(parsed.length, 12);
         assert_eq!(parsed.highlights.len(), 6);
         let root = parsed.root().expect("a tree");
-        let Content::Comparison { case, .. } = Content::of(root) else {
+        let Content::Comparison { case, .. } = parsed.node(root).content() else {
             panic!("not a comparison");
         };
         assert_eq!(case, i32::from(b'#'));
-        let children: Vec<_> = parsed_expression::children(root).map(Content::of).collect();
+        let children: Vec<_> = parsed
+            .children(root)
+            .map(|id| parsed.node(id).content())
+            .collect();
         assert!(matches!(
             children[..],
             [
@@ -816,7 +821,7 @@ mod tests {
     #[test]
     fn a_parse_error_names_the_rest_of_the_source() {
         use super::Parsed;
-        let parsed = Parsed::new(b"1 +)", 0, false);
+        let parsed = Parsed::parse(b"1 +)", 0, false);
         let error = parsed.error.as_ref().expect("an error");
         assert_eq!(error.argument, b")");
         assert!(error.message.to_bytes().starts_with(b"E15: "));
@@ -826,7 +831,7 @@ mod tests {
     #[test]
     fn an_empty_source_has_no_error_text() {
         use super::Parsed;
-        let parsed = Parsed::new(b"", 0, false);
+        let parsed = Parsed::parse(b"", 0, false);
         assert_eq!(parsed.length, 0);
         assert!(
             parsed

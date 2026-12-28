@@ -41,8 +41,6 @@ macro_rules! retired_shim {
 }
 
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
 pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
     crate::allocation::xmalloc(a0).cast()
@@ -71,7 +69,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
@@ -533,9 +530,6 @@ retired_shim!(
     /// `emsg(_(message))`
     error_message(message: *const u8) => { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast())); }
 );
-/// `viml_parser_init(state, parser_simple_get_line, cookie, colors)` (an inline wrapper of
-/// `reovim_viml_init`).
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
 
 // C entry points of the retired file.
 pub(crate) use super::reovim_did_set_ambiwidth as did_set_ambiwidth;

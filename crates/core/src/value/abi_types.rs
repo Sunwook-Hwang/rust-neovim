@@ -357,19 +357,6 @@ pub struct CommandKeyRule {
     pub action: i32,
 }
 
-#[repr(C)]
-pub struct CommandExprError {
-    pub message: *const u8,
-    pub argument: *const u8,
-    pub argument_length: i32,
-}
-
-#[repr(C)]
-pub struct CommandExprAst {
-    pub error: CommandExprError,
-    pub root: *mut c_void,
-}
-
 /// The version of Vim that is written to swap files, the first of [`Versions`].
 pub(crate) const VIM_VERSION: &CStr = c"8.1";
 

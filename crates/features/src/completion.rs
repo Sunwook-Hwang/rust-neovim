@@ -4386,29 +4386,6 @@ safe_export!(reovim_ui_ext_cmdline_block_append, (indent:usize,line:&[u8]) -> ()
     else { crate::options::retired::ui_call_cmdline_block_show(*block); }
 });
 
-pub use crate::value::abi_types::{CommandExprAst, CommandExprError};
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CommandParserLine {
-    data: *const u8,
-    size: usize,
-    allocated: bool,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CommandParserChunk {
-    line: usize,
-    start: usize,
-    end: usize,
-    group: *const u8,
-}
-#[repr(C)]
-struct CommandParserColors {
-    size: usize,
-    capacity: usize,
-    items: *mut CommandParserChunk,
-    inline: [CommandParserChunk; 16],
-}
 fn command_color_push(chunks: &mut Vec<CommandColor>, start: i32, end: i32, highlight: i32) {
     chunks.push(CommandColor {
         start,
@@ -4416,34 +4393,32 @@ fn command_color_push(chunks: &mut Vec<CommandColor>, start: i32, end: i32, high
         highlight,
     });
 }
-safe_export!(reovim_color_expr_cmdline, (line:&CommandLine) -> Vec<CommandColor>, {
-    let text=line.text_ptr();
-    let mut lines=[CommandParserLine{data:text,size:bytes(text).len(),allocated:false},CommandParserLine{data:ptr::null(),size:0,allocated:false}];
-    let mut current=lines.as_mut_ptr();
-    let empty=CommandParserChunk{line:0,start:0,end:0,group:ptr::null()};
-    let mut colors=CommandParserColors{size:0,capacity:16,items:ptr::null_mut(),inline:[empty;16]};
-    colors.items=colors.inline.as_mut_ptr();
-    let mut storage=[0usize; 256];
-    let state=storage.as_mut_ptr().cast::<c_void>();
-    crate::options::retired::cmdline_expression_parser_init(state,(&mut current as *mut *mut CommandParserLine).cast(),(&mut colors as *mut CommandParserColors).cast());
-    let ast=crate::options::retired::viml_pexpr_parse(state,crate::options::CMDLINE_EXPRESSION_FLAGS);
-    crate::options::retired::viml_pexpr_free_ast(ast);
-    crate::options::retired::viml_parser_destroy(state);
-    let mut output=Vec::with_capacity(colors.size);
-    let mut previous=0;
-    for index in 0..colors.size {
-        let chunk=colors.items.add(index).read();
-        assert!(chunk.start<i32::MAX as usize);assert!(chunk.end<i32::MAX as usize);
-        if chunk.start!=previous { command_color_push(&mut output,previous as i32,chunk.start as i32,0); }
-        let highlight=crate::upcalls_l4_display::reovim_upcall_l4d_hg_lookup(bytes(chunk.group));
-        command_color_push(&mut output,chunk.start as i32,chunk.end as i32,highlight);
-        previous=chunk.end;
+pub(crate) fn reovim_color_expr_cmdline(line: &CommandLine) -> Vec<CommandColor> {
+    let spans = {
+        let text = line.terminated_text();
+        crate::upcalls_l4_eval::reovim_upcall_l4e_expression_highlights(
+            text.to_bytes(),
+            crate::options::CMDLINE_EXPRESSION_FLAGS,
+        )
+    };
+    let mut output = Vec::with_capacity(spans.len());
+    let mut previous = 0;
+    for (start, end, group) in spans {
+        assert!(start < i32::MAX as usize);
+        assert!(end < i32::MAX as usize);
+        if start != previous {
+            command_color_push(&mut output, previous as i32, start as i32, 0);
+        }
+        let highlight = crate::upcalls_l4_display::reovim_upcall_l4d_hg_lookup(group.to_bytes());
+        command_color_push(&mut output, start as i32, end as i32, highlight);
+        previous = end;
     }
-    let length=line.length.get();
-    if previous<length as usize { command_color_push(&mut output,previous as i32,length,0); }
-    if colors.items!=colors.inline.as_mut_ptr() { crate::allocation::xfree(colors.items.cast()); }
+    let length = line.length.get();
+    if previous < length as usize {
+        command_color_push(&mut output, previous as i32, length, 0);
+    }
     output
-});
+}
 
 #[allow(clippy::too_many_arguments)] // Native diagnostic formatter requires these independent arguments.
 fn command_color_error(

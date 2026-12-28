@@ -603,26 +603,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_l4e_ui_ext_cmdline_hide
 );
 check_upcall_same!(
-    reovim_upcall_l4e_viml_destroy,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy,
-    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_destroy
-);
-check_upcall_same!(
-    reovim_upcall_l4e_viml_free_ast,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast,
-    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_free_ast
-);
-check_upcall_same!(
-    reovim_upcall_l4e_viml_init_simple,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple,
-    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_init_simple
-);
-check_upcall_same!(
-    reovim_upcall_l4e_viml_parse,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_parse,
-    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_parse
-);
-check_upcall_same!(
     reovim_upcall_rt_autoload_name,
     reovim_state::upcalls_runtime::reovim_upcall_rt_autoload_name,
     reovim_runtime::upcall_exports::reovim_upcall_rt_autoload_name

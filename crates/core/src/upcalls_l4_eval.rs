@@ -1,5 +1,5 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{CommandExprAst, OptionValue, ScriptContext};
+use crate::value::abi_types::{OptionValue, ScriptContext};
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
@@ -31,10 +31,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_load_plugins();
     pub safe fn reovim_upcall_l4e_list_version();
     pub safe fn reovim_upcall_l4e_min_vim_version() -> N;
-    pub fn reovim_upcall_l4e_viml_free_ast(a: CommandExprAst);
-    pub fn reovim_upcall_l4e_viml_parse(a: V, b: N) -> CommandExprAst;
-    pub fn reovim_upcall_l4e_viml_destroy(a: V);
-    pub fn reovim_upcall_l4e_viml_init_simple(a: V, b: V, c: V);
 
     // C6b-1b: command
     pub safe fn reovim_upcall_l4e_get_pressedreturn() -> B;
@@ -453,6 +449,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B);
     /// Lists `items` in columns, with `[]` around the one at `current`.
     pub safe fn reovim_upcall_l4e_list_in_columns(items: &[&core::ffi::CStr], current: i32);
+    /// Highlight spans `(start_col, end_col, group)` of a single VimL expression line.
+    pub safe fn reovim_upcall_l4e_expression_highlights(
+        line: &[u8],
+        flags: N,
+    ) -> Vec<(usize, usize, &'static CStr)>;
     /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
     pub safe fn reovim_upcall_l4e_alist_exp(
         text: &core::ffi::CStr,
@@ -527,6 +528,14 @@ mod link_test_stubs {
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_list_in_columns(_: &[&core::ffi::CStr], _: i32) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_expression_highlights(
+        _: &[u8],
+        _: N,
+    ) -> Vec<(usize, usize, &'static CStr)> {
+        Vec::new()
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_alist_exp(

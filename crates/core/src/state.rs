@@ -69,7 +69,6 @@ pub use reovim_base::utf8proc;
 
 pub use reovim_base::garray;
 pub mod value;
-pub use reovim_base::viml_vec;
 
 pub mod decoration;
 pub use reovim_storage::diff_engine;

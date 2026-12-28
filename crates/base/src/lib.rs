@@ -135,7 +135,6 @@ pub mod utf8proc;
 #[allow(dead_code, unused_imports)]
 pub mod uv_native;
 pub mod uv_registry;
-pub mod viml_vec;
 pub mod vterm;
 pub mod win32;
 pub mod window_cursor;

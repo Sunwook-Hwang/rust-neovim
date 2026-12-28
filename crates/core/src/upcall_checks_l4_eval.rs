@@ -1,6 +1,5 @@
 //! Compile-time signature checks for L4 `eval` downcalls (C6b).
 
-use crate::value::abi_types::CommandExprAst;
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -111,11 +110,11 @@ macro_rules! cev {
 }
 cev!(reovim_upcall_l4e_list_version, ());
 cev!(reovim_upcall_l4e_min_vim_version, () -> N);
-cev!(reovim_upcall_l4e_viml_free_ast, (CommandExprAst));
-cev!(reovim_upcall_l4e_viml_parse, (V, N) -> CommandExprAst);
-cev!(reovim_upcall_l4e_viml_destroy, (V));
-cev!(reovim_upcall_l4e_viml_init_simple, (V, V, V));
 cev!(reovim_upcall_l4e_highest_patch, () -> i32);
 cev!(reovim_upcall_l4e_has_nvim_version, (*const core::ffi::c_char) -> bool);
 cev!(reovim_upcall_l4e_has_vim_patch, (i32, i32) -> bool);
 cev!("Rust" reovim_upcall_l4e_list_in_columns, (&[&core::ffi::CStr], i32));
+cev!(
+    "Rust" reovim_upcall_l4e_expression_highlights,
+    (&[u8], i32) -> Vec<(usize, usize, &'static core::ffi::CStr)>
+);

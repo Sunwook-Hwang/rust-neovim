@@ -1,4 +1,4 @@
-//! Quoted strings own Native allocations and preserve byte offsets in highlighting.
+//! Quoted strings own `Vec<u8>` payloads and preserve byte offsets in highlighting.
 use super::*;
 use core::ffi::CStr;
 
@@ -99,59 +99,103 @@ fn parse_octal_escape(first: u8, rest: &[u8]) -> (u8, usize) {
     }
     (number, consumed)
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Comparison {
     pub kind: i32,
     pub case: i32,
     pub inverted: bool,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OptionToken {
-    pub name: *const u8,
-    pub length: usize,
-    pub scope: i32,
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TokenData<'a> {
+    None,
+    Comparison(Comparison),
+    Option {
+        name: &'a [u8],
+        scope: i32,
+    },
+    Number {
+        value: u64,
+        base: u8,
+        float: bool,
+    },
+    Closed(bool),
+    Scalar(i32),
+    Identifier {
+        scope: i32,
+        autoload: bool,
+    },
+    Invalid {
+        suggested: i32,
+        message: &'static CStr,
+        scope: i32,
+    },
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct NumberToken {
-    pub(super) value: u64,
-    pub(super) base: u8,
-    pub(super) float: bool,
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Token<'a> {
+    pub(crate) start: Position,
+    pub(crate) length: usize,
+    pub(crate) kind: i32,
+    pub(crate) data: TokenData<'a>,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct Identifier {
-    pub(super) scope: i32,
-    pub(super) autoload: bool,
+
+impl<'a> Token<'a> {
+    pub(crate) fn is_closed(&self) -> bool {
+        matches!(self.data, TokenData::Closed(true))
+    }
+
+    pub(crate) fn scalar(&self) -> i32 {
+        match self.data {
+            TokenData::Scalar(v) => v,
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn identifier(&self) -> (i32, bool) {
+        match self.data {
+            TokenData::Identifier { scope, autoload } => (scope, autoload),
+            _ => (0, false),
+        }
+    }
+
+    pub(crate) fn comparison(&self) -> Comparison {
+        match self.data {
+            TokenData::Comparison(c) => c,
+            _ => Comparison {
+                kind: 0,
+                case: 0,
+                inverted: false,
+            },
+        }
+    }
+
+    pub(crate) fn number(&self) -> (u64, u8, bool) {
+        match self.data {
+            TokenData::Number { value, base, float } => (value, base, float),
+            _ => (0, 0, false),
+        }
+    }
+
+    pub(crate) fn option(&self) -> (i32, &'a [u8]) {
+        match self.data {
+            TokenData::Option { scope, name } => (scope, name),
+            TokenData::Invalid { scope, .. } => (scope, &[]),
+            _ => (0, &[]),
+        }
+    }
+
+    pub(crate) fn invalid(&self) -> (i32, &'static CStr) {
+        match self.data {
+            TokenData::Invalid {
+                suggested, message, ..
+            } => (suggested, message),
+            _ => (0, c""),
+        }
+    }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct LexError {
-    pub(super) kind: i32,
-    pub(super) message: *const u8,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) union TokenData {
-    pub(super) comparison: Comparison,
-    pub(super) option: OptionToken,
-    pub(super) number: NumberToken,
-    pub(super) closed: bool,
-    pub(super) scalar: i32,
-    pub(super) identifier: Identifier,
-    pub(super) error: LexError,
-    pub(super) raw: [MaybeUninit<u64>; 3],
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Token {
-    pub(super) start: Position,
-    pub(super) length: usize,
-    pub(super) kind: i32,
-    pub(super) data: TokenData,
-}
+
 #[derive(Clone, Copy)]
 pub(crate) struct QuotedToken {
     pub(crate) start: Position,
@@ -159,14 +203,22 @@ pub(crate) struct QuotedToken {
     pub(crate) double: bool,
     pub(crate) closed: bool,
 }
+
 #[derive(Clone, Copy)]
 struct Shift {
     start: usize,
     length: usize,
     unknown: bool,
 }
-fn highlight(state: &mut State, line: usize, column: usize, length: usize, group: &'static CStr) {
-    super::super::reovim_viml_highlight(state, Position { line, column }, length, group)
+
+fn highlight(
+    state: &mut State<'_>,
+    line: usize,
+    column: usize,
+    length: usize,
+    group: &'static CStr,
+) {
+    state.highlight(Position { line, column }, length, group);
 }
 
 fn quoted_cluster_len(bytes: &[u8]) -> usize {
@@ -182,7 +234,7 @@ fn decode_special_key_escape(src: &[u8], bytes: &mut [u8; 9]) -> Option<(usize, 
 }
 
 fn apply_quote_highlights(
-    state: &mut State,
+    state: &mut State<'_>,
     token: QuotedToken,
     end: usize,
     shifts: &[Shift],
@@ -217,6 +269,7 @@ fn apply_quote_highlights(
         highlight(state, line, start_col + token.length - 1, 1, groups.quote);
     }
 }
+
 fn decode_double_quoted_escape(src: &[u8], position: &mut usize, buf: &mut Vec<u8>) -> bool {
     let ch = src[*position];
     let mut bytes = [0u8; 9];
@@ -279,33 +332,30 @@ fn decode_double_quoted_escape(src: &[u8], position: &mut usize, buf: &mut Vec<u
     }
     unrecognized
 }
+
 pub(crate) fn reovim_viml_quoted_string(
-    state: &mut State,
-    node: &mut Node,
+    state: &mut State<'_>,
+    node: &mut Node<'_>,
     token: QuotedToken,
     invalid: bool,
 ) {
     let Some(end) = token.length.checked_sub(usize::from(token.closed)) else {
+        node.data = Data::Text(Vec::new());
         return;
     };
     let Some(src_end) = token.start.column.checked_add(end) else {
+        node.data = Data::Text(Vec::new());
         return;
     };
-    if state
-        .line_bytes(token.start.line)
-        .and_then(|line| line.get(token.start.column..src_end))
-        .is_none()
-    {
-        return;
-    }
-    let groups = quote_highlight_groups(token.double, invalid);
-    highlight(state, token.start.line, token.start.column, 1, groups.quote);
     let Some(src) = state
         .line_bytes(token.start.line)
         .and_then(|line| line.get(token.start.column..src_end))
     else {
+        node.data = Data::Text(Vec::new());
         return;
     };
+    let groups = quote_highlight_groups(token.double, invalid);
+    highlight(state, token.start.line, token.start.column, 1, groups.quote);
     let mut shifts: Vec<Shift> = Vec::new();
     let mut buf: Vec<u8> = Vec::with_capacity(end.saturating_sub(1));
     let mut position = 1;
@@ -340,28 +390,9 @@ pub(crate) fn reovim_viml_quoted_string(
             });
         }
     }
-    let size = buf.len();
-    let output = if size == 0 {
-        ptr::null_mut()
-    } else {
-        buf.push(0);
-        Box::into_raw(buf.into_boxed_slice()).cast::<u8>()
-    };
-    node.data.string = StringValue {
-        value: output,
-        size,
-    };
+    node.data = Data::Text(buf);
     apply_quote_highlights(state, token, end, &shifts, &groups);
 }
-crate::foundations::layout!(
-    reovim_parser_token_layout,
-    Token {
-        start,
-        length,
-        kind,
-        data
-    }
-);
 
 #[cfg(test)]
 mod tests {
