@@ -4592,75 +4592,34 @@ struct PreviewState {
     win_sizes: Vec<i32>,
 }
 
-fn borrowed_api_string(slice: &[u8]) -> crate::decoration::ApiString {
-    crate::decoration::ApiString {
-        data: slice.as_ptr().cast_mut(),
-        size: slice.len(),
+enum CmdTextBuf {
+    Stack([u8; 256], usize),
+    Heap(Vec<u8>),
+}
+
+impl CmdTextBuf {
+    fn copy_from(bytes: &[u8]) -> Self {
+        if bytes.len() <= 256 {
+            let mut buf = [0u8; 256];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Stack(buf, bytes.len())
+        } else {
+            Self::Heap(bytes.to_vec())
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Stack(buf, len) => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
     }
 }
-/// A chunk of the command line for the UI: attribute, text, highlight group.
-fn command_content_item(
-    arena: &mut crate::script::api_object::UiArena,
-    attribute: i32,
-    text: crate::decoration::ApiString,
-    highlight: i32,
-) -> crate::decoration::ApiObject {
-    use crate::decoration::{ApiData, ApiObject};
-    let number = |n: i32| ApiObject {
-        kind: 2,
-        data: ApiData { integer: n.into() },
-    };
-    let item = [number(attribute), text.into(), number(highlight)];
-    crate::script::api_build::arena_array_of(Some(arena), &item).into()
-}
+
 fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
-    use crate::script::api_build::{Slots, arena_bytes};
-    let mut arena = crate::script::api_object::UiArena::new();
+    use crate::upcalls_l6_ui::CmdlineChunk;
     let prompt = line.prompt.borrow().clone();
     let prompt_bytes = prompt.as_deref().map_or(&[][..], |p| p.as_bytes());
-    let mut content;
-    if reovim_base::editor_globals::cmdline_star() != 0 {
-        content = Slots::objects(Some(&mut arena), 1);
-        let length = {
-            let current = command_line::current();
-            let text = current.terminated_text();
-            reovim_base::mbyte::cluster_count(text.to_bytes())
-        };
-        let masked = arena_bytes(Some(&mut arena), &vec![b'*'; length]);
-        content.push(command_content_item(&mut arena, 0, masked, 0));
-    } else if !line.colored.borrow().chunks.is_empty() {
-        let chunks = line.colored.borrow().chunks.clone();
-        content = Slots::objects(Some(&mut arena), chunks.len());
-        let text_ref = line.text();
-        for chunk in &chunks {
-            let attribute = if chunk.highlight == 0 {
-                0
-            } else {
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight)
-            };
-            assert!(chunk.end >= chunk.start);
-            let start = (chunk.start as usize).min(text_ref.len());
-            let end = (chunk.end as usize).min(text_ref.len());
-            let text = arena_bytes(Some(&mut arena), &text_ref[start..end]);
-            content.push(command_content_item(
-                &mut arena,
-                attribute,
-                text,
-                chunk.highlight,
-            ));
-        }
-    } else {
-        content = Slots::objects(Some(&mut arena), 1);
-        let text = {
-            let text_ref = line.text();
-            let nul = text_ref
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(text_ref.len());
-            arena_bytes(Some(&mut arena), &text_ref[..nul])
-        };
-        content.push(command_content_item(&mut arena, 0, text, 0));
-    }
     let first_byte = line.first.get() as u8;
     let first_arr = [first_byte];
     let first_slice = if first_byte != 0 {
@@ -4668,16 +4627,82 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
     } else {
         &[][..]
     };
-    // SAFETY: `content`, `arena`, `first_slice`, and `prompt_bytes` stay alive across the call.
-    unsafe {
+    let pos = line.position.get() as i64;
+    let indent = line.indent.get() as i64;
+    let level = line.level.get() as i64;
+    let hl_id = line.highlight.get() as i64;
+    if reovim_base::editor_globals::cmdline_star() != 0 {
+        let length = {
+            let current = command_line::current();
+            let text = current.terminated_text();
+            reovim_base::mbyte::cluster_count(text.to_bytes())
+        };
+        let masked = vec![b'*'; length];
+        let chunks = [CmdlineChunk {
+            attr: 0,
+            text: &masked,
+            hl: 0,
+        }];
         crate::options::retired::ui_call_cmdline_show(
-            content.into_array(),
-            line.position.get() as i64,
-            borrowed_api_string(first_slice),
-            borrowed_api_string(prompt_bytes),
-            line.indent.get() as i64,
-            line.level.get() as i64,
-            line.highlight.get() as i64,
+            &chunks,
+            pos,
+            first_slice,
+            prompt_bytes,
+            indent,
+            level,
+            hl_id,
+        );
+    } else if !line.colored.borrow().chunks.is_empty() {
+        let chunks = line.colored.borrow().chunks.clone();
+        let text_copy = CmdTextBuf::copy_from(&line.text());
+        let text_ref = text_copy.as_slice();
+        let mut rendered = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            let attr = if chunk.highlight == 0 {
+                0
+            } else {
+                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight)
+            };
+            assert!(chunk.end >= chunk.start);
+            let start = (chunk.start as usize).min(text_ref.len());
+            let end = (chunk.end as usize).min(text_ref.len());
+            rendered.push(CmdlineChunk {
+                attr,
+                text: &text_ref[start..end],
+                hl: chunk.highlight,
+            });
+        }
+        crate::options::retired::ui_call_cmdline_show(
+            &rendered,
+            pos,
+            first_slice,
+            prompt_bytes,
+            indent,
+            level,
+            hl_id,
+        );
+    } else {
+        let text_copy = {
+            let text_ref = line.text();
+            let nul = text_ref
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(text_ref.len());
+            CmdTextBuf::copy_from(&text_ref[..nul])
+        };
+        let chunks = [CmdlineChunk {
+            attr: 0,
+            text: text_copy.as_slice(),
+            hl: 0,
+        }];
+        crate::options::retired::ui_call_cmdline_show(
+            &chunks,
+            pos,
+            first_slice,
+            prompt_bytes,
+            indent,
+            level,
+            hl_id,
         );
     }
     if let Some((character, shift)) = special_char(line) {
@@ -4699,28 +4724,20 @@ fn reovim_cmdline_paste(register: i32, literally: bool, remove_carriage_return: 
     if reovim_base::editor_globals::got_int() {
         return false;
     }
-    let mut argument = ptr::null_mut();
-    let mut allocated = false;
     let lock = reovim_base::live_state::TextLock::enter();
-    let special = crate::options::host::cmdline_special_register(
-        register,
-        &mut argument,
-        &mut allocated,
-        true,
-    );
+    let special = crate::options::host::cmdline_special_register(register, true);
     drop(lock);
-    if !special {
+    let Some(maybe_arg) = special else {
         return crate::options::host::cmdline_register_paste(
             register,
             literally,
             remove_carriage_return,
         );
-    }
-    if argument.is_null() {
+    };
+    let Some(arg) = maybe_arg else {
         return false;
-    }
-    // SAFETY: `cmdline_special_register` returned a valid NUL-terminated C string.
-    let arg_cstr = unsafe { CStr::from_ptr(argument.cast()) };
+    };
+    let arg_cstr = arg.as_c_str();
     let arg_bytes = arg_cstr.to_bytes();
     let mut skip = 0usize;
     if reovim_base::option_values::INCSEARCH.get() && register == 23 {
@@ -4749,10 +4766,6 @@ fn reovim_cmdline_paste(register: i32, literally: bool, remove_carriage_return: 
         }
     }
     reovim_cmdline_paste_str(cstr_tail(arg_cstr, skip), literally);
-    if allocated {
-        // SAFETY: `allocated` means `cmdline_special_register` transferred heap ownership to us.
-        unsafe { crate::allocation::xfree(argument.cast()) };
-    }
     true
 }
 
@@ -4916,11 +4929,10 @@ fn reovim_command_line_handle_ctrl_bsl(line: &CommandLine, state: &mut CommandLi
         state.key = expression;
         if expression == b'=' as i32 {
             let lock = reovim_base::live_state::TextLock::enter();
-            let text = crate::options::host::cmdline_expression_line();
+            let expr = crate::options::host::cmdline_expression_line();
             drop(lock);
-            // SAFETY: `cmdline_expression_line` returns an owned NUL-terminated heap string or NULL.
-            if let Some(expr) = unsafe { crate::allocation::HeapText::from_raw(text) } {
-                let expr_bytes = expr.to_bytes();
+            if let Some(expr) = expr {
+                let expr_bytes = expr.as_c_str().to_bytes();
                 let length = expr_bytes.len();
                 line.grow(length as i32 + 1);
                 line.replace_range(0..line.length.get(), expr_bytes);
@@ -5679,46 +5691,8 @@ pub(crate) fn reovim_getcmdline_prompt(
     result
 }
 
-fn build_cmdline_block_line(
-    arena: &mut crate::script::api_object::UiArena,
-    text: &[u8],
-) -> crate::decoration::ApiArray {
-    use crate::decoration::{ApiData, ApiObject};
-    use crate::script::api_build::{Slots, arena_bytes};
-    let mut item = Slots::objects(Some(arena), 3);
-    item.push(ApiObject {
-        kind: 2,
-        data: ApiData { integer: 0 },
-    });
-    item.push(arena_bytes(Some(arena), text).into());
-    item.push(ApiObject {
-        kind: 2,
-        data: ApiData { integer: 0 },
-    });
-    let mut content = Slots::objects(Some(arena), 1);
-    content.push(ApiObject {
-        kind: 5,
-        data: ApiData {
-            array: item.into_array(),
-        },
-    });
-    content.into_array()
-}
-
 fn send_cmdline_block_show(lines: &[Vec<u8>]) {
-    use crate::decoration::{ApiData, ApiObject};
-    use crate::script::api_build::Slots;
-    let mut arena = crate::script::api_object::UiArena::new();
-    let mut block = Slots::objects(Some(&mut arena), lines.len());
-    for line in lines {
-        let content = build_cmdline_block_line(&mut arena, line);
-        block.push(ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        });
-    }
-    // SAFETY: `block` lives in `arena` for the duration of the synchronous UI broadcast.
-    unsafe { crate::options::retired::ui_call_cmdline_block_show(block.into_array()) };
+    crate::options::retired::ui_call_cmdline_block_show(lines);
 }
 
 pub(crate) fn reovim_ui_ext_cmdline_block_append(indent: usize, line: &[u8]) {
@@ -5727,10 +5701,7 @@ pub(crate) fn reovim_ui_ext_cmdline_block_append(indent: usize, line: &[u8]) {
     full.extend_from_slice(line);
     let count = crate::completion::ex_getln_retired::append_cmdline_block(full.clone());
     if count > 1 {
-        let mut arena = crate::script::api_object::UiArena::new();
-        let content = build_cmdline_block_line(&mut arena, &full);
-        // SAFETY: `content` lives in `arena` for the duration of the synchronous UI broadcast.
-        unsafe { crate::options::retired::ui_call_cmdline_block_append(content) };
+        crate::options::retired::ui_call_cmdline_block_append(&full);
     } else {
         send_cmdline_block_show(&[full]);
     }
@@ -5876,15 +5847,8 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
             error_kind = 8;
             let mut found = None;
             crate::upcalls_l6_api::reovim_upcall_l6a_try_call(error.slot(), &mut || {
-                // SAFETY: Global dictionary handle is valid for the editor thread.
-                let dict = unsafe {
-                    crate::options::host::cmdline_color_global_dictionary()
-                        .ptr()
-                        .as_mut()
-                };
-                found = dict.map_or(Some(Callback::None), |dictionary| {
-                    dictionary.callback(b"Nvim_color_cmdline")
-                });
+                let mut dict = crate::options::host::cmdline_color_global_dictionary();
+                found = dict.callback(b"Nvim_color_cmdline");
             });
             let ok = found.is_some();
             global = found.unwrap_or_default();

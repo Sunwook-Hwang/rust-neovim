@@ -47,219 +47,213 @@ pub(super) fn put_view(
     options: ViewOptions,
     current_argument: i32,
 ) -> bool {
-    // SAFETY: Caller guarantees `window`, `tab`, `out`, and editor globals are live and valid.
-    unsafe {
-        let autochdir = reovim_base::option_values::AUTOCHDIR.get();
-        let mut did_next = false;
-        let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
-        let args = window.args();
-        if args.as_ref().is_some_and(Args::is_global) {
-            if !out.put_line("argglobal") {
-                return false;
-            }
-        } else if !ses_arglist(
-            out,
-            "arglocal",
-            args.as_deref(),
-            options.is_view()
-                || options.bits() & 4096 == 0
-                || tab.has_local_dir()
-                || !window.text_ptr(win::LOCALDIR).is_null(),
-        ) {
+    let autochdir = reovim_base::option_values::AUTOCHDIR.get();
+    let mut did_next = false;
+    let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
+    let args = window.args();
+    if args.as_ref().is_some_and(Args::is_global) {
+        if !out.put_line("argglobal") {
             return false;
         }
-        let argument_index = window.read(win::ARG_INDEX);
-        if argument_index != current_argument
-            && args.is_some_and(|args| argument_index < args.len())
-            && options.is_session()
-        {
-            if writeln!(out, "{}argu", i64::from(argument_index) + 1).is_err() {
+    } else if !ses_arglist(
+        out,
+        "arglocal",
+        args.as_deref(),
+        options.is_view()
+            || options.bits() & 4096 == 0
+            || tab.has_local_dir()
+            || !window.text_ptr(win::LOCALDIR).is_null(),
+    ) {
+        return false;
+    }
+    let argument_index = window.read(win::ARG_INDEX);
+    if argument_index != current_argument
+        && args.is_some_and(|args| argument_index < args.len())
+        && options.is_session()
+    {
+        if writeln!(out, "{}argu", i64::from(argument_index) + 1).is_err() {
+            return false;
+        }
+        did_next = true;
+    }
+    if add_edit && (!did_next || window.read(win::ARG_IDX_INVALID) != 0) {
+        let Some(win_buf) = window.buffer() else {
+            return false;
+        };
+        if win_buf.is_help() {
+            let tag = WindowId::from_ptr(window.as_ptr())
+                .and_then(|id| {
+                    id.with_tags(|tags| Some(tags.last_used()?.name.to_bytes().to_vec()))
+                })
+                .unwrap_or_default();
+            if !out.put_line("enew | setl bt=help")
+                || !out.put_bytes(b"help ")
+                || !out.put_bytes(&tag)
+                || !out.put_eol()
+            {
                 return false;
             }
-            did_next = true;
-        }
-        if add_edit && (!did_next || window.read(win::ARG_IDX_INVALID) != 0) {
-            let Some(win_buf) = window.buffer() else {
+        } else if !win_buf.text_ptr(buf::FULL_NAME).is_null() && editable_buffer(win_buf) {
+            let Some(escaped) = ses_escape_fname(
+                ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir).as_deref(),
+            ) else {
                 return false;
             };
-            if win_buf.is_help() {
-                let tag = WindowId::from_ptr(window.as_ptr())
-                    .and_then(|id| {
-                        id.with_tags(|tags| Some(tags.last_used()?.name.to_bytes().to_vec()))
-                    })
-                    .unwrap_or_default();
-                if !out.put_line("enew | setl bt=help")
-                    || !out.put_bytes(b"help ")
-                    || !out.put_bytes(&tag)
-                    || !out.put_eol()
-                {
-                    return false;
-                }
-            } else if !win_buf.text_ptr(buf::FULL_NAME).is_null() && editable_buffer(win_buf) {
+            let eb = escaped.to_bytes();
+            if !out.put_bytes(b"if bufexists(fnamemodify(\"")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b"\", \":p\")) | buffer ")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b" | else | edit ")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b" | endif\nif &buftype ==# 'terminal'\n  silent file ")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b"\nendif\n")
+            {
+                return false;
+            }
+        } else {
+            if !out.put_line("enew") {
+                return false;
+            }
+            if !win_buf.text_ptr(buf::FULL_NAME).is_null() {
                 let Some(escaped) = ses_escape_fname(
                     ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir)
                         .as_deref(),
                 ) else {
                     return false;
                 };
-                let eb = escaped.to_bytes();
-                if !out.put_bytes(b"if bufexists(fnamemodify(\"")
-                    || !out.put_bytes(eb)
-                    || !out.put_bytes(b"\", \":p\")) | buffer ")
-                    || !out.put_bytes(eb)
-                    || !out.put_bytes(b" | else | edit ")
-                    || !out.put_bytes(eb)
-                    || !out.put_bytes(b" | endif\nif &buftype ==# 'terminal'\n  silent file ")
-                    || !out.put_bytes(eb)
-                    || !out.put_bytes(b"\nendif\n")
+                if !out.put_bytes(b"file ") || !out.put_bytes(escaped.to_bytes()) || !out.put_eol()
                 {
                     return false;
                 }
-            } else {
-                if !out.put_line("enew") {
-                    return false;
-                }
-                if !win_buf.text_ptr(buf::FULL_NAME).is_null() {
-                    let Some(escaped) = ses_escape_fname(
-                        ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir)
-                            .as_deref(),
-                    ) else {
-                        return false;
-                    };
-                    if !out.put_bytes(b"file ")
-                        || !out.put_bytes(escaped.to_bytes())
-                        || !out.put_eol()
-                    {
-                        return false;
-                    }
-                }
-                do_cursor = false;
             }
+            do_cursor = false;
         }
-        let alt_fnum = window.read(win::ALT_FNUM);
-        if alt_fnum != 0 {
-            let alternate = LiveBuffer::from_raw(super::retired::buflist_findnr(alt_fnum));
-            if options.is_session()
-                && let Some(alt) = alternate
-                && !alt.read_cstr_bytes(buf::FNAME).is_empty()
-                && alt.read(buf::LISTED) != 0
-                && !(alt.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't')
-                    && options.bits() & 65536 == 0)
-                && (!out.put_bytes(b"balt ")
-                    || !ses_fname(out, alt, true, options.bits(), autochdir, true))
-            {
-                return false;
-            }
-        }
-        if options.bits() & 48 != 0
-            && let Some(win_buf) = window.buffer()
-            && !out.put_mappings(Some(win_buf))
+    }
+    let alt_fnum = window.read(win::ALT_FNUM);
+    if alt_fnum != 0 {
+        let alternate = LiveBuffer::from_raw(super::retired::buflist_findnr(alt_fnum));
+        if options.is_session()
+            && let Some(alt) = alternate
+            && !alt.read_cstr_bytes(buf::FNAME).is_empty()
+            && alt.read(buf::LISTED) != 0
+            && !(alt.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't')
+                && options.bits() & 65536 == 0)
+            && (!out.put_bytes(b"balt ")
+                || !ses_fname(out, alt, true, options.bits(), autochdir, true))
         {
             return false;
         }
-        let saved = reovim_base::live_state::current_window_ptr();
-        let result = if options.bits() & (48 | 8192) != 0 {
-            reovim_base::live_state::set_current_window(Some(window));
-            reovim_base::live_state::set_current_buffer(window.buffer());
-            let result = if options.bits() & 48 != 0 {
-                crate::options::reovim_makeset(
-                    out.as_ptr(),
-                    2,
-                    i32::from(options.is_view() || options.bits() & 32 == 0),
-                )
-            } else {
-                crate::options::reovim_makefoldset(out.as_ptr())
-            };
-            reovim_base::live_state::set_current_window(LiveWindow::from_raw(saved));
-            result
-        } else {
-            // No service observes the temporary window in this branch.
-            1
-        };
-        // Preserve the original curbuf normalization even without an option service.
-        reovim_base::live_state::set_current_buffer(
-            reovim_base::live_state::current_window().and_then(LiveWindow::buffer),
-        );
-        if result == 0 {
-            return false;
-        }
-        if options.bits() & 8192 != 0
-            && let Some(win_buf) = window.buffer()
-            && !win_buf.text_ptr(buf::FULL_NAME).is_null()
-            && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
-            && !crate::fold::finish::session_lines(window)
-                .iter()
-                .all(|line| out.put_line(line))
-        {
-            return false;
-        }
-        if do_cursor {
-            let height = window.view_height();
-            let cursor = window.read(win::CURSOR);
-            let line = cursor.line;
-            if height <= 0 {
-                if writeln!(out, "let s:l = {line}").is_err() {
-                    return false;
-                }
-            } else if writeln!(
-                out,
-                "let s:l = {line} - (({} * winheight(0) + {}) / {height})",
-                line - window.topline(),
-                height / 2,
+    }
+    if options.bits() & 48 != 0
+        && let Some(win_buf) = window.buffer()
+        && !out.put_mappings(Some(win_buf))
+    {
+        return false;
+    }
+    let saved = reovim_base::live_state::current_window_ptr();
+    let result = if options.bits() & (48 | 8192) != 0 {
+        reovim_base::live_state::set_current_window(Some(window));
+        reovim_base::live_state::set_current_buffer(window.buffer());
+        let bytes = if options.bits() & 48 != 0 {
+            crate::options::reovim_makeset(
+                2,
+                i32::from(options.is_view() || options.bits() & 32 == 0),
             )
-            .is_err()
-            {
+        } else {
+            crate::options::reovim_makefoldset()
+        };
+        let result = i32::from(out.put_bytes(&bytes));
+        reovim_base::live_state::set_current_window(LiveWindow::from_raw(saved));
+        result
+    } else {
+        // No service observes the temporary window in this branch.
+        1
+    };
+    // Preserve the original curbuf normalization even without an option service.
+    reovim_base::live_state::set_current_buffer(
+        reovim_base::live_state::current_window().and_then(LiveWindow::buffer),
+    );
+    if result == 0 {
+        return false;
+    }
+    if options.bits() & 8192 != 0
+        && let Some(win_buf) = window.buffer()
+        && !win_buf.text_ptr(buf::FULL_NAME).is_null()
+        && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
+        && !crate::fold::finish::session_lines(window)
+            .iter()
+            .all(|line| out.put_line(line))
+    {
+        return false;
+    }
+    if do_cursor {
+        let height = window.view_height();
+        let cursor = window.read(win::CURSOR);
+        let line = cursor.line;
+        if height <= 0 {
+            if writeln!(out, "let s:l = {line}").is_err() {
                 return false;
             }
-            if writeln!(
-                out,
-                "if s:l < 1 | let s:l = 1 | endif\n\
+        } else if writeln!(
+            out,
+            "let s:l = {line} - (({} * winheight(0) + {}) / {height})",
+            line - window.topline(),
+            height / 2,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        if writeln!(
+            out,
+            "if s:l < 1 | let s:l = 1 | endif\n\
                  keepjumps exe s:l\n\
                  normal! zt\n\
                  keepjumps {line}"
-            )
-            .is_err()
-            {
+        )
+        .is_err()
+        {
+            return false;
+        }
+        if cursor.col == 0 {
+            if !out.put_line("normal! 0") {
                 return false;
             }
-            if cursor.col == 0 {
-                if !out.put_line("normal! 0") {
-                    return false;
-                }
-            } else if window.read(win::WRAP) == 0 && window.leftcol() > 0 && window.width() > 0 {
-                let column = window.read(win::VIRTUAL_COLUMN);
-                let width = window.width();
-                let col1 = i64::from(column) + 1;
-                let offset = i64::from(column - window.leftcol());
-                let half_w = i64::from(width / 2);
-                let full_w = i64::from(width);
-                if writeln!(
-                    out,
-                    "let s:c = {col1} - (({offset} * winwidth(0) + {half_w}) / {full_w})\n\
+        } else if window.read(win::WRAP) == 0 && window.leftcol() > 0 && window.width() > 0 {
+            let column = window.read(win::VIRTUAL_COLUMN);
+            let width = window.width();
+            let col1 = i64::from(column) + 1;
+            let offset = i64::from(column - window.leftcol());
+            let half_w = i64::from(width / 2);
+            let full_w = i64::from(width);
+            if writeln!(
+                out,
+                "let s:c = {col1} - (({offset} * winwidth(0) + {half_w}) / {full_w})\n\
                      if s:c > 0\n  \
                      exe 'normal! ' . s:c . '|zs' . {col1} . '|'\n\
                      else"
-                )
-                .is_err()
-                    || !put_view_curpos(out, window, "  ")
-                    || !out.put_line("endif")
-                {
-                    return false;
-                }
-            } else if !put_view_curpos(out, window, "") {
+            )
+            .is_err()
+                || !put_view_curpos(out, window, "  ")
+                || !out.put_line("endif")
+            {
                 return false;
             }
+        } else if !put_view_curpos(out, window, "") {
+            return false;
         }
-        if (!options.is_view() || options.bits() & 4096 != 0)
-            && let Some(localdir) = window.read_cstr(win::LOCALDIR)
-        {
-            if !out.put_bytes(b"lcd ") || !ses_put_fname(out, Some(&localdir)) || !out.put_eol() {
-                return false;
-            }
-            super::retired::set_did_lcd(true);
-        }
-        true
     }
+    if (!options.is_view() || options.bits() & 4096 != 0)
+        && let Some(localdir) = window.read_cstr(win::LOCALDIR)
+    {
+        if !out.put_bytes(b"lcd ") || !ses_put_fname(out, Some(&localdir)) || !out.put_eol() {
+            return false;
+        }
+        super::retired::set_did_lcd(true);
+    }
+    true
 }
 
 #[cfg(test)]

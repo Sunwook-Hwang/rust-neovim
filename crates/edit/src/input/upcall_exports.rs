@@ -261,10 +261,23 @@ pub fn reovim_upcall_l5i_reg_write_contents_lst(
 ) {
     ir::write_register_lines(register, lines, append, motion, width);
 }
-e!(safe reovim_upcall_l5i_reg_get_spec, (a: N, b: &mut *mut u8, c: &mut B, d: B) -> B, irr::entry_get_spec_reg(a, b, c, d));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_get_spec(
+    regname: N,
+    errmsg: B,
+) -> Option<Option<reovim_base::yank_register::RegisterLine>> {
+    match ir::special_register(regname, errmsg) {
+        ir::SpecialRegister::Text(text) => Some(Some(text)),
+        ir::SpecialRegister::Missing => Some(None),
+        ir::SpecialRegister::NotSpecial => None,
+    }
+}
 e!(safe reovim_upcall_l5i_reg_cmdline_paste, (a: N, b: B, c: B) -> B, irr::entry_cmdline_paste_reg(a, b, c));
 e!(safe reovim_upcall_l5i_reg_get_expr, () -> N, irr::entry_get_expr_register());
-e!(safe reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8, irr::entry_get_expr_line());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_get_expr_line() -> Option<reovim_base::yank_register::RegisterLine> {
+    ir::expression_result()
+}
 e!(safe reovim_upcall_l5i_reg_default_name, () -> N, ir::get_default_register_name());
 e!(
     safe reovim_upcall_l5i_reg_clear,

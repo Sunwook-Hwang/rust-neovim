@@ -273,7 +273,10 @@ mod c6b {
     ) -> Option<crate::value::owned::OwnedList> {
         ev::heredoc(command, at, script)
     }
-    e!(safe reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::owned::OwnedDict {
+        ee::eval_host::global_scope()
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_spell_expr(
         word: &core::ffi::CStr,

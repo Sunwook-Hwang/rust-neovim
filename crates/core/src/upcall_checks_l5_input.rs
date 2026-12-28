@@ -154,10 +154,16 @@ c!(
     reovim_upcall_l5i_reg_write_contents_lst,
     rust(N, &[&[u8]], B, N, N) -> ()
 );
-c!(reovim_upcall_l5i_reg_get_spec, (N, &mut *mut u8, &mut B, B) -> B);
+c!(
+    reovim_upcall_l5i_reg_get_spec,
+    rust(N, B) -> Option<Option<reovim_base::yank_register::RegisterLine>>
+);
 c!(reovim_upcall_l5i_reg_cmdline_paste, (N, B, B) -> B);
 c!(reovim_upcall_l5i_reg_get_expr, () -> N);
-c!(reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8);
+c!(
+    reovim_upcall_l5i_reg_get_expr_line,
+    rust() -> Option<reovim_base::yank_register::RegisterLine>
+);
 c!(reovim_upcall_l5i_reg_default_name, () -> N);
 c!(reovim_upcall_l5i_reg_clear, ());
 c!(

@@ -82,7 +82,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_set_type(a: N, b: N);
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
     pub safe fn reovim_upcall_l4e_v_reset_options();
-    pub safe fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub safe fn reovim_upcall_l4e_e_eval_init();
@@ -106,6 +105,8 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// Returns a shared handle to the global `g:` dictionary.
+    pub safe fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::owned::OwnedDict;
     pub safe fn reovim_upcall_l4e_e_eval_foldtext(
         window: LiveWindow<'_>,
     ) -> Option<crate::script::api_own::OwnedObject>;

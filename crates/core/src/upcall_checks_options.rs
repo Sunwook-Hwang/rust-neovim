@@ -1,6 +1,5 @@
 //! Compile-time signature verification for `reovim-options` link-time downcalls.
 
-use core::ffi::c_void;
 use reovim_options::upcall_exports as defs;
 use reovim_state::options_facade::*;
 use reovim_state::upcalls_options as decls;
@@ -56,8 +55,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
 
 check_upcall_opt!(reovim_upcall_opt_reovim_get_winbuf_options, (i32) -> *mut crate::value::Dict);
 check_upcall_opt!(reovim_upcall_opt_reovim_magic_isset, () -> bool);
-check_upcall_opt!(reovim_upcall_opt_reovim_makefoldset, (*mut c_void) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_makeset, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_option_has_scope, (i32, i32) -> bool);
 check_upcall_opt!(
     reovim_upcall_opt_didset_window_options,
@@ -156,4 +153,6 @@ check_rust_upcall_opt!(
     reovim_upcall_opt_set_direct_in_window,
     fn(reovim_base::typed_refs::LiveWindow<'_>, i32, GivenValue<'_>, i32, i32)
 );
+check_rust_upcall_opt!(reovim_upcall_opt_reovim_makefoldset, fn() -> Vec<u8>);
+check_rust_upcall_opt!(reovim_upcall_opt_reovim_makeset, fn(i32, i32) -> Vec<u8>);
 check_rust_upcall_opt!(reovim_upcall_opt_set_direct_to_default, fn(i32, i32, i32));

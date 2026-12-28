@@ -1,12 +1,10 @@
 //! Compile-time signature verification for all L6 `ui`/`ui_client` downcalls (`R1b`).
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
-use crate::script::api_object::{ApiArray, ApiString, HlAttrs};
+use crate::script::api_object::HlAttrs;
 use crate::ui::upcall_exports as defs;
 use crate::upcalls_l6_ui as decls;
 use crate::value::abi_types::ScreenGrid;
 use reovim_base::screen_grid::LineSpan;
-type S = ApiString;
-type A = ApiArray;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -61,10 +59,21 @@ c!(reovim_upcall_l6u_active, () -> usize);
 c!(reovim_upcall_l6u_vim_beep, (u32));
 r!(reovim_upcall_l6u_line, (&ScreenGrid, N, B, LineSpan, N, B));
 r!(reovim_upcall_l6u_c_chdir, (&core::ffi::CStr));
-c!(reovim_upcall_l6u_c_cmdline_block_append, (A));
-c!(reovim_upcall_l6u_c_cmdline_block_show, (A));
+r!(reovim_upcall_l6u_c_cmdline_block_append, (&[u8]));
+r!(reovim_upcall_l6u_c_cmdline_block_show, (&[Vec<u8>]));
 c!(reovim_upcall_l6u_c_cmdline_pos, (I, I));
-c!(reovim_upcall_l6u_c_cmdline_show, (A, I, S, S, I, I, I));
+r!(
+    reovim_upcall_l6u_c_cmdline_show,
+    (
+        &[reovim_state::upcalls_l6_ui::CmdlineChunk<'_>],
+        I,
+        &[u8],
+        &[u8],
+        I,
+        I,
+        I
+    )
+);
 c!(reovim_upcall_l6u_c_error_exit, (I));
 c!(reovim_upcall_l6u_c_grid_destroy, (I));
 c!(reovim_upcall_l6u_c_grid_resize, (I, I, I));
@@ -83,7 +92,7 @@ c!(reovim_upcall_l6u_c_win_close, (I));
 c!(reovim_upcall_l6u_c_win_hide, (I));
 c!(reovim_upcall_l6u_c_cmdline_block_hide, ());
 c!(reovim_upcall_l6u_c_cmdline_hide, (I, B));
-c!(reovim_upcall_l6u_c_cmdline_special_char, (S, B, I));
+r!(reovim_upcall_l6u_c_cmdline_special_char, (&[u8], B, I));
 r!(reovim_upcall_l6u_c_set_icon, (Option<&core::ffi::CStr>));
 r!(reovim_upcall_l6u_msg_history_show, (&[HistoryEntry], B));
 c!(reovim_upcall_l6u_c_msg_set_pos, (I, I, B, u32, I, I));

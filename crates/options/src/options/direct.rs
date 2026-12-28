@@ -1,39 +1,13 @@
 //! Direct Rust methods replacing collapsed `OptionHost` C callback pointers.
 use super::*;
-use crate::{
-    script::api_object::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
-    value::{Dict, List, Value, mbyte::Position},
-};
+use crate::script::api_object::ApiError;
 use core::cell::Cell;
-use core::ffi::c_void;
 
 thread_local! {
     static CMDLINE_COLOR_PREVIOUS_PROMPT: Cell<u32> = const { Cell::new(u32::MAX) };
     static CMDLINE_COLOR_PREVIOUS_ERRORS: Cell<i32> = const { Cell::new(0) };
     static COMPLETION_FIRST_MATCH: Cell<i32> = const { Cell::new(0) };
     static CMDLINE_LEVEL: Cell<i32> = const { Cell::new(0) };
-}
-
-macro_rules! host_forward {
-    ($(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $target:path) => {
-        $(#[$meta])*
-        #[inline]
-        pub unsafe fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Caller obeys the forwarded upcall/module C-ABI contract on the main thread.
-            unsafe { $target($($arg),*) }
-        }
-    };
-    (call $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
-        host_forward!(call_self $(#[$meta])* $name(&self, $($arg: $typ),*) $(-> $ret)? => $body);
-    };
-    (call_self $(#[$meta:meta])* $name:ident (&$this:ident $(, $arg:ident : $typ:ty)* $(,)?) $(-> $ret:ty)? => $body:expr) => {
-        $(#[$meta])*
-        #[inline]
-        pub unsafe fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Caller obeys the forwarded C-ABI contract on the main thread.
-            unsafe { $body }
-        }
-    };
 }
 
 pub(super) mod host_fns {
@@ -73,13 +47,7 @@ pub(super) mod host_fns {
         c"E199: Active window or buffer changed or deleted"
     }
 
-    // ── Pure Rust / libc / static-counter helpers ───────────────────────────
-    host_forward!(call option_write_header(stream: *mut c_void, kind: i32, command: *const u8, name: *const u8, argument: *const u8) -> i32 => match kind {
-        0 => fprintf(stream, c"%s %s%s".as_ptr().cast(), command, argument, name),
-        1 => fprintf(stream, c"%s %s=".as_ptr().cast(), command, name),
-        2 => fprintf(stream, c"%s %s+=".as_ptr().cast(), command, name),
-        _ => fprintf(stream, c"if &%s != '%s'".as_ptr().cast(), name, argument),
-    });
+    // ── Pure Rust / static-counter helpers ──────────────────────────────────
     pub fn cmdline_compare_insensitive(a: &[u8], b: &[u8], size: usize) -> i32 {
         let a = &a[..a.len().min(size)];
         let b = &b[..b.len().min(size)];

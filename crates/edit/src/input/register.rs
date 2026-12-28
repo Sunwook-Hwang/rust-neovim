@@ -350,7 +350,7 @@ pub fn reovim_get_expr_register() -> i32 {
 }
 
 /// The value of the expression of `"=`; its text when it is already being evaluated ten times.
-pub(super) fn expression_result() -> Option<RegisterLine> {
+pub(crate) fn expression_result() -> Option<RegisterLine> {
     let text = REG_STATE.with(|s| s.expr_line.borrow().as_cstr().map(CStr::to_owned))?;
     let Some(_guard) = ExprDepthGuard::try_enter() else {
         return Some(RegisterLine::new(text.to_bytes()));
@@ -1037,7 +1037,7 @@ pub(super) fn do_record(character: i32) -> bool {
 }
 
 /// What a register that is not in the table gives.
-pub(super) enum SpecialRegister {
+pub(crate) enum SpecialRegister {
     Text(RegisterLine),
     /// It is one of them, but has no text now.
     Missing,
@@ -1046,7 +1046,7 @@ pub(super) enum SpecialRegister {
 
 /// The text of `"%`, `"#`, `"=`, `":`, `"/`, `".` and `"_`, and with `errors` (which also says why
 /// there is none) of the file name, word and line under the cursor.
-pub(super) fn special_register(name: i32, errors: bool) -> SpecialRegister {
+pub(crate) fn special_register(name: i32, errors: bool) -> SpecialRegister {
     let missing = |error| {
         if errors {
             host::execution_error(error);

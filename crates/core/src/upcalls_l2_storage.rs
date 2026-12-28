@@ -48,7 +48,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_ml_open(buf: &mut LiveBufferMut<'_>) -> bool;
     pub safe fn reovim_upcall_l2s_storage_open_file(buffer: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_storage_all(mode: i32, delete: bool);
-    pub fn reovim_upcall_l2s_storage_set_flags(b: *mut c_void);
+    pub safe fn reovim_upcall_l2s_storage_set_flags(b: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_storage_set_name(b: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_storage_close(b: &mut LiveBufferMut<'_>, delete: bool);
     pub safe fn reovim_upcall_l2s_storage_update_header(b: &mut LiveBufferMut<'_>, what: i32);

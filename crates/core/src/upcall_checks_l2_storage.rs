@@ -144,7 +144,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_set_flags,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_set_name,

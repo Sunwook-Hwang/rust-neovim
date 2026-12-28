@@ -142,7 +142,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(
     super::memline::lifecycle::open_file(buffer);
 }
 upcall_export!(safe reovim_upcall_l2s_storage_all, (mode: i32, delete: bool), super::memline::lifecycle::reovim_storage_all(mode, delete));
-upcall_export!(safe reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_flags(b));
+upcall_export!(safe reovim_upcall_l2s_storage_set_flags, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_flags(b));
 upcall_export!(safe reovim_upcall_l2s_storage_set_name, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_name(b));
 upcall_export!(safe reovim_upcall_l2s_storage_close, (b: &mut LiveBufferMut<'_>, delete: bool), super::memline::lifecycle::close(b, delete));
 upcall_export!(safe reovim_upcall_l2s_storage_update_header, (b: &mut LiveBufferMut<'_>, what: i32), super::memline::lifecycle::update_header(b, super::memline::lifecycle::HeaderUpdateKind::from_raw(what)));

@@ -5,11 +5,9 @@
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_ui`.
 use crate::event::unpacker::GridEvent;
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
-use crate::script::api_object::{ApiArray, ApiString, HlAttrs};
+use crate::script::api_object::HlAttrs;
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use reovim_base::screen_grid::LineSpan;
-type S = ApiString;
-type A = ApiArray;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -116,10 +114,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_gui_attached() -> B;
     pub safe fn reovim_upcall_l6u_active() -> usize;
     pub safe fn reovim_upcall_l6u_vim_beep(a: u32);
-    pub fn reovim_upcall_l6u_c_cmdline_block_append(a: A);
-    pub fn reovim_upcall_l6u_c_cmdline_block_show(a: A);
     pub safe fn reovim_upcall_l6u_c_cmdline_pos(a: I, b: I);
-    pub fn reovim_upcall_l6u_c_cmdline_show(a: A, b: I, c: S, d: S, e: I, f: I, g: I);
     pub safe fn reovim_upcall_l6u_c_error_exit(a: I);
     pub safe fn reovim_upcall_l6u_c_grid_destroy(a: I);
     pub safe fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
@@ -130,7 +125,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_win_hide(a: I);
     pub safe fn reovim_upcall_l6u_c_cmdline_block_hide();
     pub safe fn reovim_upcall_l6u_c_cmdline_hide(a: I, b: B);
-    pub fn reovim_upcall_l6u_c_cmdline_special_char(a: S, b: B, c: I);
     /// `d` is the screen character of the line above the messages.
     pub safe fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: u32, e: I, f: I);
     pub safe fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
@@ -184,7 +178,26 @@ pub struct WinFloatPos<'a> {
     pub screen_col: i64,
 }
 
+/// One highlighted span of a `cmdline_show` UI event.
+pub struct CmdlineChunk<'a> {
+    pub attr: i32,
+    pub text: &'a [u8],
+    pub hl: i32,
+}
+
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_c_cmdline_show(
+        chunks: &[CmdlineChunk<'_>],
+        pos: I,
+        firstc: &[u8],
+        prompt: &[u8],
+        indent: I,
+        level: I,
+        hl_id: I,
+    );
+    pub safe fn reovim_upcall_l6u_c_cmdline_special_char(c: &[u8], shift: B, level: I);
+    pub safe fn reovim_upcall_l6u_c_cmdline_block_show(lines: &[Vec<u8>]);
+    pub safe fn reovim_upcall_l6u_c_cmdline_block_append(line: &[u8]);
     pub safe fn reovim_upcall_l6u_c_win_float_pos(pos: &WinFloatPos<'_>);
     /// The syntax item at byte `col` of `line`. `keep` leaves the items for `syn_get_stack_item`.
     pub safe fn reovim_upcall_l6u_syn_get_id(
@@ -349,6 +362,23 @@ mod link_test_stubs {
     pub(crate) fn reovim_upcall_l6u_msg_history_show(_: &[HistoryEntry], _: B) {}
     #[unsafe(no_mangle)]
     pub(crate) fn reovim_upcall_l6u_c_win_float_pos(_: &WinFloatPos<'_>) {}
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_c_cmdline_show(
+        _: &[CmdlineChunk<'_>],
+        _: I,
+        _: &[u8],
+        _: &[u8],
+        _: I,
+        _: I,
+        _: I,
+    ) {
+    }
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_c_cmdline_special_char(_: &[u8], _: B, _: I) {}
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_c_cmdline_block_show(_: &[Vec<u8>]) {}
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_c_cmdline_block_append(_: &[u8]) {}
     // Rust values are lent to these two, so they have the Rust ABI.
     #[unsafe(no_mangle)]
     pub(crate) fn reovim_upcall_l6u_menu_get_cmd_modes(_: &core::ffi::CStr, _: B) -> N {
@@ -366,13 +396,9 @@ mod link_test_stubs {
         reovim_upcall_l6u_active() -> usize;
         reovim_upcall_l6u_busy_start();
         reovim_upcall_l6u_busy_stop();
-        reovim_upcall_l6u_c_cmdline_block_append(A);
         reovim_upcall_l6u_c_cmdline_block_hide();
-        reovim_upcall_l6u_c_cmdline_block_show(A);
         reovim_upcall_l6u_c_cmdline_hide(I, B);
         reovim_upcall_l6u_c_cmdline_pos(I, I);
-        reovim_upcall_l6u_c_cmdline_show(A, I, S, S, I, I, I);
-        reovim_upcall_l6u_c_cmdline_special_char(S, B, I);
         reovim_upcall_l6u_c_error_exit(I);
         reovim_upcall_l6u_c_grid_destroy(I);
         reovim_upcall_l6u_c_grid_resize(I, I, I);

@@ -97,7 +97,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
                     options |= 128;
                 }
                 failed |= !out.put_mappings(None)
-                    || crate::options::reovim_makeset(out.as_ptr(), options, 0) == 0;
+                    || !out.put_bytes(&crate::options::reovim_makeset(options, 0));
             }
             if !failed && view_session {
                 if !out.put_line(

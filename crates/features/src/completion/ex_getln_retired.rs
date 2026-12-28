@@ -22,7 +22,6 @@ pub(crate) use super::{
     reovim_text_or_buf_locked as c_text_or_buf_locked,
     reovim_ui_ext_cmdline_block_append as c_ui_ext_cmdline_block_append,
 };
-use crate::decoration::ApiString;
 use core::cell::{Cell, RefCell};
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_char as set_vim_var_char;
@@ -163,13 +162,9 @@ pub extern "C" fn c_getcmdline(firstc: i32, count: i32, indent: i32, _do_concat:
 
 /// Emits a `cmdline_special_char` UI event.
 pub fn c_reovim_cmdline_special_ui(character: i32, shift: bool, level: i32) {
-    let mut text = [character as u8, 0u8];
-    let s = ApiString {
-        data: text.as_mut_ptr(),
-        size: usize::from(text[0] != 0),
-    };
-    // SAFETY: `text` is a stack buffer valid for the duration of the UI call.
-    unsafe { ui_call_cmdline_special_char(s, shift, i64::from(level)) }
+    let text = [character as u8, 0u8];
+    let slice = &text[..usize::from(text[0] != 0)];
+    ui_call_cmdline_special_char(slice, shift, i64::from(level));
 }
 
 /// Runs the command after `<Cmd>` in the typeahead.

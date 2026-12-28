@@ -101,10 +101,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
-    pub safe fn reovim_upcall_l5i_reg_get_spec(a: N, b: &mut *mut u8, c: &mut B, d: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_cmdline_paste(a: N, b: B, c: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_get_expr() -> N;
-    pub safe fn reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
     pub safe fn reovim_upcall_l5i_reg_default_name() -> N;
     pub safe fn reovim_upcall_l5i_reg_clear();
     pub safe fn reovim_upcall_l5i_reg_get_unname() -> N;
@@ -134,6 +132,15 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5i_dig_get_for_char(character: N) -> Option<[u8; 2]>;
     pub safe fn reovim_upcall_l5i_reg_do_put(name: N, direction: N, count: N, flags: N);
     pub safe fn reovim_upcall_l5i_reg_set_expr_line(line: Option<&[u8]>);
+    /// Text of a special register (`%`, `#`, `=`, `:`, `/`, `.`, `_`, or cursor word/line/file):
+    /// `None` if not a special register, `Some(None)` if empty/missing, `Some(Some(line))` if set.
+    pub safe fn reovim_upcall_l5i_reg_get_spec(
+        regname: N,
+        errmsg: B,
+    ) -> Option<Option<reovim_base::yank_register::RegisterLine>>;
+    /// Evaluated text of the `=` expression register.
+    pub safe fn reovim_upcall_l5i_reg_get_expr_line()
+    -> Option<reovim_base::yank_register::RegisterLine>;
     /// Reads typed characters from the file `name`; false when it cannot be opened.
     pub safe fn reovim_upcall_l5i_buf_open_scriptin(name: &core::ffi::CStr) -> B;
     /// Gives `mode` one key after the other until it ends.
@@ -333,6 +340,17 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_reg_get_spec(
+        _: N,
+        _: B,
+    ) -> Option<Option<reovim_base::yank_register::RegisterLine>> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_reg_get_expr_line() -> Option<reovim_base::yank_register::RegisterLine> {
+        None
+    }
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_map_clear_buffer(_: reovim_base::typed_refs::LiveBuffer<'_>, _: B) {}
 
     #[unsafe(no_mangle)]
@@ -502,8 +520,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_cmdline_paste(N, B, B) -> B;
         reovim_upcall_l5i_reg_do_execreg(N, N, N, N) -> N;
         reovim_upcall_l5i_reg_get_expr() -> N;
-        reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
-        reovim_upcall_l5i_reg_get_spec(N, &mut *mut u8, &mut B, B) -> B;
         reovim_upcall_l5i_reg_get_unname() -> N;
         reovim_upcall_l5i_reg_get_yank(N, N) -> V;
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;

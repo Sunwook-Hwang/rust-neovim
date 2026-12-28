@@ -150,7 +150,7 @@ pub extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
     if let Some(mut buf_ref) = LiveBufferMut::find(b) {
         buf_ref.write(buf::CHANGED, 1);
         buf_ref.write(buf::CHANGED_INVALID, true);
-        retired::storage_set_flags(b);
+        retired::storage_set_flags(&mut buf_ref);
         retired::redraw_buf_status_later(buf_ref.as_ref());
         reovim_base::editor_globals::set_redraw_tabline(true);
         reovim_base::editor_globals::set_need_maketitle(1);
@@ -164,7 +164,7 @@ pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: boo
     if buf_ref.read(buf::CHANGED) != 0 || (format && reovim_change_format_differs(b, false)) {
         buf_ref.write(buf::CHANGED, 0);
         buf_ref.write(buf::CHANGED_INVALID, true);
-        retired::storage_set_flags(b);
+        retired::storage_set_flags(&mut buf_ref);
         if format {
             change_save_format(&mut buf_ref);
         }

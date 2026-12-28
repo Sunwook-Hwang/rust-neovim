@@ -192,19 +192,13 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_magic_isset() -> bool {
     crate::options::reovim_magic_isset()
 }
-#[unsafe(export_name = "reovim_upcall_opt_reovim_makefoldset")]
-pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_makefoldset(stream: *mut c_void) -> i32 {
-    // SAFETY: Caller passes an open C `FILE *` stream on the main thread.
-    unsafe { crate::options::reovim_makefoldset(stream) }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_reovim_makefoldset() -> Vec<u8> {
+    crate::options::reovim_makefoldset()
 }
-#[unsafe(export_name = "reovim_upcall_opt_reovim_makeset")]
-pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_makeset(
-    stream: *mut c_void,
-    flags: i32,
-    local_only: i32,
-) -> i32 {
-    // SAFETY: Caller passes an open C `FILE *` stream on the main thread.
-    unsafe { crate::options::reovim_makeset(stream, flags, local_only) }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_reovim_makeset(flags: i32, local_only: i32) -> Vec<u8> {
+    crate::options::reovim_makeset(flags, local_only)
 }
 #[unsafe(export_name = "reovim_upcall_opt_reovim_option_has_scope")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool {

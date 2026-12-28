@@ -27,13 +27,6 @@ macro_rules! e {
             $(reovim_command::assert_scalar::<$ret>();)?
         };
     };
-    // `$body` is safe code, but the signature carries a pointer, or an API value that holds one.
-    (raw $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
-            $body
-        }
-    };
 }
 e!(safe reovim_upcall_l6u_init, (), u::init());
 e!(
@@ -96,10 +89,86 @@ pub fn reovim_upcall_l6u_c_chdir(path: &core::ffi::CStr) {
         size: path.count_bytes(),
     });
 }
-e!(raw reovim_upcall_l6u_c_cmdline_block_append, (l: A), ur::ui_call_cmdline_block_append(l));
-e!(raw reovim_upcall_l6u_c_cmdline_block_show, (l: A), ur::ui_call_cmdline_block_show(l));
+fn build_cmdline_block_line(arena: &mut crate::allocation::Arena, text: &[u8]) -> ApiArray {
+    use crate::script::api_build::{Slots, arena_bytes};
+    let mut item = Slots::objects(Some(arena), 3);
+    item.push(ApiObject {
+        kind: 2,
+        data: ApiData { integer: 0 },
+    });
+    item.push(arena_bytes(Some(arena), text).into());
+    item.push(ApiObject {
+        kind: 2,
+        data: ApiData { integer: 0 },
+    });
+    let mut content = Slots::objects(Some(arena), 1);
+    content.push(ApiObject {
+        kind: 5,
+        data: ApiData {
+            array: item.into_array(),
+        },
+    });
+    content.into_array()
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_cmdline_block_append(line: &[u8]) {
+    with_scratch_arena(|arena| {
+        let content = build_cmdline_block_line(arena, line);
+        ur::ui_call_cmdline_block_append(content);
+    });
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_cmdline_block_show(lines: &[Vec<u8>]) {
+    use crate::script::api_build::Slots;
+    with_scratch_arena(|arena| {
+        let mut block = Slots::objects(Some(arena), lines.len());
+        for line in lines {
+            let content = build_cmdline_block_line(arena, line);
+            block.push(ApiObject {
+                kind: 5,
+                data: ApiData { array: content },
+            });
+        }
+        ur::ui_call_cmdline_block_show(block.into_array());
+    });
+}
 e!(safe reovim_upcall_l6u_c_cmdline_pos, (pos: I, lv: I), ur::ui_call_cmdline_pos(pos, lv));
-e!(raw reovim_upcall_l6u_c_cmdline_show, (c: A, pos: I, fc: S, pr: S, ind: I, lv: I, hl: I), ur::ui_call_cmdline_show(c, pos, fc, pr, ind, lv, hl));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_cmdline_show(
+    chunks: &[reovim_state::upcalls_l6_ui::CmdlineChunk<'_>],
+    pos: I,
+    firstc: &[u8],
+    prompt: &[u8],
+    indent: I,
+    level: I,
+    hl_id: I,
+) {
+    use crate::script::api_build::{Slots, arena_array_of, arena_bytes};
+    with_scratch_arena(|arena| {
+        let mut content = Slots::objects(Some(arena), chunks.len());
+        let number = |n: i32| ApiObject {
+            kind: 2,
+            data: ApiData { integer: n.into() },
+        };
+        for chunk in chunks {
+            let item = [
+                number(chunk.attr),
+                arena_bytes(Some(arena), chunk.text).into(),
+                number(chunk.hl),
+            ];
+            content.push(arena_array_of(Some(arena), &item).into());
+        }
+        ur::ui_call_cmdline_show(
+            content.into_array(),
+            pos,
+            lent(firstc),
+            lent(prompt),
+            indent,
+            level,
+            hl_id,
+        );
+    });
+}
 e!(safe reovim_upcall_l6u_c_error_exit, (st: I), ur::ui_call_error_exit(st));
 e!(safe reovim_upcall_l6u_c_grid_destroy, (g: I), ur::ui_call_grid_destroy(g));
 e!(safe reovim_upcall_l6u_c_grid_resize, (g: I, w: I, h: I), ur::ui_call_grid_resize(g, w, h));
@@ -195,7 +264,10 @@ e!(
     ur::ui_call_cmdline_block_hide()
 );
 e!(safe reovim_upcall_l6u_c_cmdline_hide, (lv: I, ab: B), ur::ui_call_cmdline_hide(lv, ab));
-e!(raw reovim_upcall_l6u_c_cmdline_special_char, (c: S, sh: B, lv: I), ur::ui_call_cmdline_special_char(c, sh, lv));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_cmdline_special_char(c: &[u8], shift: B, level: I) {
+    ur::ui_call_cmdline_special_char(lent(c), shift, level);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>) {
     ur::ui_call_set_icon(icon);

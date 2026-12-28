@@ -125,7 +125,7 @@ r!(
 );
 c!(reovim_upcall_l4e_v_reset_options, ());
 r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
-c!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle);
+r!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::owned::OwnedDict);
 r!(
     reovim_upcall_l4e_v_internal_str,
     (&core::ffi::CStr, &core::ffi::CStr)

@@ -262,7 +262,7 @@ unsafe extern "C-unwind" {
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     );
     pub safe fn reovim_upcall_l6s_showmode() -> i32;
-    pub safe fn reovim_upcall_l2s_storage_set_flags(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2s_storage_set_flags(buf: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
     pub safe fn reovim_upcall_l2_chg_update_changes(
         buf: *mut c_void,

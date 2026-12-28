@@ -767,7 +767,7 @@ fn sync_buffer(
 }
 
 /// Writes the "changed" flag, 'fileformat' and 'fileencoding' to block 0, which is not locked for it.
-fn set_flags(buf_mut: &mut LiveBufferMut<'_>) {
+pub(crate) fn set_flags(buf_mut: &mut LiveBufferMut<'_>) {
     let fileformat = fileformat(buf_mut.as_ref());
     let zero = buffer_file(&buf_mut.as_ref()).and_then(|file| {
         let id = file.find(BlockNr(0))?;

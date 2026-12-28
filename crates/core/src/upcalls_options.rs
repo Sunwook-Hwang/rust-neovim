@@ -5,7 +5,6 @@
 #![allow(dead_code, improper_ctypes)]
 
 use crate::options_facade::*;
-use core::ffi::c_void;
 use reovim_base::typed_refs::LiveWindowMut;
 
 #[allow(clashing_extern_declarations)]
@@ -40,12 +39,6 @@ unsafe extern "C-unwind" {
         buffer_options: i32,
     ) -> *mut crate::value::Dict;
     pub safe fn reovim_upcall_opt_reovim_magic_isset() -> bool;
-    pub fn reovim_upcall_opt_reovim_makefoldset(stream: *mut c_void) -> i32;
-    pub fn reovim_upcall_opt_reovim_makeset(
-        stream: *mut c_void,
-        flags: i32,
-        local_only: i32,
-    ) -> i32;
     pub safe fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool;
     pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32);
@@ -57,6 +50,10 @@ unsafe extern "C-unwind" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Builds `:setlocal` commands for fold options in the current window.
+    pub safe fn reovim_upcall_opt_reovim_makefoldset() -> Vec<u8>;
+    /// Builds `:set` / `:setlocal` commands for options matching `flags` and `local_only`.
+    pub safe fn reovim_upcall_opt_reovim_makeset(flags: i32, local_only: i32) -> Vec<u8>;
     /// File format index for `buffer`, respecting `++ff` / `++bin` from `command`.
     pub safe fn reovim_upcall_opt_reovim_get_fileformat_force(
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -176,6 +173,7 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
 #[cfg(test)]
 mod link_test_stubs_split {
+    use core::ffi::c_void;
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_opt_reovim_check_chars_options() -> Option<&'static core::ffi::CStr> {
         None
