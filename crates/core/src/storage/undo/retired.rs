@@ -10,7 +10,6 @@ use std::ffi::CString;
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
-pub(super) use crate::ffi::libc_ext::strftime;
 pub(super) use crate::message::{reovim_messaging as messaging, reovim_msg_end as msg_end};
 pub use crate::message::{
     reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_start as msg_start,
@@ -21,7 +20,7 @@ use crate::filesystem::attributes::{
     reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
     reovim_os_set_acl as os_set_acl,
 };
-pub(super) use crate::os_time::entry_os_localtime_r as os_localtime_r;
+use crate::os_time::LocalTime;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 use crate::storage::memline::discovery::resolve_symlink;
 use reovim_storage::undo::file::UndoFileMessage;
@@ -356,18 +355,7 @@ pub(crate) mod l2_upcall_exports {
         stamp: i64,
         format: &CStr,
     ) -> usize {
-        // `struct tm` is at most 56 bytes on the supported C libraries.
-        let mut local = [0u64; 8];
-        // SAFETY: `local` has 64 bytes of aligned storage for `struct tm`; `strftime` writes at most `out.len()` bytes.
-        unsafe {
-            os_localtime_r(&stamp, local.as_mut_ptr().cast());
-            strftime(
-                out.as_mut_ptr(),
-                out.len(),
-                s(format),
-                local.as_ptr().cast(),
-            )
-        }
+        LocalTime::of(stamp).map_or(0, |time| time.format_into(format, out))
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_summary")]

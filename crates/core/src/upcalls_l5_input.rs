@@ -69,7 +69,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_h_newest(a: N) -> N;
     pub safe fn reovim_upcall_l5i_h_init();
     pub safe fn reovim_upcall_l5i_h_char2type(a: N) -> N;
-    pub fn reovim_upcall_l5i_os_input_ready(a: Option<Queue>) -> B;
+    pub safe fn reovim_upcall_l5i_os_input_ready(a: Option<Queue>) -> B;
     pub safe fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub safe fn reovim_upcall_l5i_os_isatty(a: N) -> B;
     pub safe fn reovim_upcall_l5i_os_char_avail() -> B;

@@ -9,9 +9,9 @@ use std::sync::OnceLock;
 
 use crate::environment::access::{getenv_bytes, os_setenv};
 use crate::environment::{expand, stdpaths};
-use crate::ffi::libc_ext::{fclose, fopen, stderr, strftime};
+use crate::ffi::libc_ext::{fclose, fopen, stderr};
 use crate::filesystem::{operations, os_isdir};
-use crate::os_time::entry_os_localtime as os_localtime;
+use crate::os_time::LocalTime;
 use crate::paths::native::path_tail_slice;
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::startup::globals_retired::g_stats;
@@ -112,20 +112,8 @@ fn open_log() -> Option<File> {
 
 /// The local time to the second, and the milliseconds after it.
 fn timestamp() -> Option<(Vec<u8>, i32)> {
-    let mut local_time = [0u64; 16];
     let mut text = [0u8; 20];
-    // SAFETY: `local_time` has room for a `struct tm`, and `strftime` writes at most the size of `text`.
-    let len = unsafe {
-        if os_localtime(local_time.as_mut_ptr().cast()).is_null() {
-            return None;
-        }
-        strftime(
-            text.as_mut_ptr(),
-            text.len(),
-            c"%Y-%m-%dT%H:%M:%S".as_ptr().cast(),
-            local_time.as_ptr().cast(),
-        )
-    };
+    let len = LocalTime::now()?.format_into(c"%Y-%m-%dT%H:%M:%S", &mut text);
     (len != 0).then(|| (text[..len].to_vec(), os::wall_clock_millis().unwrap_or(0)))
 }
 

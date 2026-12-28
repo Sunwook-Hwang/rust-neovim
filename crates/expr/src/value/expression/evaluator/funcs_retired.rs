@@ -55,7 +55,7 @@ pub mod native {
     pub(crate) use crate::event::rpc_channel::retired::rpc_send_call;
     pub(crate) use crate::event::rpc_channel::retired::rpc_send_event;
     pub(crate) use crate::ffi::libc_ext::atoi;
-    pub(crate) use crate::ffi::libc_ext::{mktime, strftime, strtoul, time};
+    pub(crate) use crate::ffi::libc_ext::{strtoul, time};
     #[cfg(windows)]
     pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id as syn_name2id;
@@ -235,8 +235,6 @@ pub mod native {
     pub(crate) use crate::filesystem::os_isdir;
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
     pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
-    pub(crate) use crate::os_time::entry_os_localtime_r as os_localtime_r;
-    pub(crate) use crate::os_time::entry_os_strptime as os_strptime;
     pub(crate) use crate::profile_retired::profile_msg;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version as has_nvim_version;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;

@@ -136,7 +136,6 @@ pub(super) use crate::filesystem::os_isdir;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
-pub(super) use crate::os_time::entry_os_ctime_r as os_ctime_r;
 pub(crate) use crate::os_time::entry_os_time as os_time;
 pub(crate) use crate::paths::retired::{
     entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
