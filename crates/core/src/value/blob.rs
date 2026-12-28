@@ -65,15 +65,19 @@ impl Value {
     /// The Blob of this value; `None` for other kinds and for a null one.
     #[inline]
     pub fn as_blob(&self) -> Option<&Blob> {
-        // SAFETY: a Blob that is not null lives as long as the value that refers to it.
-        unsafe { self.blob_ptr().as_ref() }
+        match self.view() {
+            super::ValueView::Blob(blob) => blob,
+            _ => None,
+        }
     }
 
     /// As [`Self::as_blob`], to change the Blob.
     #[inline]
     pub fn as_blob_mut(&mut self) -> Option<&mut Blob> {
-        // SAFETY: as `as_blob`. No reference to a Blob lives while script code runs.
-        unsafe { self.blob_ptr().as_mut() }
+        match self.view_mut() {
+            super::ValueViewMut::Blob(blob) => Some(blob),
+            _ => None,
+        }
     }
 
     /// The bytes of the Blob of this value, none for a null one and for other kinds.

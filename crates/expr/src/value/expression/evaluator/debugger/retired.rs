@@ -386,13 +386,11 @@ pub(super) fn execute_line(line: &CStr, flags: i32) -> i32 {
 pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as reovim_debugger_native_redraw;
 
 /// `do_debug()`: reads debugger commands before `cmd` runs.
-///
-/// # Safety
-/// `cmd` is a C string.
 #[unsafe(export_name = "do_debug")]
-pub unsafe extern "C-unwind" fn do_debug(cmd: *mut u8) {
-    // SAFETY: the caller's contract is that of the callee.
-    unsafe { reovim_debug_loop(core::ffi::CStr::from_ptr(cmd.cast())) }
+pub extern "C-unwind" fn do_debug(cmd: Option<reovim_base::cstr_arg::CStrArg<'_>>) {
+    if let Some(cmd) = cmd {
+        reovim_debug_loop(cmd.text());
+    }
 }
 
 /// `dbg_find_breakpoint()`: the line of the first breakpoint after `after`, 0 for none.

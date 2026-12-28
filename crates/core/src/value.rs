@@ -85,6 +85,40 @@ pub enum ScalarSnapshot {
     NullContainer(i32),
 }
 
+/// Borrowed, lifetime-tied projection of a [`Value`]'s payload.
+pub enum ValueView<'a> {
+    Unknown,
+    Number(i64),
+    Float(f64),
+    Bool(i32),
+    Special(i32),
+    Text(Option<&'a core::ffi::CStr>),
+    Func(Option<&'a core::ffi::CStr>),
+    List(Option<&'a List>),
+    Dict(Option<&'a Dict>),
+    Blob(Option<&'a Blob>),
+    Partial(Option<&'a expr_types::Partial>),
+}
+
+/// Exclusively borrowed container projection of a [`Value`].
+pub enum ValueViewMut<'a> {
+    List(&'a mut List),
+    Dict(&'a mut Dict),
+    Blob(&'a mut Blob),
+    Other,
+}
+
+/// Owned payload moved out of a [`Value`] (which is atomically cleared with `forget_payload`).
+pub enum OwnedPayload {
+    None,
+    Text(Option<crate::allocation::HeapText>),
+    Func(Option<crate::allocation::HeapText>),
+    List(Option<OwnedList>),
+    Dict(Option<OwnedDict>),
+    Blob(Option<OwnedBlob>),
+    Partial(Option<OwnedPartial>),
+}
+
 /// The payload of a [`Value`] by its kind. A null pointer is an empty text or container.
 #[derive(Debug, Clone, Copy)]
 pub enum TypedPayload {
@@ -284,14 +318,78 @@ impl Value {
         }
     }
 
+    /// Borrowed, lifetime-tied view of the value's payload.
+    #[inline]
+    pub fn view(&self) -> ValueView<'_> {
+        // SAFETY: `payload()` selects the active union field; any non-null pointer in a live
+        // `Value` refers to a NUL-terminated string or container that lives at least as long as `self`.
+        unsafe {
+            match self.payload() {
+                TypedPayload::Unknown => ValueView::Unknown,
+                TypedPayload::Number(n) => ValueView::Number(n),
+                TypedPayload::Float(f) => ValueView::Float(f),
+                TypedPayload::Bool(b) => ValueView::Bool(b),
+                TypedPayload::Special(s) => ValueView::Special(s),
+                TypedPayload::Text(p) => {
+                    ValueView::Text((!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast())))
+                }
+                TypedPayload::Func(p) => {
+                    ValueView::Func((!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast())))
+                }
+                TypedPayload::List(p) => ValueView::List(p.as_ref()),
+                TypedPayload::Dict(p) => ValueView::Dict(p.as_ref()),
+                TypedPayload::Blob(p) => ValueView::Blob(p.as_ref()),
+                TypedPayload::Partial(p) => ValueView::Partial(p.as_ref()),
+            }
+        }
+    }
+
+    /// Exclusively borrowed container view of the value's payload.
+    #[inline]
+    pub fn view_mut(&mut self) -> ValueViewMut<'_> {
+        // SAFETY: any non-null container pointer in a live `Value` lives as long as `self`,
+        // and no container reference is held while script code runs.
+        unsafe {
+            match self.payload() {
+                TypedPayload::List(p) => p.as_mut().map_or(ValueViewMut::Other, ValueViewMut::List),
+                TypedPayload::Dict(p) => p.as_mut().map_or(ValueViewMut::Other, ValueViewMut::Dict),
+                TypedPayload::Blob(p) => p.as_mut().map_or(ValueViewMut::Other, ValueViewMut::Blob),
+                _ => ValueViewMut::Other,
+            }
+        }
+    }
+
+    /// Moves ownership of any heap text or counted container out of `self` and clears its slot.
+    #[inline]
+    pub fn take_owned(&mut self) -> OwnedPayload {
+        let payload = self.payload();
+        self.forget_payload();
+        // SAFETY: `self` owned its heap text or one counted reference to its container,
+        // and `forget_payload()` cleared the slot above so it cannot be released twice.
+        unsafe {
+            match payload {
+                TypedPayload::Text(p) => {
+                    OwnedPayload::Text(crate::allocation::HeapText::from_raw(p))
+                }
+                TypedPayload::Func(p) => {
+                    OwnedPayload::Func(crate::allocation::HeapText::from_raw(p))
+                }
+                TypedPayload::List(p) => OwnedPayload::List(OwnedList::from_raw(p)),
+                TypedPayload::Dict(p) => OwnedPayload::Dict(OwnedDict::from_raw(p)),
+                TypedPayload::Blob(p) => OwnedPayload::Blob(OwnedBlob::from_raw(p)),
+                TypedPayload::Partial(p) => OwnedPayload::Partial(OwnedPartial::from_raw(p)),
+                _ => OwnedPayload::None,
+            }
+        }
+    }
+
     /// The text of a String or the name of a Funcref; `None` for a null one and for other kinds.
     #[inline]
     pub fn as_text(&self) -> Option<&core::ffi::CStr> {
-        let (TypedPayload::Text(text) | TypedPayload::Func(text)) = self.payload() else {
-            return None;
-        };
-        // SAFETY: a String or Funcref holds null or a NUL-terminated text it owns.
-        (!text.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(text.cast()) })
+        match self.view() {
+            ValueView::Text(text) | ValueView::Func(text) => text,
+            _ => None,
+        }
     }
 
     /// The address of the text of a String or Funcref; null for other kinds.
@@ -333,18 +431,21 @@ impl Value {
     /// The Partial, unless it is null or this is of another kind.
     #[inline]
     pub fn as_partial(&self) -> Option<&expr_types::Partial> {
-        // SAFETY: a Partial that is not null lives as long as the value that refers to it.
-        unsafe { self.partial_ptr().as_ref() }
+        match self.view() {
+            ValueView::Partial(partial) => partial,
+            _ => None,
+        }
     }
 
     /// Takes the name out of a Funcref, which has none after that. `None` for other kinds.
     pub fn take_function_name(&mut self) -> Option<FunctionName> {
-        let TypedPayload::Func(name) = self.payload() else {
+        if self.kind != FUNC {
             return None;
-        };
-        self.forget_payload();
-        // SAFETY: a non-null Funcref payload owns a NUL-terminated heap string from `HeapText` or `duplicate_bytes`.
-        unsafe { crate::allocation::HeapText::from_raw(name) }.map(FunctionName::from_heap)
+        }
+        match self.take_owned() {
+            OwnedPayload::Func(name) => name.map(FunctionName::from_heap),
+            _ => None,
+        }
     }
 
     /// The address of the Partial; null for other kinds.
@@ -377,29 +478,37 @@ impl Value {
     /// (`None` for other kinds and for a NULL list such as `v:_null_list`).
     #[inline]
     pub fn as_list(&self) -> Option<&List> {
-        // SAFETY: a List that is not null lives as long as the value that refers to it.
-        unsafe { self.list_ptr().as_ref() }
+        match self.view() {
+            ValueView::List(list) => list,
+            _ => None,
+        }
     }
 
     /// Returns a borrowed [`Dict`] if this value is a non-null Vimscript `Dict`.
     #[inline]
     pub fn as_dict(&self) -> Option<&Dict> {
-        // SAFETY: a Dict that is not null lives as long as the value that refers to it.
-        unsafe { self.dict_ptr().as_ref() }
+        match self.view() {
+            ValueView::Dict(dict) => dict,
+            _ => None,
+        }
     }
 
     /// As [`Self::as_dict`], to change the dictionary.
     #[inline]
     pub fn as_dict_mut(&mut self) -> Option<&mut Dict> {
-        // SAFETY: as `as_dict`. No reference to a dictionary lives while script code runs.
-        unsafe { self.dict_ptr().as_mut() }
+        match self.view_mut() {
+            ValueViewMut::Dict(dict) => Some(dict),
+            _ => None,
+        }
     }
 
     /// As [`Self::as_list`], to change the list.
     #[inline]
     pub fn as_list_mut(&mut self) -> Option<&mut List> {
-        // SAFETY: as `as_list`. No reference to a list lives while script code runs.
-        unsafe { self.list_ptr().as_mut() }
+        match self.view_mut() {
+            ValueViewMut::List(list) => Some(list),
+            _ => None,
+        }
     }
 
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
@@ -1169,7 +1278,7 @@ impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
     #[inline]
     pub fn alloc_new(len: isize) -> &'static mut Self {
-        chain::LISTS.add(Self {
+        chain::add(Self {
             items: ListItems::with_capacity(len),
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::default()
@@ -1368,7 +1477,7 @@ impl Dict {
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> &'static mut Self {
-        chain::DICTS.add(Self {
+        chain::add(Self {
             refs: Cell::new(refs),
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::empty()
@@ -1577,7 +1686,7 @@ impl Chained for List {
     }
 
     #[inline]
-    fn chain() -> &'static chain::Chain<Self> {
+    fn chain() -> &'static std::thread::LocalKey<core::cell::RefCell<chain::SlotChain<Self>>> {
         &chain::LISTS
     }
 }
@@ -1708,7 +1817,7 @@ impl Chained for Dict {
     }
 
     #[inline]
-    fn chain() -> &'static chain::Chain<Self> {
+    fn chain() -> &'static std::thread::LocalKey<core::cell::RefCell<chain::SlotChain<Self>>> {
         &chain::DICTS
     }
 }

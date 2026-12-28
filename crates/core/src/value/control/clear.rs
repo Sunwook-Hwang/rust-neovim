@@ -104,35 +104,32 @@ fn is_flat_list(list: &List) -> bool {
 /// any other.
 /// `walk` is the copy ID of the release that is at work, if one is.
 fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
-    // SAFETY: the value owns its text and one reference to its container, which is null or live,
-    // and forgets both below.
-    unsafe {
-        match value.payload() {
-            TypedPayload::Text(text) => crate::allocation::xfree(text.cast()),
-            TypedPayload::Blob(blob) => drop(OwnedBlob::from_raw(blob)),
-            TypedPayload::List(list) => match list.as_mut() {
-                Some(list) if !list.items.is_empty() => {
-                    if !give_back(&list.refs, false, walk == Some(list.copy_id.get())) {
-                        if !is_flat_list(list) {
-                            return false;
-                        }
-                        drop(OwnedList::from_raw(list));
-                    }
+    match value.kind {
+        STRING | BLOB => drop(value.take_owned()),
+        LIST => match value.as_list() {
+            Some(list) if !list.items.is_empty() => {
+                if give_back(&list.refs, false, walk == Some(list.copy_id.get())) {
+                    value.forget_payload();
+                } else if is_flat_list(list) {
+                    drop(value.take_owned());
+                } else {
+                    return false;
                 }
-                _ => drop(OwnedList::from_raw(list)),
-            },
-            TypedPayload::Dict(dict) => match dict.as_mut() {
-                Some(dict) if !dict.is_empty() => {
-                    if !give_back(&dict.refs, false, walk == Some(dict.copy_id.get())) {
-                        return false;
-                    }
+            }
+            _ => drop(value.take_owned()),
+        },
+        DICT => match value.as_dict() {
+            Some(dict) if !dict.is_empty() => {
+                if give_back(&dict.refs, false, walk == Some(dict.copy_id.get())) {
+                    value.forget_payload();
+                } else {
+                    return false;
                 }
-                _ => drop(OwnedDict::from_raw(dict)),
-            },
-            _ => return false,
-        }
+            }
+            _ => drop(value.take_owned()),
+        },
+        _ => return false,
     }
-    value.forget_payload();
     value.lock = 0;
     true
 }
@@ -146,43 +143,46 @@ fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
 
 /// Releases what `value` holds, which [`release_at_once`] left, or pushes the frame that will.
 fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
-    let payload = value.payload();
-    // SAFETY: the value owns the reference that its payload stands for. It is released here, or by
-    // the frame that is pushed, and the value forgets it below. A container that is not null is live.
-    unsafe {
-        match payload {
-            TypedPayload::Func(_) => drop(value.take_function_name()),
-            TypedPayload::Partial(partial) => {
-                let partial = OwnedPartial::from_raw(partial);
-                if let Some(partial) = partial.filter(|partial| partial.refs.get() <= 1) {
-                    let stage = PartialClearStage::Args;
-                    stack.push(ClearFrame::Partial { partial, stage });
-                }
+    match value.kind {
+        FUNC => drop(value.take_owned()),
+        PARTIAL => {
+            if let OwnedPayload::Partial(Some(partial)) = value.take_owned()
+                && partial.refs.get() <= 1
+            {
+                let stage = PartialClearStage::Args;
+                stack.push(ClearFrame::Partial { partial, stage });
             }
-            TypedPayload::List(list) => {
-                if (*list).copy_id.get() == copy_id {
-                    // A cycle: the frame further up releases the list.
-                    return;
-                }
-                let saved_copy_id = (*list).copy_id.replace(copy_id);
-                stack.extend(OwnedList::from_raw(list).map(|list| ClearFrame::List {
+        }
+        LIST => {
+            if value
+                .as_list()
+                .is_some_and(|list| list.copy_id.get() == copy_id)
+            {
+                // A cycle: the frame further up releases the list.
+                return;
+            }
+            if let OwnedPayload::List(Some(list)) = value.take_owned() {
+                let saved_copy_id = list.copy_id.replace(copy_id);
+                stack.push(ClearFrame::List {
                     list,
                     at: 0,
                     saved_copy_id,
-                }));
+                });
             }
-            TypedPayload::Dict(dict) => {
-                if (*dict).copy_id.get() == copy_id {
-                    return;
-                }
-                if let Some(dict) = OwnedDict::from_raw(dict) {
-                    release_dict(stack, dict, copy_id);
-                }
-            }
-            _ => unreachable!(),
         }
+        DICT => {
+            if value
+                .as_dict()
+                .is_some_and(|dict| dict.copy_id.get() == copy_id)
+            {
+                return;
+            }
+            if let OwnedPayload::Dict(Some(dict)) = value.take_owned() {
+                release_dict(stack, dict, copy_id);
+            }
+        }
+        _ => unreachable!(),
     }
-    value.forget_payload();
     value.lock = 0;
 }
 

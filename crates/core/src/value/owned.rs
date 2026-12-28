@@ -46,7 +46,7 @@ impl<T: Counted> Owned<T> {
     /// # Safety
     /// `container` is null or live, and the caller does not release its reference itself.
     #[inline]
-    pub unsafe fn from_raw(container: *mut T) -> Option<Self> {
+    pub(super) unsafe fn from_raw(container: *mut T) -> Option<Self> {
         NonNull::new(container.cast()).map(|live| Self(live, PhantomData))
     }
 

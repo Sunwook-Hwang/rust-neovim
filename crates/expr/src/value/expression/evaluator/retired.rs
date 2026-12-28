@@ -79,18 +79,14 @@ pub unsafe extern "C-unwind" fn skip_expr(arg: *mut *mut u8, _context: *mut Eval
     }
 }
 /// `eval_foldexpr()` of the retired `eval.c`.
-///
-/// # Safety
-/// `window` is a live window and `prefix` has room for one character.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn eval_foldexpr(window: *const c_void, prefix: *mut i32) -> i32 {
-    // SAFETY: the caller keeps the contract above.
-    unsafe {
-        let window = reovim_state::typed_refs::LiveWindow::from_raw(window.cast_mut());
-        let (level, character) = window.map_or((0, 0), super::parser::eval_foldexpr);
+pub extern "C-unwind" fn eval_foldexpr(window: *const c_void, prefix: Option<&mut i32>) -> i32 {
+    let window = reovim_state::typed_refs::LiveWindow::from_raw(window.cast_mut());
+    let (level, character) = window.map_or((0, 0), super::parser::eval_foldexpr);
+    if let Some(prefix) = prefix {
         *prefix = character;
-        level
     }
+    level
 }
 /// `:echo` and `:echon`.
 pub fn ex_echo(command: &mut crate::value::ex_command::ExCommand<'_>) {
@@ -105,43 +101,32 @@ pub fn ex_execute(command: &mut crate::value::ex_command::ExCommand<'_>) {
     super::message::reovim_message_execute(command);
 }
 /// `eval_call_provider()` of the retired `eval.c`.
-///
-/// # Safety
-/// `key` and `method` are terminated texts and `arguments` is a live List, whose reference goes over.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn eval_call_provider(
-    key: *mut u8,
-    method: *mut u8,
-    arguments: *mut List,
+pub extern "C-unwind" fn eval_call_provider(
+    key: Option<reovim_base::cstr_arg::CStrArg<'_>>,
+    method: Option<reovim_base::cstr_arg::CStrArg<'_>>,
+    arguments: Option<&List>,
     discard: bool,
 ) -> Value {
-    if key.is_null() {
+    let Some(key) = key else {
         return Value::from_scalar(crate::value::ScalarSnapshot::Number(0), 0);
-    }
-    // SAFETY: the caller keeps the contract above.
-    let (key, method, arguments) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(key.cast()),
-            (!method.is_null()).then(|| core::ffi::CStr::from_ptr(method.cast())),
-            arguments
-                .as_ref()
-                .map(crate::value::owned::OwnedList::share),
-        )
     };
-    super::provider::provider_call(key, method, arguments.as_ref(), discard)
+    let arguments = arguments.map(crate::value::owned::OwnedList::share);
+    super::provider::provider_call(
+        key.text(),
+        method.map(reovim_base::cstr_arg::CStrArg::text),
+        arguments.as_ref(),
+        discard,
+    )
 }
 /// `eval_has_provider()` of the retired `eval.c`.
-///
-/// # Safety
-/// `feature` is a terminated text.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn eval_has_provider(feature: *const u8, throw_fast: bool) -> bool {
-    // SAFETY: the caller keeps the contract above.
-    !feature.is_null()
-        && super::provider::provider_has(
-            unsafe { core::ffi::CStr::from_ptr(feature.cast()) }.to_bytes(),
-            throw_fast,
-        )
+pub extern "C-unwind" fn eval_has_provider(
+    feature: Option<reovim_base::cstr_arg::CStrArg<'_>>,
+    throw_fast: bool,
+) -> bool {
+    feature
+        .is_some_and(|feature| super::provider::provider_has(feature.text().to_bytes(), throw_fast))
 }
 
 use crate::value::abi_types::EvalFuncData as Data;
