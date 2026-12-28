@@ -8,8 +8,6 @@ use core::{
 use reovim_base::option_text::OptionText;
 use reovim_base::{
     Position,
-    allocation::{self},
-    garray::string_len,
     typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win},
     window_cursor,
 };
@@ -345,7 +343,7 @@ pub fn delete_bytes(mut count: i32, mut fix: bool, combine: bool) -> bool {
         window_cursor::update_cursor(|pos| {
             pos.col -= 1;
             pos.extra = 0;
-            pos.col -= memline::head_offset(old, pos.col as usize);
+            pos.col -= reovim_base::mbyte::head_off(old, pos.col as usize) as i32;
         });
     }
     let range = col as usize..(col + count) as usize;
@@ -424,17 +422,9 @@ pub fn delete_lines(count: i32, undo: bool) {
     reovim_change_line_marks(first, n, true);
 }
 
-/// Screen cells of the character at the start of `text`, which ends with a NUL, at column `column`.
+/// Screen cells of the character at the start of `text`, at column `column`.
 fn cells_at(text: &[u8], column: i32) -> i32 {
-    assert_eq!(text.last(), Some(&0));
-    // SAFETY: `text` is a C string that is only read, and the current window is live.
-    unsafe {
-        retired::win_chartabsize(
-            reovim_base::live_state::current_window_ptr(),
-            text.as_ptr().cast_mut(),
-            column,
-        )
-    }
+    retired::win_chartabsize(curwin(), text, column)
 }
 
 /// What `text`, typed in Virtual Replace mode, replaces from byte `at` of the cursor line on: the
@@ -447,17 +437,8 @@ fn virtually_replaced(at: usize, text: &[u8]) -> (usize, usize) {
     }
     let mut column = 0;
     let mut pos = window_cursor::cursor();
-    // SAFETY: The current window is live; the position and the column are locals.
-    unsafe {
-        retired::getvcol(
-            reovim_base::live_state::current_window_ptr(),
-            &mut pos,
-            ptr::null_mut(),
-            &mut column,
-            ptr::null_mut(),
-        );
-    }
-    let target = column + cells_at(&[text, b"\0"].concat(), column);
+    retired::getvcol(curwin(), &mut pos, None, Some(&mut column), None);
+    let target = column + cells_at(text, column);
     let (mut bytes, mut padding) = (0, 0);
     let mut buffer = curbuf_mut();
     let tail = &memline::ml_line_again(&mut buffer, pos.line)[at..];
@@ -480,8 +461,7 @@ fn virtually_replaced(at: usize, text: &[u8]) -> (usize, usize) {
 /// Keeps the bytes that a character replaces on the replace stack, for <BS>.
 fn save_replaced(bytes: &[u8]) {
     retired::replace_push_nul();
-    // SAFETY: The stack copies the bytes.
-    unsafe { retired::replace_push(bytes.as_ptr().cast_mut(), bytes.len()) };
+    retired::replace_push(bytes);
 }
 
 /// Types `text`, one character with its composing characters, in front of the cursor: Replace mode

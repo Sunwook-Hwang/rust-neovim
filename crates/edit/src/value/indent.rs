@@ -984,7 +984,7 @@ fn build_retab_line(
     out
 }
 
-fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
+pub(crate) fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
     let buffer = current_buffer();
     let ts = buffer.read(buf::TABSTOP_VALUE);
     let et = buffer.read(buf::EXPANDTAB) != 0;
@@ -997,7 +997,6 @@ fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
     set_cursor_col(indent.len() as i32);
     true
 }
-export!(reovim_copy_indent,(size:i32,src:*mut u8) -> bool => copy_indent(size, core::ffi::CStr::from_ptr(src.cast()).to_bytes()));
 /// The indent of the line where the statement of the `{` at `open` starts: past a `(..)` in front
 /// of the brace, that is the line with the `(`.
 fn si_statement_indent(open: Position) -> i32 {

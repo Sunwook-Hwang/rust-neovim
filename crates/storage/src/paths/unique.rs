@@ -85,7 +85,7 @@ pub(super) fn reovim_path_uniquefy(
             } else if !paths[i].is_empty() {
                 let mut sep = paths[i].len() - 1;
                 while previous_separator(paths[i].as_bytes(), &mut sep, platform, |pos| {
-                    crate::memline::head_offset(paths[i].as_bytes_with_nul(), pos) as usize
+                    reovim_base::mbyte::head_off(paths[i].as_bytes(), pos)
                 }) {
                     let name_off = sep + 1;
                     let cand =

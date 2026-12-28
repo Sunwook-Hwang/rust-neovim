@@ -1,13 +1,14 @@
 //! Decode one readfile input block and preserve incomplete code units across reads.
 use crate::allocation::xrealloc;
 use crate::fileio_read_block::Block;
-use crate::upcalls::{reovim_upcall_l2_fileio_decode_context, reovim_upcall_l3_utf_head_off};
+use crate::upcalls::reovim_upcall_l2_fileio_decode_context;
 use core::{ptr, slice};
 use reovim_base::conversion::{Iconv, Stop};
+use reovim_base::mbyte::{char_value, head_off};
 use reovim_base::{
     grapheme::reovim_utf_byte2len,
     unicode::char2bytes_slice,
-    utf8::{byte_length_slice, reovim_utf_ptr2char, skip_valid_utf8},
+    utf8::{byte_length_slice, skip_valid_utf8},
 };
 
 const LATIN1: i32 = 1;
@@ -255,10 +256,10 @@ impl Decoder {
                     if input_slice[end] < 0x80 {
                         u32::from(input_slice[end])
                     } else {
-                        let head = reovim_upcall_l3_utf_head_off(base, base.add(end)) as usize;
+                        let head = head_off(input_slice, end);
                         end -= head;
                         invalid = head == 0;
-                        reovim_utf_ptr2char(base.add(end)) as u32
+                        char_value(&input_slice[end..]) as u32
                     }
                 };
                 if invalid {

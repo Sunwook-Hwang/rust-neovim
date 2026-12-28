@@ -42,7 +42,13 @@ c!(reovim_upcall_l5c_getviscol, () -> N);
 c!(reovim_upcall_l5c_gchar_cursor, () -> N);
 c!(
     reovim_upcall_l5c_getvcol,
-    (V, *mut Position, *mut N, *mut N, *mut N)
+    (
+        W<'_>,
+        &mut Position,
+        Option<&mut N>,
+        Option<&mut N>,
+        Option<&mut N>
+    )
 );
 c!(
     reovim_upcall_l5c_getvvcol,
@@ -53,7 +59,10 @@ c!(reovim_upcall_l5c_plines_win_nofold, (W<'_>, N) -> N);
 r!(reovim_upcall_l5c_linetabsize_col, (N, &core::ffi::CStr) -> N);
 c!(reovim_upcall_l5c_text_cells, (W<'_>, N, U, N) -> N);
 c!(reovim_upcall_l5c_linetabsize_eol, (W<'_>, N) -> N);
-c!(reovim_upcall_l5c_win_chartabsize, (V, *mut u8, N) -> N);
+c!(
+    reovim_upcall_l5c_win_chartabsize,
+    rust(W<'_>, &[u8], N) -> N
+);
 c!(reovim_upcall_l5c_plines_win, (W<'_>, N, B) -> N);
 c!(reovim_upcall_l5c_plines_win_col, (W<'_>, N, isize) -> N);
 c!(reovim_upcall_l5c_plines_win_nofill, (W<'_>, N, B) -> N);

@@ -183,7 +183,7 @@ pub fn simplify(name: &mut [u8], flags: u32) -> usize {
                     p -= 1;
                     while p > start && !ends_with_separator(&buf[start..p], flags) {
                         p -= 1;
-                        p -= crate::memline::head_offset(&buf[start..], p - start) as usize;
+                        p -= reovim_base::mbyte::head_off(&buf[start..], p - start);
                     }
                     if !existed {
                         strip = true;

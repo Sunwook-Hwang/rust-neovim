@@ -9,6 +9,7 @@ use core::ffi::c_void;
 use reovim_base::typed_refs::LiveWindowMut;
 
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_check_linecomment(line: &[u8]) -> i32;
     /// The column widths in a value of 'vartabstop' or 'varsofttabstop', none for one that sets
     /// none; `None` when the value is wrong, which was reported.
     pub safe fn reovim_upcall_l3_parse_tabstops(
@@ -26,7 +27,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_search_was_last_used() -> bool;
     pub safe fn reovim_upcall_l3_get_search_pattern_timestamp(substitute: bool) -> u64;
     pub safe fn reovim_upcall_l3_search_pattern_cleared(substitute: bool) -> bool;
-    pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     // --- spell ---

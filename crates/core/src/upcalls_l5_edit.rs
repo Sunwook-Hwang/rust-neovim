@@ -43,12 +43,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_mb_adjustpos(a: V, b: *mut Position);
     pub fn reovim_upcall_l5e_m_forget_file(a: V, b: N);
     pub safe fn reovim_upcall_l5e_i_set_indent(a: N, b: N) -> B;
-    pub fn reovim_upcall_l5e_i_copy_indent(a: N, b: *mut u8) -> B;
     pub safe fn reovim_upcall_l5e_i_get_indent() -> N;
     pub safe fn reovim_upcall_l5e_i_get_indent_lnum(a: N) -> N;
-    pub fn reovim_upcall_l5e_i_get_indent_buf(a: V, b: N) -> N;
-    pub fn reovim_upcall_l5e_i_get_sw_value(a: V) -> N;
-    pub fn reovim_upcall_l5e_i_get_sw_value_col(a: V, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l5e_i_get_lisp_indent() -> N;
     pub fn reovim_upcall_l5e_i_fixthisline(a: unsafe extern "C" fn() -> N);
     pub safe fn reovim_upcall_l5e_i_may_do_si() -> B;
@@ -60,8 +56,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_native_message_arg(a: U, b: U);
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> N;
     pub safe fn reovim_upcall_l5e_ci_parse_cino(buffer: &mut LiveBufferMut<'_>);
-    pub fn reovim_upcall_l5e_ci_is_pos_in_string(a: U, b: N) -> N;
-    pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: U) -> B;
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: N, b: N, c: B) -> B;
     pub safe fn reovim_upcall_l5e_op_do_join(a: usize, b: B, c: B, d: B, e: B) -> N;
@@ -94,6 +88,17 @@ unsafe extern "C-unwind" {
 // Marks by value: both sides are Rust.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5e_find_match(initc: i32) -> Option<crate::value::mbyte::Position>;
+    pub safe fn reovim_upcall_l5e_i_copy_indent(size: i32, line: &[u8]) -> B;
+    pub safe fn reovim_upcall_l5e_i_get_indent_buf(buffer: LiveBuffer<'_>, line: i32) -> N;
+    pub safe fn reovim_upcall_l5e_i_get_sw_value(buffer: LiveBuffer<'_>) -> N;
+    pub safe fn reovim_upcall_l5e_i_get_sw_value_col(
+        buffer: LiveBuffer<'_>,
+        column: i32,
+        left: B,
+    ) -> N;
+    pub safe fn reovim_upcall_l5e_ci_cin_is_cinword(line: &[u8]) -> B;
+    /// Whether byte `col` of `line` is in a string.
+    pub safe fn reovim_upcall_l5e_ci_is_pos_in_string(line: &[u8], col: i32) -> B;
     /// Reads `text`, or the 'breakindentopt' of `window`, into the fields of `window`. False when it is
     /// not valid.
     pub safe fn reovim_upcall_l5e_i_briopt_check(
@@ -177,15 +182,24 @@ mod link_test_stubs {
     fn reovim_upcall_l5e_m_get_global_marks(_: &mut ListMut<'_>) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5e_m_get_buf_local_marks(_: LiveBuffer<'_>, _: &mut ListMut<'_>) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_i_get_indent_buf(_: LiveBuffer<'_>, _: N) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_i_get_sw_value(_: LiveBuffer<'_>) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_i_get_sw_value_col(_: LiveBuffer<'_>, _: N, _: B) -> N {
+        0
+    }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
         reovim_upcall_l5e_i_dump_breakindent_stats();
         reovim_upcall_l5e_ci_dump_cinkeys_stats();
         reovim_upcall_l5e_i_get_indent() -> N;
-        reovim_upcall_l5e_i_get_indent_buf(V, N) -> N;
         reovim_upcall_l5e_i_get_indent_lnum(N) -> N;
-        reovim_upcall_l5e_i_get_sw_value(V) -> N;
-        reovim_upcall_l5e_i_get_sw_value_col(V, N, B) -> N;
         reovim_upcall_l5e_i_inindent(N) -> B;
         reovim_upcall_l5e_i_native_message(U);
         reovim_upcall_l5e_i_native_message_arg(U, U);

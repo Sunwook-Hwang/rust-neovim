@@ -46,10 +46,7 @@ check_upcall_l3!(
     reovim_upcall_l3_search_pattern_cleared,
     unsafe extern "C-unwind" fn(bool) -> bool
 );
-check_upcall_l3!(
-    reovim_upcall_l3_check_linecomment,
-    unsafe extern "C-unwind" fn(*const u8) -> i32
-);
+check_upcall_l3!(reovim_upcall_l3_check_linecomment, fn(&[u8]) -> i32);
 check_upcall_l3!(
     reovim_upcall_l3_linewhite,
     unsafe extern "C-unwind" fn(i32) -> bool

@@ -56,7 +56,10 @@ upcall_export!(safe reovim_upcall_l3_last_search_pattern_len, () -> usize, crate
 upcall_export!(safe reovim_upcall_l3_search_was_last_used, () -> bool, crate::search::patterns::retired::entry_search_was_last_used());
 upcall_export!(safe reovim_upcall_l3_get_search_pattern_timestamp, (substitute: bool) -> u64, crate::search::patterns::retired::entry_get_search_pattern_timestamp(substitute));
 upcall_export!(safe reovim_upcall_l3_search_pattern_cleared, (substitute: bool) -> bool, crate::search::patterns::retired::entry_search_pattern_cleared(substitute));
-upcall_export!(reovim_upcall_l3_check_linecomment, (line: *const u8) -> i32, crate::search::patterns::retired::entry_check_linecomment(line));
+#[unsafe(export_name = "reovim_upcall_l3_check_linecomment")]
+pub(crate) extern "Rust" fn reovim_upcall_l3_check_linecomment(line: &[u8]) -> i32 {
+    crate::search::patterns::check_linecomment(line)
+}
 upcall_export!(safe reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::search::patterns::retired::entry_linewhite(lnum));
 upcall_export!(safe reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
 // --- spell ---

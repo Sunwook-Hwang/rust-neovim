@@ -59,7 +59,7 @@ e!(safe reovim_upcall_l5c_get_cursor_line_ptr, () -> *mut u8, cr::entry_get_curs
 e!(safe reovim_upcall_l5c_get_cursor_pos_ptr, () -> *mut u8, cr::entry_get_cursor_pos_ptr());
 e!(safe reovim_upcall_l5c_getviscol, () -> N, cr::entry_getviscol());
 e!(safe reovim_upcall_l5c_gchar_cursor, () -> N, c::reovim_gchar_cursor());
-e!(reovim_upcall_l5c_getvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvcol(a, b, c, d, e));
+e!(safe reovim_upcall_l5c_getvcol, (a: W<'_>, b: &mut Position, c: Option<&mut N>, d: Option<&mut N>, e: Option<&mut N>), pl::vcol(a, b, c, d, e));
 e!(reovim_upcall_l5c_getvvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvvcol(a, b, c, d, e));
 e!(safe reovim_upcall_l5c_plines_m_win_fill, (a: W<'_>, b: N, c: N) -> N, pl::plines_range_fill(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_limited(a, b, None));
@@ -70,7 +70,10 @@ pub fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N {
 }
 e!(reovim_upcall_l5c_text_cells, (a: W<'_>, b: N, c: U, d: N) -> N, pl::text_cells(a, b, c, d));
 e!(safe reovim_upcall_l5c_linetabsize_eol, (a: W<'_>, b: N) -> N, pl::linetabsize_eol(a, b));
-e!(reovim_upcall_l5c_win_chartabsize, (a: V, b: *mut u8, c: N) -> N, pr::entry_win_chartabsize(a, b, c));
+#[unsafe(export_name = "reovim_upcall_l5c_win_chartabsize")]
+pub extern "Rust" fn reovim_upcall_l5c_win_chartabsize(window: W<'_>, text: &[u8], column: N) -> N {
+    pl::chartabsize(window, text, column)
+}
 e!(safe reovim_upcall_l5c_plines_win, (a: W<'_>, b: N, c: B) -> N, pl::plines_win(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_col, (a: W<'_>, b: N, c: isize) -> N, pl::plines_col(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofill, (a: W<'_>, b: N, c: B) -> N, pl::nofill(a, b, c));

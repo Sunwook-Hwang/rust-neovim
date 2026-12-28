@@ -226,8 +226,7 @@ fn is_insert_mode() -> bool {
 }
 
 fn line_comment_col(lnum: i32) -> i32 {
-    let line = std::ffi::CString::new(line_bytes(lnum)).unwrap_or_default();
-    crate::search::patterns::check_linecomment_cstr(&line)
+    crate::search::patterns::check_linecomment(&line_bytes(lnum))
 }
 
 fn cstr_screen_size(bytes: &[u8]) -> i32 {
@@ -440,7 +439,8 @@ fn skip_string_offset(bytes: &[u8]) -> isize {
     }
 }
 
-fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
+/// Whether byte `col` of the line is inside a C string.
+pub(crate) fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
     let mut pos = 0usize;
     while pos < bytes.len() && (pos as i32) < col {
         let advance = skip_string_offset(&bytes[pos..]);
@@ -448,18 +448,6 @@ fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
     }
     (pos as i32) > col
 }
-
-/// Whether column "col" of "line" is inside a C string.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn is_pos_in_string(line: *const u8, col: i32) -> i32 {
-    // SAFETY: `line` is a valid NUL-terminated line.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        i32::from(is_pos_in_string_bytes(bytes, col))
-    }
-}
-pub use self::is_pos_in_string as reovim_is_pos_in_string;
 
 /// Calls `pred` on each comma-separated option part in `option` (unescaping `\,` and
 /// skipping `, ` via `reovim_base::text::copy_option_part_bytes`), returning `true` on the
@@ -497,11 +485,10 @@ fn cin_is_cinword_bytes(line: &[u8], cinwords: &[u8], is_word: impl Fn(u8) -> bo
 }
 
 /// Check that "line" starts with a word from 'cinwords'.
-fn cin_is_cinword(line: &[u8]) -> bool {
+pub(crate) fn cin_is_cinword(line: &[u8]) -> bool {
     let cinw = curbuf_live().read_cstr_bytes(buf::CINWORDS);
     cin_is_cinword_bytes(line, &cinw, is_word_byte)
 }
-export!(reovim_cin_is_cinword,(line:*const u8) -> bool => cin_is_cinword(CStr::from_ptr(line.cast()).to_bytes()));
 
 /// Whether C indenting (or an indent expression) is in effect.
 fn cindent_on() -> bool {

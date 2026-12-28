@@ -600,7 +600,6 @@ search_entry!("do_search", entry_do_search, reovim_do_search, (oap: *mut c_void,
 search_entry!("searchc", entry_searchc, reovim_searchc, (cap: *mut c_void, t_cmd: bool) -> i32);
 state_entry!("findmatch", entry_findmatch, reovim_search_find_match_default, (oap: *mut c_void, initc: i32) -> *mut Position);
 search_entry!("findmatchlimit", entry_findmatchlimit, reovim_findmatchlimit, (oap: *mut c_void, initc: i32, flags: i32, maxtravel: i64) -> *mut Position);
-search_entry!("check_linecomment", entry_check_linecomment, reovim_check_linecomment, (line: *const u8) -> i32);
 search_entry!(safe "showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
 search_entry!(safe "current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
 state_entry_safe!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);

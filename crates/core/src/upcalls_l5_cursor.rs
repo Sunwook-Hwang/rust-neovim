@@ -24,13 +24,19 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
     pub safe fn reovim_upcall_l5c_getviscol() -> N;
     pub safe fn reovim_upcall_l5c_gchar_cursor() -> N;
-    pub fn reovim_upcall_l5c_getvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
+    /// The first, the cursor and the last screen column of the character at `pos`.
+    pub safe fn reovim_upcall_l5c_getvcol(
+        window: W<'_>,
+        pos: &mut Position,
+        start: Option<&mut N>,
+        cursor: Option<&mut N>,
+        end: Option<&mut N>,
+    );
     pub fn reovim_upcall_l5c_getvvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
     pub safe fn reovim_upcall_l5c_plines_m_win_fill(a: W<'_>, b: N, c: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofold(a: W<'_>, b: N) -> N;
     pub fn reovim_upcall_l5c_text_cells(a: W<'_>, b: N, c: U, d: N) -> N;
     pub safe fn reovim_upcall_l5c_linetabsize_eol(a: W<'_>, b: N) -> N;
-    pub fn reovim_upcall_l5c_win_chartabsize(a: V, b: *mut u8, c: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win(a: W<'_>, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_col(a: W<'_>, b: N, c: isize) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofill(a: W<'_>, b: N, c: B) -> N;
@@ -82,6 +88,8 @@ unsafe extern "C-unwind" {
 unsafe extern "Rust" {
     /// The cells that `text` takes when it begins at column `col`.
     pub safe fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N;
+    /// Screen cells of the character at the start of `text` at column `column`.
+    pub safe fn reovim_upcall_l5c_win_chartabsize(window: W<'_>, text: &[u8], column: N) -> N;
     /// Moves the cursor, or what is dragged, to the mouse; `inclusive` is set when the character
     /// under the mouse belongs to the text.
     pub safe fn reovim_upcall_l5c_jump_to_mouse(
@@ -98,6 +106,10 @@ mod link_test_stubs {
     use super::*;
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5c_jump_to_mouse(_: N, _: Option<&mut B>, _: N) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5c_win_chartabsize(_: W<'_>, _: &[u8], _: N) -> N {
         0
     }
     crate::upcall_link_test_stubs! {
@@ -123,7 +135,7 @@ mod link_test_stubs {
         reovim_upcall_l5c_gchar_cursor() -> N;
         reovim_upcall_l5c_get_cursor_line_ptr() -> *mut u8;
         reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
-        reovim_upcall_l5c_getvcol(V, *mut Position, *mut N, *mut N, *mut N);
+        reovim_upcall_l5c_getvcol(W<'_>, &mut Position, Option<&mut N>, Option<&mut N>, Option<&mut N>);
         reovim_upcall_l5c_getviscol() -> N;
         reovim_upcall_l5c_getvvcol(V, *mut Position, *mut N, *mut N, *mut N);
         reovim_upcall_l5c_invalidate_botline_win(W<'_>);
@@ -152,7 +164,6 @@ mod link_test_stubs {
         reovim_upcall_l5c_validate_botline_win(W<'_>);
         reovim_upcall_l5c_validate_cursor(W<'_>);
         reovim_upcall_l5c_validate_virtcol(W<'_>);
-        reovim_upcall_l5c_win_chartabsize(V, *mut u8, N) -> N;
         reovim_upcall_l5c_win_col_off(W<'_>) -> N;
         reovim_upcall_l5c_win_col_off2(W<'_>) -> N;
     }

@@ -674,12 +674,9 @@ pub fn reovim_f_shiftwidth(args: &mut [Value], ret: &mut Value) {
     let Some(buf) = crate::value::window::host::curbuf_live() else {
         return;
     };
-    // SAFETY: `buf` is a live `buf_T*` on the editor main thread.
-    let sw = unsafe {
-        match col {
-            Some(c) => funcs_retired::native::get_sw_value_col(buf.as_ptr(), c, false),
-            None => funcs_retired::native::get_sw_value(buf.as_ptr()),
-        }
+    let sw = match col {
+        Some(c) => funcs_retired::native::get_sw_value_col(buf, c, false),
+        None => funcs_retired::native::get_sw_value(buf),
     };
     safe_tv::set_number(ret, i64::from(sw));
 }

@@ -100,11 +100,6 @@ check_upcall_storage!(
     unsafe extern "C-unwind" fn()
 );
 check_upcall_storage!(
-    reovim_upcall_l2_chg_mb_prevptr,
-    change,
-    unsafe extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8
-);
-check_upcall_storage!(
     reovim_upcall_l2_chg_msg_clr_eos,
     change,
     unsafe extern "C-unwind" fn()

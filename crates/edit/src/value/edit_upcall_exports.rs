@@ -90,12 +90,28 @@ e!(safe reovim_upcall_l5e_m_view_make, (a: LiveWindow<'_>, b: Position) -> MarkV
 e!(reovim_upcall_l5e_m_mb_adjustpos, (a: V, b: *mut Position), mr::entry_mark_mb_adjustpos(a, b));
 e!(reovim_upcall_l5e_m_forget_file, (a: V, b: N), mr::entry_mark_forget_file(a, b));
 e!(safe reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
-e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b));
+#[unsafe(export_name = "reovim_upcall_l5e_i_copy_indent")]
+pub extern "Rust" fn reovim_upcall_l5e_i_copy_indent(size: i32, line: &[u8]) -> B {
+    ind::copy_indent(size, line)
+}
 e!(safe reovim_upcall_l5e_i_get_indent, () -> N, io::get_indent());
 e!(safe reovim_upcall_l5e_i_get_indent_lnum, (a: N) -> N, io::get_indent_lnum(a));
-e!(reovim_upcall_l5e_i_get_indent_buf, (a: V, b: N) -> N, ir::entry_get_indent_buf(a, b));
-e!(reovim_upcall_l5e_i_get_sw_value, (a: V) -> N, ir::entry_get_sw_value(a));
-e!(reovim_upcall_l5e_i_get_sw_value_col, (a: V, b: N, c: B) -> N, ir::entry_get_sw_value_col(a, b, c));
+#[unsafe(export_name = "reovim_upcall_l5e_i_get_indent_buf")]
+pub extern "Rust" fn reovim_upcall_l5e_i_get_indent_buf(buffer: LiveBuffer<'_>, line: i32) -> N {
+    crate::value::indent_options::get_indent_buf(buffer, line)
+}
+#[unsafe(export_name = "reovim_upcall_l5e_i_get_sw_value")]
+pub extern "Rust" fn reovim_upcall_l5e_i_get_sw_value(buffer: LiveBuffer<'_>) -> N {
+    crate::value::indent_options::get_sw_value(buffer)
+}
+#[unsafe(export_name = "reovim_upcall_l5e_i_get_sw_value_col")]
+pub extern "Rust" fn reovim_upcall_l5e_i_get_sw_value_col(
+    buffer: LiveBuffer<'_>,
+    column: i32,
+    left: B,
+) -> N {
+    crate::value::indent_options::get_sw_value_col(buffer, column, left)
+}
 e!(safe reovim_upcall_l5e_i_get_lisp_indent, () -> N, ir::entry_get_lisp_indent());
 e!(reovim_upcall_l5e_i_fixthisline, (a: unsafe extern "C" fn() -> N), ir::entry_fixthisline(a));
 e!(safe reovim_upcall_l5e_i_may_do_si, () -> B, ir::entry_may_do_si());
@@ -116,8 +132,14 @@ e!(reovim_upcall_l5e_i_native_message, (a: U), ir::native_message(a));
 e!(reovim_upcall_l5e_i_native_message_arg, (a: U, b: U), ir::native_message_arg(a, b));
 e!(safe reovim_upcall_l5e_i_native_tabstop, () -> N, ir::native_tabstop());
 e!(safe reovim_upcall_l5e_ci_parse_cino, (buffer: &mut LiveBufferMut<'_>), cir::parse_cino(buffer));
-e!(reovim_upcall_l5e_ci_is_pos_in_string, (a: U, b: N) -> N, cir::native_is_pos_in_string(a, b));
-e!(reovim_upcall_l5e_ci_cin_is_cinword, (a: U) -> B, cir::native_cin_is_cinword(a));
+#[unsafe(export_name = "reovim_upcall_l5e_ci_is_pos_in_string")]
+pub extern "Rust" fn reovim_upcall_l5e_ci_is_pos_in_string(line: &[u8], col: i32) -> B {
+    crate::value::cindent::is_pos_in_string_bytes(line, col)
+}
+#[unsafe(export_name = "reovim_upcall_l5e_ci_cin_is_cinword")]
+pub extern "Rust" fn reovim_upcall_l5e_ci_cin_is_cinword(line: &[u8]) -> B {
+    crate::value::cindent::cin_is_cinword(line)
+}
 e!(
     safe reovim_upcall_l5e_ci_do_c_expr_indent,
     (),

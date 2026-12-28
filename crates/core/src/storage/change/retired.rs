@@ -20,7 +20,7 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as ge
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text as set_vim_var_text;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
-pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, mb_prevptr};
+pub(super) use crate::value::mbyte::retired::mb_adjust_cursor;
 
 // Values of the C enums/macros the ported callbacks used.
 pub(super) const HLF_W: i32 = 26;
@@ -162,15 +162,6 @@ pub(crate) mod l2_upcall_exports {
     #[unsafe(export_name = "reovim_upcall_l2_chg_mb_adjust_cursor")]
     pub extern "C-unwind" fn reovim_upcall_l2_chg_mb_adjust_cursor() {
         mb_adjust_cursor()
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_mb_prevptr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_mb_prevptr(
-        base: *mut u8,
-        p: *mut u8,
-    ) -> *mut u8 {
-        // SAFETY: L2 upcall forwarding valid `base <= p` UTF-8 line pointers.
-        unsafe { mb_prevptr(base, p) }
     }
 }
 

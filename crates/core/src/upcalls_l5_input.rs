@@ -117,8 +117,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_edit_get_literal(a: B) -> N;
     pub safe fn reovim_upcall_l5i_edit_has_event(a: N) -> B;
     pub safe fn reovim_upcall_l5i_edit_free_last_insert();
-    pub fn reovim_upcall_l5i_edit_prompt_text() -> *mut u8;
-    pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub fn reovim_upcall_l5i_edit_buf_prompt_text(a: CV) -> *mut u8;
     pub safe fn reovim_upcall_l5i_edit_cursor_down_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
@@ -233,6 +231,8 @@ pub fn reovim_upcall_l5i_prompt_ask_yesno(_: &CStr) -> i32 {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Keeps `text` on the replace stack, for <BS>.
+    pub safe fn reovim_upcall_l5i_edit_replace_push(text: &[u8]);
     /// Ends Visual mode. The current line from where the selection starts, and how many bytes of it
     /// are selected; `None` when the selection is in more than one line.
     pub safe fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)>;

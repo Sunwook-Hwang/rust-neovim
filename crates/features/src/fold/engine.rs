@@ -37,7 +37,7 @@ pub(super) fn indent_level(info: &mut FoldLine) {
                 -1
             };
         } else {
-            info.level = retired::get_indent_buf(buf_ptr, line) / retired::get_sw_value(buf_ptr);
+            info.level = retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer);
         }
     }
     info.level = info.level.min(nestmax);

@@ -167,8 +167,7 @@ c!(reovim_upcall_l5i_edit_beginline, (N));
 c!(reovim_upcall_l5i_edit_get_literal, (B) -> N);
 c!(reovim_upcall_l5i_edit_has_event, (N) -> B);
 c!(reovim_upcall_l5i_edit_free_last_insert, ());
-c!(reovim_upcall_l5i_edit_prompt_text, () -> *mut u8);
-c!(reovim_upcall_l5i_edit_replace_push, (*mut u8, usize));
+c!(reovim_upcall_l5i_edit_replace_push, rust (&[u8]) -> ());
 c!(reovim_upcall_l5i_edit_replace_push_nul, ());
 c!(reovim_upcall_l5i_edit_buf_prompt_text, (CV) -> *mut u8);
 c!(

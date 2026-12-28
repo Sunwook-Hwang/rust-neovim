@@ -274,8 +274,10 @@ e!(safe
     (),
     ier::entry_free_last_insert()
 );
-e!(safe reovim_upcall_l5i_edit_prompt_text, () -> *mut u8, ier::entry_prompt_text());
-e!(reovim_upcall_l5i_edit_replace_push, (a: *mut u8, b: usize), ier::entry_replace_push(a, b));
+#[unsafe(export_name = "reovim_upcall_l5i_edit_replace_push")]
+pub extern "Rust" fn reovim_upcall_l5i_edit_replace_push(text: &[u8]) {
+    crate::input::edit::reovim_replace_push(text);
+}
 e!(safe
     reovim_upcall_l5i_edit_replace_push_nul,
     (),

@@ -248,17 +248,11 @@ macro_rules! entry {
 type Buffer = *mut c_void;
 type Window = *mut c_void;
 type Getter = unsafe extern "C" fn() -> i32;
-entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,
-    options::get_sw_value(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live()));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
     options::get_sw_value_indent(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),left));
-entry!("get_sw_value_col",entry_get_sw_value_col,(b:Buffer,col:i32,left:bool)->i32,
-    options::get_sw_value_col(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),col,left));
 entry!(safe "get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value());
 entry!(safe "get_indent",entry_get_indent,()->i32,options::get_indent());
 entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
-entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
-    options::get_indent_buf(reovim_state::typed_refs::LiveBuffer::from_raw(b).expect("live buffer"),line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reovim_indent_size_no_ts(p));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
 entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
@@ -279,7 +273,6 @@ entry!(safe "may_do_si",entry_may_do_si,()->bool,options::may_do_si());
 entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 entry!(safe "change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::change_indent(kind,amount,round,changed));
-entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::reovim_copy_indent(size,src));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 entry!(safe "get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthisline(get));

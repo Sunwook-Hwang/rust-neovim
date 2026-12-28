@@ -1,5 +1,5 @@
 //! Text formatting: gq/gw, auto-wrap while typing and 'formatexpr'.
-use crate::search::patterns::check_linecomment_cstr;
+use crate::search::patterns::check_linecomment;
 use crate::storage::change::leader::{CommentLeader, current_leader_length};
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
@@ -191,7 +191,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                         return length;
                     }
                     // Check for a line comment after code.
-                    let start = check_linecomment_cstr(line);
+                    let start = check_linecomment(line.to_bytes());
                     let comment = usize::try_from(start)
                         .ok()
                         .and_then(|start| line.to_bytes().get(start..));
@@ -1242,7 +1242,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                 if next_leader_flags
                     .as_deref()
                     .is_none_or(|flags| !flags.starts_with(b"://"))
-                    || with_cursor_line(check_linecomment_cstr) == MAXCOL
+                    || with_cursor_line(|line| check_linecomment(line.to_bytes())) == MAXCOL
                 {
                     is_end_par = true;
                 }

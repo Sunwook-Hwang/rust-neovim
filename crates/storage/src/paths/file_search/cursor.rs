@@ -92,7 +92,7 @@ pub fn find_in_line(line: &CStr, col: usize, lookup: Lookup<'_>) -> (Option<CStr
                 grapheme_break_stateful(a, b, Some(state))
             })
         },
-        |off| crate::memline::head_offset(line.to_bytes_with_nul(), off) as usize,
+        |off| reovim_base::mbyte::head_off(line.to_bytes(), off),
     ) else {
         if lookup.flags & MESS != 0 {
             reovim_base::upcalls::emsg_cstr(c"E446: No file name under cursor");

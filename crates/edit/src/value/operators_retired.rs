@@ -74,7 +74,6 @@ use crate::storage::change::retired::changed_lines;
 use crate::storage::change::retired::del_bytes;
 use crate::storage::change::retired::del_char;
 use crate::storage::change::retired::del_lines;
-pub(crate) use crate::storage::change::retired::get_last_leader_offset;
 pub(crate) use crate::storage::change::retired::ins_char;
 pub(crate) use crate::storage::change::retired::ins_str;
 use crate::storage::change::retired::truncate_line;
@@ -770,7 +769,6 @@ pub(crate) mod ops_hf {
     pub(crate) fn eat_space(a0: i32) -> bool {
         utf_eat_space(a0)
     }
-    pub(crate) use super::get_last_leader_offset as last_leader_offset;
     pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
     pub(crate) use super::reovim_ops_auto_format as auto_format;
     pub(crate) use super::reovim_ops_opfunc_call as opfunc_call;

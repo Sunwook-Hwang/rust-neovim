@@ -8,7 +8,7 @@
 use crate::paths::identity::FileId;
 use core::ffi::c_void;
 use reovim_base::array_host::GArray;
-use reovim_base::typed_refs::LiveBufferMut;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 /// A compiled pattern that paths are compared with.
 pub trait PathPattern {
@@ -25,6 +25,21 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
+    /// Screen cells of the character at the start of `text` at column `column`.
+    pub safe fn reovim_upcall_l5c_win_chartabsize(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        text: &[u8],
+        column: i32,
+    ) -> i32;
+    /// Gives the cursor line an indent of `size` cells, that of `line` as far as it goes.
+    pub safe fn reovim_upcall_l5e_i_copy_indent(size: i32, line: &[u8]) -> bool;
+    pub safe fn reovim_upcall_l5e_i_get_sw_value(buffer: LiveBuffer<'_>) -> i32;
+    /// Whether `line` starts with a word of 'cinwords'.
+    pub safe fn reovim_upcall_l5e_ci_cin_is_cinword(line: &[u8]) -> bool;
+    /// Keeps `text` on the replace stack, for <BS>.
+    pub safe fn reovim_upcall_l5i_edit_replace_push(text: &[u8]);
+    /// Where a line comment starts in `line`, `MAXCOL` without one.
+    pub safe fn reovim_upcall_l3_check_linecomment(line: &[u8]) -> i32;
     pub safe fn reovim_upcall_l2_path_pattern(
         pattern: &core::ffi::CStr,
         flags: i32,
@@ -128,8 +143,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
-    /// `value::mbyte::reovim_utf_head_off` callback for `fileio_read_decode`.
-    pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
     pub fn reovim_upcall_l2_fileio_decode_context(line_count: *mut i32, is_binary: *mut bool);
     pub safe fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
@@ -149,7 +162,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub safe fn reovim_upcall_l2_ml_open_buffer() -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
-    pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
@@ -236,7 +248,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
-    pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     pub safe fn reovim_upcall_l4d_diff_internal() -> i32;
@@ -245,18 +256,17 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
-    pub fn reovim_upcall_l5c_getvcol(
-        a: *mut c_void,
-        b: *mut reovim_base::Position,
-        c: *mut i32,
-        d: *mut i32,
-        e: *mut i32,
+    pub safe fn reovim_upcall_l5c_getvcol(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        pos: &mut reovim_base::Position,
+        start: Option<&mut i32>,
+        cursor: Option<&mut i32>,
+        end: Option<&mut i32>,
     );
     pub safe fn reovim_upcall_l5c_linetabsize_eol(
         a: reovim_base::typed_refs::LiveWindow<'_>,
         b: i32,
     ) -> i32;
-    pub fn reovim_upcall_l5c_win_chartabsize(a: *mut c_void, b: *mut u8, c: i32) -> i32;
     pub safe fn reovim_upcall_l5c_invalidate_botline_win(
         a: reovim_base::typed_refs::LiveWindow<'_>,
     );
@@ -276,19 +286,14 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub safe fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
     pub safe fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
-    pub fn reovim_upcall_l5e_i_copy_indent(a: i32, b: *mut u8) -> bool;
-    pub fn reovim_upcall_l5e_i_get_sw_value(a: *mut c_void) -> i32;
     pub fn reovim_upcall_l5e_i_fixthisline(a: unsafe extern "C" fn() -> i32);
     pub safe fn reovim_upcall_l5e_i_may_do_si() -> bool;
     pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
-    pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: *const u8) -> bool;
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: i32, b: i32, c: bool) -> bool;
     pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: bool) -> i32;
     pub safe fn reovim_upcall_l5e_tf_has_format_option(a: i32) -> bool;
     pub safe fn reovim_upcall_l5i_compl_active() -> bool;
-    pub fn reovim_upcall_l5i_edit_prompt_text() -> *mut u8;
-    pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_buf_status_later(
@@ -344,7 +349,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub safe fn reovim_upcall_l2_chg_open_lisp_indent();
     pub safe fn reovim_upcall_l2_chg_mb_adjust_cursor();
-    pub fn reovim_upcall_l2_chg_mb_prevptr(base: *mut u8, p: *mut u8) -> *mut u8;
 }
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).

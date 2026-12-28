@@ -66,12 +66,12 @@ c!(reovim_upcall_l5e_m_view_make, (reovim_base::typed_refs::LiveWindow<'_>, Posi
 c!(reovim_upcall_l5e_m_mb_adjustpos, (V, *mut Position));
 c!(reovim_upcall_l5e_m_forget_file, (V, N));
 c!(reovim_upcall_l5e_i_set_indent, (N, N) -> B);
-c!(reovim_upcall_l5e_i_copy_indent, (N, *mut u8) -> B);
+r!(reovim_upcall_l5e_i_copy_indent, (N, &[u8]) -> B);
 c!(reovim_upcall_l5e_i_get_indent, () -> N);
 c!(reovim_upcall_l5e_i_get_indent_lnum, (N) -> N);
-c!(reovim_upcall_l5e_i_get_indent_buf, (V, N) -> N);
-c!(reovim_upcall_l5e_i_get_sw_value, (V) -> N);
-c!(reovim_upcall_l5e_i_get_sw_value_col, (V, N, B) -> N);
+r!(reovim_upcall_l5e_i_get_indent_buf, (LiveBuffer<'_>, N) -> N);
+r!(reovim_upcall_l5e_i_get_sw_value, (LiveBuffer<'_>) -> N);
+r!(reovim_upcall_l5e_i_get_sw_value_col, (LiveBuffer<'_>, N, B) -> N);
 c!(reovim_upcall_l5e_i_get_lisp_indent, () -> N);
 c!(
     reovim_upcall_l5e_i_fixthisline,
@@ -90,8 +90,8 @@ c!(
     reovim_upcall_l5e_ci_parse_cino,
     (&mut reovim_base::typed_refs::LiveBufferMut<'_>)
 );
-c!(reovim_upcall_l5e_ci_is_pos_in_string, (U, N) -> N);
-c!(reovim_upcall_l5e_ci_cin_is_cinword, (U) -> B);
+r!(reovim_upcall_l5e_ci_is_pos_in_string, (&[u8], N) -> B);
+r!(reovim_upcall_l5e_ci_cin_is_cinword, (&[u8]) -> B);
 c!(reovim_upcall_l5e_ci_do_c_expr_indent, ());
 c!(reovim_upcall_l5e_ci_in_cinkeys, (N, N, B) -> B);
 c!(reovim_upcall_l5e_op_do_join, (usize, B, B, B, B) -> N);

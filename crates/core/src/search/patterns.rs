@@ -738,25 +738,12 @@ fn find_linecomment_offset(line: &[u8], lisp: bool, is_in_string: impl Fn(i32) -
 }
 
 /// Where a line comment starts in `line`, `MAXCOL` without one.
-pub fn check_linecomment_cstr(line: &core::ffi::CStr) -> i32 {
+pub fn check_linecomment(line: &[u8]) -> i32 {
     let lisp = crate::value::window::host::curbuf_live()
         .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0);
-    find_linecomment_offset(line.to_bytes(), lisp, |offset| {
-        // SAFETY: `line` is a valid NUL-terminated CStr on the main thread.
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(
-                line.as_ptr().cast(),
-                offset,
-            ) != 0
-        }
+    find_linecomment_offset(line, lisp, |offset| {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset)
     })
-}
-
-/// # Safety
-/// Caller passes a valid NUL-terminated `line` on the main thread.
-pub unsafe fn reovim_check_linecomment(line: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `line`.
-    check_linecomment_cstr(unsafe { core::ffi::CStr::from_ptr(line.cast()) })
 }
 
 struct CharSearchQuery<'a> {
@@ -3724,7 +3711,7 @@ fn findmatchlimit_pos(
             extra: 0,
         };
         if (backward && comment_dir != 0) || lisp {
-            comment_col = check_linecomment_cstr(line_buf.cstr());
+            comment_col = check_linecomment(line_buf.cstr().to_bytes());
         }
         if lisp && comment_col != i32::MAX && pos.col > comment_col {
             lisp_comment = true;
@@ -3779,7 +3766,7 @@ fn findmatchlimit_pos(
                             // Only the test of column 0 is left to do on this line.
                             pos.col = 1;
                         } else if comment_dir != 0 || lisp {
-                            comment_col = check_linecomment_cstr(line_buf.cstr());
+                            comment_col = check_linecomment(line_buf.cstr().to_bytes());
                         }
                         if lisp && comment_col != i32::MAX {
                             pos.col = comment_col;
@@ -3825,7 +3812,7 @@ fn findmatchlimit_pos(
                     quotes = -1;
                     line_breakcheck();
                     if lisp {
-                        comment_col = check_linecomment_cstr(line_buf.cstr());
+                        comment_col = check_linecomment(line_buf.cstr().to_bytes());
                     }
                 } else {
                     let col = (pos.col.max(0) as usize).min(line_buf.bytes().len());
@@ -4065,18 +4052,17 @@ pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
 
 #[inline]
 fn match_col(pos: &mut crate::value::mbyte::Position) -> i32 {
-    // SAFETY: Called on the main thread with a valid current window and mutable `Position`.
-    unsafe {
-        let mut column = 0;
+    let mut column = 0;
+    if let Some(window) = reovim_base::live_state::current_window() {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol(
-            reovim_base::live_state::current_window_ptr(),
+            window,
             pos,
-            core::ptr::null_mut(),
-            &mut column,
-            core::ptr::null_mut(),
+            None,
+            Some(&mut column),
+            None,
         );
-        column
     }
+    column
 }
 
 use crate::os_time::reovim_os_time as time;

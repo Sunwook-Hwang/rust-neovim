@@ -2,15 +2,13 @@
 use crate::chunk_index::{CHUNK_HALF, CHUNK_MAX, ChunkIndex, Extent, Located};
 use crate::large_file::{self, Replacements, StoreKey};
 use crate::memfile::{Block, BlockId, BlockNr, Dirty, MemFile, SwapError};
-use crate::upcalls::{
-    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_utf_head_off,
-    reovim_upcall_l3_utfc_ptr2len,
-};
+use crate::upcalls::{reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer};
 use reovim_base::{
     Position,
     allocation::{int_length, reovim_xfree, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     heap_text::HeapText,
+    mbyte::{cluster_len, head_off},
     sha256::reovim_sha256_update,
     text::FileFormat,
     text_unicode::utflen_slice,
@@ -1382,15 +1380,6 @@ pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [
         ml_get_impl_live(buf, n, false);
     }
     lines_mut(buf).line_after_read(n)
-}
-
-/// The number of bytes from the start of the character around byte `at` to that byte. `line` ends
-/// with its NUL.
-pub(crate) fn head_offset(line: &[u8], at: usize) -> i32 {
-    let rest = &line[at..];
-    assert_eq!(line.last(), Some(&0));
-    // SAFETY: `rest` is a tail of `line`, which ends with its NUL.
-    unsafe { reovim_upcall_l3_utf_head_off(line.as_ptr(), rest.as_ptr()) }
 }
 
 /// A copy of line `n`.
@@ -3519,10 +3508,9 @@ pub extern "C-unwind" fn reovim_ml_increment(pos: &mut Position) -> i32 {
         let col = pos.col as usize;
         let line = ml_get_line_with_nul(&mut buf, pos.line);
         if let Some(rest) = line.get(col..).filter(|rest| rest.len() > 1) {
-            // SAFETY: `rest` ends with the line's NUL, so it is a C string.
-            let len = unsafe { reovim_upcall_l3_utfc_ptr2len(rest.as_ptr()) };
-            pos.col += len;
-            return if len as usize >= rest.len() - 1 { 2 } else { 0 };
+            let len = cluster_len(rest);
+            pos.col += len as i32;
+            return if len >= rest.len() - 1 { 2 } else { 0 };
         }
     }
     if pos.line != lines_mut(&mut buf).count() {
@@ -3566,7 +3554,7 @@ pub extern "C-unwind" fn reovim_ml_decrement(pos: &mut Position) -> i32 {
     }
     let line = ml_get_line_with_nul(&mut buf, pos.line);
     if let Some(rest) = line.get(pos.col as usize..).filter(|rest| !rest.is_empty()) {
-        pos.col -= head_offset(line, line.len() - rest.len());
+        pos.col -= head_off(line, line.len() - rest.len()) as i32;
     }
     result
 }

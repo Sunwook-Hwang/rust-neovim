@@ -82,7 +82,6 @@ entry!("ins_need_undo_get",entry_ins_need_undo_get,()->bool,safe super::reovim_i
 entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),safe redraw::reovim_ins_redraw(ready));
 entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),safe ui::reovim_edit_putchar(c,highlight));
 entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf));
-entry!("prompt_text",entry_prompt_text,()->*mut u8,safe super::reovim_prompt_text());
 entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,safe super::reovim_prompt_curpos_editable());
 entry!("edit_unputchar",entry_edit_unputchar,()->(),safe ui::reovim_edit_unputchar());
 entry!("display_dollar",entry_display_dollar,(col:i32)->(),safe ui::reovim_display_dollar(col));
@@ -103,7 +102,6 @@ entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,safe i32::f
 entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,safe i32::from(text::reovim_stuff_inserted(c,count,no_esc!=0)));
 entry!("get_last_insert",entry_get_last_insert,()->ApiString,safe super::reovim_get_last_insert());
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,safe super::reovim_get_last_insert_save());
-entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
 entry!("replace_push_nul",entry_replace_push_nul,()->(),safe super::reovim_replace_push_nul());
 entry!("replace_join",entry_replace_join,(off:i32)->(),safe super::reovim_replace_join(off));
 entry!("ins_eol",entry_ins_eol,(c:i32)->bool,safe lifecycle::reovim_ins_eol(c));

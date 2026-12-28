@@ -372,9 +372,8 @@ pub fn find_pattern_in_path(
                                             b"define",
                                             6,
                                         ) != 0)
-                                        && crate::storage::change::retired::get_leader_len(
-                                            line,
-                                            ptr::null_mut(),
+                                        && crate::storage::change::leader::current_leader_length(
+                                            core::ffi::CStr::from_ptr(line.cast()).to_bytes(),
                                             false,
                                             true,
                                         ) != 0

@@ -431,15 +431,11 @@ impl LiteralDecoder {
     }
 }
 
-export!(reovim_replace_push,(text:*const u8,length:usize)->(),h,{
-    let bytes = if length == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(text, length)
-    };
+/// Keeps `text`, which was replaced, for <BS>.
+pub fn reovim_replace_push(text: &[u8]) {
     let offset = reovim_base::editor_globals::replace_offset() as usize;
-    REPLACE_STACK.with_borrow_mut(|stack| stack.push(bytes, offset));
-});
+    REPLACE_STACK.with_borrow_mut(|stack| stack.push(text, offset));
+}
 pub fn reovim_replace_push_nul() {
     let offset = reovim_base::editor_globals::replace_offset() as usize;
     REPLACE_STACK.with_borrow_mut(|stack| stack.push(&[0], offset));
@@ -519,7 +515,6 @@ pub fn reovim_ins_need_undo_get() -> bool {
     with_edit_state(|s| s.ins_need_undo)
 }
 export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).as_live().text_ptr(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
-export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
 /// Whether the cursor of a prompt buffer is in the text that can be edited.
 pub fn reovim_prompt_curpos_editable() -> bool {
     let start = text::prompt_start();

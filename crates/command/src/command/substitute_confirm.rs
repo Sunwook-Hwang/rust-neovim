@@ -120,19 +120,13 @@ impl Question<'_> {
         reovim_print_line_body(self.line, flags.do_number, flags.do_list);
         let numbered = flags.do_number || live_window().read(win::NUMBER) != 0;
         let (mut first, mut last) = (0, 0);
-        // SAFETY: The current window and its cursor are live and the columns are locals.
-        unsafe {
-            let none = ptr::null_mut();
-            getvcol(cur_window(), cursor(), &mut first, none, none);
-            move_cursor(|cursor| cursor.col = (self.end.col - 1).max(0));
-            getvcol(cur_window(), cursor(), none, none, &mut last);
-            if numbered {
-                let width = crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(
-                    super::ranges::live_window(),
-                );
-                first += width + 1;
-                last += width + 1;
-            }
+        move_cursor(|cursor| getvcol(live_window(), cursor, Some(&mut first), None, None));
+        move_cursor(|cursor| cursor.col = (self.end.col - 1).max(0));
+        move_cursor(|cursor| getvcol(live_window(), cursor, None, None, Some(&mut last)));
+        if numbered {
+            let width = crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(live_window());
+            first += width + 1;
+            last += width + 1;
         }
         move_cursor(|cursor| cursor.col = self.start.col);
         let prompt = build_confirm_caret_prompt(first, last);
