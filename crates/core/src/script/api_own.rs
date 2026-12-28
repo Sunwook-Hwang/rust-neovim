@@ -77,6 +77,10 @@ impl<T: Copy + Into<ApiObject>> ApiOwned<T> {
     pub fn into_raw(self) -> T {
         core::mem::ManuallyDrop::new(self).0
     }
+    /// Widens an owned API string/array/dict into an owned `ApiObject`.
+    pub fn into_object(self) -> OwnedObject {
+        ApiOwned(self.into_raw().into())
+    }
 }
 impl OwnedObject {
     /// A copy of `value` with its own references.

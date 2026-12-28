@@ -819,7 +819,7 @@ unsafe extern "C" {
         tocode: crate::cstr_arg::CStrArg<'_>,
         fromcode: crate::cstr_arg::CStrArg<'_>,
     ) -> *mut c_void;
-    pub fn isalnum(c: i32) -> i32;
+    pub safe fn isalnum(c: UnsignedChar) -> i32;
     pub fn isalpha(c: i32) -> i32;
     pub fn isspace(c: i32) -> i32;
     pub fn isupper(c: i32) -> i32;
@@ -856,7 +856,7 @@ unsafe extern "C" {
     pub fn strtoimax(source: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
     pub fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
-    pub fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
+    pub safe fn tcgetattr(fd: i32, termios_p: &mut TermiosBuf) -> i32;
     pub fn time(tloc: *mut i64) -> i64;
     pub safe fn tolower(c: i32) -> i32;
     pub safe fn toupper(c: UnsignedChar) -> i32;

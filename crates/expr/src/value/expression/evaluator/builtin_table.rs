@@ -2,7 +2,8 @@
 use super::userfunc::FuncCallError;
 use super::*;
 use crate::builtin_definitions::{COUNT, DEFINITIONS, Definition, MAX_FUNC_ARGS, find};
-use crate::decoration::{ApiArray, ApiError, ApiObject};
+use crate::decoration::{ApiArray, ApiError};
+use crate::event::unpacker::ApiReply;
 use crate::value::{EvalArgs, ValueMut};
 use std::sync::OnceLock;
 
@@ -17,14 +18,12 @@ pub enum Body {
     Plain(fn(&mut Value)),
     /// Turns one Float into another.
     Math(fn(f64) -> f64),
-    /// An API function whose result lives in the arena of the call.
+    /// An API function whose reply owns or borrows its result.
     Api(ApiCall),
-    /// An API function whose result the caller frees.
-    ApiAllocated(ApiCall),
 }
 
 /// An API function as the RPC server calls it.
-pub type ApiCall = fn(u64, &ApiArray, &mut crate::allocation::Arena, &mut ApiError) -> ApiObject;
+pub type ApiCall = fn(u64, &ApiArray, &mut crate::allocation::Arena, &mut ApiError) -> ApiReply;
 
 /// The functions of `DEFINITIONS`, in its order. Many live in crates that this one does not depend
 /// on, so the editor, which knows every crate, hands them over before it starts.
@@ -54,10 +53,7 @@ pub(super) fn run(body: Body, args: &mut [Value], ret: &mut Value) {
         Body::View(body) => view(body, &args[..count], ret),
         Body::Plain(body) => body(ret),
         Body::Math(body) => math(body, &args[0], ret),
-        Body::Api(call) => rpc_builtins::reovim_rpc_api(&mut args[..count], ret, call, false),
-        Body::ApiAllocated(call) => {
-            rpc_builtins::reovim_rpc_api(&mut args[..count], ret, call, true);
-        }
+        Body::Api(call) => rpc_builtins::reovim_rpc_api(&mut args[..count], ret, call),
     }
 }
 

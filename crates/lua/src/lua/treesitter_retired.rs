@@ -21,9 +21,9 @@ use super::{
     reovim_ts_push_querycursor, reovim_ts_query_disable_capture, reovim_ts_query_disable_pattern,
     reovim_ts_query_gc, reovim_ts_query_inspect, reovim_ts_query_tostring,
     reovim_ts_querycursor_gc, reovim_ts_querycursor_next_capture, reovim_ts_querycursor_next_match,
-    reovim_ts_querycursor_remove_match, reovim_ts_querymatch_captures, reovim_ts_querymatch_info,
-    reovim_ts_tree_copy, reovim_ts_tree_edit, reovim_ts_tree_gc, reovim_ts_tree_get_ranges,
-    reovim_ts_tree_root, reovim_ts_tree_tostring, runtime,
+    reovim_ts_querycursor_remove_match, reovim_ts_querymatch_captures, reovim_ts_querymatch_gc,
+    reovim_ts_querymatch_info, reovim_ts_tree_copy, reovim_ts_tree_edit, reovim_ts_tree_gc,
+    reovim_ts_tree_get_ranges, reovim_ts_tree_root, reovim_ts_tree_tostring, runtime,
 };
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
 
@@ -329,6 +329,7 @@ static querycursor_meta: &[runtime::SafeLuaMethod] = &[
 ];
 
 static querymatch_meta: &[runtime::SafeLuaMethod] = &[
+    (c"__gc", reovim_ts_querymatch_gc),
     (c"captures", reovim_ts_querymatch_captures),
     (c"info", reovim_ts_querymatch_info),
 ];

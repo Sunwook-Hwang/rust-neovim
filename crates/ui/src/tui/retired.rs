@@ -22,11 +22,10 @@ fn erase_char() -> u8 {
         const VERASE_OFFSET: usize = 32 + 3;
         #[cfg(not(target_os = "macos"))]
         const VERASE_OFFSET: usize = 17 + 2;
-        let mut termios = [0u8; 128];
-        // SAFETY: `termios` is larger than the C struct on every supported system.
-        let code = unsafe { crate::ffi::libc_ext::tcgetattr(STDIN, termios.as_mut_ptr().cast()) };
+        let mut termios = crate::ffi::libc_ext::TermiosBuf::zeroed();
+        let code = crate::ffi::libc_ext::tcgetattr(STDIN, &mut termios);
         if code != -1 {
-            return termios[VERASE_OFFSET];
+            return termios.bytes[VERASE_OFFSET];
         }
     }
     0

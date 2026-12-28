@@ -476,8 +476,9 @@ pub fn reovim_ins_ctrl_ey(typed: i32) -> i32 {
         return character;
     }
     // isalnum() as the locale has it: in a UTF-8 locale of macOS a Latin-1 letter is one.
-    // SAFETY: isalnum() takes every value of a byte.
-    let alphanumeric = |byte: u8| unsafe { reovim_base::libc_ext::isalnum(byte.into()) } != 0;
+    let alphanumeric = |byte: u8| {
+        reovim_base::libc_ext::isalnum(reovim_base::libc_ext::UnsignedChar::from_u8(byte)) != 0
+    };
     if u8::try_from(character).is_ok_and(|byte| !alphanumeric(byte)) {
         buffer::append_to_redobuff(CTRL_V);
     }

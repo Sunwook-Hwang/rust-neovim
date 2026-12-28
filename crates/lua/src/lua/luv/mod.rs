@@ -98,14 +98,22 @@ impl OwnedUvStorage {
     }
 }
 
-/// Validate a `uv_async` Lua userdata at `index` and return its underlying `uv_async_t` pointer.
-pub(in crate::lua) fn raw_async_handle(
-    lua: crate::lua::stack::LuaStack,
-    index: i32,
-) -> *mut c_void {
-    handle::check::<native::Async>(LuvStack::from_lua(lua), index)
-        .native()
-        .as_ptr()
+/// Thread-safe handle to wake a `uv_async` Lua userdata from a background worker thread.
+pub(in crate::lua) struct LuvAsyncWaker(handle::Live<native::Async>);
+
+impl LuvAsyncWaker {
+    /// Signals the `uv_async` handle on the main loop (`uv_async_send` is libuv's thread-safe wake).
+    pub(in crate::lua) fn wake(&self) {
+        let _ = native::uv_async_send(self.0.native());
+    }
+}
+
+/// Validate a `uv_async` Lua userdata at `index` and return a thread-safe waker for it.
+pub(in crate::lua) fn async_waker(lua: crate::lua::stack::LuaStack, index: i32) -> LuvAsyncWaker {
+    LuvAsyncWaker(handle::check::<native::Async>(
+        LuvStack::from_lua(lua),
+        index,
+    ))
 }
 pub(super) type LuaRef = i32;
 

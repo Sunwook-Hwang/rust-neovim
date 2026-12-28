@@ -3143,13 +3143,8 @@ extern "C-unwind" fn diag_parse_publish_async(lua: LuaStack) -> i32 {
         return 1;
     }
     let body = lua.bytes_at(1).to_vec();
-    let async_raw = if lua.type_at(2) == LUA_TUSERDATA {
-        // SAFETY: argument 2 was checked to be a userdata on the live `lua_State*`.
-        super::luv::raw_async_handle(lua, 2)
-    } else {
-        std::ptr::null_mut()
-    };
-    let job_id = submit_parse_job(body, async_raw);
+    let waker = (lua.type_at(2) == LUA_TUSERDATA).then(|| super::luv::async_waker(lua, 2));
+    let job_id = submit_parse_job(body, waker);
     lua.push_integer(job_id as isize);
     1
 }
@@ -3318,13 +3313,8 @@ extern "C-unwind" fn lsp_parse_json_async(lua: LuaStack) -> i32 {
         return 1;
     }
     let body = lua.bytes_at(1).to_vec();
-    let async_raw = if lua.type_at(2) == LUA_TUSERDATA {
-        // SAFETY: argument 2 was checked to be a userdata on the live `lua_State*`.
-        super::luv::raw_async_handle(lua, 2)
-    } else {
-        std::ptr::null_mut()
-    };
-    let job_id = submit_json_parse_job(body, async_raw);
+    let waker = (lua.type_at(2) == LUA_TUSERDATA).then(|| super::luv::async_waker(lua, 2));
+    let job_id = submit_json_parse_job(body, waker);
     lua.push_integer(job_id as isize);
     1
 }

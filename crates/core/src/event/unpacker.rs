@@ -36,8 +36,31 @@ const BIN: i32 = 9;
 const STR: i32 = 10;
 const EXT: i32 = 11;
 pub use crate::value::abi_types::UiClientHandler as UiHandler;
-/// Checks the arguments of a request, runs it and gives its result. The arena owns the result.
-pub type Dispatch = fn(u64, &Array, &mut Arena, &mut Error) -> Object;
+/// What an API request handler returns: either a heap-owned value that drops with the reply,
+/// or a value borrowed from the call's arena (or a plain scalar).
+pub enum ApiReply {
+    Owned(crate::script::api_own::OwnedObject),
+    Lent(Object),
+}
+impl ApiReply {
+    #[inline]
+    pub fn as_object(&self) -> &Object {
+        match self {
+            Self::Owned(value) => value.get(),
+            Self::Lent(value) => value,
+        }
+    }
+
+    #[inline]
+    pub fn as_object_mut(&mut self) -> &mut Object {
+        match self {
+            Self::Owned(value) => value.get_mut(),
+            Self::Lent(value) => value,
+        }
+    }
+}
+/// Checks the arguments of a request, runs it and gives its result.
+pub type Dispatch = fn(u64, &Array, &mut Arena, &mut Error) -> ApiReply;
 pub type UiDispatch = unsafe extern "C" fn(Array);
 
 /// The requests that the channel does not treat like every other one.
@@ -55,7 +78,6 @@ pub struct Handler {
     pub name: &'static [u8],
     pub function: Option<Dispatch>,
     pub fast: bool,
-    pub allocated: bool,
     pub role: Role,
 }
 /// A decoded `grid_line` event: grid, row and start column, then the cells.

@@ -5,7 +5,7 @@
 #[cfg(not(test))]
 use crate::api::dispatch::lookup;
 #[cfg(not(test))]
-use crate::api::helpers::{OwnedObject, take_error_message};
+use crate::api::helpers::take_error_message;
 #[cfg(not(test))]
 use crate::decoration::ApiError;
 use crate::script::Object;
@@ -47,16 +47,11 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     let mut arena = ApiArena::new();
     let array = arena.array(args);
     let result = function(LUA_INTERNAL_CALL, &array, arena.arena_mut(), &mut err);
-    let out = if err.kind != -1 {
+    if err.kind != -1 {
         Err(take_error_message(&mut err, "API call failed"))
     } else {
-        Ok(from_api(&result))
-    };
-    if handler.allocated {
-        // SAFETY: the handler says the result is heap-owned by the caller.
-        drop(unsafe { OwnedObject::from_raw(result) });
+        Ok(from_api(result.as_object()))
     }
-    out
 }
 
 // The Rust unit-test binary has no editor runtime.

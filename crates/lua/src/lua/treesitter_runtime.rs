@@ -36,7 +36,7 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
     retired::bump_query_count();
     match lang.compile_query(source) {
         Ok(query) => {
-            push_ts_boxed(lua, query, TsMeta::Query);
+            push_ts_boxed(lua, std::rc::Rc::new(query), TsMeta::Query);
             1
         }
         Err((offset, kind)) => {

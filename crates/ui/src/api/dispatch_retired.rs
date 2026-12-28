@@ -14,7 +14,7 @@ use super::helpers::{self, array_items};
 use crate::{
     allocation::Arena,
     decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
-    event::unpacker::{Handler, Role},
+    event::unpacker::{ApiReply, Handler, Role},
 };
 use core::ffi::CStr;
 use reovim_state::script::{api_value::ApiValue, keyset::*};
@@ -25,18 +25,18 @@ pub fn handle_ui_client_redraw(
     _args: &ApiArray,
     _arena: &mut Arena,
     error: &mut ApiError,
-) -> ApiObject {
+) -> ApiReply {
     helpers::set_error(error, 1, b"'redraw' cannot be sent as a request");
     nil_object()
 }
 
-fn nil_object() -> ApiObject {
-    ApiObject::default()
+fn nil_object() -> ApiReply {
+    ApiReply::Lent(ApiObject::default())
 }
 
 #[cold]
 #[inline(never)]
-fn handle_arity_err(error: &mut ApiError, expected: usize, got: usize) -> ApiObject {
+fn handle_arity_err(error: &mut ApiError, expected: usize, got: usize) -> ApiReply {
     let message = format!("Wrong number of arguments: expecting {expected} but got {got}");
     helpers::set_error(error, 0, message.as_bytes());
     nil_object()
@@ -49,7 +49,7 @@ fn handle_arg_type_err(
     idx: i32,
     api_name: &CStr,
     expected: &CStr,
-) -> ApiObject {
+) -> ApiReply {
     let (api_name, expected) = (api_name.to_string_lossy(), expected.to_string_lossy());
     let message =
         format!("Wrong type for argument {idx} when calling {api_name}, expecting {expected}");

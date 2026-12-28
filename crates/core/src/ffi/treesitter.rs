@@ -76,22 +76,6 @@ impl QueryMatch {
             captures: ptr::null(),
         }
     }
-
-    /// Borrows the match's capture array as lifetime-bound [`LiveCapture`]s.
-    ///
-    /// # Safety
-    /// `self` must come from a live `TSQueryCursor` over a tree alive for `'t`, and all
-    /// `Capture::node` entries must be valid non-null nodes of that tree.
-    #[inline]
-    pub unsafe fn live_captures<'t>(&self) -> &[LiveCapture<'t>] {
-        if self.count == 0 || self.captures.is_null() {
-            &[]
-        } else {
-            // SAFETY: `LiveCapture<'t>` has identical `#[repr(C)]` layout to `Capture`, and
-            // caller guarantees each capture node belongs to a tree alive for `'t`.
-            unsafe { slice::from_raw_parts(self.captures.cast(), self.count as usize) }
-        }
-    }
 }
 
 #[repr(C)]
@@ -216,13 +200,6 @@ impl<T: TsDelete> OwnedHandle<T> {
         // SAFETY: `RawHandle<T>` uniquely owns a live Tree-sitter C object until `Drop`.
         self.0.as_ref().map(|r| unsafe { r.0.as_ref() })
     }
-
-    #[inline]
-    fn into_raw_ptr(mut self) -> *mut c_void {
-        self.0
-            .take()
-            .map_or(ptr::null_mut(), |r| r.0.as_ptr().cast())
-    }
 }
 
 impl<T: TsDelete> Drop for OwnedHandle<T> {
@@ -344,14 +321,14 @@ unsafe extern "C-unwind" {
     safe fn ts_query_capture_count(query: &TsQuery) -> u32;
     fn ts_query_capture_name_for_id(query: &TsQuery, id: u32, length: &mut u32) -> *const u8;
     safe fn ts_query_cursor_delete(cursor: RawHandle<TsQueryCursor>);
-    pub fn ts_query_cursor_exec(cursor: &TsQueryCursor, query: &TsQuery, node: LiveNode<'_>);
+    fn ts_query_cursor_exec(cursor: &TsQueryCursor, query: &TsQuery, node: LiveNode<'_>);
     safe fn ts_query_cursor_new() -> Option<RawHandle<TsQueryCursor>>;
-    pub fn ts_query_cursor_next_capture(
+    fn ts_query_cursor_next_capture(
         cursor: &TsQueryCursor,
         matched: &mut QueryMatch,
         index: &mut u32,
     ) -> bool;
-    pub fn ts_query_cursor_next_match(cursor: &TsQueryCursor, matched: &mut QueryMatch) -> bool;
+    fn ts_query_cursor_next_match(cursor: &TsQueryCursor, matched: &mut QueryMatch) -> bool;
     safe fn ts_query_cursor_remove_match(cursor: &TsQueryCursor, id: u32);
     safe fn ts_query_cursor_set_match_limit(cursor: &TsQueryCursor, limit: u32);
     safe fn ts_query_cursor_set_max_start_depth(cursor: &TsQueryCursor, depth: u32);
@@ -747,14 +724,6 @@ impl OwnedTsTree {
         Self(OwnedHandle::from_option(None))
     }
 
-    /// # Safety
-    /// `ptr` must be null or an exclusively owned `TSTree*` allocated by tree-sitter.
-    pub unsafe fn from_raw(ptr: *mut c_void) -> Self {
-        Self(OwnedHandle::from_option(
-            NonNull::new(ptr.cast()).map(RawHandle),
-        ))
-    }
-
     #[inline]
     pub fn is_null(&self) -> bool {
         self.0.0.is_none()
@@ -763,11 +732,6 @@ impl OwnedTsTree {
     #[inline]
     pub fn as_tree(&self) -> Option<&TsTree> {
         self.0.as_ref_opt()
-    }
-
-    #[inline]
-    pub fn into_raw(self) -> *mut c_void {
-        self.0.into_raw_ptr()
     }
 
     #[inline]
@@ -962,22 +926,6 @@ impl OwnedTsCursor {
     pub fn new() -> Option<Self> {
         Some(Self::from_option(Some(ts_query_cursor_new()?)))
     }
-
-    /// Starts a lifetime-checked query execution borrowing `self`, `query`, and `node`'s tree.
-    pub fn exec<'c, 'q, 't>(
-        &'c mut self,
-        query: &'q TsQuery,
-        node: LiveNode<'t>,
-    ) -> QueryExec<'c, 'q, 't> {
-        // SAFETY: `QueryExec<'c, 'q, 't>` holds exclusive borrow of `self` and shared borrows
-        // of `query` (`'q`) and `node`'s tree (`'t`), keeping both alive for every step.
-        unsafe { ts_query_cursor_exec(self, query, node) };
-        QueryExec {
-            cursor: self,
-            _query: PhantomData,
-            _tree: PhantomData,
-        }
-    }
 }
 
 impl Deref for OwnedTsCursor {
@@ -989,25 +937,155 @@ impl Deref for OwnedTsCursor {
     }
 }
 
-/// Lifetime-bound cursor execution guaranteeing `query` and `tree` outlive every step.
-pub struct QueryExec<'c, 'q, 't> {
-    cursor: &'c mut OwnedTsCursor,
-    _query: PhantomData<&'q TsQuery>,
-    _tree: PhantomData<&'t TsTree>,
+/// Owned snapshot of a Tree-sitter query match paired with its `OwnedTsTree` so the match
+/// stays valid after the cursor advances or the Lua tree userdata is finalized.
+pub struct BoundQueryMatch {
+    pub id: u32,
+    pub pattern: u16,
+    inline: [Capture; 4],
+    inline_len: u8,
+    overflow: Vec<Capture>,
+    _tree: std::rc::Rc<OwnedTsTree>,
 }
 
-impl<'t> QueryExec<'_, '_, 't> {
-    /// Advances to the next match, returning `(match_id, pattern_index, captures)`.
-    /// The returned capture slice borrows `self`, preventing aliasing across the next step.
-    pub fn next_match(&mut self) -> Option<(u32, u16, &[LiveCapture<'t>])> {
+impl BoundQueryMatch {
+    fn from_live(
+        id: u32,
+        pattern: u16,
+        live: &[LiveCapture<'_>],
+        tree: std::rc::Rc<OwnedTsTree>,
+    ) -> Self {
+        const EMPTY_CAPTURE: Capture = Capture {
+            node: Node {
+                context: [0; 4],
+                id: ptr::null(),
+                tree: ptr::null(),
+            },
+            index: 0,
+        };
+        let mut inline = [EMPTY_CAPTURE; 4];
+        let (inline_len, overflow) = if live.len() <= 4 {
+            for (slot, c) in inline.iter_mut().zip(live.iter()) {
+                *slot = Capture {
+                    node: c.node.into_raw(),
+                    index: c.index,
+                };
+            }
+            (live.len() as u8, Vec::new())
+        } else {
+            let overflow = live
+                .iter()
+                .map(|c| Capture {
+                    node: c.node.into_raw(),
+                    index: c.index,
+                })
+                .collect();
+            (0, overflow)
+        };
+        Self {
+            id,
+            pattern,
+            inline,
+            inline_len,
+            overflow,
+            _tree: tree,
+        }
+    }
+
+    #[inline]
+    pub fn captures(&self) -> &[Capture] {
+        if self.overflow.is_empty() {
+            &self.inline[..usize::from(self.inline_len)]
+        } else {
+            &self.overflow
+        }
+    }
+}
+
+/// Query cursor paired with strong `Rc` references to the `OwnedTsQuery` and `OwnedTsTree`
+/// it is executing against, guaranteeing neither is freed while iteration continues.
+pub struct BoundTsCursor {
+    cursor: OwnedTsCursor,
+    bound: Option<(std::rc::Rc<OwnedTsQuery>, std::rc::Rc<OwnedTsTree>)>,
+}
+
+impl BoundTsCursor {
+    pub fn new() -> Option<Self> {
+        Some(Self::from_cursor(OwnedTsCursor::new()?))
+    }
+
+    pub const fn from_cursor(cursor: OwnedTsCursor) -> Self {
+        Self {
+            cursor,
+            bound: None,
+        }
+    }
+
+    /// Drops the active query/tree bindings and returns the underlying cursor for pooling.
+    pub fn into_cursor(self) -> OwnedTsCursor {
+        self.cursor
+    }
+
+    /// Binds `query` and `tree` and starts executing on `node` (which must belong to `tree`).
+    pub fn exec(
+        &mut self,
+        query: std::rc::Rc<OwnedTsQuery>,
+        tree: std::rc::Rc<OwnedTsTree>,
+        node: LiveNode<'_>,
+    ) {
+        let live_tree = tree
+            .as_tree()
+            .expect("BoundTsCursor::exec requires a live tree");
+        assert!(
+            ptr::eq(node.tree(), live_tree),
+            "BoundTsCursor::exec node does not belong to bound tree"
+        );
+        // SAFETY: `self.bound` retains `query` and `tree` until the next `exec` or drop.
+        unsafe { ts_query_cursor_exec(&self.cursor, &query, node) };
+        self.bound = Some((query, tree));
+    }
+
+    /// Advances to the next capture, returning `(match_id, pattern, capture_index, captures)`.
+    pub fn next_capture(&mut self) -> Option<(u32, u16, u32, &[LiveCapture<'_>])> {
+        let _ = self.bound.as_ref()?;
         let mut matched = QueryMatch::empty();
-        // SAFETY: `self` keeps both `query` and `tree` alive for `'q`/`'t`, and the returned
-        // capture slice borrows `&mut self` until dropped before the next step.
+        let mut cap_idx = 0u32;
+        // SAFETY: `self.bound` guarantees both the executed `TsQuery` and `TsTree` stay alive,
+        // and borrowing `&mut self` prevents stepping the cursor while `captures` is live.
         unsafe {
-            if !ts_query_cursor_next_match(self.cursor, &mut matched) {
+            if !ts_query_cursor_next_capture(&self.cursor, &mut matched, &mut cap_idx) {
                 return None;
             }
-            let ptr = matched.captures.cast::<LiveCapture<'t>>();
+            let ptr = matched.captures.cast::<LiveCapture<'_>>();
+            let captures = if matched.count == 0 || ptr.is_null() {
+                &[]
+            } else {
+                slice::from_raw_parts(ptr, matched.count as usize)
+            };
+            Some((matched.id, matched.pattern, cap_idx, captures))
+        }
+    }
+
+    /// Advances to the next capture, returning `(capture_id, node, owned_match)`.
+    pub fn next_capture_owned(&mut self) -> Option<(u32, Node, BoundQueryMatch)> {
+        let tree = std::rc::Rc::clone(&self.bound.as_ref()?.1);
+        let (id, pattern, cap_idx, live) = self.next_capture()?;
+        let capture = *live.get(cap_idx as usize)?;
+        let owned = BoundQueryMatch::from_live(id, pattern, live, tree);
+        Some((capture.index, capture.node.into_raw(), owned))
+    }
+
+    /// Advances to the next match, returning `(match_id, pattern, captures)`.
+    pub fn next_match_slice(&mut self) -> Option<(u32, u16, &[LiveCapture<'_>])> {
+        let _ = self.bound.as_ref()?;
+        let mut matched = QueryMatch::empty();
+        // SAFETY: `self.bound` guarantees both the executed `TsQuery` and `TsTree` stay alive,
+        // and borrowing `&mut self` prevents stepping the cursor while `captures` is live.
+        unsafe {
+            if !ts_query_cursor_next_match(&self.cursor, &mut matched) {
+                return None;
+            }
+            let ptr = matched.captures.cast::<LiveCapture<'_>>();
             let captures = if matched.count == 0 || ptr.is_null() {
                 &[]
             } else {
@@ -1015,6 +1093,22 @@ impl<'t> QueryExec<'_, '_, 't> {
             };
             Some((matched.id, matched.pattern, captures))
         }
+    }
+
+    /// Advances to the next match, returning an owned [`BoundQueryMatch`].
+    pub fn next_match_owned(&mut self) -> Option<BoundQueryMatch> {
+        let tree = std::rc::Rc::clone(&self.bound.as_ref()?.1);
+        let (id, pattern, live) = self.next_match_slice()?;
+        Some(BoundQueryMatch::from_live(id, pattern, live, tree))
+    }
+}
+
+impl Deref for BoundTsCursor {
+    type Target = TsQueryCursor;
+
+    #[inline]
+    fn deref(&self) -> &TsQueryCursor {
+        &self.cursor
     }
 }
 

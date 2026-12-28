@@ -18,7 +18,6 @@ pub use super::{
     reovim_ui_client_run as ui_client_run, reovim_ui_client_start_server as ui_client_start_server,
     reovim_ui_client_stop as ui_client_stop,
 };
-use crate::ffi::libc_ext::close;
 #[cfg(not(windows))]
 use crate::ffi::libc_ext::dup;
 use crate::{
@@ -200,18 +199,15 @@ pub(super) fn reovim_ui_client_start_job(
 }
 
 pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {
-    // SAFETY: Replaces stdin fd 0 during main-thread UI client server spawn.
-    unsafe {
-        let _ = close(0);
-        #[cfg(windows)]
-        {
-            let _ = fd;
-            os_open_conin_fd();
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = dup(fd);
-        }
+    let _ = reovim_state::runtime_rs::uv::fs::close(0);
+    #[cfg(windows)]
+    {
+        let _ = fd;
+        os_open_conin_fd();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dup(fd);
     }
 }
 

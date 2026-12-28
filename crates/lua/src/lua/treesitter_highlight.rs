@@ -5,16 +5,18 @@
 //! while falling back cleanly to the Lua path for custom predicates/directives, conceal,
 //! url, `#offset!`, or monkey-patched APIs.
 
-use super::{LiveCapture, LiveNode, OwnedTsCursor, with_query, with_tree_opt};
-use crate::ffi::treesitter::{
-    Point, PredicateStep, QueryMatch, Range, ts_query_cursor_exec, ts_query_cursor_next_capture,
+use super::{
+    BoundTsCursor, LiveCapture, LiveNode, OwnedTsCursor, with_query, with_query_rc,
+    with_tree_rc_opt,
 };
+use crate::ffi::treesitter::{Point, PredicateStep, Range};
 use crate::lua::stack::LuaStack;
 use crate::script::api_own::OwnedError;
 use core::{ffi::CStr, ops::RangeInclusive, ptr};
 use reovim_base::typed_refs::LiveBuffer;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 const PLAN_META: &CStr = c"reovim_ts_hl_plan";
 const CURSOR_META: &CStr = c"reovim_ts_hl_cursor";
@@ -233,8 +235,8 @@ std::thread_local! {
     static TS_HL_CACHE: std::cell::RefCell<HashMap<TsHlCacheKey, TsHlBufCache>> = std::cell::RefCell::new(HashMap::new());
 }
 
-/// RAII guard for a pooled `OwnedTsCursor` that returns to `TS_CURSOR_POOL` on drop.
-struct PooledTsCursor(Option<OwnedTsCursor>);
+/// RAII guard for a pooled `BoundTsCursor` whose underlying `OwnedTsCursor` returns to `TS_CURSOR_POOL` on drop.
+struct PooledTsCursor(Option<BoundTsCursor>);
 
 impl PooledTsCursor {
     fn acquire() -> Self {
@@ -242,21 +244,18 @@ impl PooledTsCursor {
             .with(|pool| pool.borrow_mut().pop())
             .or_else(OwnedTsCursor::new)
             .expect("ts_query_cursor_new failed");
-        Self(Some(cursor))
+        Self(Some(BoundTsCursor::from_cursor(cursor)))
     }
 
-    fn cursor(&self) -> &OwnedTsCursor {
-        self.0.as_ref().expect("live PooledTsCursor")
-    }
-
-    fn cursor_mut(&mut self) -> &mut OwnedTsCursor {
+    fn cursor_mut(&mut self) -> &mut BoundTsCursor {
         self.0.as_mut().expect("live PooledTsCursor")
     }
 }
 
 impl Drop for PooledTsCursor {
     fn drop(&mut self) {
-        if let Some(cursor) = self.0.take() {
+        if let Some(bound) = self.0.take() {
+            let cursor = bound.into_cursor();
             let _ = TS_CURSOR_POOL.try_with(|pool| {
                 let mut guard = pool.borrow_mut();
                 if guard.len() < TS_CURSOR_POOL_MAX {
@@ -1260,8 +1259,9 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
         },
     }
 
-    let outcome = with_tree_opt(lua, 3, |tstree| {
-        with_query(lua, 4, |tsquery| {
+    let outcome = with_tree_rc_opt(lua, 3, |tree_rc, tstree| {
+        with_query_rc(lua, 4, |query_rc| {
+            let tsquery = query_rc.as_ref();
             lua.with_boxed_ref::<TsHighlightPlan, _>(5, PLAN_META, |plan| {
                 let Some(root_node) = tstree.root_node() else {
                     return Outcome::Bail;
@@ -1399,13 +1399,11 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                 lua.with_boxed_mut::<TsHighlightCursor, _>(cursor_ud_idx, CURSOR_META, |state| {
                     let need_acquire = state.cursor.is_none();
                     let pooled = state.cursor.get_or_insert_with(PooledTsCursor::acquire);
-                    let cursor = pooled.cursor();
                     if need_exec || need_acquire {
+                        let cursor = pooled.cursor_mut();
                         let _ = cursor.set_point_range(range_start, root_end);
                         cursor.set_match_limit(MATCH_LIMIT);
-                        // SAFETY: `tstree` and `tsquery` are live on the Lua stack for this call,
-                        // and `Lua` preserves them across calls sharing `TsHighlightCursor`.
-                        unsafe { ts_query_cursor_exec(cursor, tsquery, root_node) };
+                        cursor.exec(Rc::clone(query_rc), Rc::clone(tree_rc), root_node);
                         state.match_cache.clear();
                         state.consumed.clear();
                         state.depends.clear();
@@ -1424,35 +1422,25 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                     let mut exhausted = false;
 
                     while pos_lt(next_pos, range_end) {
-                        let cursor = state.cursor.as_ref().expect("live cursor").cursor();
-                        let mut matched = QueryMatch::empty();
-                        let mut cap_idx_in_match = 0u32;
-                        // SAFETY: `cursor` was executed on `tsquery` and `tstree`, both alive
-                        // for the lifetime of this function; `captures` does not outlive this step.
-                        let (found, captures) = unsafe {
-                            if !ts_query_cursor_next_capture(
-                                cursor,
-                                &mut matched,
-                                &mut cap_idx_in_match,
-                            ) {
-                                (false, &[][..])
-                            } else {
-                                (true, matched.live_captures())
-                            }
-                        };
-                        if !found {
+                        let cursor = state.cursor.as_mut().expect("live cursor").cursor_mut();
+                        let Some((match_id, pattern, cap_idx_in_match, captures)) =
+                            cursor.next_capture()
+                        else {
                             exhausted = true;
                             break;
-                        }
+                        };
                         let Some(&capture) = captures.get(cap_idx_in_match as usize) else {
                             continue;
                         };
-                        let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
+                        let outer_start = capture.node.start_point();
+                        let outer_end = capture.node.end_point();
+                        let cap_index = capture.index;
+                        let Some(pat_plan) = plan.patterns.get(pattern as usize) else {
                             continue;
                         };
 
                         if !pat_plan.predicates.is_empty() {
-                            let passed = match state.match_cache.get(&matched.id) {
+                            let passed = match state.match_cache.get(&match_id) {
                                 Some(&v) => v,
                                 None => {
                                     let rows =
@@ -1477,17 +1465,16 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                         return Outcome::Bail;
                                     };
                                     if !ok {
-                                        cursor.remove_match(matched.id);
-                                        let cstart = capture.node.start_point();
-                                        if pos_ge(cstart, range_end) {
-                                            if pos_lt(next_pos, cstart) {
-                                                next_pos = cstart;
+                                        cursor.remove_match(match_id);
+                                        if pos_ge(outer_start, range_end) {
+                                            if pos_lt(next_pos, outer_start) {
+                                                next_pos = outer_start;
                                             }
                                             break;
                                         }
                                         continue;
                                     }
-                                    state.match_cache.insert(matched.id, true);
+                                    state.match_cache.insert(match_id, true);
                                     true
                                 }
                             };
@@ -1496,13 +1483,11 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                             }
                         }
 
-                        let outer_start = capture.node.start_point();
-                        let outer_end = capture.node.end_point();
                         if pos_lt(next_pos, outer_start) {
                             next_pos = outer_start;
                         }
 
-                        let Some(&cap_meta) = plan.captures.get(capture.index as usize) else {
+                        let Some(&cap_meta) = plan.captures.get(cap_index as usize) else {
                             continue;
                         };
                         if (!on_spell || cap_meta.spell != 0)
@@ -1514,7 +1499,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                     pat_plan
                                         .capture_priorities
                                         .iter()
-                                        .find(|(c, _)| *c == capture.index)
+                                        .find(|(c, _)| *c == cap_index)
                                         .map(|(_, p)| *p)
                                 })
                                 .unwrap_or(base_priority);
@@ -1949,8 +1934,8 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
         return 1;
     }
 
-    let outcome = with_tree_opt(lua, 2, |tstree| {
-        with_query(lua, 3, |tsquery| {
+    let outcome = with_tree_rc_opt(lua, 2, |tree_rc, tstree| {
+        with_query_rc(lua, 3, |query_rc| {
             lua.with_boxed_ref::<TsInjectionPlan, _>(4, INJ_PLAN_META, |plan| {
                 let Some(root) = tstree.root_node() else {
                     return InjOutcome::Matches(None);
@@ -1968,13 +1953,13 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                     },
                 );
                 cursor.set_match_limit(MATCH_LIMIT);
-                let mut exec = cursor.exec(tsquery, root);
+                cursor.exec(Rc::clone(query_rc), Rc::clone(tree_rc), root);
 
                 let mut scratch = Vec::new();
                 let mut rhs_scratch = Vec::new();
                 let mut results: Vec<InjResult> = Vec::new();
 
-                while let Some((_id, pattern, captures)) = exec.next_match() {
+                while let Some((_id, pattern, captures)) = cursor.next_match_slice() {
                     let Some(pat_plan) = plan.patterns.get(pattern as usize) else {
                         continue;
                     };

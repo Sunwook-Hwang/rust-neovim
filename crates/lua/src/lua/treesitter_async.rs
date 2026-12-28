@@ -11,12 +11,10 @@ use super::{
     OwnedTsParser, OwnedTsTree, TsLanguageRef, large_tree_gc_step_kib, push_ranges,
     reovim_ts_push_tree, with_parser, with_tree_opt,
 };
-use crate::ffi::{
-    libuv,
-    treesitter::{
-        Input, ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_parse_with_options,
-    },
+use crate::ffi::treesitter::{
+    Input, ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_parse_with_options,
 };
+use crate::lua::luv::LuvAsyncWaker;
 use crate::lua::stack::LuaStack;
 use core::ffi::c_void;
 use core::ptr;
@@ -45,7 +43,7 @@ struct TsAsyncJob {
     text: TsTextSource,
     bytes: bool,
     cancel: Arc<AtomicBool>,
-    async_raw: usize,
+    waker: Option<LuvAsyncWaker>,
 }
 
 struct TsAsyncResult {
@@ -141,7 +139,7 @@ fn run_job(job: TsAsyncJob) {
                     job.job_id,
                     TsAsyncResult::failed(job.bytes),
                     &job.cancel,
-                    job.async_raw,
+                    job.waker.as_ref(),
                 );
                 return;
             }
@@ -153,7 +151,7 @@ fn run_job(job: TsAsyncJob) {
             job.job_id,
             TsAsyncResult::failed(job.bytes),
             &job.cancel,
-            job.async_raw,
+            job.waker.as_ref(),
         );
         return;
     };
@@ -206,22 +204,23 @@ fn run_job(job: TsAsyncJob) {
         }
     };
 
-    store_and_wake(job.job_id, result, &job.cancel, job.async_raw);
+    store_and_wake(job.job_id, result, &job.cancel, job.waker.as_ref());
 }
 
-fn store_and_wake(job_id: u64, res: TsAsyncResult, cancel: &AtomicBool, async_raw: usize) {
+fn store_and_wake(
+    job_id: u64,
+    res: TsAsyncResult,
+    cancel: &AtomicBool,
+    waker: Option<&LuvAsyncWaker>,
+) {
     if let Ok(mut map) = ready_map().lock() {
         if cancel.load(Ordering::Acquire) {
             return;
         }
         map.insert(job_id, res);
     }
-    if async_raw != 0 {
-        // SAFETY: `async_raw` is a process-lifetime `uv_async_t` kept alive in `languagetree.lua`;
-        // `uv_async_send` is explicitly thread-safe in libuv.
-        unsafe {
-            let _ = libuv::uv_async_send(async_raw as *mut c_void);
-        }
+    if let Some(waker) = waker {
+        waker.wake();
     }
 }
 
@@ -268,11 +267,8 @@ fn snapshot_buffer_text(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> Ve
 extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
     let bufnr = lua.to_integer(3) as i32;
     let bytes = lua.get_top() >= 4 && lua.to_bool(4);
-    let async_raw = if lua.get_top() >= 5 && lua.type_at(5) == LUA_TUSERDATA {
-        crate::lua::luv::raw_async_handle(lua, 5) as usize
-    } else {
-        0
-    };
+    let waker = (lua.get_top() >= 5 && lua.type_at(5) == LUA_TUSERDATA)
+        .then(|| crate::lua::luv::async_waker(lua, 5));
     let Some((lang, ranges)) = with_parser(lua, 1, |p| {
         let lang = p.language()?;
         Some((lang, p.included_ranges().to_vec()))
@@ -330,7 +326,7 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
         text,
         bytes,
         cancel,
-        async_raw,
+        waker,
     };
     if worker_tx().send(job).is_err() {
         IN_FLIGHT.with_borrow_mut(|m| {
@@ -392,10 +388,8 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
         bytes,
         fresh_gc_step_kib,
     } = res;
-    let raw_tree = tree.into_raw();
-
     lua.push_integer(1);
-    reovim_ts_push_tree(lua, raw_tree);
+    reovim_ts_push_tree(lua, tree);
     if let Some((bufnr, ranges)) = other_syntax {
         super::highlight::drop_ts_hl_cache_tree(bufnr, &ranges);
     }
@@ -459,7 +453,7 @@ mod async_safe_tests {
     fn owned_ts_tree_empty_and_failed_result_are_safe() {
         let tree = OwnedTsTree::empty();
         assert!(tree.is_null());
-        assert!(tree.into_raw().is_null());
+        assert!(tree.as_tree().is_none());
 
         let failed = TsAsyncResult::failed(true);
         assert!(failed.tree.is_null());

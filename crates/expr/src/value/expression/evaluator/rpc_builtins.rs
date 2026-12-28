@@ -2,7 +2,7 @@
 use self::rpc_builtins_funcs_retired::*;
 use super::builtin_table::ApiCall;
 use super::*;
-use crate::script::api_own::{OwnedError, OwnedObject};
+use crate::script::api_own::OwnedError;
 use crate::script::api_value::{self, ApiValue};
 use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim,
@@ -72,12 +72,7 @@ fn convert_arguments(
 }
 
 #[inline(never)]
-pub(crate) fn reovim_rpc_api(
-    args: &mut [Value],
-    result: &mut Value,
-    call: ApiCall,
-    return_allocated: bool,
-) {
+pub(crate) fn reovim_rpc_api(args: &mut [Value], result: &mut Value, call: ApiCall) {
     if safe_tv::is_secure() {
         return;
     }
@@ -85,14 +80,10 @@ pub(crate) fn reovim_rpc_api(
     let mut arena = ApiArena::new();
     let array = convert_arguments(args, &mut arena, &mut storage, false);
     let mut error = OwnedError::default();
-    let mut object = call(INTERNAL_ID, &array, arena.arena_mut(), error.slot());
+    let mut reply = call(INTERNAL_ID, &array, arena.arena_mut(), error.slot());
     match error.message() {
         Some(message) => rpc_builtins_funcs_retired::rpc_api_error(message),
-        None => object_to_vim_take(&mut object, result),
-    }
-    if return_allocated {
-        // SAFETY: the handler says that its result is on the editor heap and the caller's.
-        drop(unsafe { OwnedObject::from_raw(object) });
+        None => object_to_vim_take(reply.as_object_mut(), result),
     }
 }
 

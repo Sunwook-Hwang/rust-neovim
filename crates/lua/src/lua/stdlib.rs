@@ -218,11 +218,10 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_stricmp(lua: LuaStack) -> i32 {
         let right_rem = &right_slice[right_off..];
         let nul_left = left_rem.iter().position(|&b| b == 0);
         let nul_right = right_rem.iter().position(|&b| b == 0);
-        // Must use locale-dependent libc strcasecmp (Neovim STRICMP), not ASCII-only folding.
-        // SAFETY: `check_lstring` guarantees Lua places a NUL terminator immediately after each
-        // string slice, so `left_rem.as_ptr()` and `right_rem.as_ptr()` are NUL-terminated.
-        let compared =
-            unsafe { crate::ffi::libc_ext::strcasecmp(left_rem.as_ptr(), right_rem.as_ptr()) };
+        // Must use locale-dependent libc tolower (Neovim STRICMP), not ASCII-only folding.
+        let left_seg = nul_left.map_or(left_rem, |i| &left_rem[..i]);
+        let right_seg = nul_right.map_or(right_rem, |i| &right_rem[..i]);
+        let compared = reovim_base::text::case_compare::strcasecmp_bytes(left_seg, right_seg);
         if compared != 0 {
             break compared.signum();
         }

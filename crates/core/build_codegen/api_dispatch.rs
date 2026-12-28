@@ -963,11 +963,10 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     for h in &model.method_handlers {
         writeln!(
             code,
-            "    Handler {{ name: b\"{}\", function: Some(handle_{}), fast: {}, allocated: {}, role: Role::{} }},",
+            "    Handler {{ name: b\"{}\", function: Some(handle_{}), fast: {}, role: Role::{} }},",
             escape_rust_cstr(&h.name),
             h.impl_name,
             h.fast,
-            h.ret_alloc,
             match h.impl_name.as_str() {
                 "nvim_get_mode" => "GetMode",
                 "nvim_paste" => "Paste",
@@ -1014,7 +1013,7 @@ fn emit_handle_fn(code: &mut String, f: &ApiFunction, entry: &FnSymbol) {
     writeln!(
         code,
         "#[allow(unused_variables)]\n\
-         pub fn handle_{api_name}(channel_id: u64, args: &ApiArray, arena: &mut Arena, error: &mut ApiError) -> ApiObject {{"
+         pub fn handle_{api_name}(channel_id: u64, args: &ApiArray, arena: &mut Arena, error: &mut ApiError) -> ApiReply {{"
     )
     .unwrap();
 
@@ -1124,31 +1123,34 @@ fn emit_handle_fn(code: &mut String, f: &ApiFunction, entry: &FnSymbol) {
         return;
     }
     if returns == "Object" && !f.can_fail {
-        writeln!(code, "    {call}\n}}").unwrap();
+        if f.ret_alloc {
+            writeln!(code, "    ApiReply::Owned({call})\n}}").unwrap();
+        } else {
+            writeln!(code, "    ApiReply::Lent({call})\n}}").unwrap();
+        }
         return;
     }
     writeln!(code, "    let result = {call};").unwrap();
     if f.can_fail {
         code.push_str("    if error.kind != -1 { return nil_object(); }\n");
     }
-    let value = match returns.as_str() {
-        // The method is marked `allocated`: the channel frees the reply.
-        "Object" if f.ret_alloc => "result.into_raw()",
-        _ if f.ret_alloc => "result.into_raw().into()",
-        "Object" => "result",
-        "Boolean" => "helpers::boolean(result)",
-        "Integer" | "HLGroupID" => "helpers::integer(result)",
-        "Float" => "KeyValue::Float(result).into_object()",
-        "String" | "Array" | "Dict" => "result.into()",
-        "Buffer" => "KeyValue::Buffer(result).into_object()",
-        "Window" => "KeyValue::Window(result).into_object()",
-        "Tabpage" => "KeyValue::Tabpage(result).into_object()",
+    let reply = match returns.as_str() {
+        "Object" if f.ret_alloc => "ApiReply::Owned(result)",
+        _ if f.ret_alloc => "ApiReply::Owned(result.into_object())",
+        "Object" => "ApiReply::Lent(result)",
+        "Boolean" => "ApiReply::Lent(helpers::boolean(result))",
+        "Integer" | "HLGroupID" => "ApiReply::Lent(helpers::integer(result))",
+        "Float" => "ApiReply::Lent(KeyValue::Float(result).into_object())",
+        "String" | "Array" | "Dict" => "ApiReply::Lent(result.into())",
+        "Buffer" => "ApiReply::Lent(KeyValue::Buffer(result).into_object())",
+        "Window" => "ApiReply::Lent(KeyValue::Window(result).into_object())",
+        "Tabpage" => "ApiReply::Lent(KeyValue::Tabpage(result).into_object())",
         other if other.starts_with("KeyDict_") => {
-            "helpers::key_to_dict(&result, Some(arena)).into()"
+            "ApiReply::Lent(helpers::key_to_dict(&result, Some(arena)).into())"
         }
         other => panic!("unexpected return type {other} in {api_name}"),
     };
-    writeln!(code, "    {value}\n}}").unwrap();
+    writeln!(code, "    {reply}\n}}").unwrap();
 }
 
 #[allow(dead_code)]

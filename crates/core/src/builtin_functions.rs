@@ -30,17 +30,12 @@ use reovim_value::value::buffer;
 use reovim_value::value::fs;
 
 const fn body(function: Function) -> Body {
-    use Body::{Api, ApiAllocated, Math, Plain, Reads, Takes, View};
+    use Body::{Api, Math, Plain, Reads, Takes, View};
     use Function as F;
     match function {
         F::Api(place) => {
             let method = &reovim_ui::api::dispatch_retired::method_handlers[place as usize];
-            let call = method.function.expect("an API function");
-            if method.allocated {
-                ApiAllocated(call)
-            } else {
-                Api(call)
-            }
+            Api(method.function.expect("an API function"))
         }
         F::Changenr => Plain(builtin::reovim_builtin_changenr),
         F::Debugbreak => Takes(builtin::reovim_builtin_debugbreak),

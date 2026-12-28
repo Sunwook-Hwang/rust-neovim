@@ -422,11 +422,7 @@ fn atomic(id: u64, calls: Array, mut a: Option<&mut Arena>, e: &mut Error) -> Ar
         if nested.has_error() {
             break;
         }
-        results.push(helpers::copy_value(&result, a.as_deref_mut()));
-        if handler.allocated {
-            // SAFETY: `handler.allocated` means the callee returned a heap-owned `Object`.
-            drop(unsafe { helpers::OwnedObject::from_raw(result) });
-        }
+        results.push(helpers::copy_value(result.as_object(), a.as_deref_mut()));
     }
     let mut rv = Vec::with_capacity(2);
     if !malformed {

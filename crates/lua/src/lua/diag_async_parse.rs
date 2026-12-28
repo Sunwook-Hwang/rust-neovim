@@ -8,8 +8,7 @@
 use super::diagnostic_store::{
     DiagCode, StrSpan, TAG_DEPRECATED, TAG_UNNECESSARY, arena_push, arena_push_dedup,
 };
-use crate::ffi::libuv;
-use core::ffi::c_void;
+use super::luv::LuvAsyncWaker;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
@@ -70,7 +69,7 @@ struct ParseJob {
     job_id: u64,
     kind: ParseJobKind,
     body: Vec<u8>,
-    async_raw: usize,
+    waker: Option<LuvAsyncWaker>,
 }
 
 static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
@@ -113,12 +112,8 @@ fn worker_tx() -> &'static mpsc::Sender<ParseJob> {
                             }
                         }
                     }
-                    if job.async_raw != 0 {
-                        // SAFETY: `async_raw` is a module-level `uv_async_t` kept alive
-                        // for the lifetime of the Lua state; `uv_async_send` is thread-safe.
-                        unsafe {
-                            let _ = libuv::uv_async_send(job.async_raw as *mut c_void);
-                        }
+                    if let Some(waker) = &job.waker {
+                        waker.wake();
                     }
                 }
             });
@@ -126,24 +121,24 @@ fn worker_tx() -> &'static mpsc::Sender<ParseJob> {
     })
 }
 
-pub(super) fn submit_parse_job(body: Vec<u8>, async_raw: *mut c_void) -> u64 {
+pub(super) fn submit_parse_job(body: Vec<u8>, waker: Option<LuvAsyncWaker>) -> u64 {
     let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let _ = worker_tx().send(ParseJob {
         job_id,
         kind: ParseJobKind::PublishDiag,
         body,
-        async_raw: async_raw as usize,
+        waker,
     });
     job_id
 }
 
-pub(super) fn submit_json_parse_job(body: Vec<u8>, async_raw: *mut c_void) -> u64 {
+pub(super) fn submit_json_parse_job(body: Vec<u8>, waker: Option<LuvAsyncWaker>) -> u64 {
     let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let _ = worker_tx().send(ParseJob {
         job_id,
         kind: ParseJobKind::GenericJson,
         body,
-        async_raw: async_raw as usize,
+        waker,
     });
     job_id
 }

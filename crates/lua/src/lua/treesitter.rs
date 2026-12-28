@@ -1,20 +1,18 @@
 //! Tree-sitter node userdata borrows its tree through the original Lua fenv.
 use super::*;
-pub use crate::ffi::treesitter::{Capture, Logger, Node, Point, QueryMatch, Range};
 pub(crate) use crate::ffi::treesitter::{
-    Edit, Input, LiveCapture, LiveNode, OwnedTsCursor, OwnedTsParser, OwnedTsQuery, OwnedTsTree,
-    ParseOptions, ParseState, PredicateStep, TsLanguageRef, TsParser, TsQuery, TsQueryCursor,
-    TsTree,
+    BoundQueryMatch, BoundTsCursor, Edit, Input, LiveCapture, LiveNode, OwnedTsCursor,
+    OwnedTsParser, OwnedTsQuery, OwnedTsTree, ParseOptions, ParseState, PredicateStep,
+    TsLanguageRef, TsParser, TsQuery, TsQueryCursor, TsTree,
 };
-use crate::ffi::treesitter::{
-    ts_parser_parse, ts_parser_parse_with_options, ts_parser_set_logger, ts_query_cursor_exec,
-    ts_query_cursor_next_capture, ts_query_cursor_next_match,
-};
+pub use crate::ffi::treesitter::{Capture, Logger, Node, Point, QueryMatch, Range};
+use crate::ffi::treesitter::{ts_parser_parse, ts_parser_parse_with_options, ts_parser_set_logger};
 use crate::lua::stack::LuaStack;
 use core::{
     ffi::CStr,
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
+use std::rc::Rc;
 const LUA_NOREF: i32 = -2;
 
 #[repr(usize)]
@@ -140,9 +138,13 @@ fn with_parser_box_mut<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut LuaTsPa
     }
 }
 
-/// Borrows the `TsQuery` at `index` (raising Lua arg error if deleted or wrong type).
-pub(super) fn with_query<R>(lua: LuaStack, index: i32, f: impl FnOnce(&TsQuery) -> R) -> R {
-    match lua.with_boxed_ref::<OwnedTsQuery, _>(index, TsMeta::Query.name(), |q| f(q)) {
+/// Borrows the `Rc<OwnedTsQuery>` at `index` (raising Lua arg error if deleted or wrong type).
+pub(super) fn with_query_rc<R>(
+    lua: LuaStack,
+    index: i32,
+    f: impl FnOnce(&Rc<OwnedTsQuery>) -> R,
+) -> R {
+    match lua.with_boxed_ref::<Rc<OwnedTsQuery>, _>(index, TsMeta::Query.name(), f) {
         Some(res) => res,
         None => {
             lua.arg_error(index, c"TSQuery expected");
@@ -151,8 +153,23 @@ pub(super) fn with_query<R>(lua: LuaStack, index: i32, f: impl FnOnce(&TsQuery) 
     }
 }
 
+/// Borrows the `TsQuery` at `index` (raising Lua arg error if deleted or wrong type).
+pub(super) fn with_query<R>(lua: LuaStack, index: i32, f: impl FnOnce(&TsQuery) -> R) -> R {
+    with_query_rc(lua, index, |q| f(q))
+}
+
 fn with_cursor<R>(lua: LuaStack, index: i32, f: impl FnOnce(&TsQueryCursor) -> R) -> R {
-    match lua.with_boxed_ref::<OwnedTsCursor, _>(index, TsMeta::QueryCursor.name(), |c| f(c)) {
+    match lua.with_boxed_ref::<BoundTsCursor, _>(index, TsMeta::QueryCursor.name(), |c| f(c)) {
+        Some(res) => res,
+        None => {
+            lua.arg_error(index, c"TSQueryCursor expected");
+            unreachable!("arg_error never returns")
+        }
+    }
+}
+
+fn with_cursor_mut<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut BoundTsCursor) -> R) -> R {
+    match lua.with_boxed_mut::<BoundTsCursor, _>(index, TsMeta::QueryCursor.name(), f) {
         Some(res) => res,
         None => {
             lua.arg_error(index, c"TSQueryCursor expected");
@@ -177,6 +194,19 @@ fn node_check(lua: LuaStack<'_>, index: i32) -> LiveNode<'_> {
     node_check_opt(lua, index).expect("check_udata raises on invalid treesitter_node")
 }
 
+/// Pushes a raw Tree-sitter node userdata borrowing its parent tree via `index`'s Lua fenv.
+fn push_raw_node(lua: LuaStack, node: Node, index: i32) {
+    debug_assert!(!(-20..=0).contains(&index));
+    if node.id.is_null() {
+        lua.push_nil();
+        return;
+    }
+    let _ = lua.push_copy_userdata(node);
+    push_meta(lua, TsMeta::Node);
+    lua.set_metatable(-2);
+    lua.copy_fenv(index, -2);
+}
+
 /// Pushes a Tree-sitter node userdata borrowing its parent tree via `index`'s Lua fenv.
 fn push_node(lua: LuaStack, node: Option<LiveNode<'_>>, index: i32) {
     debug_assert!(!(-20..=0).contains(&index));
@@ -184,10 +214,7 @@ fn push_node(lua: LuaStack, node: Option<LiveNode<'_>>, index: i32) {
         lua.push_nil();
         return;
     };
-    let _ = lua.push_copy_userdata(node.into_raw());
-    push_meta(lua, TsMeta::Node);
-    lua.set_metatable(-2);
-    lua.copy_fenv(index, -2);
+    push_raw_node(lua, node.into_raw(), index);
 }
 
 pub extern "C-unwind" fn reovim_ts_node_tostring(lua: LuaStack) -> i32 {
@@ -512,15 +539,25 @@ pub extern "C-unwind" fn reovim_ts_node_named_descendant_for_range(lua: LuaStack
     1
 }
 
-/// Pushes an inline 8-byte Tree-sitter tree userdata onto `lua` (or `nil` if `tree` is null).
-pub(super) fn reovim_ts_push_tree(lua: LuaStack, tree: *const c_void) {
+/// Pushes a boxed `Rc<OwnedTsTree>` userdata onto `lua` (or `nil` if `tree` is empty).
+pub(super) fn reovim_ts_push_tree(lua: LuaStack, tree: OwnedTsTree) {
     if tree.is_null() {
         lua.push_nil();
         return;
     }
-    let _ = lua.push_copy_userdata(tree);
-    push_meta(lua, TsMeta::Tree);
-    lua.set_metatable(-2);
+    push_ts_boxed(lua, Rc::new(tree), TsMeta::Tree);
+}
+
+/// Borrows the live `Rc<OwnedTsTree>` and `&TsTree` stored in userdata `index`.
+pub(super) fn with_tree_rc_opt<R>(
+    lua: LuaStack,
+    index: i32,
+    f: impl FnOnce(&Rc<OwnedTsTree>, &TsTree) -> R,
+) -> Option<R> {
+    lua.with_boxed_ref::<Rc<OwnedTsTree>, _>(index, TsMeta::Tree.name(), |t| {
+        t.as_tree().map(|tree| f(t, tree))
+    })
+    .flatten()
 }
 
 /// Borrows the live `TsTree` stored in userdata `index`, returning `None` if already finalized.
@@ -529,36 +566,21 @@ pub(super) fn with_tree_opt<R>(
     index: i32,
     f: impl FnOnce(&TsTree) -> R,
 ) -> Option<R> {
-    let _ = check_udata(lua, index, TsMeta::Tree);
-    let ptr = lua.read_copy_userdata::<*const c_void>(index)?;
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `check_udata` validated a live `treesitter_tree` userdata holding an owned `TSTree*`.
-    Some(f(unsafe { &*ptr.cast::<TsTree>() }))
-}
-
-fn take_tree(lua: LuaStack, index: i32) -> OwnedTsTree {
-    let _ = check_udata(lua, index, TsMeta::Tree);
-    let Some(ptr) = lua.read_copy_userdata::<*mut c_void>(index) else {
-        return OwnedTsTree::empty();
-    };
-    if ptr.is_null() {
-        return OwnedTsTree::empty();
-    }
-    let _ = lua.write_copy_userdata::<*mut c_void>(index, ptr::null_mut());
-    // SAFETY: `ptr` was owned by this `treesitter_tree` userdata slot, which is now nulled.
-    unsafe { OwnedTsTree::from_raw(ptr) }
+    with_tree_rc_opt(lua, index, |_, tree| f(tree))
 }
 
 pub extern "C-unwind" fn reovim_ts_tree_copy(lua: LuaStack) -> i32 {
     let copy = with_tree_opt(lua, 1, TsTree::copy).unwrap_or_else(OwnedTsTree::empty);
-    reovim_ts_push_tree(lua, copy.into_raw());
+    reovim_ts_push_tree(lua, copy);
     1
 }
 
 pub extern "C-unwind" fn reovim_ts_tree_gc(lua: LuaStack) -> i32 {
-    retired::reaper_delete_tree(take_tree(lua, 1));
+    if let Some(tree) = lua.take_boxed::<Rc<OwnedTsTree>>(1, TsMeta::Tree.name())
+        && let Ok(owned) = Rc::try_unwrap(*tree)
+    {
+        retired::reaper_delete_tree(owned);
+    }
     0
 }
 
@@ -623,7 +645,7 @@ pub extern "C-unwind" fn reovim_ts_tree_edit(lua: LuaStack) -> i32 {
         copy
     })
     .unwrap_or_else(OwnedTsTree::empty);
-    reovim_ts_push_tree(lua, new_tree.into_raw());
+    reovim_ts_push_tree(lua, new_tree);
     1
 }
 
@@ -859,7 +881,7 @@ pub extern "C-unwind" fn reovim_ts_parser_get_logger(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_query_gc(lua: LuaStack) -> i32 {
-    if let Some(q) = lua.take_boxed::<OwnedTsQuery>(1, TsMeta::Query.name()) {
+    if let Some(q) = lua.take_boxed::<Rc<OwnedTsQuery>>(1, TsMeta::Query.name()) {
         highlight::purge_ts_hl_cache_query(q.as_addr());
     }
     0
@@ -891,7 +913,7 @@ pub extern "C-unwind" fn reovim_ts_query_disable_pattern(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_querycursor_gc(lua: LuaStack) -> i32 {
-    drop(lua.take_boxed::<OwnedTsCursor>(1, TsMeta::QueryCursor.name()));
+    drop(lua.take_boxed::<BoundTsCursor>(1, TsMeta::QueryCursor.name()));
     0
 }
 
@@ -902,102 +924,92 @@ pub extern "C-unwind" fn reovim_ts_querycursor_remove_match(lua: LuaStack) -> i3
     0
 }
 
+pub extern "C-unwind" fn reovim_ts_querymatch_gc(lua: LuaStack) -> i32 {
+    drop(lua.take_boxed::<BoundQueryMatch>(1, TsMeta::QueryMatch.name()));
+    0
+}
+
 pub extern "C-unwind" fn reovim_ts_querymatch_info(lua: LuaStack) -> i32 {
-    let _ = check_udata(lua, 1, TsMeta::QueryMatch);
-    let Some(m) = lua.read_copy_userdata::<QueryMatch>(1) else {
+    let Some((id, pattern)) =
+        lua.with_boxed_ref::<BoundQueryMatch, _>(1, TsMeta::QueryMatch.name(), |m| {
+            (m.id, m.pattern)
+        })
+    else {
         return lua.arg_error(1, c"expected treesitter_querymatch");
     };
-    lua.push_integer(m.id as isize);
-    lua.push_integer(m.pattern as isize + 1);
+    lua.push_integer(id as isize);
+    lua.push_integer(pattern as isize + 1);
     2
 }
 
 pub extern "C-unwind" fn reovim_ts_querymatch_captures(lua: LuaStack) -> i32 {
-    let _ = check_udata(lua, 1, TsMeta::QueryMatch);
-    let Some(m) = lua.read_copy_userdata::<QueryMatch>(1) else {
+    let Some(()) = lua.with_boxed_ref::<BoundQueryMatch, _>(1, TsMeta::QueryMatch.name(), |m| {
+        let captures = m.captures();
+        // Use a bounded array hint for the final capture ID, leaving sparse IDs in the hash.
+        let array = captures
+            .last()
+            .map_or(0, |c| if c.index < 3 { (c.index + 1) as i32 } else { 0 });
+        lua.create_table(array, 0);
+        let mut lengths = [0i32; 16];
+        let mut i = 0;
+        while i < captures.len() {
+            let capture = captures[i];
+            let index = (capture.index as i32).wrapping_add(1);
+            lua.raw_geti(-1, index);
+            let mut next = if lua.type_at(-1) == NIL {
+                lua.pop(1);
+                lua.create_table(3, 0);
+                1
+            } else if (capture.index as usize) < lengths.len() {
+                lengths[capture.index as usize].wrapping_add(1)
+            } else {
+                (lua.obj_len(-1) as i32).wrapping_add(1)
+            };
+            // Keep only this group's table on the stack while consecutive captures append.
+            // Each node still owns a userdata and the original tree environment.
+            loop {
+                let capture = captures[i];
+                push_raw_node(lua, capture.node, 1);
+                lua.raw_seti(-2, next);
+                next = next.wrapping_add(1);
+                i += 1;
+                if i == captures.len() || captures[i].index != capture.index {
+                    break;
+                }
+            }
+            if (capture.index as usize) < lengths.len() {
+                lengths[capture.index as usize] = next.wrapping_sub(1);
+            }
+            lua.raw_seti(-2, index);
+        }
+    }) else {
         return lua.arg_error(1, c"expected treesitter_querymatch");
     };
-    // SAFETY: `treesitter_querymatch` userdata borrows its tree via `fenv` and its captures from
-    // the Tree-sitter cursor match that produced it.
-    let captures = unsafe { m.live_captures() };
-    // Use a bounded array hint for the final capture ID, leaving sparse IDs in the hash.
-    let array = captures
-        .last()
-        .map_or(0, |c| if c.index < 3 { (c.index + 1) as i32 } else { 0 });
-    lua.create_table(array, 0);
-    let mut lengths = [0i32; 16];
-    let mut i = 0;
-    while i < captures.len() {
-        let capture = captures[i];
-        let index = (capture.index as i32).wrapping_add(1);
-        lua.raw_geti(-1, index);
-        let mut next = if lua.type_at(-1) == NIL {
-            lua.pop(1);
-            lua.create_table(3, 0);
-            1
-        } else if (capture.index as usize) < lengths.len() {
-            lengths[capture.index as usize].wrapping_add(1)
-        } else {
-            (lua.obj_len(-1) as i32).wrapping_add(1)
-        };
-        // Keep only this group's table on the stack while consecutive captures append.
-        // Each node still owns a userdata and the original tree environment.
-        loop {
-            let capture = captures[i];
-            push_node(lua, Some(capture.node), 1);
-            lua.raw_seti(-2, next);
-            next = next.wrapping_add(1);
-            i += 1;
-            if i == captures.len() || captures[i].index != capture.index {
-                break;
-            }
-        }
-        if (capture.index as usize) < lengths.len() {
-            lengths[capture.index as usize] = next.wrapping_sub(1);
-        }
-        lua.raw_seti(-2, index);
-    }
     1
 }
 
-/// Pushes a Tree-sitter `QueryMatch` userdata borrowing its parent tree via `index`'s Lua fenv.
-fn push_querymatch(lua: LuaStack, matched: QueryMatch, index: i32) {
-    let _ = lua.push_copy_userdata(matched);
-    push_meta(lua, TsMeta::QueryMatch);
-    lua.set_metatable(-2);
+/// Pushes a Tree-sitter `BoundQueryMatch` userdata borrowing its parent tree via `index`'s Lua fenv.
+fn push_querymatch(lua: LuaStack, matched: BoundQueryMatch, index: i32) {
+    push_ts_boxed(lua, matched, TsMeta::QueryMatch);
     lua.copy_fenv(index, -2);
 }
 
 pub extern "C-unwind" fn reovim_ts_querycursor_next_capture(lua: LuaStack) -> i32 {
-    let mut matched = QueryMatch::empty();
-    let mut index = 0u32;
-    let capture = with_cursor(lua, 1, |c| {
-        // SAFETY: Lua caller keeps the cursor's `TSQuery` and `TSTree` alive via closure & fenv.
-        unsafe {
-            if !ts_query_cursor_next_capture(c, &mut matched, &mut index) {
-                return None;
-            }
-            matched.live_captures().get(index as usize).copied()
-        }
-    });
-    let Some(capture) = capture else {
+    let Some((cap_index, node, matched)) =
+        with_cursor_mut(lua, 1, BoundTsCursor::next_capture_owned)
+    else {
         return 0;
     };
-    lua.push_integer(capture.index.wrapping_add(1) as isize);
-    push_node(lua, Some(capture.node), 1);
+    lua.push_integer(cap_index.wrapping_add(1) as isize);
+    push_raw_node(lua, node, 1);
     push_querymatch(lua, matched, 1);
     3
 }
 
 pub extern "C-unwind" fn reovim_ts_querycursor_next_match(lua: LuaStack) -> i32 {
-    let mut matched = QueryMatch::empty();
-    let found = with_cursor(lua, 1, |c| {
-        // SAFETY: Lua caller keeps the cursor's `TSQuery` and `TSTree` alive via closure & fenv.
-        unsafe { ts_query_cursor_next_match(c, &mut matched) }
-    });
-    if !found {
+    let Some(matched) = with_cursor_mut(lua, 1, BoundTsCursor::next_match_owned) else {
         return 0;
-    }
+    };
     push_querymatch(lua, matched, 1);
     1
 }
@@ -1149,7 +1161,7 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
     } else {
         None
     };
-    reovim_ts_push_tree(lua, owned_tree.into_raw());
+    reovim_ts_push_tree(lua, owned_tree);
     push_ranges(lua, changed.as_deref().unwrap_or(&[]), bytes);
     drop(changed);
     if let Some(kib) = fresh_gc_kib {
@@ -1212,7 +1224,7 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
         None
     };
     lua.pop(1);
-    let Some(cursor) = OwnedTsCursor::new() else {
+    let Some(mut cursor) = BoundTsCursor::new() else {
         lua.raise_error("failed to allocate query cursor");
     };
     let _ = cursor.set_point_range(
@@ -1231,11 +1243,14 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
     if let Some(limit) = match_limit {
         cursor.set_match_limit(limit);
     }
-    with_query(lua, 2, |query| {
-        // SAFETY: `cursor` userdata inherits `node`'s tree `fenv` below, and the Lua caller
-        // retains `query` across iteration.
-        unsafe { ts_query_cursor_exec(&cursor, query, node) };
-    });
+    let query_rc = with_query_rc(lua, 2, Rc::clone);
+    lua.get_fenv(1);
+    lua.raw_geti(-1, 1);
+    let tree_rc = lua
+        .with_boxed_ref::<Rc<OwnedTsTree>, _>(-1, TsMeta::Tree.name(), Rc::clone)
+        .expect("live treesitter_node has live tree in fenv[1]");
+    lua.pop(2);
+    cursor.exec(query_rc, tree_rc, node);
     push_ts_boxed(lua, cursor, TsMeta::QueryCursor);
     lua.copy_fenv(1, -2);
     1

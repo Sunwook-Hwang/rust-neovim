@@ -8,7 +8,9 @@ use super::{
     unpacker::{self, NoMessage, Unpacker},
 };
 use crate::runtime_rs::uv::error::UvError;
-use crate::script::api_own::{ApiOwned, OwnedError, OwnedObject, set_error};
+#[cfg(test)]
+use crate::script::api_own::OwnedObject;
+use crate::script::api_own::{ApiOwned, OwnedError, set_error};
 use crate::script::api_value::{ApiValue, array_items, dict_pairs, text_bytes, text_or_null};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
 use crate::upcalls_l6_api::{
@@ -553,35 +555,13 @@ fn dispatch(request: Request) {
         DispatchRoute::ChannelEvents => channel::enqueue(events, event),
     }
 }
-/// What a handler gives: some give a value that is the caller's.
-enum Reply {
-    Owned(OwnedObject),
-    Lent(Object),
-}
-impl Reply {
-    fn get_mut(&mut self) -> &mut Object {
-        match self {
-            Self::Owned(value) => value.get_mut(),
-            Self::Lent(value) => value,
-        }
-    }
-}
 fn request_event(mut e: Request) {
     let ch = e.channel;
     let handler = e.handler;
     let mut err = OwnedError::default();
     if !ch.rpc.closed.get() {
         let function = handler.function.expect("validated handler");
-        // SAFETY: the arguments are in the arena of the request, and the handler says whether its
-        // result is on the editor heap.
-        let mut reply = unsafe {
-            let result = function(ch.id(), &e.args, &mut e.arena, err.slot());
-            if handler.allocated {
-                Reply::Owned(OwnedObject::from_raw(result))
-            } else {
-                Reply::Lent(result)
-            }
-        };
+        let mut reply = function(ch.id(), &e.args, &mut e.arena, err.slot());
         if !e.notification || err.has_error() {
             serialize_response(
                 &ch,
@@ -589,7 +569,7 @@ fn request_event(mut e: Request) {
                 e.notification,
                 e.request,
                 &mut err,
-                reply.get_mut(),
+                reply.as_object_mut(),
             );
         }
     }
