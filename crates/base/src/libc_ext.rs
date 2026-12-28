@@ -338,10 +338,10 @@ pub struct VmStat64 {
 #[cfg(target_os = "macos")]
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-pub struct HostVmInfo64Flavor(c_int);
+pub struct VmInfo64Flavor(c_int);
 
 #[cfg(target_os = "macos")]
-pub const HOST_VM_INFO64: HostVmInfo64Flavor = HostVmInfo64Flavor(4);
+pub const HOST_VM_INFO64: VmInfo64Flavor = VmInfo64Flavor(4);
 
 #[cfg(target_os = "macos")]
 #[repr(transparent)]
@@ -1130,7 +1130,7 @@ unsafe extern "C" {
     #[link_name = "host_statistics64"]
     pub safe fn host_vm_info64(
         host: c_uint,
-        flavor: HostVmInfo64Flavor,
+        flavor: VmInfo64Flavor,
         info: &mut VmStat64,
         count: &mut VmStat64Count,
     ) -> c_int;
