@@ -224,9 +224,8 @@ pub(crate) fn with_buf_line<R>(
     let mut f = Some(f);
     let mut result = None;
     crate::upcalls_l2_storage::reovim_upcall_l2s_ml_with_line(buf, lnum, &mut |raw| {
-        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
         if let Some(f) = f.take() {
-            result = Some(f(&raw[..end]));
+            result = Some(f(reovim_base::text_scan::until_nul(raw)));
         }
     });
     result.unwrap_or_else(|| f.take().unwrap()(&[]))

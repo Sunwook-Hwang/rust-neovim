@@ -193,6 +193,11 @@ fn least(lanes: [u8; SHORT]) -> u8 {
     lanes.iter().fold(255, |least, &lane| lane.min(least))
 }
 
+/// `text` up to its first NUL, or all of it. A whole line goes through here at each step of the cursor.
+pub fn until_nul(text: &[u8]) -> &[u8] {
+    &text[..memchr::memchr(0, text).unwrap_or(text.len())]
+}
+
 /// Whether `text` has a U+017F or U+212A, the only characters that fold into ASCII.
 #[inline]
 pub fn has_ascii_fold(text: &[u8]) -> bool {

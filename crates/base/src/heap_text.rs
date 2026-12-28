@@ -33,8 +33,7 @@ impl HeapText {
     /// A copy of `text` up to its first NUL: C `xstrnsave()` and `xstrdup()`.
     #[must_use]
     pub fn copy_until_nul(text: &[u8]) -> Self {
-        let length = text.iter().position(|&byte| byte == 0);
-        Self::copy_of(&text[..length.unwrap_or(text.len())])
+        Self::copy_of(crate::text_scan::until_nul(text))
     }
 
     /// `parts` one after the other: C `concat_str()`.
@@ -110,10 +109,7 @@ pub struct SizedText {
 impl SizedText {
     #[must_use]
     pub fn copy_of(text: &[u8]) -> Self {
-        let after_nul = text
-            .iter()
-            .position(|&byte| byte == 0)
-            .map(|pos| text[pos..].into());
+        let after_nul = memchr::memchr(0, text).map(|pos| text[pos..].into());
         Self {
             text: HeapText::copy_of(text),
             size: text.len(),
