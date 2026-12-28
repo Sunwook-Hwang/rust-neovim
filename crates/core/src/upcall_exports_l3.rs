@@ -164,10 +164,7 @@ pub fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool {
 /// `name` with the home directory as `~`.
 #[unsafe(export_name = "reovim_upcall_l3_home_replaced")]
 pub fn reovim_upcall_l3_home_replaced(name: &CStr) -> Vec<u8> {
-    let mut short = vec![0; 4096];
-    let len = crate::environment::home::home_replace_into(name.to_bytes(), &mut short, true);
-    short.truncate(len);
-    short
+    crate::environment::home_replaced(name.to_bytes())
 }
 
 /// The number of the loaded buffer of the file `name`, and whether it is changed.

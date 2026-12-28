@@ -93,8 +93,9 @@ upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, if 
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6g_trans_bufname(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-) -> std::ffi::CString {
-    stl::translated_buffer_name(buffer)
+    out: &mut [u8; 4096],
+) {
+    stl::write_translated_name(buffer, reovim_base::typed_refs::BufferText::Shown, out);
 }
 upcall_export!(safe reovim_upcall_l6g_stl_global_attribute, (group: i32) -> i32, stl::retired::reovim_status_global_attribute(group));
 upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast()));

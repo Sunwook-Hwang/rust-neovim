@@ -10,7 +10,7 @@ use core::ffi::{CStr, c_void};
 use reovim_base::arena::TabpageId;
 use reovim_base::arglist::Args;
 use reovim_base::typed_refs::{LiveBuffer, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, win};
-use std::io::Write;
+use std::{ffi::CString, io::Write};
 
 // No callbacks occur in this predicate. Combine selection with edit eligibility
 // so the same Native buffer/name/type fields need not be traversed twice.
@@ -81,16 +81,10 @@ pub(super) fn makeopens(out: &mut SessionFile, directory: &CStr) -> bool {
             }
         } else if ssop_flags & 4096 != 0 {
             let global_directory = reovim_base::editor_globals::GLOBALDIR.get();
-            let name = super::retired::home_replace_save_c(
-                core::ptr::null(),
-                global_directory
-                    .as_deref()
-                    .unwrap_or(directory)
-                    .as_ptr()
-                    .cast(),
+            let name = crate::environment::home_replaced(
+                global_directory.as_deref().unwrap_or(directory).to_bytes(),
             );
-            let escaped = ses_escape_fname((!name.is_null()).then(|| CStr::from_ptr(name.cast())));
-            reovim_base::allocation::ops::free(name.cast());
+            let escaped = ses_escape_fname(CString::new(name).ok().as_deref());
             let Some(escaped) = escaped else {
                 return false;
             };

@@ -285,7 +285,6 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
 pub(crate) extern "C" fn reovim_window_view_quickfix() {
     qf_view_result(true)
 }
-pub use home_replace_save as reovim_buffer_replace_home;
 pub(crate) fn reovim_buffer_history_push(live_buf: &mut LiveBufferMut<'_>) {
     // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
     let size = live_buf.read(buf::INFOS_SIZE);
@@ -510,10 +509,6 @@ pub(crate) use crate::upcalls_l6_api::{
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
 pub extern "C" fn terminal_running(a0: *const c_void) -> bool {
     crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut())
-}
-pub unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
-    unsafe { crate::environment::home::home_replace_save_c(a0.cast_const().cast(), a1) }
 }
 pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
 use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;

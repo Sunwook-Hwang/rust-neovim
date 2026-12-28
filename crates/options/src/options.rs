@@ -4536,7 +4536,7 @@ export!(reovim_put_set, (stream:*mut c_void,command:*mut u8,index:i32,slot:Optio
                 if flags & 1 != 0 {
                     let size = bytes(text).len()+1;
                     let mut buffer = vec![0u8; size];
-                    crate::environment::reovim_home_replace(false, text, buffer.as_mut_ptr(), size, false);
+                    crate::environment::home_replace_into(bytes(text), &mut buffer, false);
                     if size >= PATH_CAPACITY && flags & OPTION_COMMA != 0 && bytes(text).contains(&b',') {
                         if crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) == 0 { return 0; }
                         let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(size);

@@ -63,10 +63,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6g_stl_fillchar_status(group: &mut i32, win: LiveWindow<'_>) -> u32;
     pub safe fn reovim_upcall_l6g_stl_win_redr_status(win: LiveWindow<'_>);
     pub safe fn reovim_upcall_l6g_stl_draw_tabline();
-    /// The name of `buffer` for the status line, without characters that cannot be printed.
+    /// Writes the name of `buffer` for the status line, without characters that cannot be printed.
     pub safe fn reovim_upcall_l6g_trans_bufname(
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-    ) -> std::ffi::CString;
+        out: &mut [u8; 4096],
+    );
     /// Gives the grid of `win` cells or frees them, for how the window is drawn now.
     pub safe fn reovim_upcall_l6g_win_grid_alloc(win: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_l6g_ui_comp_remove_grid(grid: &'static ScreenGrid);
@@ -217,8 +218,8 @@ mod tui_test_stubs {
     pub fn reovim_upcall_l6g_win_grid_alloc(_: &mut LiveWindowMut<'_>) {}
     pub fn reovim_upcall_l6g_trans_bufname(
         _: reovim_base::typed_refs::LiveBuffer<'_>,
-    ) -> std::ffi::CString {
-        std::ffi::CString::default()
+        _: &mut [u8; 4096],
+    ) {
     }
     pub fn reovim_upcall_l6g_stl_connected(_: LiveWindow<'_>) -> bool {
         false

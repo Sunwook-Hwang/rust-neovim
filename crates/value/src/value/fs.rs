@@ -1358,9 +1358,8 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                         reovim_base::text::strlcpy_bytes(buf, why.text().to_bytes());
                     }
                     if home {
-                        let saved = crate::allocation::reovim_xstrdup(directory);
-                        crate::environment::home::home_replace_c(ptr::null(), saved, directory, MAX_PATH, true);
-                        crate::allocation::xfree(saved.cast());
+                        let current = core::ffi::CStr::from_ptr(directory.cast()).to_owned();
+                        crate::environment::home_replace_into(current.to_bytes(), &mut directory_buf, true);
                     }
                     let count = garray::string_len(directory);
                     if crate::paths::native::fnamencmp(CStr::from_ptr(path.cast()), CStr::from_ptr(directory.cast()), count) == 0 {
@@ -1378,7 +1377,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                         }
                     }
                 } else {
-                    crate::environment::home::home_replace_c(ptr::null(), path, directory, MAX_PATH, true);
+                    crate::environment::home_replace_into(core::ffi::CStr::from_ptr(path.cast()).to_bytes(), &mut directory_buf, true);
                     if *directory == b'~' {
                         let saved = crate::allocation::reovim_xstrdup(directory);
                         *filename = saved;

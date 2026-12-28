@@ -37,10 +37,9 @@ pub fn getenv_bytes(name: &CStr) -> Option<Vec<u8>> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
         let val = std::env::var_os(std::ffi::OsStr::from_bytes(name.to_bytes()))?;
-        let bytes = val.as_bytes();
-        (!bytes.is_empty()).then(|| bytes.to_vec())
+        (!val.is_empty()).then(|| val.into_vec())
     }
     #[cfg(not(unix))]
     {

@@ -186,6 +186,11 @@ pub fn fnamencmp(a: &CStr, b: &CStr, len: usize) -> i32 {
     super::compare::fnamencmp_cstr(a, b, len, PLATFORM)
 }
 
+/// Whether two parts of file names, of the same length, are the same name.
+pub fn same_name_part(first: &[u8], second: &[u8]) -> bool {
+    super::compare::fnamencmp_bytes(first, second, second.len(), PLATFORM) == 0
+}
+
 pub unsafe fn concat_fnames(a: *const u8, b: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated path strings.
     unsafe { super::directory::reovim_path_concat(a, b, true, PLATFORM, PATHSEP_CHAR) }

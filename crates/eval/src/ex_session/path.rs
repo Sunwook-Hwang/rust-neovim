@@ -50,23 +50,8 @@ pub(super) fn ses_get_fname(
     }
 }
 
-fn home_replace_bytes(name: Option<&CStr>) -> Option<Vec<u8>> {
-    let raw_name = name.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `raw_name` is null or a valid NUL-terminated `CStr`; `home` is an
-    // owned C allocation freed before returning.
-    unsafe {
-        let home = super::retired::home_replace_save_c(ptr::null(), raw_name);
-        if home.is_null() {
-            return None;
-        }
-        let owned = CStr::from_ptr(home.cast()).to_bytes().to_vec();
-        reovim_base::allocation::ops::free(home.cast());
-        Some(owned)
-    }
-}
-
 pub(super) fn ses_escape_fname(name: Option<&CStr>) -> Option<CString> {
-    let mut home = home_replace_bytes(name)?;
+    let mut home = crate::environment::home_replaced(name.unwrap_or_default().to_bytes());
     normalize_backslashes(&mut home);
     let arabic = reovim_base::live_state::arabic_shaping();
     CString::new(fnameescape_bytes(&home, arabic)).ok()
@@ -210,7 +195,7 @@ pub(super) fn get_view_file(character: u8) -> Option<CString> {
         let _ = super::retired::emsg_cstr(c"E32: No file name");
         return None;
     };
-    let home_bytes = home_replace_bytes(Some(&full)).unwrap_or_default();
+    let home_bytes = crate::environment::home_replaced(full.to_bytes());
     build_view_file(
         reovim_base::option_values::VIEWDIR.read().to_bytes(),
         &home_bytes,

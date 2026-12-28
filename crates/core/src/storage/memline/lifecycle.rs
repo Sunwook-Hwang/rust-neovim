@@ -152,40 +152,16 @@ pub(super) fn reovim_storage_directory_flag(zero: &mut ZeroBlock, buf_ref: LiveB
     set_directory_flag(&mut zero.filename, same_dir);
 }
 pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut LiveBufferMut<'_>) {
-    let full = buf_mut.text_ptr(buf::FULL_NAME);
-    if full.is_null() {
-        zero.filename[0] = 0;
-    } else {
+    if let Some(full) = buf_mut.read_cstr(buf::FULL_NAME) {
         let mut user = [0u8; 40];
-        let st_opt = std::ffi::CString::new(buf_mut.read_cstr_bytes(buf::FULL_NAME))
-            .ok()
-            .as_deref()
-            .and_then(super::native::storage_stat);
-        // SAFETY: `full` is non-null and NUL-terminated; `zero.filename` and `user` provide writable byte buffers.
-        let get_user_res = unsafe {
-            super::native::home_replace(
-                ptr::null_mut(),
-                full,
-                zero.filename.as_mut_ptr(),
-                890,
-                true,
-            );
-            if zero.filename[0] == b'~' {
-                super::native::current_username(&mut user)
-            } else {
-                1
-            }
-        };
+        let st = super::native::storage_stat(&full).unwrap_or_default();
+        crate::environment::home_replace_into(full.to_bytes(), &mut zero.filename[..890], true);
         if zero.filename[0] == b'~'
-            && (get_user_res == 0
+            && (super::native::current_username(&mut user) == 0
                 || !insert_tilde_username(&mut zero.filename, nul_terminated_prefix(&user)))
         {
-            copy_cstr_truncated(
-                &mut zero.filename[..890],
-                &buf_mut.read_cstr_bytes(buf::FULL_NAME),
-            );
+            copy_cstr_truncated(&mut zero.filename[..890], full.to_bytes());
         }
-        let st = st_opt.unwrap_or_default();
         zero.mtime = long_to_le4(st.seconds);
         zero.inode = long_to_le4(st.inode as i64);
         buf_mut.write(buf::MTIME, st.seconds);
@@ -194,6 +170,8 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
         buf_mut.write(buf::MTIME_READ_NS, st.nanos);
         buf_mut.write(buf::ORIG_SIZE, st.size);
         buf_mut.write(buf::ORIG_MODE, st.mode);
+    } else {
+        zero.filename[0] = 0;
     }
     // Native deliberately uses curbuf here, even when updating another buffer.
     let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");

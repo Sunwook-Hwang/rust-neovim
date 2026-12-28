@@ -112,7 +112,6 @@ impl StorageError<'_> {
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
 use crate::environment::expand::reovim_expand_env as expand_env;
-use crate::environment::home::home_replace_save_c as home_replace_save;
 pub(crate) use crate::environment::users::current_username;
 use crate::environment::users::entry_os_get_uname as os_get_uname;
 #[cfg(unix)]
@@ -128,7 +127,6 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
 pub(super) use message::reovim_msg_reset_scroll as msg_reset_scroll;
 
-pub(crate) use crate::environment::home::home_replace_c as home_replace;
 pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
 pub(super) use crate::filesystem::operations::os_remove;
 pub(super) use crate::filesystem::os_isdir;
@@ -220,8 +218,8 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
     match kind {
         1 => {
             let text = LiveBuffer::find(buf).map(|buffer| {
-                let mut name = crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer)
-                    .into_bytes_with_nul();
+                let mut name = [0; 4096];
+                crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer, &mut name);
                 let length = crate::paths::native::shorten_dir_name(&mut name, 0);
                 let name = String::from_utf8_lossy(&name[..length]);
                 format_ml_missing_line_message(number, buffer.number(), &name)
@@ -465,13 +463,7 @@ pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> 
     has_autocmd(EVENT_SWAPEXISTS, name, Some(buffer))
 }
 pub(super) fn home_name(name: &core::ffi::CStr) -> CString {
-    // SAFETY: `name` is NUL-terminated and the result an allocated NUL-terminated string that is ours.
-    unsafe {
-        let raw = home_replace_save(ptr::null_mut(), name.as_ptr().cast());
-        let short = core::ffi::CStr::from_ptr(raw.cast()).to_owned();
-        xfree(raw.cast());
-        short
-    }
+    CString::new(crate::environment::home_replaced(name.to_bytes())).unwrap_or_default()
 }
 pub(super) fn flush_input() {
     flush_buffers(FLUSH_TYPEAHEAD)

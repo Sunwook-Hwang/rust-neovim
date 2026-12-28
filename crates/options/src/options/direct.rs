@@ -238,7 +238,6 @@ pub(super) mod host_fns {
         crate::autocmd::dispatch::reovim_autocmd_unblock();
     }
     host_forward!(call cmdpreview_rename_buffer(name: *const u8) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()));
-    host_forward!(call completion_home_display(source: *const u8, destination: *mut u8, length: usize) => { crate::environment::reovim_home_replace(false, source, destination, length, true); });
 
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as search_cursor_character;

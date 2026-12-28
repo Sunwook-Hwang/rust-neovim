@@ -2980,20 +2980,17 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,found:&FoundNames,lines:i32
         }
         for _ in 0..width-previous_width { crate::message::reovim_msg_putchar(b' ' as i32); }
         let match_name = found.get(index).unwrap_or_default();
-        let name: *mut u8 = match_name.as_ptr().cast_mut().cast();
         let mut directory = false;
         let text = if [expand::FILES,expand::SHELLCMD,expand::BUFFERS].contains(&current) {
             if xp.file_count() != -1 {
-                let expanded = crate::environment::expand::expand_env_save_opt_c(name.cast_const().cast(),true);
-                let path = if expanded.is_null() { name } else { expanded };
-                let halved = reovim_base::text::without_backslashes(bytes(path));
+                let expanded = crate::environment::expand::expand_env_file_name(match_name);
+                let halved = reovim_base::text::without_backslashes(&expanded);
                 directory = crate::filesystem::os_isdir(&std::ffi::CString::new(halved).unwrap_or_default());
-                crate::allocation::xfree(expanded.cast());
-            } else { directory = crate::filesystem::os_isdir(core::ffi::CStr::from_ptr(name.cast())); }
-            if tail { shown_name(match_name,true).as_ptr().cast_mut().cast() }
-                else { crate::options::host::completion_home_display(name,home_name.as_mut_ptr(),crate::options::PATH_CAPACITY); home_name.as_mut_ptr() }
-        } else { shown_name(match_name,tail).as_ptr().cast_mut().cast() };
-        previous_width = crate::message::msg_outtrans_bytes(bytes(text),if directory { crate::options::COMPLETION_DIRECTORY_HIGHLIGHT } else { 0 },false);
+            } else { directory = crate::filesystem::os_isdir(match_name); }
+            if tail { shown_name(match_name,true).to_bytes() }
+                else { let length = crate::environment::home_replace_into(match_name.to_bytes(),&mut home_name,true); &home_name[..length] }
+        } else { shown_name(match_name,tail).to_bytes() };
+        previous_width = crate::message::msg_outtrans_bytes(text,if directory { crate::options::COMPLETION_DIRECTORY_HIGHLIGHT } else { 0 },false);
     }
     if reovim_base::editor_globals::msg_col() > 0 { crate::message::reovim_msg_clr_eos(); crate::message::reovim_msg_putchar(b'\n' as i32); }
 });
@@ -3032,12 +3029,11 @@ safe_export!(reovim_showmatches, (xp:&Expand,display_menu:bool,display_list:bool
         let count = found.len() as i32;
         let mut home_name = [0u8; crate::options::PATH_CAPACITY];
         for match_name in found.names() {
-            let name: *mut u8 = match_name.as_ptr().cast_mut().cast();
             let current = xp.context.get();
             let text = if !tail && [expand::FILES,expand::SHELLCMD,expand::BUFFERS].contains(&current) {
-                crate::options::host::completion_home_display(name,home_name.as_mut_ptr(),crate::options::PATH_CAPACITY); home_name.as_mut_ptr()
-            } else { shown_name(match_name,tail).as_ptr().cast_mut().cast() };
-            width = width.max(crate::value::mbyte::screen_size(CStr::from_ptr(text.cast()).to_bytes()));
+                let length = crate::environment::home_replace_into(match_name.to_bytes(),&mut home_name,true); &home_name[..length]
+            } else { shown_name(match_name,tail).to_bytes() };
+            width = width.max(crate::value::mbyte::screen_size(text));
         }
         let rows = if xp.context.get() == expand::TAGS_LISTFILES { count }
         else { width += 2; let columns = ((reovim_base::live_state::screen_columns()+2)/width).max(1); (count+columns-1)/columns };

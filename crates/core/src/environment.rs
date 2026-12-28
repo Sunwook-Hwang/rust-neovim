@@ -3,7 +3,7 @@ pub mod access;
 pub use access::reovim_os_setenv;
 pub mod expand;
 pub mod home;
-pub use home::{home_replace_into, reovim_home_replace, reovim_home_replace_save};
+pub use home::{home_replace_into, home_replaced};
 pub use reovim_base::environment_identity as identity;
 pub mod locale;
 pub mod runtime;

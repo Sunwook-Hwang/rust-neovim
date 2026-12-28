@@ -354,17 +354,6 @@ pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &m
         )
     }
 }
-#[inline]
-extern "C" fn home_replace(
-    buf: *const c_void,
-    src: *const u8,
-    dst: *mut u8,
-    dstlen: usize,
-    one: bool,
-) -> usize {
-    // SAFETY: Caller passes valid buffer/source/destination pointers on the editor main thread.
-    unsafe { crate::environment::home::home_replace_c(buf.cast(), src, dst, dstlen, one) }
-}
 pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
@@ -1176,15 +1165,6 @@ pub(crate) mod ui_native {
     }
     pub(crate) fn kind(kind: reovim_base::message_kind::MessageKind) {
         super::setting_native::kind(kind);
-    }
-    pub(crate) fn home_replace(
-        buffer: *const c_void,
-        source: *const u8,
-        destination: *mut u8,
-        size: usize,
-        one: bool,
-    ) -> usize {
-        super::home_replace(buffer, source, destination, size, one)
     }
 }
 

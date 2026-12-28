@@ -470,21 +470,16 @@ fn should_redraw_winbar(w: LiveWindow<'_>, global_winbar: &[u8]) -> bool {
         && (!global_winbar.is_empty() || !w.read_cstr_bytes(win::WINBAR).is_empty())
 }
 
-/// `get_trans_bufname()`: the name of `buffer`, without characters that cannot be printed.
-pub fn translated_buffer_name(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> CString {
-    translated_name(crate::value::window::displayed_buffer_name(
-        buffer,
-        BufferText::Shown,
-    ))
-}
-fn translated_name(name: CString) -> CString {
-    let mut text = name.into_bytes_with_nul();
-    // A byte is shown in four cells at the most.
-    text.resize((text.len() * 4).min(NAME_CAPACITY), 0);
-    crate::value::expression::text::trans_characters(&mut text);
-    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-    text.truncate(end);
-    CString::new(text).unwrap_or_default()
+/// Writes the name `which` of `buffer` to `out`, without characters that cannot be printed and as much as
+/// fits with a NUL (`get_trans_bufname()`). Returns its length.
+pub fn write_translated_name(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    which: BufferText,
+    out: &mut [u8; NAME_CAPACITY],
+) -> usize {
+    crate::value::window::write_buffer_name(buffer, which, out);
+    crate::value::expression::text::trans_characters(out);
+    out.iter().position(|&b| b == 0).unwrap_or(0)
 }
 /// The character that fills the status line of `win_live`, and in `group` its highlight group.
 pub fn reovim_fillchar_status(group: &mut i32, win_live: LiveWindow<'_>) -> u32 {
@@ -1036,10 +1031,15 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
     with_scratch_arena(|arena| {
         let cur_tab = reovim_base::live_state::current_tab();
         let cur_win = curwin_live();
+        let mut name = [0; NAME_CAPACITY];
         let tabs: Vec<ApiObject> = TabpageId::all()
             .map(|tab| {
                 let win = if Some(tab) == cur_tab { cur_win } else { tab.current_win() };
-                let name = win.and_then(LiveWindow::buffer).map_or_else(CString::default, translated_buffer_name);
+                if let Some(buffer) = win.and_then(LiveWindow::buffer) {
+                    write_translated_name(buffer, BufferText::Shown, &mut name);
+                } else {
+                    name[0] = 0;
+                }
                 let name = crate::decoration_retired::arena_text(ptr::from_mut(arena).cast(), name.as_ptr().cast());
                 let info = [pair(c"tab", handle(10, tab.handle() as i64)), pair(c"name", name)];
                 dictionary(arena_dict_of(Some(arena), 2, &info))
@@ -1048,7 +1048,7 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
         let buffers: Vec<ApiObject> = buffers_live_iter()
             .filter(|b| b.read(buf::LISTED) != 0)
             .map(|buffer| {
-                let name = translated_buffer_name(buffer);
+                write_translated_name(buffer, BufferText::Shown, &mut name);
                 let name = crate::decoration_retired::arena_text(ptr::from_mut(arena).cast(), name.as_ptr().cast());
                 let info = [pair(c"buffer", handle(8, buffer.number() as i64)), pair(c"name", name)];
                 dictionary(arena_dict_of(Some(arena), 2, &info))
@@ -1145,6 +1145,7 @@ pub fn reovim_draw_tabline() {
             let mut column = 0;
             let cols = reovim_base::live_state::screen_columns();
             let arabic = reovim_base::live_state::arabic_shaping();
+            let mut name = [0; NAME_CAPACITY];
             let mut clicks = click_table::take_tabline_clicks();
             crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), 0);
             let tab_width = (if total_tabs > 0 {
@@ -1242,10 +1243,11 @@ pub fn reovim_draw_tabline() {
                 }
                 let room = start - column + tab_width - 1;
                 if room > 0 {
-                    let mut name = current_window_live
-                        .and_then(LiveWindow::buffer)
-                        .map_or_else(CString::default, translated_buffer_name)
-                        .into_bytes_with_nul();
+                    if let Some(buffer) = current_window_live.and_then(LiveWindow::buffer) {
+                        write_translated_name(buffer, BufferText::Shown, &mut name);
+                    } else {
+                        name[0] = 0;
+                    }
                     crate::paths::shorten_dir_text(&mut name, 1, status_hf::path_flags(), arabic);
                     let end = name.iter().position(|&b| b == 0).unwrap_or(name.len() - 1);
                     let name_bytes = &name[..=end];
@@ -2606,7 +2608,7 @@ fn stl_highlight_item(
 fn stl_basic_value(
     win: LiveWindow<'_>,
     temporary: &mut [u8; 70],
-    shown_name: &mut CString,
+    shown_name: &mut Option<Box<[u8; NAME_CAPACITY]>>,
     (option_index, byte_value, empty_line): (i32, i32, bool),
     v: &mut ItemValue,
 ) {
@@ -2624,17 +2626,15 @@ fn stl_basic_value(
                 } else {
                     BufferText::Shown
                 };
-                *shown_name =
-                    translated_name(crate::value::window::displayed_buffer_name(buf_live, which));
+                let shown_name = shown_name.get_or_insert_with(|| Box::new([0; NAME_CAPACITY]));
+                let length = write_translated_name(buf_live, which, shown_name);
                 let start = if v.option == b't' {
-                    {
-                        let name = shown_name.to_bytes();
-                        name.len() - reovim_state::paths::native::path_tail_slice(name).len()
-                    }
+                    length
+                        - reovim_state::paths::native::path_tail_slice(&shown_name[..length]).len()
                 } else {
                     0
                 };
-                v.text = shown_name.as_bytes()[start..].as_ptr().cast_mut();
+                v.text = shown_name[start..].as_mut_ptr();
             }
             b'L' => v.number = buf_live.line_count(),
             b'c' => {
@@ -3003,6 +3003,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let evaluation_start = state.current;
     let mut previous_flag = true;
     let mut previous_item = false;
+    let mut shown_name = None;
     let out_buf = core::slice::from_raw_parts_mut(out, capacity);
     let mut out_pos = 0usize;
     let max_pos = capacity.saturating_sub(1);
@@ -3091,7 +3092,6 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
             _ => continue,
         }
         let token = *input; input = input.add(1);
-        let mut shown_name = CString::default();
         let mut value = ItemValue { text: ptr::null_mut(), number: -1, base: 10,
             minimum: prefix.minimum, maximum: prefix.maximum, fold_sign: -1,
             option: token, flag: false, fillable: true, left_number: false, zero_pad: prefix.zero_pad };

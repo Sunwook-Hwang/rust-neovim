@@ -264,15 +264,26 @@ pub fn fnamecmp_cstr(a: &CStr, b: &CStr, flags: u32) -> i32 {
 
 /// Compares at most `len` bytes of two file names, with 'fileignorecase' and the separators of `flags`.
 pub fn fnamencmp_cstr(a: &CStr, b: &CStr, len: usize, flags: u32) -> i32 {
-    let ignore = ignore_case();
-    if flags & BACKSLASH == 0 {
-        if !ignore {
-            return compare_bytes_n(a.to_bytes(), b.to_bytes(), len);
-        }
+    if flags & BACKSLASH == 0 && ignore_case() {
         let prefix = |text: &'_ CStr| text.to_bytes_with_nul().len().min(len);
         return reovim_base::text_unicode::utf_casecmp(
             &a.to_bytes_with_nul()[..prefix(a)],
             &b.to_bytes_with_nul()[..prefix(b)],
+        );
+    }
+    fnamencmp_bytes(a.to_bytes(), b.to_bytes(), len, flags)
+}
+
+/// [`fnamencmp_cstr`] for names without a NUL.
+pub fn fnamencmp_bytes(a: &[u8], b: &[u8], len: usize, flags: u32) -> i32 {
+    let ignore = ignore_case();
+    if flags & BACKSLASH == 0 {
+        if !ignore {
+            return compare_bytes_n(a, b, len);
+        }
+        return reovim_base::text_unicode::utf_casecmp(
+            &a[..a.len().min(len)],
+            &b[..b.len().min(len)],
         );
     }
     let arabic = crate::upcalls::arabic_shaping();
@@ -281,15 +292,7 @@ pub fn fnamencmp_cstr(a: &CStr, b: &CStr, len: usize, flags: u32) -> i32 {
     let current_drive = Some(unsafe { _getdrive() });
     #[cfg(not(windows))]
     let current_drive = None;
-    fnamencmp_backslash_bytes(
-        a.to_bytes(),
-        b.to_bytes(),
-        len,
-        flags,
-        ignore,
-        arabic,
-        current_drive,
-    )
+    fnamencmp_backslash_bytes(a, b, len, flags, ignore, arabic, current_drive)
 }
 
 fn fnamencmp_backslash_bytes<'a>(

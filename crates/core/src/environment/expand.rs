@@ -4,7 +4,6 @@ use crate::unicode::{CHARTAB, CharTable};
 use core::{cell::RefCell, ffi::CStr, ptr};
 
 /// Safe Rust cached home directory replacing raw `reovim_env_homedir: SyncCell<*mut u8>`.
-/// Stored as a NUL-terminated boxed slice so its pointer address remains stable while cached.
 #[derive(Debug, Default)]
 struct HomeDirCache {
     path: Option<Box<[u8]>>,
@@ -12,26 +11,15 @@ struct HomeDirCache {
 
 impl HomeDirCache {
     fn set(&mut self, bytes: &[u8]) {
-        let mut buf = Vec::with_capacity(bytes.len() + 1);
-        buf.extend_from_slice(bytes);
-        buf.push(0);
-        self.path = Some(buf.into_boxed_slice());
+        self.path = Some(bytes.into());
     }
 
     fn clear(&mut self) {
         self.path = None;
     }
 
-    fn as_ptr(&self) -> *mut u8 {
-        self.path
-            .as_deref()
-            .map_or(ptr::null_mut(), |b| b.as_ptr().cast_mut())
-    }
-
-    fn bytes(&self) -> Option<Vec<u8>> {
-        self.path
-            .as_deref()
-            .map(|b| b[..b.len().saturating_sub(1)].to_vec())
+    fn name(&self) -> Option<&[u8]> {
+        self.path.as_deref()
     }
 }
 
@@ -47,12 +35,13 @@ pub(super) fn clear_homedir() {
     HOMEDIR_CACHE.with(|cell| cell.borrow_mut().clear());
 }
 
-pub(super) fn homedir_ptr() -> *mut u8 {
-    HOMEDIR_CACHE.with(|cell| cell.borrow().as_ptr())
+/// Hands the home directory to `read`; it is empty when there is none.
+pub(super) fn with_homedir<R>(read: impl FnOnce(&[u8]) -> R) -> R {
+    HOMEDIR_CACHE.with(|cell| read(cell.borrow().name().unwrap_or_default()))
 }
 
 pub(super) fn homedir_bytes() -> Option<Vec<u8>> {
-    HOMEDIR_CACHE.with(|cell| cell.borrow().bytes())
+    HOMEDIR_CACHE.with(|cell| cell.borrow().name().map(<[u8]>::to_vec))
 }
 
 fn vim_is_id_c(c: i32) -> bool {
@@ -308,18 +297,15 @@ mod tests {
     }
 
     #[test]
-    fn home_dir_cache_stores_nul_terminated_path_and_clears() {
+    fn home_dir_cache_keeps_the_last_path_and_clears() {
         let mut cache = HomeDirCache::default();
-        assert!(cache.as_ptr().is_null());
+        assert_eq!(cache.name(), None);
 
         cache.set(b"/Users/example");
-        assert!(!cache.as_ptr().is_null());
-        assert_eq!(cache.path.as_deref(), Some(b"/Users/example\0".as_slice()));
-
         cache.set(b"/home/other");
-        assert_eq!(cache.path.as_deref(), Some(b"/home/other\0".as_slice()));
+        assert_eq!(cache.name(), Some(b"/home/other".as_slice()));
 
         cache.clear();
-        assert!(cache.as_ptr().is_null());
+        assert_eq!(cache.name(), None);
     }
 }

@@ -9,7 +9,6 @@ use core::{
 };
 
 pub(super) use crate::command::ex_docmd_retired::{open_exfile, vim_mkdir_emsg};
-pub(super) use crate::environment::home::home_replace_save_c;
 pub(super) use crate::ffi::libc_ext::fclose;
 pub(super) use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 pub(super) use crate::filesystem::executable::os_chdir;

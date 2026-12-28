@@ -1,8 +1,7 @@
 //! Buffer timestamp checks, FileChangedShell handling and reload decisions.
 use super::{reload, reovim_fileio_time_differs, retired, store_buffer_metadata};
 use crate::{
-    allocation::reovim_xfree,
-    environment::reovim_home_replace_save,
+    environment::home::shown_buffer_name,
     filesystem::{fileinfo, os_isdir, os_path_exists},
     message,
     storage::undo::{self, file::reovim_undo_write_file, metadata::text_hash},
@@ -120,73 +119,67 @@ fn warning(
     can_reload: bool,
 ) -> (Reload, bool) {
     use reovim_base::typed_refs::buf;
-    let is_help = live_b.read(buf::HELP);
-    let fname = live_b.text_ptr(buf::FNAME);
-    // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
-    unsafe {
-        let name = reovim_home_replace_save(is_help, fname);
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let msg_bytes = msg.as_cstr().to_bytes();
-        let details_cstr = help.map_or(c"", retired::TimestampMsg::as_cstr);
-        let details_bytes = details_cstr.to_bytes();
-        let mut out = format_timestamp_warning(msg_bytes, name_bytes);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
-            crate::message::host::warning_index(),
-            Some(&out),
-        );
-        let mut reload = Reload::None;
-        let mut error = false;
-        if can_reload {
-            append_warning_details(&mut out, b"\n", details_bytes);
-            reload = match message::do_dialog_bytes(
-                &out[..out.len() - 1],
-                retired::TimestampMsg::DialogButtons.as_cstr().to_bytes(),
-                1,
+    let fname = live_b.read_cstr(buf::FNAME);
+    let name_bytes = shown_buffer_name(Some(live_b), fname.as_deref(), usize::MAX);
+    let msg_bytes = msg.as_cstr().to_bytes();
+    let details_cstr = help.map_or(c"", retired::TimestampMsg::as_cstr);
+    let details_bytes = details_cstr.to_bytes();
+    let mut out = format_timestamp_warning(msg_bytes, &name_bytes);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
+        crate::message::host::warning_index(),
+        Some(&out),
+    );
+    let mut reload = Reload::None;
+    let mut error = false;
+    if can_reload {
+        append_warning_details(&mut out, b"\n", details_bytes);
+        reload = match message::do_dialog_bytes(
+            &out[..out.len() - 1],
+            retired::TimestampMsg::DialogButtons.as_cstr().to_bytes(),
+            1,
+            true,
+        ) {
+            2 => Reload::Normal,
+            3 => Reload::Detect,
+            _ => Reload::None,
+        };
+    } else if reovim_base::live_state::mode_state() > retired::MODE_NORMAL_BUSY
+        || (reovim_base::live_state::mode_state() & crate::message::host::command_mode()) != 0
+        || ALREADY_WARNED.load(Ordering::Relaxed)
+    {
+        append_warning_details(&mut out, b"; ", details_bytes);
+        message::emsg_cstr(core::ffi::CStr::from_bytes_until_nul(&out).unwrap_or(c""));
+        error = true;
+    } else {
+        if !(reovim_base::editor_globals::autocmd_busy() != 0) {
+            message::reovim_msg_start();
+            message::msg_puts_hl_bytes(
+                core::ffi::CStr::from_bytes_until_nul(&out)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+                crate::message::host::error_highlight(),
                 true,
-            ) {
-                2 => Reload::Normal,
-                3 => Reload::Detect,
-                _ => Reload::None,
-            };
-        } else if reovim_base::live_state::mode_state() > retired::MODE_NORMAL_BUSY
-            || (reovim_base::live_state::mode_state() & crate::message::host::command_mode()) != 0
-            || ALREADY_WARNED.load(Ordering::Relaxed)
-        {
-            append_warning_details(&mut out, b"; ", details_bytes);
-            message::emsg_cstr(core::ffi::CStr::from_bytes_until_nul(&out).unwrap_or(c""));
-            error = true;
-        } else {
-            if !(reovim_base::editor_globals::autocmd_busy() != 0) {
-                message::reovim_msg_start();
+            );
+            if !details_bytes.is_empty() {
                 message::msg_puts_hl_bytes(
-                    core::ffi::CStr::from_bytes_until_nul(&out)
-                        .unwrap_or(c"")
-                        .to_bytes(),
-                    crate::message::host::error_highlight(),
+                    details_bytes,
+                    crate::message::host::warning_highlight(),
                     true,
                 );
-                if !details_bytes.is_empty() {
-                    message::msg_puts_hl_bytes(
-                        details_bytes,
-                        crate::message::host::warning_highlight(),
-                        true,
-                    );
-                }
-                message::reovim_msg_clr_eos();
-                message::reovim_msg_end();
-                if reovim_base::editor_globals::emsg_silent() == 0
-                    && !reovim_base::editor_globals::in_assert_fails()
-                    && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(retired::K_UI_MESSAGES)
-                {
-                    message::reovim_msg_delay(1004, true);
-                    reovim_base::editor_globals::set_redraw_cmdline(false);
-                }
             }
-            ALREADY_WARNED.store(true, Ordering::Relaxed);
+            message::reovim_msg_clr_eos();
+            message::reovim_msg_end();
+            if reovim_base::editor_globals::emsg_silent() == 0
+                && !reovim_base::editor_globals::in_assert_fails()
+                && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(retired::K_UI_MESSAGES)
+            {
+                message::reovim_msg_delay(1004, true);
+                reovim_base::editor_globals::set_redraw_cmdline(false);
+            }
         }
-        reovim_xfree(name.cast());
-        (reload, error)
+        ALREADY_WARNED.store(true, Ordering::Relaxed);
     }
+    (reload, error)
 }
 pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     use reovim_base::typed_refs::{LiveBufferMut, buf};

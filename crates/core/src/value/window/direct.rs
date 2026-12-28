@@ -217,25 +217,6 @@ pub mod host_fns {
     }
     pub(crate) use crate::paths::path_tail as title_path_tail;
     #[inline]
-    pub(crate) fn buffer_home_replace(
-        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
-        name: Option<&CStr>,
-        output: &mut [u8],
-    ) {
-        let help = buffer.is_some_and(|b| b.read(reovim_base::typed_refs::buf::HELP));
-        let name_ptr = name.map_or(ptr::null(), CStr::as_ptr).cast();
-        // SAFETY: `name_ptr` is null or NUL-terminated, and `output` is writable for `output.len()` bytes.
-        unsafe {
-            crate::environment::home::reovim_home_replace(
-                help,
-                name_ptr,
-                output.as_mut_ptr(),
-                output.len(),
-                true,
-            );
-        }
-    }
-    #[inline]
     pub(crate) fn copy_file(name: &CStr, backup: &CStr) -> i32 {
         crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::copyfile(
             name,

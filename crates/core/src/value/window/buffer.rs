@@ -1618,7 +1618,7 @@ fn with_home_replaced_cstr<R>(
         heap.resize(needed, 0);
         &mut heap
     };
-    super::host::buffer_home_replace(help_buf, Some(name), out);
+    crate::environment::home::write_shown_name(help_buf, Some(name), out);
     CStr::from_bytes_until_nul(out).ok().map(f)
 }
 
@@ -3530,21 +3530,22 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
 }
 
 // snprintf("%s")'s bounded byte copy, with the same returned stored length.
-/// The name `which` of a buffer as lists and titles show it: `[Scratch]` and the like, or the file name with
-/// the home directory as `~`.
+/// Writes the name `which` of a buffer as lists and titles show it to `out`, as much as fits with a NUL:
+/// `[Scratch]` and the like, or the file name with the home directory as `~`. Returns its length.
+pub fn write_buffer_name(buffer: LiveBuffer<'_>, which: BufferText, out: &mut [u8]) -> usize {
+    if let Some(name) = buf_spname(Some(buffer)) {
+        reovim_base::text::strlcpy_bytes(out, name.to_bytes());
+        until_nul(out).len()
+    } else {
+        let name = buffer.read_cstr(which);
+        crate::environment::home::write_shown_name(Some(buffer), name.as_deref(), out)
+    }
+}
+/// The name `which` of a buffer as [`write_buffer_name`] writes it.
 pub fn displayed_buffer_name(buffer: LiveBuffer<'_>, which: BufferText) -> CString {
-    let name = buf_spname(Some(buffer)).map_or_else(
-        || {
-            let name = buffer.read_cstr(which);
-            crate::environment::home::shown_buffer_name(
-                Some(buffer),
-                name.as_deref(),
-                super::LIST_NAME_CAPACITY,
-            )
-        },
-        |name| name.to_bytes().to_vec(),
-    );
-    CString::new(name).unwrap_or_default()
+    let mut out = [0; super::LIST_NAME_CAPACITY];
+    let length = write_buffer_name(buffer, which, &mut out);
+    CString::new(&out[..length]).unwrap_or_default()
 }
 fn until_nul(text: &[u8]) -> &[u8] {
     &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())]
@@ -3577,19 +3578,15 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         if let Some(name) = buf_spname(Some(cur_buf)) {
             length += fileinfo_append(&mut out_slice[length..], name.to_bytes());
         } else {
-            let fname = cur_buf.text_ptr(buf::FNAME);
-            let name = if full == 0 && !fname.is_null() {
-                fname
-            } else {
-                cur_buf.text_ptr(buf::FULL_NAME)
-            };
-            super::host::buffer_home_replace(
+            let name = (full == 0)
+                .then(|| cur_buf.read_cstr(buf::FNAME))
+                .flatten()
+                .or_else(|| cur_buf.read_cstr(buf::FULL_NAME));
+            length += crate::environment::home::write_shown_name(
                 (short_help != 0).then_some(cur_buf),
-                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+                name.as_deref(),
                 &mut out_slice[length..],
             );
-            length +=
-                CStr::from_bytes_until_nul(&out_slice[length..]).map_or(0, |s| s.to_bytes().len());
         }
         let dont_write = bt_dontwrite_live(cur_buf);
         length += fileinfo_append(&mut out_slice[length..], b"\"");
