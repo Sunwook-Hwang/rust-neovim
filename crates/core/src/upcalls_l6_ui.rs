@@ -7,12 +7,10 @@ use crate::event::unpacker::GridEvent;
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
 use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
-use core::ffi::c_void;
 use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
-type CV = *const c_void;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -325,7 +323,7 @@ mod ui_client_test_stubs {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
-    type V = *mut c_void;
+    type V = *mut core::ffi::c_void;
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6u_count() -> usize;
     }
