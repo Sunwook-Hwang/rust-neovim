@@ -40,10 +40,8 @@
 
 use std::rc::Rc;
 
-use mlua::Lua;
-
 use super::LpErr;
-use super::tree::{self, Cap, CharSet, FirstCtx, Grammar, Node, P, too_deep_at};
+use super::tree::{self, Cap, CharSet, FirstCtx, Grammar, Key, Node, P, too_deep_at};
 
 /// Largest program the compiler produces.
 const MAX_CODE: usize = 1 << 26;
@@ -146,6 +144,8 @@ pub(crate) struct Program {
     pub sets: Vec<CharSet>,
     pub strs: Vec<Rc<[u8]>>,
     pub caps: Vec<Cap>,
+    /// The texts of [`Cap::Str`], by key.
+    pub texts: Vec<Box<[u8]>>,
     /// For each switch, the arm of each character. Arm 0 is for the end of
     /// the subject.
     pub switches: Vec<[u8; 256]>,
@@ -189,8 +189,15 @@ impl Targets {
     }
 }
 
-struct Gen<'a> {
-    lua: &'a Lua,
+impl Program {
+    pub fn text(&self, key: Key) -> &[u8] {
+        self.texts
+            .get(usize::from(key.0))
+            .map_or(&[], |text| &text[..])
+    }
+}
+
+struct Gen {
     code: Vec<Inst>,
     sets: Vec<CharSet>,
     strs: Vec<Rc<[u8]>>,
@@ -203,9 +210,8 @@ struct Gen<'a> {
 }
 
 /// Compiles a pattern tree.
-pub(crate) fn compile(lua: &Lua, p: &Node) -> Result<Program, LpErr> {
+pub(crate) fn compile(p: &Node) -> Result<Program, LpErr> {
     let mut g = Gen {
-        lua,
         code: Vec::new(),
         sets: Vec::new(),
         strs: Vec::new(),
@@ -241,6 +247,7 @@ pub(crate) fn compile(lua: &Lua, p: &Node) -> Result<Program, LpErr> {
         sets: g.sets,
         strs: g.strs,
         caps: g.caps,
+        texts: Vec::new(),
         switches,
         arms,
         no_match,
@@ -663,14 +670,14 @@ fn try_literal(p: &Node) -> Option<Inst> {
     word(s).map(|(length, shift, word)| Inst::Try(length, shift, word, 0, 0))
 }
 
-impl Gen<'_> {
+impl Gen {
     fn here(&self) -> u32 {
         self.code.len() as u32
     }
 
     fn emit(&mut self, i: Inst) -> Result<usize, LpErr> {
         if self.code.len() >= MAX_CODE {
-            return Err(LpErr::Msg("pattern too big".into()));
+            return Err(LpErr::Text("pattern too big"));
         }
         self.code.push(i);
         Ok(self.code.len() - 1)
@@ -763,7 +770,7 @@ impl Gen<'_> {
 
     fn emit_node(&mut self, p: &Node, place: Place, depth: u32) -> Result<(), LpErr> {
         if too_deep_at(depth) {
-            return Err(LpErr::Msg("pattern too complex".into()));
+            return Err(LpErr::Text("pattern too complex"));
         }
         match p {
             Node::True => {}
@@ -860,10 +867,7 @@ impl Gen<'_> {
                     self.emit(close)?;
                 }
             }
-            Node::Open(k) => {
-                let name = super::rule_name(self.lua, &k.get(self.lua)?);
-                return Err(LpErr::Msg(format!("rule '{name}' used outside a grammar")));
-            }
+            Node::Open(key) => return Err(LpErr::OpenCall(*key)),
             Node::Call(i) => {
                 let at = self.emit(Inst::Call(0))?;
                 if let Some(g) = self.grams.last_mut() {
@@ -1012,7 +1016,7 @@ impl Gen<'_> {
     /// `b^-n`: the code of `(b (b ... + "") + "")`.
     fn gen_rep_max(&mut self, b: &P, n: u32, place: Place, depth: u32) -> Result<(), LpErr> {
         if n as usize > MAX_CODE {
-            return Err(LpErr::Msg("pattern too big".into()));
+            return Err(LpErr::Text("pattern too big"));
         }
         // Choices associate to the right, so in the innermost `b + ""` the
         // alternatives of `b` and the empty one form one choice.

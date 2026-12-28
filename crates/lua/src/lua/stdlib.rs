@@ -74,10 +74,6 @@ fn open_mpack() -> crate::lua::stack::SafeLuaFn {
     retired::luaopen_mpack
 }
 #[inline(always)]
-fn open_lpeg() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
-    reovim_lpeg::open
-}
-#[inline(always)]
 fn diff() -> crate::lua::stack::SafeLuaFn {
     retired::nlua_xdl_diff
 }
@@ -736,9 +732,7 @@ pub(super) fn add_stdlib(lua: LuaStack, is_thread: bool) {
     lua.push_value(-3);
     lua.set_field(-2, c"mpack");
     lua.pop(3);
-    // SAFETY: The opener of the C module gets a live state.
-    unsafe { (open_lpeg())(lua.as_ptr()) };
-    crate::lua::lpeg_match::install(lua);
+    crate::lua::lpeg_match::open(lua);
     lua.push_value(-1);
     lua.set_field(-3, c"lpeg");
     lua.get_field(-10002, c"package");

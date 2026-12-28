@@ -25,9 +25,8 @@
 //!   each following capture.
 
 use super::compile::Program;
-use super::constant::Constant;
-use super::stack::{MatchError, Stack, Type};
-use super::tree::Cap;
+use super::stack::{Helper, MatchError, Stack, Type};
+use super::tree::{Cap, Key};
 
 /// A longer capture is never a full one in LPeg (`UCHAR_MAX`).
 const MAX_FULL: usize = 255;
@@ -80,7 +79,7 @@ pub(crate) struct Eval<'a, S> {
 }
 
 /// Where the match function keeps its values on the Lua stack: the call's
-/// arguments, the pattern's environment, two slots the original uses for its
+/// arguments, the pattern's environment with its Lua values, two slots the original uses for its
 /// own bookkeeping, then the values of match-time captures.
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
@@ -101,13 +100,6 @@ impl Frame {
     }
 }
 
-/// Keys of the pattern environment's array part.
-pub(crate) const ENV_PROGRAM: i32 = 1;
-pub(crate) const ENV_EQUAL: i32 = 2;
-pub(crate) const ENV_INDEX: i32 = 3;
-/// The first key of the values that the program's captures use.
-pub(crate) const ENV_CONSTANTS: i32 = 4;
-
 /// One entry of a string capture's index.
 #[derive(Clone, Copy)]
 struct StrCap {
@@ -127,8 +119,13 @@ impl<'a, S: Stack> Eval<'a, S> {
     }
 
     /// Pushes a value a capture was built with.
-    pub fn push_constant(&self, constant: &Constant) {
-        constant.push(self.stack, self.frame.environment());
+    pub fn push_constant(&self, constant: Key) {
+        if constant.0 == 0 {
+            self.stack.push_nil();
+        } else {
+            let environment = self.frame.environment();
+            self.stack.raw_geti(environment, i32::from(constant.0));
+        }
     }
 
     /// Calls the function at `function` with the values above it.
@@ -145,10 +142,10 @@ impl<'a, S: Stack> Eval<'a, S> {
         }
     }
 
-    /// Calls one of the environment's helper functions with the values from
-    /// `first` up, which its result replaces.
-    fn helper(&self, key: i32, first: i32) -> Result<(), MatchError> {
-        self.stack.raw_geti(self.frame.environment(), key);
+    /// Calls a helper function with the values from `first` up, which its result
+    /// replaces.
+    fn helper(&self, helper: Helper, first: i32) -> Result<(), MatchError> {
+        self.stack.push_helper(helper);
         self.stack.insert(first);
         self.call(first)?;
         self.stack.set_top(first);
@@ -295,7 +292,7 @@ impl<'a, S: Stack> Eval<'a, S> {
                 self.end = self.skip(i);
                 for value in values.iter() {
                     self.reserve()?;
-                    self.push_constant(value);
+                    self.push_constant(*value);
                 }
                 Ok(values.len())
             }
@@ -309,7 +306,7 @@ impl<'a, S: Stack> Eval<'a, S> {
                 Ok(1)
             }
             Cap::Back(key) => {
-                let mut group = self.find_back(*i, key)?;
+                let mut group = self.find_back(*i, *key)?;
                 let end = self.skip(i);
                 let n = self.push_nested_or_match(&mut group)?;
                 self.end = end;
@@ -322,13 +319,13 @@ impl<'a, S: Stack> Eval<'a, S> {
             }
             Cap::Table => self.table(i),
             Cap::Subst => self.subst(i),
-            Cap::Fold(f) => self.fold(i, f),
+            Cap::Fold(f) => self.fold(i, *f),
             Cap::Accumulator(function) => {
                 let previous = self.stack.top();
                 if previous <= self.base {
                     return Err("no previous value for accumulator capture".into());
                 }
-                self.push_constant(function);
+                self.push_constant(*function);
                 self.stack.push_copy(previous);
                 self.push_nested_or_match(i)?;
                 self.call(previous + 1)?;
@@ -353,18 +350,18 @@ impl<'a, S: Stack> Eval<'a, S> {
                 self.stack.set_top(first);
                 Ok(1)
             }
-            Cap::Str(fmt) => self.string(i, fmt),
+            Cap::Str(format) => self.string(i, self.prog.text(*format)),
             Cap::Query(table) => {
                 let first = self.stack.top() + 1;
                 self.push_nested_or_match(i)?;
                 self.stack.set_top(first);
-                self.push_constant(table);
+                self.push_constant(*table);
                 self.stack.insert(first);
                 if self.stack.type_at(first) == Type::Table && !self.stack.has_metatable(first) {
                     self.stack.raw_get(first);
                     self.stack.replace(first);
                 } else {
-                    self.helper(ENV_INDEX, first)?;
+                    self.helper(Helper::Index, first)?;
                 }
                 if self.stack.type_at(first) == Type::Nil {
                     self.stack.set_top(first - 1);
@@ -374,7 +371,7 @@ impl<'a, S: Stack> Eval<'a, S> {
             }
             Cap::Func(function) => {
                 let first = self.stack.top() + 1;
-                self.push_constant(function);
+                self.push_constant(*function);
                 let n = self.push_nested_or_match(i)?;
                 Ok(self.call_with(first, n as i32)? as usize)
             }
@@ -390,7 +387,7 @@ impl<'a, S: Stack> Eval<'a, S> {
         }
         match self.cap_def(e) {
             Cap::Group(Some(group)) => {
-                self.push_constant(group);
+                self.push_constant(*group);
                 let kind = stack.type_at(key);
                 let equal = if stack.raw_equal(key, key + 1) {
                     true
@@ -401,7 +398,7 @@ impl<'a, S: Stack> Eval<'a, S> {
                 {
                     // LuaJIT also applies equality metamethods.
                     stack.push_copy(key);
-                    self.helper(ENV_EQUAL, key + 1)?;
+                    self.helper(Helper::Equal, key + 1)?;
                     stack.bool_at(key + 1)
                 } else {
                     false
@@ -415,7 +412,7 @@ impl<'a, S: Stack> Eval<'a, S> {
     }
 
     /// Finds the group a back reference at `i` refers to.
-    fn find_back(&self, i: usize, key: &Constant) -> Result<usize, MatchError> {
+    fn find_back(&self, i: usize, key: Key) -> Result<usize, MatchError> {
         self.push_constant(key);
         let slot = self.stack.top();
         let mut j = i;
@@ -475,7 +472,7 @@ impl<'a, S: Stack> Eval<'a, S> {
             if capture.kind != Kind::Dyn
                 && let Cap::Group(Some(key)) = self.cap_def(&capture)
             {
-                self.push_constant(key);
+                self.push_constant(*key);
                 let n = self.push_nested_or_match(i)?;
                 self.table_slot(table)?;
                 if n > 1 {
@@ -539,6 +536,7 @@ impl<'a, S: Stack> Eval<'a, S> {
             if capture.kind != Kind::Dyn
                 && let Cap::Str(format) = self.cap_def(&capture)
             {
+                let format = self.prog.text(*format);
                 buf.extend_from_slice(&self.subject[cur.min(start)..start]);
                 cur = self.append_string(i, format, &mut buf)?;
                 continue;
@@ -565,7 +563,7 @@ impl<'a, S: Stack> Eval<'a, S> {
         Ok(1)
     }
 
-    fn fold(&mut self, i: &mut usize, function: &Constant) -> Result<usize, MatchError> {
+    fn fold(&mut self, i: &mut usize, function: Key) -> Result<usize, MatchError> {
         let e = self.caps[*i];
         *i += 1;
         let no_init = || "no initial value for fold capture".into();

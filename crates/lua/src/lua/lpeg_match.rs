@@ -1,14 +1,21 @@
-//! `lpeg.match` on the editor's Lua stack.
+//! `vim.lpeg` on the editor's Lua stack.
 
-use reovim_lpeg::{MatchError, Stack, Type};
+use reovim_lpeg::{Helper, MatchError, Stack, Type};
+
+use std::ffi::{CStr, CString};
 
 use super::stack::LuaStack;
 
-const REGISTRY: i32 = -10000;
-/// Upvalues of `match`: the function that makes the first argument a pattern
-/// ready to match, and the metatable of patterns.
-const PREPARE: i32 = -10003;
-const METATABLE: i32 = -10004;
+const GLOBALS: i32 = -10002;
+/// The first upvalue of every function: the metatable of patterns.
+const METATABLE: i32 = -10003;
+/// Upvalue of the functions but `match`: the place in [`reovim_lpeg::FUNCTIONS`].
+const FUNCTION: i32 = -10004;
+/// Upvalues of `match`: the Lua functions that it calls.
+const EQUAL: i32 = -10004;
+const INDEX: i32 = -10005;
+/// The name of the metatable, which is the type in error messages.
+const PATTERN: &CStr = c"lpeg-pattern";
 
 impl Stack for LuaStack<'_> {
     fn top(self) -> i32 {
@@ -83,10 +90,6 @@ impl Stack for LuaStack<'_> {
     fn raw_geti(self, table: i32, key: i32) {
         self.raw_geti(table, key);
     }
-    fn raw_get_address(self, table: i32, address: usize) {
-        self.push_lightuserdata(core::ptr::without_provenance_mut(address));
-        self.raw_get(table);
-    }
     fn raw_seti(self, table: i32, key: i32) {
         self.raw_seti(table, key);
     }
@@ -107,72 +110,123 @@ impl Stack for LuaStack<'_> {
             self.check_integer(3) as i64
         }
     }
-    fn push_pattern_environment(self, index: i32) -> bool {
+    fn pattern_at(&self, index: i32) -> Option<&[u8]> {
         if self.type_at(index) != 7 || !self.get_metatable(index) {
-            return false;
+            return None;
         }
         let is_pattern = self.raw_equal(-1, METATABLE);
         self.pop(1);
         if is_pattern {
-            self.get_fenv(index);
+            self.userdata_bytes(index)
+        } else {
+            None
         }
-        is_pattern
+    }
+    fn push_pattern(self, bytes: &[u8]) {
+        self.push_userdata_bytes(bytes);
+        self.push_value(METATABLE);
+        self.set_metatable(-2);
+    }
+    fn push_environment(self, index: i32) {
+        self.get_fenv(index);
+    }
+    fn set_environment(self, index: i32) {
+        self.pop_fenv(index);
+    }
+    fn new_array(self, values: u32) {
+        self.create_table(values as i32, 0);
+    }
+    fn get(self, table: i32) {
+        self.get_table(table);
+    }
+    fn set_field(self, table: i32, name: &CStr) {
+        self.set_field(table, name);
+    }
+    fn next(self, table: i32) -> bool {
+        self.next(table)
+    }
+    fn check_integer(self, index: i32) -> i64 {
+        self.check_integer(index) as i64
+    }
+    fn check_bytes(&self, index: i32) -> &[u8] {
+        self.check_lstring(index)
+    }
+    fn check_type(self, index: i32, expected: Type) {
+        self.check_type(index, if expected == Type::Table { 5 } else { 6 });
+    }
+    fn no_pattern(self, index: i32) -> MatchError {
+        self.check_udata(index, PATTERN);
+        "malformed pattern".into()
+    }
+    fn push_helper(self, helper: Helper) {
+        self.push_value(match helper {
+            Helper::Equal => EQUAL,
+            Helper::Index => INDEX,
+        });
     }
 }
 
-/// Replaces the function `prepare` in the library table on the top of the
-/// stack, under the name `match`, by the match function that uses it.
-pub(super) fn install(lua: LuaStack) {
-    lua.get_field(-1, c"match");
-    lua.get_field(REGISTRY, c"lpeg-pattern");
-    lua.push_cclosure(lpeg_match, 2);
-    lua.set_field(-2, c"match");
+/// Pushes the library table and enters it as the global `lpeg`.
+pub(super) fn open(lua: LuaStack) {
+    let library = lua.get_top() + 1;
+    let metatable = library + 1;
+    lua.create_table(0, 24);
+    lua.new_metatable(PATTERN);
+    for (place, (name, _)) in reovim_lpeg::FUNCTIONS.iter().enumerate() {
+        lua.push_value(metatable);
+        lua.push_integer(place as isize);
+        lua.push_cclosure(function, 2);
+        let in_metatable = name.to_bytes().starts_with(b"__");
+        lua.set_field(if in_metatable { metatable } else { library }, name);
+    }
+    lua.push_value(metatable);
+    for helper in [
+        &b"local a, b = ... return a == b"[..],
+        b"local t, k = ... return t[k]",
+    ] {
+        lua.load_buffer(helper, c"=lpeg");
+    }
+    lua.push_cclosure(lpeg_match, 3);
+    lua.set_field(library, c"match");
+    lua.push_bytes(b"LPeg 1.1.0");
+    lua.set_field(library, c"version");
+    lua.push_value(library);
+    lua.set_field(metatable, c"__index");
+    lua.set_top(library);
+    lua.push_value(library);
+    lua.set_field(GLOBALS, c"lpeg");
+}
+
+extern "C-unwind" fn function(lua: LuaStack) -> i32 {
+    let place = lua.to_integer(FUNCTION) as usize;
+    let Some((_, function)) = reovim_lpeg::FUNCTIONS.get(place) else {
+        return 0;
+    };
+    finish(lua, reovim_lpeg::call(*function, lua))
 }
 
 extern "C-unwind" fn lpeg_match(lua: LuaStack) -> i32 {
-    let mut outcome = reovim_lpeg::match_pattern(lua);
-    if matches!(outcome, Ok(None)) {
-        prepare(lua);
-        outcome = reovim_lpeg::match_pattern(lua);
-    }
+    finish(lua, reovim_lpeg::match_pattern(lua))
+}
+
+#[inline(always)]
+fn finish(lua: LuaStack, outcome: Result<i32, MatchError>) -> i32 {
     match outcome {
-        Ok(Some(results)) => return results,
-        Ok(None) => lua.raise_error("the pattern has no program"),
+        Ok(results) => return results,
         Err(MatchError::Raised) => {}
+        Err(MatchError::Message(message)) if message.argument != 0 => {
+            let argument = message.argument;
+            let text = CString::new(message.text.into_owned()).unwrap_or_default();
+            return lua.arg_error(argument, &text);
+        }
         Err(MatchError::Message(message)) => {
             // The frame may be full.
             lua.set_top(0);
             lua.push_where(1);
-            lua.push_bytes(message.as_bytes());
+            lua.push_bytes(&message.text);
             drop(message);
             lua.concat(2);
         }
     }
     lua.rethrow_error()
-}
-
-/// Replaces the first argument by a pattern that has its program.
-fn prepare(lua: LuaStack) {
-    if lua.get_top() == 0 {
-        lua.arg_error(1, c"lpeg-pattern expected, got no value");
-    }
-    let arguments = lua.get_top();
-    lua.push_value(PREPARE);
-    lua.push_value(1);
-    lua.call(1, -1);
-    if lua.type_at(arguments + 1) == 1 {
-        let kind = lua.to_integer(arguments + 3);
-        lua.set_top(arguments + 2);
-        if kind < 0 {
-            let message = std::ffi::CString::new(lua.bytes_at(-1)).unwrap_or_default();
-            lua.arg_error(1, &message);
-        }
-        if kind > 0 {
-            lua.push_where(1);
-            lua.insert(-2);
-            lua.concat(2);
-        }
-        lua.rethrow_error();
-    }
-    lua.replace(1);
 }

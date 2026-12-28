@@ -553,7 +553,7 @@ fn run_time<S: Stack>(
         accumulated: false,
         end: 0,
     };
-    eval.push_constant(f);
+    eval.push_constant(*f);
     stack.push_copy(SUBJECT);
     stack.push_number((pos + 1) as f64);
     eval.eval_range(open + 1, buf.caps.len())?;
@@ -566,7 +566,7 @@ fn run_time<S: Stack>(
         Type::None | Type::Nil => None,
         Type::Boolean => stack.bool_at(function).then_some(pos),
         _ => {
-            let p = super::api::lua_integer(stack.number_at(function));
+            let p = lua_integer(stack.number_at(function));
             if p <= pos as i64 || p > inp.bytes.len() as i64 + 1 {
                 return Err("invalid position returned by match-time capture".into());
             }
@@ -626,4 +626,14 @@ fn decode_utf_range(bytes: &[u8]) -> Option<(u32, usize)> {
     (minimum..=0x10ffff)
         .contains(&value)
         .then_some((value, width))
+}
+
+/// LuaJIT truncates finite numbers and gives `INT64_MIN` when one does not fit.
+fn lua_integer(number: f64) -> i64 {
+    const MIN: f64 = i64::MIN as f64;
+    if (MIN..-MIN).contains(&number) {
+        number as i64
+    } else {
+        i64::MIN
+    }
 }

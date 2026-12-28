@@ -10,5 +10,3 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 libc = "0.2"
-mlua = { version = "0.11.6", default-features = false, features = ["luajit"] }
-mlua-sys = { version = "0.10.0", features = ["external"] }

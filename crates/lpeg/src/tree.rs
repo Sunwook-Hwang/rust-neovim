@@ -1,10 +1,10 @@
 //! Pattern trees and their static analyses.
 //!
-//! A pattern is an immutable tree of [`Node`]s shared through `Rc`, so
-//! combining patterns never copies their operands. Sequences and choices
-//! are binary nodes; scripts build long chains of them (`p = p * x` in a
-//! loop), so every analysis walks those spines iteratively and recurses only
-//! into the other node kinds. That recursion is bounded by [`MAX_DEPTH`] and by a
+//! A pattern is an immutable tree of [`Node`]s. It is made from the encoded
+//! form that Lua holds ([`super::encoded`]) when a grammar is closed or a
+//! pattern compiled. Sequences and choices are binary nodes; scripts build long
+//! chains of them (`p = p * x` in a loop), so every analysis walks those spines
+//! iteratively and recurses only into the other node kinds. That recursion is bounded by [`MAX_DEPTH`] and by a
 //! limit on stack usage.
 //!
 //! The analyses follow the definitions of the LPeg paper (Ierusalimschy,
@@ -15,12 +15,7 @@
 //! start a match ([`first`]) and the length of the strings it matches when
 //! that length is fixed ([`fixed_len`]).
 
-use std::collections::HashMap;
 use std::rc::Rc;
-
-use mlua::{Lua, Table, Value};
-
-use super::constant::Constant;
 
 use super::LpErr;
 
@@ -130,6 +125,23 @@ impl CharSet {
     }
 }
 
+/// A Lua value of a pattern: its place in the pattern's environment, 0 for nil.
+#[derive(Clone, Copy)]
+pub(crate) struct Key(pub u16);
+
+impl Key {
+    pub const NIL: Key = Key(0);
+
+    /// The key behind `count` values of another pattern.
+    pub fn shifted(self, count: u32) -> Key {
+        if self.0 == 0 {
+            self
+        } else {
+            Key(self.0.wrapping_add(count as u16))
+        }
+    }
+}
+
 /// Capture kinds, with their data.
 #[derive(Clone)]
 pub(crate) enum Cap {
@@ -138,66 +150,30 @@ pub(crate) enum Cap {
     /// `lpeg.Cp`.
     Position,
     /// `lpeg.Cc` with at least one value.
-    Const(Rc<[Constant]>),
+    Const(Rc<[Key]>),
     /// `lpeg.Carg(n)`, 1-based.
     Arg(u32),
     /// `lpeg.Cb(key)`.
-    Back(Constant),
+    Back(Key),
     /// `lpeg.Cg`, anonymous (`None`) or named.
-    Group(Option<Constant>),
+    Group(Option<Key>),
     /// `lpeg.Ct`.
     Table,
     /// `lpeg.Cs`.
     Subst,
     /// `lpeg.Cf` with its function.
-    Fold(Constant),
-    Accumulator(Constant),
+    Fold(Key),
+    Accumulator(Key),
     /// `patt / n`.
     Num(u32),
     /// `patt / "string"`.
-    Str(Rc<[u8]>),
+    Str(Key),
     /// `patt / table`.
-    Query(Constant),
+    Query(Key),
     /// `patt / function`.
-    Func(Constant),
+    Func(Key),
     /// `lpeg.Cmt` with its function (evaluated during the match).
-    RunTime(Constant),
-}
-
-impl Cap {
-    /// [`Constant::settle`] for all values of the capture.
-    pub fn settle_constants(
-        &mut self,
-        lua: &Lua,
-        environment: &Table,
-        slot: &mut i32,
-    ) -> mlua::Result<()> {
-        match self {
-            Cap::Const(values) => {
-                let mut settled = values.to_vec();
-                for value in &mut settled {
-                    value.settle(lua, environment, slot)?;
-                }
-                *values = settled.into();
-                Ok(())
-            }
-            Cap::Back(value)
-            | Cap::Group(Some(value))
-            | Cap::Fold(value)
-            | Cap::Accumulator(value)
-            | Cap::Query(value)
-            | Cap::Func(value)
-            | Cap::RunTime(value) => value.settle(lua, environment, slot),
-            Cap::Simple
-            | Cap::Position
-            | Cap::Arg(_)
-            | Cap::Group(None)
-            | Cap::Table
-            | Cap::Subst
-            | Cap::Num(_)
-            | Cap::Str(_) => Ok(()),
-        }
-    }
+    RunTime(Key),
 }
 
 /// A pattern tree node.
@@ -230,7 +206,7 @@ pub(crate) enum Node {
     /// A capture around a pattern.
     Capture(Cap, P),
     /// `lpeg.V(key)` not yet bound to a grammar.
-    Open(Constant),
+    Open(Key),
     /// A call to rule `n` of the innermost enclosing grammar.
     Call(u32),
     /// A closed grammar.
@@ -240,7 +216,6 @@ pub(crate) enum Node {
 /// A grammar: rule 0 is the initial rule.
 pub(crate) struct Grammar {
     pub rules: Vec<Rule>,
-    pub keys: Vec<Constant>,
     /// Whether each rule can match the empty string.
     pub nullable: Vec<bool>,
 }
@@ -251,7 +226,24 @@ pub(crate) struct Rule {
 }
 
 fn too_deep() -> LpErr {
-    LpErr::Msg("pattern too complex".into())
+    LpErr::Text("pattern too complex")
+}
+
+/// The operands of a chain of sequences or of a chain of choices, in order.
+fn spine(chain: &Node) -> impl Iterator<Item = &Node> {
+    let is_seq = matches!(chain, Node::Seq(..));
+    let mut next = Some(chain);
+    let mut pending: Vec<&Node> = Vec::new();
+    std::iter::from_fn(move || {
+        let mut node = next.take().or_else(|| pending.pop())?;
+        while let (Node::Seq(left, right), true) | (Node::Choice(left, right), false) =
+            (node, is_seq)
+        {
+            pending.push(right);
+            node = left;
+        }
+        Some(node)
+    })
 }
 
 /// Appends the operands of a chain of sequences (in order) to `out`.
@@ -316,7 +308,7 @@ pub(crate) fn optional_alternatives(p: &P) -> Vec<P> {
 }
 
 // ---------------------------------------------------------------------
-// Constructors with the algebraic simplifications LPeg documents.
+// Analyses.
 
 /// The set matched by a single-character pattern. The pattern that always
 /// fails counts as one, with the empty set.
@@ -329,95 +321,6 @@ pub(crate) fn as_charset(p: &Node) -> Option<CharSet> {
     }
 }
 
-/// `a * b`.
-pub(crate) fn seq(a: P, b: P) -> P {
-    match (&*a, &*b) {
-        (Node::False, _) => a,
-        (Node::True, _) => b,
-        (_, Node::True) => a,
-        _ => Rc::new(Node::Seq(a, b)),
-    }
-}
-
-/// `a + b`. When `a` cannot fail, `b` is unreachable and LPeg drops it
-/// (observable through `lpeg.B` and grammar checks).
-pub(crate) fn choice(a: P, b: P) -> P {
-    if let (Some(x), Some(y)) = (as_charset(&a), as_charset(&b)) {
-        return set_node(x.union(&y));
-    }
-    if nofail(&a, 0) {
-        return a;
-    }
-    match (&*a, &*b) {
-        (Node::False, _) => b,
-        (_, Node::False) => a,
-        _ => Rc::new(Node::Choice(a, b)),
-    }
-}
-
-/// A one-character pattern. The one of the empty set is `false`, so no
-/// [`Node::Set`] is empty.
-pub(crate) fn set_node(s: CharSet) -> P {
-    if s.is_full() {
-        Rc::new(Node::Any(1))
-    } else if s == CharSet::EMPTY {
-        Rc::new(Node::False)
-    } else {
-        Rc::new(Node::Set(s))
-    }
-}
-
-/// `a - b`.
-pub(crate) fn diff(a: P, b: P) -> P {
-    if let (Some(x), Some(y)) = (as_charset(&a), as_charset(&b)) {
-        return set_node(x.minus(&y));
-    }
-    Rc::new(Node::Seq(Rc::new(Node::Not(b)), a))
-}
-
-/// The pattern for `lpeg.P(n)`.
-pub(crate) fn any_n(n: i64) -> P {
-    if n == 0 {
-        Rc::new(Node::True)
-    } else if n > 0 {
-        Rc::new(Node::Any(n as u32))
-    } else {
-        let m = n.unsigned_abs().min(u32::MAX as u64) as u32;
-        Rc::new(Node::Not(Rc::new(Node::Any(m))))
-    }
-}
-
-/// The pattern for a literal string.
-pub(crate) fn literal(s: &[u8]) -> P {
-    match s.len() {
-        0 => Rc::new(Node::True),
-        1 => Rc::new(Node::Set(CharSet::single(s[0]))),
-        _ => Rc::new(Node::Str(s.into())),
-    }
-}
-
-/// `p^n`: at least `n` repetitions when `n >= 0`, at most `-n` otherwise.
-pub(crate) fn repeat(p: P, n: i64) -> Result<P, LpErr> {
-    if n >= 0 {
-        if nullable(&p, &[], 0)? {
-            return Err(LpErr::Msg("loop body may accept empty string".into()));
-        }
-        let mut r = Rc::new(Node::Rep(p.clone()));
-        // The sequence as it is, not simplified as `*` simplifies it
-        // (observed: lpeg.B(P(false)^1) has no fixed length in LPeg).
-        for _ in 0..n {
-            r = Rc::new(Node::Seq(p.clone(), r));
-        }
-        Ok(r)
-    } else {
-        let m = n.unsigned_abs().min(u32::MAX as u64) as u32;
-        Ok(Rc::new(Node::RepMax(p, m)))
-    }
-}
-
-// ---------------------------------------------------------------------
-// Analyses.
-
 /// Whether `p` can succeed without consuming input. `rules` gives the
 /// answer for calls into the enclosing grammar. Open references count as
 /// non-nullable (they are checked again when their grammar is built).
@@ -429,9 +332,7 @@ pub(crate) fn nullable(p: &Node, rules: &[bool], depth: u32) -> Result<bool, LpE
         Node::True => true,
         Node::False | Node::Any(_) | Node::Set(_) | Node::UtfRange(..) | Node::Str(_) => false,
         Node::Seq(..) => {
-            let mut items = Vec::new();
-            flatten_seq(p, &mut items);
-            for it in items {
+            for it in spine(p) {
                 if !nullable(it, rules, depth + 1)? {
                     return Ok(false);
                 }
@@ -439,9 +340,7 @@ pub(crate) fn nullable(p: &Node, rules: &[bool], depth: u32) -> Result<bool, LpE
             true
         }
         Node::Choice(..) => {
-            let mut items = Vec::new();
-            flatten_choice(p, &mut items);
-            for it in items {
+            for it in spine(p) {
                 if nullable(it, rules, depth + 1)? {
                     return Ok(true);
                 }
@@ -468,16 +367,8 @@ fn nofail_in(p: &Node, g: Option<&Grammar>, visiting: &mut Vec<u32>, depth: u32)
     }
     match p {
         Node::True | Node::Rep(_) | Node::RepMax(..) => true,
-        Node::Seq(..) => {
-            let mut items = Vec::new();
-            flatten_seq(p, &mut items);
-            items.iter().all(|it| nofail_in(it, g, visiting, depth + 1))
-        }
-        Node::Choice(..) => {
-            let mut items = Vec::new();
-            flatten_choice(p, &mut items);
-            items.iter().any(|it| nofail_in(it, g, visiting, depth + 1))
-        }
+        Node::Seq(..) => spine(p).all(|it| nofail_in(it, g, visiting, depth + 1)),
+        Node::Choice(..) => spine(p).any(|it| nofail_in(it, g, visiting, depth + 1)),
         Node::And(b) => nofail_in(b, g, visiting, depth + 1),
         Node::Capture(Cap::RunTime(_), _) => false,
         Node::Capture(_, b) => nofail_in(b, g, visiting, depth + 1),
@@ -528,13 +419,7 @@ fn headfail_rules(p: &Node, g: Option<&Grammar>, visiting: &mut Vec<u32>, depth:
                     .iter()
                     .all(|it| nofail_in(it, g, &mut Vec::new(), depth + 1))
         }
-        Node::Choice(..) => {
-            let mut items = Vec::new();
-            flatten_choice(p, &mut items);
-            items
-                .iter()
-                .all(|it| headfail_rules(it, g, visiting, depth + 1))
-        }
+        Node::Choice(..) => spine(p).all(|it| headfail_rules(it, g, visiting, depth + 1)),
         Node::Capture(Cap::RunTime(_), _) => false,
         Node::Capture(_, b) | Node::And(b) => headfail_rules(b, g, visiting, depth + 1),
         Node::Grammar(gr) => {
@@ -900,7 +785,7 @@ pub(crate) fn has_local_captures(p: &Node, depth: u32) -> bool {
 
 /// Errors found while closing a grammar.
 pub(crate) enum GrammarErr {
-    Undefined(Value),
+    Undefined(Key),
     LeftRec(u32),
     TooManyLeftCalls,
     EmptyLoop(u32),
@@ -914,51 +799,34 @@ impl From<LpErr> for GrammarErr {
 }
 
 /// Closes the rules of a grammar.
-pub(crate) struct Resolver<'a> {
-    lua: &'a Lua,
-    /// The rules' names.
-    keys: &'a [Value],
-    /// Whether each rule is called, the initial one by the grammar.
+pub(crate) struct Resolver<F> {
+    /// The rule that a key names.
+    rule: F,
+    /// Whether each rule is called.
     pub called: Vec<bool>,
-    memo: HashMap<*const Node, P>,
 }
 
-impl<'a> Resolver<'a> {
-    pub fn new(lua: &'a Lua, keys: &'a [Value]) -> Resolver<'a> {
-        let mut called = vec![false; keys.len()];
-        called[0] = true;
+impl<F: Fn(Key) -> Option<usize>> Resolver<F> {
+    pub fn new(rules: usize, rule: F) -> Resolver<F> {
         Resolver {
-            lua,
-            keys,
-            called,
-            memo: HashMap::new(),
+            rule,
+            called: vec![false; rules],
         }
     }
 
-    /// Replaces open references by calls. Shared subtrees stay shared.
+    /// Replaces open references by calls.
     pub fn resolve(&mut self, p: &P, depth: u32) -> Result<P, GrammarErr> {
         if too_deep_at(depth) {
             return Err(too_deep().into());
         }
-        let ptr = Rc::as_ptr(p);
-        if let Some(r) = self.memo.get(&ptr) {
-            return Ok(r.clone());
-        }
-        let r = match &**p {
-            Node::Open(key) => {
-                let key = key.get(self.lua).map_err(LpErr::from)?;
-                match self
-                    .keys
-                    .iter()
-                    .position(|candidate| key_eq(candidate, &key))
-                {
-                    Some(index) => {
-                        self.called[index] = true;
-                        Rc::new(Node::Call(index as u32))
-                    }
-                    None => return Err(GrammarErr::Undefined(key)),
+        Ok(match &**p {
+            Node::Open(key) => match (self.rule)(*key) {
+                Some(index) => {
+                    self.called[index] = true;
+                    Rc::new(Node::Call(index as u32))
                 }
-            }
+                None => return Err(GrammarErr::Undefined(*key)),
+            },
             Node::Seq(..) | Node::Choice(..) => {
                 let is_seq = matches!(&**p, Node::Seq(..));
                 // Rebuild the chain from its operands (right-nested).
@@ -1011,9 +879,7 @@ impl<'a> Resolver<'a> {
                 self.rebuild(p, b, depth, move |x| Node::Capture(c, x))?
             }
             _ => p.clone(),
-        };
-        self.memo.insert(ptr, r.clone());
-        Ok(r)
+        })
     }
 
     fn rebuild(
@@ -1030,12 +896,6 @@ impl<'a> Resolver<'a> {
             Rc::new(f(r))
         })
     }
-}
-
-/// Raw equality of table keys (floats with integral values are the same
-/// key as the integer).
-pub(crate) fn key_eq(a: &Value, b: &Value) -> bool {
-    a == b
 }
 
 /// Computes which rules are nullable (least fixed point).
@@ -1107,9 +967,7 @@ fn left_calls(
     Ok(match p {
         Node::True | Node::Behind(..) => true,
         Node::Seq(..) => {
-            let mut items = Vec::new();
-            flatten_seq(p, &mut items);
-            for it in items {
+            for it in spine(p) {
                 if !left_calls(it, nullable_rules, calls, depth + 1)? {
                     return Ok(false);
                 }
@@ -1184,96 +1042,4 @@ fn has_empty_loop(p: &Node, nullable_rules: &[bool], depth: u32) -> Result<bool,
         | Node::Capture(_, b) => has_empty_loop(b, nullable_rules, depth + 1),
         _ => Ok(false),
     }
-}
-
-// Lua values stored alongside a pattern. This limit is observable during composition.
-pub(crate) fn constant_count(root: &Node) -> usize {
-    let mut stack = vec![root];
-    let mut count = 0;
-    while let Some(node) = stack.pop() {
-        match node {
-            Node::Seq(left, right) | Node::Choice(left, right) => {
-                stack.push(left);
-                stack.push(right);
-            }
-            Node::Rep(child)
-            | Node::RepMax(child, _)
-            | Node::Not(child)
-            | Node::And(child)
-            | Node::Behind(child, _) => stack.push(child),
-            Node::Capture(capture, child) => {
-                stack.push(child);
-                count += match capture {
-                    Cap::Const(values) => values.iter().filter(|value| !value.is_nil()).count(),
-                    Cap::Group(Some(_))
-                    | Cap::Back(_)
-                    | Cap::Fold(_)
-                    | Cap::Accumulator(_)
-                    | Cap::Str(_)
-                    | Cap::Query(_)
-                    | Cap::Func(_)
-                    | Cap::RunTime(_) => 1,
-                    _ => 0,
-                };
-            }
-            Node::Grammar(grammar) => {
-                count += grammar.rules.len();
-                stack.extend(grammar.rules.iter().map(|rule| rule.body.as_ref()));
-            }
-            Node::Open(_) => count += 1,
-            _ => (),
-        }
-        if count > usize::from(u16::MAX) {
-            break;
-        }
-    }
-    count
-}
-
-/// Copy the Lua values used by a shared tree into the new userdata's Lua roots.
-pub(crate) fn root_constants(root: &Node, environment: &Table) -> mlua::Result<()> {
-    let mut pending = vec![root];
-    let mut seen = std::collections::HashSet::new();
-    while let Some(node) = pending.pop() {
-        if !seen.insert(node as *const Node) {
-            continue;
-        }
-        match node {
-            Node::Seq(left, right) | Node::Choice(left, right) => {
-                pending.extend([left.as_ref(), right.as_ref()])
-            }
-            Node::Rep(child)
-            | Node::RepMax(child, _)
-            | Node::Not(child)
-            | Node::And(child)
-            | Node::Behind(child, _) => pending.push(child),
-            Node::Capture(capture, child) => {
-                pending.push(child);
-                match capture {
-                    Cap::Const(values) => {
-                        for value in values.iter() {
-                            value.root(environment)?;
-                        }
-                    }
-                    Cap::Group(Some(value))
-                    | Cap::Back(value)
-                    | Cap::Fold(value)
-                    | Cap::Accumulator(value)
-                    | Cap::Query(value)
-                    | Cap::Func(value)
-                    | Cap::RunTime(value) => value.root(environment)?,
-                    _ => {}
-                }
-            }
-            Node::Grammar(grammar) => {
-                for key in &grammar.keys {
-                    key.root(environment)?;
-                }
-                pending.extend(grammar.rules.iter().map(|rule| rule.body.as_ref()));
-            }
-            Node::Open(key) => key.root(environment)?,
-            _ => {}
-        }
-    }
-    Ok(())
 }
