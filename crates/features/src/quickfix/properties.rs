@@ -1,5 +1,5 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
-use super::{Entry, List, Stack, StackKind, control, retired, stacks};
+use super::{Entry, List, Stack, StackKind, control, input::Source, retired, stacks};
 use crate::safe_facade::{DictRef, TypvalRef};
 use crate::value::{self, Dict, List as Values, window};
 use core::{
@@ -8,7 +8,7 @@ use core::{
 };
 use reovim_base::buffer_store::BufferNumber;
 use reovim_state::typed_refs::LiveWindow;
-use std::rc::Rc;
+use std::{ffi::CString, rc::Rc};
 
 pub(super) fn ll_window(w: LiveWindow<'_>) -> bool {
     retired::shows_qf_buf(w) && stacks::shown_in(w) != 0
@@ -140,28 +140,25 @@ fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
     if given.as_list_ptr().is_none() {
         return 0;
     }
-    let errorformat = reovim_base::option_values::ERRORFORMAT.read();
-    let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
-    if let Some(efm) = what.find("efm") {
-        let Some(ptr) = efm.as_str_ptr() else {
-            return 0;
-        };
-        format = ptr.cast_mut();
-    }
+    let format = match what.find("efm") {
+        Some(format) => match format.as_str_ptr().and(format.as_str_bytes()) {
+            Some(format) => Some(CString::new(format).unwrap_or_default()),
+            None => return 0,
+        },
+        None => None,
+    };
     let list = value::List::alloc_new(-3);
     let s = Stack::new_scratch();
     if control::reovim_qf_initialize(
         &s,
         0,
-        ptr::null(),
-        ptr::null_mut(),
-        ptr::from_ref(given.as_raw()).cast_mut(),
-        format,
         true,
-        0,
-        0,
-        ptr::null(),
-        ptr::null_mut(),
+        &control::Intake {
+            source: Source::Value(given.as_raw()),
+            format: format.as_deref(),
+            title: None,
+            encoding: None,
+        },
     ) > 0
     {
         reovim_qf_export_errors(&s, 0, 0, list);

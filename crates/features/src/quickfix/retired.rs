@@ -4,7 +4,6 @@
 
 use super::{Stack, command, parser::Format};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
-pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
 pub(super) use crate::message::internal_error;
 use crate::storage::undo::extmark::Extent;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
@@ -83,10 +82,7 @@ pub(super) fn shows_qf_buf(w: LiveWindow<'_>) -> bool {
         .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
 }
 
-pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
-
 pub const IOSIZE: usize = 1025;
-const OPT_VAL_STRING: i32 = 2;
 pub(super) const OPT_LOCAL: i32 = 2;
 use crate::options::ids::K_OPT_FILETYPE;
 const EVENT_BUFREADPOST: i32 = 13;
@@ -326,7 +322,6 @@ pub(super) const fn empty_ex_cleanup() -> ExCleanup {
 }
 
 // Static callback shims matching the retired `quickfix.c` helpers.
-pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
 
 pub(super) fn reovim_qf_buffer_filetype() {
     let quickfix = crate::options::GivenValue::Text(c"qf");

@@ -11,7 +11,7 @@ use crate::{
     storage::buffer,
     value::{self, Value, window},
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{buf, win};
 use std::{borrow::Cow, ffi::CString};
@@ -303,95 +303,85 @@ fn multiline(code: i32, list: &ListHandle, f: &Fields) -> ParsedLine {
     crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
     ParsedLine::Ignored
 }
-fn line(
-    list: &ListHandle,
-    mut text: *mut u8,
-    mut len: usize,
-    formats: &mut [Format],
-    f: &mut Fields,
-) -> ParsedLine {
-    // SAFETY: `list` is a live `List` and `text` is a mutable NUL-terminated buffer of `len` bytes.
-    unsafe {
-        let mut code = 0;
-        loop {
-            let line = CStr::from_ptr(text.cast());
-            let input = core::slice::from_raw_parts(text, len);
-            let mut rest = None;
-            let start_idx = retired::take_fmt_start_idx().unwrap_or(0);
-            f.valid = true;
-            let mut matched_idx = None;
-            for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
-                code = fmt.prefix as u8 as i32;
-                if parser::parse_fields(
-                    line,
-                    input,
-                    fmt,
-                    f,
-                    list.with(|list| list.multiline),
-                    list.with(|list| list.scan),
-                    &mut rest,
-                ) {
-                    matched_idx = Some(idx);
-                    break;
-                }
+/// Matches `text`, a line with its NUL, with the formats.
+fn line(list: &ListHandle, mut text: &[u8], formats: &mut [Format], f: &mut Fields) -> ParsedLine {
+    let mut code = 0;
+    loop {
+        let line = CStr::from_bytes_until_nul(text).unwrap_or_default();
+        let input = &text[..text.len() - 1];
+        let mut rest = None;
+        let start_idx = retired::take_fmt_start_idx().unwrap_or(0);
+        f.valid = true;
+        let mut matched_idx = None;
+        for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
+            code = fmt.prefix as u8 as i32;
+            if parser::parse_fields(
+                line,
+                input,
+                fmt,
+                f,
+                list.with(|list| list.multiline),
+                list.with(|list| list.scan),
+                &mut rest,
+            ) {
+                matched_idx = Some(idx);
+                break;
             }
-            let tail = rest.map_or(ptr::null_mut(), |at| text.add(at));
-            list.with(|list| list.scan = false);
-            let prefix = FormatPrefix::from_byte(code as u8);
-            if matched_idx.is_none()
-                || matches!(
-                    prefix,
-                    FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
-                )
-            {
-                if matched_idx.is_some() && !list.with(|list| directory_prefix(code, f, list)) {
-                    crate::message::emsg_cstr(c"E379: Missing or empty directory name");
-                    return ParsedLine::Failed;
-                }
-                f.set_nomatch(input);
-                if matched_idx.is_none() {
+        }
+        let tail = rest.map_or(&b""[..], |at| line.to_bytes().get(at..).unwrap_or_default());
+        list.with(|list| list.scan = false);
+        let prefix = FormatPrefix::from_byte(code as u8);
+        if matched_idx.is_none()
+            || matches!(
+                prefix,
+                FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
+            )
+        {
+            if matched_idx.is_some() && !list.with(|list| directory_prefix(code, f, list)) {
+                crate::message::emsg_cstr(c"E379: Missing or empty directory name");
+                return ParsedLine::Failed;
+            }
+            f.set_nomatch(input);
+            if matched_idx.is_none() {
+                list.with(|list| {
+                    list.multiline = false;
+                    list.ignore = false;
+                });
+            }
+        } else if let Some(idx) = matched_idx {
+            if formats[idx].continue_here != 0 {
+                retired::set_fmt_start_idx(Some(idx));
+            }
+            match prefix {
+                FormatPrefix::MultilineStart => {
                     list.with(|list| {
-                        list.multiline = false;
+                        list.multiline = true;
                         list.ignore = false;
                     });
                 }
-            } else if let Some(idx) = matched_idx {
-                if formats[idx].continue_here != 0 {
-                    retired::set_fmt_start_idx(Some(idx));
+                FormatPrefix::MultilineCont | FormatPrefix::MultilineEnd => {
+                    return multiline(code, list, f);
                 }
-                match prefix {
-                    FormatPrefix::MultilineStart => {
-                        list.with(|list| {
-                            list.multiline = true;
-                            list.ignore = false;
-                        });
+                FormatPrefix::FileOpen | FormatPrefix::FilePush | FormatPrefix::FilePop
+                    if list.with(|list| file_prefix(code, f, list, !tail.is_empty()))
+                        == FilePrefix::RescanTail =>
+                {
+                    let white = tail.iter().take_while(|&&c| matches!(c, b' ' | b'\t'));
+                    let start = line.count_bytes() - tail.len() + white.count();
+                    if line.count_bytes() - start >= input.len() {
+                        return ParsedLine::Ignored;
                     }
-                    FormatPrefix::MultilineCont | FormatPrefix::MultilineEnd => {
-                        return multiline(code, list, f);
-                    }
-                    FormatPrefix::FileOpen | FormatPrefix::FilePush | FormatPrefix::FilePop
-                        if list.with(|list| {
-                            file_prefix(code, f, list, !tail.is_null() && *tail != 0)
-                        }) == FilePrefix::RescanTail =>
-                    {
-                        let p = crate::text::reovim_text_skipwhite(tail);
-                        let n = crate::text::length(p);
-                        if n >= len {
-                            return ParsedLine::Ignored;
-                        }
-                        text = p;
-                        len = n;
-                        continue;
-                    }
-                    _ => {}
+                    text = &text[start..=line.count_bytes()];
+                    continue;
                 }
-                if formats[idx].flags == b'-' as i8 {
-                    list.with(|list| list.ignore |= list.multiline);
-                    return ParsedLine::Ignored;
-                }
+                _ => {}
             }
-            return ParsedLine::Entry;
+            if formats[idx].flags == b'-' as i8 {
+                list.with(|list| list.ignore |= list.multiline);
+                return ParsedLine::Ignored;
+            }
         }
+        return ParsedLine::Entry;
     }
 }
 
@@ -484,7 +474,7 @@ pub(super) fn reovim_qf_process_line(
         LineStatus::Eof => return NextLine::Eof,
         LineStatus::Error => return NextLine::Failed,
     }
-    match line(list, s.line_ptr(), s.line_len(), formats, f) {
+    match line(list, s.line(), formats, f) {
         ParsedLine::Entry => {}
         ParsedLine::Ignored => return NextLine::Ignored,
         ParsedLine::Failed => return NextLine::Failed,

@@ -1,5 +1,7 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
-use super::{Entry, EntryMark, HeldValue, List, ListHandle, Stack, control, flow, retired};
+use super::{
+    Entry, EntryMark, HeldValue, List, ListHandle, Stack, control, flow, input::Source, retired,
+};
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
 use crate::value::list_walk::ListWalk;
@@ -322,14 +324,13 @@ fn set_lines(
     if TypvalRef::from_ref(given).as_list_ptr().is_none() {
         return 0;
     }
-    let errorformat = reovim_base::option_values::ERRORFORMAT.read();
-    let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
-    if let Some(efm) = what.find("efm") {
-        let Some(ptr) = efm.as_str_ptr() else {
-            return 0;
-        };
-        format = ptr.cast_mut();
-    }
+    let format = match what.find("efm") {
+        Some(format) => match format.as_str_ptr().and(format.as_str_bytes()) {
+            Some(format) => Some(CString::new(format).unwrap_or_default()),
+            None => return 0,
+        },
+        None => None,
+    };
     if action == 114 || action == 117 {
         l.with(|list| list.free_items());
     }
@@ -337,15 +338,13 @@ fn set_lines(
         control::reovim_qf_initialize(
             s,
             index,
-            ptr::null(),
-            ptr::null_mut(),
-            ptr::from_ref(given).cast_mut(),
-            format,
             false,
-            0,
-            0,
-            ptr::null(),
-            ptr::null_mut(),
+            &control::Intake {
+                source: Source::Value(given),
+                format: format.as_deref(),
+                title: None,
+                encoding: None,
+            },
         ) >= 0,
     )
 }

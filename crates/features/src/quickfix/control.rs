@@ -4,139 +4,127 @@ use super::{
     adjacent::EntryNode,
     flow,
     flow::NextLine,
-    input::State,
+    input::{Source, State},
     parser::{self, Fields},
     retired, stacks,
 };
-use crate::allocation::reovim_xstrdup as duplicate;
 use crate::value::TypedPayload;
-use crate::value::{self, Value};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, win};
-const BUFFER_FORMAT: usize = 10824;
+use core::ffi::{CStr, c_void};
+use reovim_base::option_values::OptionTextRef;
+use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, buf, win};
 
-/// Initializes or appends quickfix/location-list entries from an input source.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn reovim_qf_initialize(
-    stack: &Stack,
-    index: i32,
-    file: *const u8,
-    buffer: *mut c_void,
-    value: *mut Value,
-    format: *mut u8,
-    new: bool,
-    first: i32,
-    last: i32,
-    title: *const u8,
-    encoding: *mut u8,
-) -> i32 {
-    // SAFETY: Caller passes valid `Stack*`, optional source pointers, and main-thread editor state.
-    unsafe {
-        let mut state = State::new();
-        let mut fields = Fields::new();
-        let mut old = None;
-        // Autocommands of a new buffer can change the stack: this stays the place of the list.
-        let mut list = stack.place(index);
-        let mut result = -1;
-        retired::clear_last_buffer();
-        if state.setup(
-            encoding,
-            (!file.is_null()).then(|| core::ffi::CStr::from_ptr(file.cast())),
-            value,
-            buffer,
-            first,
-            last,
-        ) {
-            let adding;
-            if new || index == stack.count.get() {
-                stack.new_list((!title.is_null()).then(|| CStr::from_ptr(title.cast())));
-                list = stack.current_place();
-                adding = false;
-            } else {
-                adding = true;
-                old = list.as_ref().and_then(|place| {
-                    let last = place.with(|list| {
-                        let last = list.entries().len().checked_sub(1)?;
-                        Some(EntryMark::new(list, last))
-                    })?;
-                    Some(place.key(last))
-                });
+/// What a list is made of.
+pub(crate) struct Intake<'a> {
+    pub source: Source<'a>,
+    /// An 'errorformat', or `None` for the option.
+    pub format: Option<&'a CStr>,
+    pub title: Option<&'a CStr>,
+    /// The encoding of the lines when it is not 'encoding'.
+    pub encoding: Option<&'a CStr>,
+}
+
+/// The 'errorformat' for `source`: the one of the buffer with the lines, or for a file that of the
+/// current buffer, or the global one.
+fn option_format(source: Source<'_>) -> OptionTextRef {
+    let buffer = match source {
+        Source::File(_) => reovim_base::live_state::current_buffer(),
+        Source::Lines { buffer, .. } => buffer.get(),
+        Source::Value(_) => None,
+    };
+    buffer
+        .and_then(|buffer| buffer.read_cstr(buf::ERRORFORMAT))
+        .filter(|local| !local.is_empty())
+        .unwrap_or_else(|| reovim_base::option_values::ERRORFORMAT.read())
+}
+
+/// Fills a new list, or with `new` off adds to list `index`. The number of its entries, or a
+/// negative number after an error.
+pub(crate) fn reovim_qf_initialize(stack: &Stack, index: i32, new: bool, from: &Intake<'_>) -> i32 {
+    let mut state = State::new();
+    let mut fields = Fields::new();
+    let mut old = None;
+    // Autocommands of a new buffer can change the stack: this stays the place of the list.
+    let mut list = stack.place(index);
+    let mut result = -1;
+    retired::clear_last_buffer();
+    if state.setup(from.encoding, from.source) {
+        let adding;
+        if new || index == stack.count.get() {
+            stack.new_list(from.title);
+            list = stack.current_place();
+            adding = false;
+        } else {
+            adding = true;
+            old = list.as_ref().and_then(|place| {
+                let last = place.with(|list| {
+                    let last = list.entries().len().checked_sub(1)?;
+                    Some(EntryMark::new(list, last))
+                })?;
+                Some(place.key(last))
+            });
+        }
+        let option;
+        let format_bytes = if let Some(format) = from.format {
+            format.to_bytes()
+        } else {
+            option = option_format(from.source);
+            option.to_bytes()
+        };
+        let mut cached = retired::take_format_cache();
+        let cache_hit = cached
+            .as_ref()
+            .is_some_and(|(cached_fmt, _)| cached_fmt.as_slice() == format_bytes);
+        if !cache_hit {
+            cached = None;
+            retired::set_fmt_start_idx(None);
+            if let Some(parsed) = parser::parse_efm_list(format_bytes) {
+                cached = Some((format_bytes.to_vec(), parsed));
             }
-            let format = if ptr::eq(
-                format,
-                reovim_base::option_values::ERRORFORMAT
-                    .read()
-                    .as_ptr()
-                    .cast(),
-            ) && value.is_null()
-                && !buffer.is_null()
-            {
-                let local = *buffer.add(BUFFER_FORMAT).cast::<*mut u8>();
-                if *local != 0 { local } else { format }
-            } else {
-                format
-            };
-            let format_bytes = CStr::from_ptr(format.cast()).to_bytes();
-            let mut cached = retired::take_format_cache();
-            let cache_hit = cached
-                .as_ref()
-                .is_some_and(|(cached_fmt, _)| cached_fmt.as_slice() == format_bytes);
-            if !cache_hit {
-                cached = None;
-                retired::set_fmt_start_idx(None);
-                if let Some(parsed) = parser::parse_efm_list(format_bytes) {
-                    cached = Some((format_bytes.to_vec(), parsed));
-                }
-            }
-            let mut failed = cached.is_none();
-            if let Some((_, formats)) = cached.as_mut()
-                && let Some(place) = &list
-            {
-                reovim_base::editor_globals::set_got_int(false);
-                while !reovim_base::editor_globals::got_int() {
-                    match flow::reovim_qf_process_line(place, formats, &mut state, &mut fields) {
-                        NextLine::Eof => break,
-                        NextLine::Failed => {
-                            failed = true;
-                            break;
-                        }
-                        NextLine::Added | NextLine::Ignored => {}
-                    }
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                }
-                if !failed {
-                    if !state.has_file_error() {
-                        result = place.with(|list| {
-                            list.none_valid = list.index == 0;
-                            if list.none_valid {
-                                list.select_first();
-                            }
-                            list.count()
-                        });
-                    } else {
-                        crate::message::emsg_cstr(c"E47: Error while reading errorfile");
+        }
+        let mut failed = cached.is_none();
+        if let Some((_, formats)) = cached.as_mut()
+            && let Some(place) = &list
+        {
+            reovim_base::editor_globals::set_got_int(false);
+            while !reovim_base::editor_globals::got_int() {
+                match flow::reovim_qf_process_line(place, formats, &mut state, &mut fields) {
+                    NextLine::Eof => break,
+                    NextLine::Failed => {
                         failed = true;
+                        break;
                     }
+                    NextLine::Added | NextLine::Ignored => {}
+                }
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+            }
+            if !failed {
+                if !state.has_file_error() {
+                    result = place.with(|list| {
+                        list.none_valid = list.index == 0;
+                        if list.none_valid {
+                            list.select_first();
+                        }
+                        list.count()
+                    });
+                } else {
+                    crate::message::emsg_cstr(c"E47: Error while reading errorfile");
+                    failed = true;
                 }
             }
-            retired::set_format_cache(cached);
-            if failed && !adding {
-                if let Some(place) = &list {
-                    place.with(|list| list.clear());
-                }
-                stack.count.set((stack.count.get() - 1).max(0));
-                stack.current.set((stack.current.get() - 1).max(0));
+        }
+        retired::set_format_cache(cached);
+        if failed && !adding {
+            if let Some(place) = &list {
+                place.with(|list| list.clear());
             }
+            stack.count.set((stack.count.get() - 1).max(0));
+            stack.current.set((stack.current.get() - 1).max(0));
         }
-        if list.is_some_and(|place| stack.is_current(&place)) {
-            super::buffer::reovim_qf_buffer_update(stack, old);
-        }
-        // `state` closes its file/conversion on drop.
-        result
     }
+    if list.is_some_and(|place| stack.is_current(&place)) {
+        super::buffer::reovim_qf_buffer_update(stack, old);
+    }
+    result
 }
 
 /// A copy of `entry` for the list of another window, which does not keep its file name.

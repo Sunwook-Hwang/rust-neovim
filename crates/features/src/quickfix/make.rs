@@ -2,11 +2,9 @@
 use super::{command, intake, jump, properties, retired, window_state};
 use crate::{autocmd::dispatch, ex_command::ExCommand, message};
 use core::{ffi::CStr, ptr};
-use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, buf};
+use reovim_state::typed_refs::buf;
 use std::ffi::CString;
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
-const LOCAL_GREPFORMAT: usize = 10800;
-use crate::options::field;
 fn name(cmd: i32) -> Option<&'static CStr> {
     let names = [
         c"make",
@@ -127,15 +125,7 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
 pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
     // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a live stack.
     unsafe {
-        let local = reovim_base::live_state::current_buffer()
-            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::MAKEENCODING))
-            .unwrap_or_default();
-        let makeencoding = reovim_base::option_values::MAKEENCODING.read();
-        let encoding: *mut u8 = if local.is_empty() {
-            makeencoding.as_ptr().cast_mut().cast()
-        } else {
-            local.as_ptr().cast_mut().cast()
-        };
+        let encoding = intake::make_encoding();
         if reovim_qf_make_internal(e.cmdidx) != 0 {
             super::vimgrep::reovim_qf_vimgrep(e);
             return;
@@ -164,28 +154,19 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
         let mut cmd = full_command(e.arg(), &file);
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
         super::stacks::enter();
-        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
-        let grepformat = reovim_base::option_values::GREPFORMAT.read();
-        let format = if IDS[..2].contains(&e.cmdidx) {
-            errorformat.as_ptr().cast_mut().cast()
-        } else {
-            let local = *field::<*mut u8>(
-                reovim_base::live_state::current_buffer_ptr(),
-                LOCAL_GREPFORMAT,
-            );
-            if *local != 0 {
-                local
-            } else {
-                grepformat.as_ptr().cast_mut().cast()
-            }
-        };
+        let format = (!IDS[..2].contains(&e.cmdidx)).then(|| {
+            reovim_base::live_state::current_buffer()
+                .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::GREPFORMAT))
+                .filter(|local| !local.is_empty())
+                .unwrap_or_else(|| reovim_base::option_values::GREPFORMAT.read())
+        });
         let result = command::reovim_qf_command_initialize(
             win,
-            file.as_ptr().cast(),
-            format,
-            i32::from(!IDS[4..].contains(&e.cmdidx)),
-            command::title_of(e.line()).as_ptr().cast(),
-            encoding,
+            &file,
+            format.as_deref(),
+            !IDS[4..].contains(&e.cmdidx),
+            &command::title_of(e.line()),
+            &encoding,
         );
         if let Some(s) = command::filled_stack(win) {
             if result >= 0 {

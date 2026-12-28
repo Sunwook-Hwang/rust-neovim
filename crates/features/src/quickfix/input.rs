@@ -1,20 +1,18 @@
 //! Quickfix line input state owns its growing Rust `Vec<u8>` buffer and conversion descriptor.
 use super::retired;
 use crate::{
+    filesystem::descriptors,
     safe_facade::{TypvalKind, TypvalRef},
     storage::memline,
     value::{Value, list_walk::ListWalk},
 };
-use core::{
-    ffi::c_void,
-    ptr::{self, NonNull},
-};
+use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::conversion::Conversion;
-use reovim_base::typed_refs::LiveBuffer;
+use std::fs::File;
+use std::io::{BufRead, BufReader, ErrorKind};
 
 const MAX_LINE: usize = 4096;
-const EINTR: i32 = 4;
 
 /// Bounds a quickfix input line length to `MAX_LINE - 1` when exceeding `MAX_LINE`.
 #[inline]
@@ -96,25 +94,47 @@ fn prepare_growing_buf<'a>(growing: &'a mut Vec<u8>, length: &mut usize, n: usiz
     &mut growing[..=len]
 }
 
-/// Reads up to `dst.len() - 1` bytes from `file` via `fgets`, retrying on `EINTR`.
-/// Returns `Some(c_str_len)` on success, or `None` on EOF/error.
-fn fgets_retry(file: NonNull<c_void>, dst: &mut [u8]) -> Option<usize> {
-    if dst.is_empty() {
-        return None;
-    }
-    // SAFETY: `file` is a live C `FILE*` and `dst` is a writable buffer of `dst.len()` bytes.
-    unsafe {
-        loop {
-            *retired::reovim_qf_input_errno() = 0;
-            if !retired::fgets(dst.as_mut_ptr(), dst.len() as i32, file.as_ptr()).is_null() {
+/// An errorfile. After a read error there are no more lines.
+struct ErrorFile {
+    file: BufReader<File>,
+    failed: bool,
+}
+
+impl ErrorFile {
+    /// Reads a line, or the part of it that fits with a NUL, as C `fgets()` does. The length up to
+    /// the first NUL, or `None` at the end or after an error.
+    fn read_part(&mut self, dst: &mut [u8]) -> Option<usize> {
+        let room = dst.len().checked_sub(1)?;
+        let mut len = 0;
+        while len < room {
+            let ready = match self.file.fill_buf() {
+                Ok(ready) => ready,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    self.failed = true;
+                    return None;
+                }
+            };
+            if ready.is_empty() {
                 break;
             }
-            if *retired::reovim_qf_input_errno() != EINTR {
-                return None;
+            let ready = &ready[..ready.len().min(room - len)];
+            let (part, _) = split_next_line(ready)?;
+            let taken = part.len();
+            let ends = part.ends_with(b"\n");
+            dst[len..len + taken].copy_from_slice(part);
+            self.file.consume(taken);
+            len += taken;
+            if ends {
+                break;
             }
         }
+        if len == 0 {
+            return None;
+        }
+        dst[len] = 0;
+        Some(cstr_len(dst))
     }
-    Some(cstr_len(dst))
 }
 
 /// Outcome of reading the next input line for quickfix parsing.
@@ -127,7 +147,7 @@ pub(super) enum LineStatus {
 
 enum InputSource {
     None,
-    File(NonNull<c_void>),
+    File(ErrorFile),
     String {
         bytes: Vec<u8>,
         pos: usize,
@@ -141,6 +161,20 @@ enum InputSource {
         last: i32,
     },
     UnsupportedValue,
+}
+
+/// Where the lines of a list come from.
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    /// The file with this name; `-` is stdin.
+    File(&'a CStr),
+    /// The lines of a String, or the Strings of a List.
+    Value(&'a Value),
+    Lines {
+        buffer: BufferNumber,
+        first: i32,
+        last: i32,
+    },
 }
 
 pub(super) struct State {
@@ -160,29 +194,15 @@ impl State {
         }
     }
 
+    /// The line with its NUL. Both can be followed by what a removed line end or BOM left over.
     #[inline]
-    pub(super) fn line_ptr(&self) -> *mut u8 {
-        if self.growing.is_empty() {
-            ptr::null_mut()
-        } else {
-            self.growing.as_ptr().cast_mut()
-        }
+    pub(super) fn line(&self) -> &[u8] {
+        self.growing.get(..=self.length).unwrap_or(b"\0")
     }
 
-    #[inline]
-    pub(super) const fn line_len(&self) -> usize {
-        self.length
-    }
-
-    /// Returns `true` when reading from an open file stream encountered a C `ferror`.
-    pub(super) fn has_file_error(&self) -> bool {
-        match self.source {
-            InputSource::File(file) => {
-                // SAFETY: `file` is a live `FILE*` owned by `self`.
-                unsafe { retired::ferror(file.as_ptr()) != 0 }
-            }
-            _ => false,
-        }
+    /// Whether the errorfile could not be read to its end.
+    pub(super) const fn has_file_error(&self) -> bool {
+        matches!(&self.source, InputSource::File(file) if file.failed)
     }
 
     fn prepare_growing(&mut self, n: usize) -> &mut [u8] {
@@ -260,12 +280,15 @@ impl State {
         }
     }
 
-    fn read_file(&mut self, file: NonNull<c_void>) -> LineStatus {
+    fn read_file(&mut self) -> LineStatus {
+        let InputSource::File(file) = &mut self.source else {
+            return LineStatus::Eof;
+        };
         let initial_cap = initial_file_read_cap(self.growing.len());
         if self.growing.len() < retired::IOSIZE {
             self.growing.resize(retired::IOSIZE, 0);
         }
-        let Some(len) = fgets_retry(file, &mut self.growing[..retired::IOSIZE]) else {
+        let Some(len) = file.read_part(&mut self.growing[..retired::IOSIZE]) else {
             self.length = 0;
             self.growing.clear();
             return LineStatus::Eof;
@@ -278,7 +301,7 @@ impl State {
             let mut n = len;
             self.growing[n] = 0;
             let mut discard = false;
-            while let Some(chunk_len) = fgets_retry(file, &mut self.growing[n..cap]) {
+            while let Some(chunk_len) = file.read_part(&mut self.growing[n..cap]) {
                 n += chunk_len;
                 if n > 0 && self.growing[n - 1] == b'\n' {
                     break;
@@ -294,7 +317,7 @@ impl State {
             }
             if discard {
                 let mut scratch = [0u8; retired::IOSIZE];
-                while let Some(chunk_len) = fgets_retry(file, &mut scratch) {
+                while let Some(chunk_len) = file.read_part(&mut scratch) {
                     if chunk_len < retired::IOSIZE - 1 || scratch[retired::IOSIZE - 2] == b'\n' {
                         break;
                     }
@@ -313,7 +336,7 @@ impl State {
 
     pub(super) fn next_line(&mut self) -> LineStatus {
         let status = match &self.source {
-            InputSource::File(file) => self.read_file(*file),
+            InputSource::File(_) => self.read_file(),
             InputSource::String { .. } => self.read_string(),
             InputSource::List(_) => self.read_list(),
             InputSource::Buffer { buf, current, last } => self.read_buffer(*buf, *current, *last),
@@ -325,87 +348,101 @@ impl State {
         }
         if self.length > 0 && self.growing[self.length - 1] == b'\n' {
             self.growing[self.length - 1] = 0;
+            // C reads the file in text mode there.
+            if cfg!(windows)
+                && matches!(self.source, InputSource::File(_))
+                && self.length > 1
+                && self.growing[self.length - 2] == b'\r'
+            {
+                self.growing[self.length - 2] = 0;
+            }
         }
         strip_utf8_bom_in_place(&mut self.growing[..=self.length]);
         LineStatus::Line
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn setup(
-        &mut self,
-        enc: *mut u8,
-        path: Option<&core::ffi::CStr>,
-        v: *mut Value,
-        b: *mut c_void,
-        first: i32,
-        last: i32,
-    ) -> bool {
-        // SAFETY: Caller passes valid optional C strings, `Value*`, and `buf_T*` on the editor thread.
-        unsafe {
-            self.conversion = Conversion::None;
-            if !enc.is_null() && *enc != 0 {
-                self.conversion = Conversion::new(
-                    core::ffi::CStr::from_ptr(enc.cast()).to_bytes(),
+    /// Opens `source`; `encoding` is that of its lines when it is not 'encoding'.
+    pub(super) fn setup(&mut self, encoding: Option<&CStr>, source: Source<'_>) -> bool {
+        self.conversion = encoding
+            .filter(|encoding| !encoding.is_empty())
+            .and_then(|encoding| {
+                Conversion::new(
+                    encoding.to_bytes(),
                     reovim_base::option_values::ENCODING.read().to_bytes(),
                 )
-                .unwrap_or_default();
-            }
-            if let Some(path) = path {
-                let is_stdin = path.to_bytes() == b"-";
-                let file = if is_stdin {
-                    retired::fdopen(retired::os_open_stdin_fd(), c"r".as_ptr().cast())
+            })
+            .unwrap_or_default();
+        self.source = match source {
+            Source::File(path) => {
+                let file = if path == c"-" {
+                    descriptors::open_stdin()
                 } else {
-                    crate::filesystem::reovim_os_fopen(path.as_ptr().cast(), c"r".as_ptr().cast())
+                    descriptors::open_to_read(path)
                 };
-                let Some(file) = NonNull::new(file) else {
+                let Ok(file) = file else {
                     crate::message::semsg_fmt(
                         c"E40: Can't open errorfile %s",
                         &[crate::message::FormatArg::Str(path)],
                     );
                     return false;
                 };
-                self.source = InputSource::File(file);
-            } else if let Some(tv) = v.as_ref().map(TypvalRef::from_ref) {
-                self.source = match tv.kind() {
+                InputSource::File(ErrorFile {
+                    file: BufReader::new(file),
+                    failed: false,
+                })
+            }
+            Source::Value(value) => {
+                let value = TypvalRef::from_ref(value);
+                match value.kind() {
                     TypvalKind::String => InputSource::String {
-                        bytes: tv.as_str_bytes().unwrap_or(b"").to_vec(),
+                        bytes: value.as_str_bytes().unwrap_or(b"").to_vec(),
                         pos: 0,
                     },
-                    TypvalKind::List => InputSource::List(ListWalk::new(tv.as_raw())),
+                    TypvalKind::List => InputSource::List(ListWalk::new(value.as_raw())),
                     _ => InputSource::UnsupportedValue,
-                };
-            } else {
-                self.source = InputSource::Buffer {
-                    buf: BufferNumber::of_opt(LiveBuffer::from_raw(b)),
-                    current: first,
-                    last,
-                };
+                }
             }
-            true
-        }
-    }
-
-    pub(super) fn cleanup(&mut self) {
-        self.growing.clear();
-        self.length = 0;
-        let prev_source = core::mem::replace(&mut self.source, InputSource::None);
-        self.conversion = Conversion::None;
-        if let InputSource::File(file) = prev_source {
-            // SAFETY: The state owned the file, and nothing uses it after this.
-            unsafe { retired::fclose(file.as_ptr()) };
-        }
-    }
-}
-
-impl Drop for State {
-    fn drop(&mut self) {
-        self.cleanup();
+            Source::Lines {
+                buffer,
+                first,
+                last,
+            } => InputSource::Buffer {
+                buf: buffer,
+                current: first,
+                last,
+            },
+        };
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_of_a_file_is_read_in_parts_like_fgets() {
+        let path = std::env::temp_dir().join(format!("rvi-qf-input-{}", std::process::id()));
+        std::fs::write(&path, b"abcdef\n\nx\0y\nend").unwrap();
+        let mut file = ErrorFile {
+            file: BufReader::with_capacity(2, File::open(&path).unwrap()),
+            failed: false,
+        };
+        let mut part = [0xffu8; 5];
+        let mut parts = Vec::new();
+        while let Some(len) = file.read_part(&mut part) {
+            parts.push(part[..len].to_vec());
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(parts, [&b"abcd"[..], b"ef\n", b"\n", b"x", b"end"]);
+        assert!(!file.failed);
+        // A directory opens, but cannot be read.
+        if let Ok(directory) = File::open(std::env::temp_dir()) {
+            file.file = BufReader::new(directory);
+            assert_eq!(file.read_part(&mut part), None);
+            assert!(file.failed);
+        }
+    }
 
     #[test]
     fn cap_line_len_matches_neovim_max_line_boundary() {
@@ -453,19 +490,12 @@ mod tests {
     }
 
     #[test]
-    fn state_new_defaults_and_idempotent_cleanup() {
+    fn state_starts_with_an_empty_line() {
         let mut state = State::new();
-        assert!(state.line_ptr().is_null());
-        assert_eq!(state.line_len(), 0);
+        assert_eq!(state.line(), b"\0");
         assert!(!state.has_file_error());
         state.prepare_growing(16);
-        assert_eq!(state.line_len(), 16);
-        state.cleanup();
-        assert!(state.growing.is_empty());
-        assert!(state.line_ptr().is_null());
-        assert_eq!(state.line_len(), 0);
-        assert!(!state.has_file_error());
-        // Drop calls `cleanup` again safely.
+        assert_eq!(state.line().len(), 17);
     }
 
     #[test]
@@ -495,7 +525,6 @@ mod tests {
             pos: 0,
         };
         assert_eq!(state.next_line(), LineStatus::Line);
-        assert!(!state.line_ptr().is_null());
         assert_eq!(&state.growing[..6], b"line1\0");
 
         assert_eq!(state.next_line(), LineStatus::Line);

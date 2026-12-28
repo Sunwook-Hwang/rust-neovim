@@ -1,5 +1,7 @@
 //! File, buffer and expression intake preserves autocommand and list lifetimes.
-use super::{List, Stack, command, control, jump, properties, retired, window_state};
+use super::{
+    List, Stack, command, control, input::Source, jump, properties, retired, window_state,
+};
 use crate::{
     autocmd::dispatch,
     ex_command::ExCommand,
@@ -8,7 +10,9 @@ use crate::{
     value::{self, Value, window},
 };
 use core::ptr;
-use reovim_state::typed_refs::{BufferRef, buf};
+use reovim_base::{buffer_store::BufferNumber, option_values::OptionTextRef};
+use reovim_state::typed_refs::{BufferRef, buf, win};
+use std::ffi::CString;
 const IDS: [i32; 18] = [
     65, 68, 51, 233, 236, 218, 55, 69, 49, 221, 237, 217, 64, 70, 50, 232, 238, 216,
 ];
@@ -124,6 +128,13 @@ fn new_list(cmd: i32, group: usize) -> bool {
 fn jumps(cmd: i32, group: usize) -> bool {
     cmd == IDS[group * 6] || cmd == IDS[group * 6 + 3]
 }
+/// 'makeencoding' in the current buffer.
+pub(super) fn make_encoding() -> OptionTextRef {
+    reovim_base::live_state::current_buffer()
+        .and_then(|buffer| buffer.read_cstr(buf::MAKEENCODING))
+        .filter(|local| !local.is_empty())
+        .unwrap_or_else(|| reovim_base::option_values::MAKEENCODING.read())
+}
 /// `:cfile`, `:cgetfile`, `:caddfile` and their `:l...` forms.
 pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
     if !pre(e.cmdidx, 0, false) {
@@ -132,30 +143,18 @@ pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
     if !e.arg().is_empty() {
         options::set_direct(ERRORFILE_OPTION, GivenValue::Text(e.arg_cstr()), 0, 0);
     }
-    let local = reovim_base::live_state::current_buffer()
-        .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::MAKEENCODING))
-        .unwrap_or_default();
-    let makeencoding = reovim_base::option_values::MAKEENCODING.read();
-    let encoding: *mut u8 = if local.is_empty() {
-        makeencoding.as_ptr().cast_mut().cast()
-    } else {
-        local.as_ptr().cast_mut().cast()
-    };
+    let encoding = make_encoding();
     let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
         .then(crate::value::window::host::curwin_id)
         .flatten();
     super::stacks::enter();
     let result = command::reovim_qf_command_initialize(
         win,
-        reovim_base::option_values::ERRORFILE.read().as_ptr().cast(),
-        reovim_base::option_values::ERRORFORMAT
-            .read()
-            .as_ptr()
-            .cast_mut()
-            .cast(),
-        i32::from(new_list(e.cmdidx, 0)),
-        command::title_of(e.line()).as_ptr().cast(),
-        encoding,
+        &reovim_base::option_values::ERRORFILE.read(),
+        None,
+        new_list(e.cmdidx, 0),
+        &command::title_of(e.line()),
+        &encoding,
     );
     let Some(s) = command::filled_stack(win) else {
         super::stacks::leave();
@@ -171,36 +170,37 @@ pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
     }
     super::stacks::leave();
 }
-fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::BufferRef> {
-    // SAFETY: Caller guarantees `e` and `e.arg` are valid on the editor main thread.
-    unsafe {
-        let b = match parse_buffer_arg(e.arg()) {
-            BufferArgTarget::Current => reovim_base::live_state::current_buffer_ptr(),
-            BufferArgTarget::Number(nr) => window::reovim_buflist_findnr(nr),
-            BufferArgTarget::Invalid => ptr::null_mut(),
-        };
-        let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) else {
-            intake_error(0);
-            return None;
-        };
-        let lines = &*field::<Lines>(b, crate::storage::memline::LINES_OFFSET);
-        if lines.file.is_none() {
-            intake_error(1);
-            return None;
-        }
-        let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, lines.count())
-        else {
-            if e.addr_count == 0 {
-                e.set_line1(1);
-                e.set_line2(lines.count());
-            }
-            intake_error(2);
-            return None;
-        };
-        e.set_line1(l1);
-        e.set_line2(l2);
-        Some(buf_ref)
+fn buffer_args(e: &mut ExCommand<'_>) -> Option<BufferNumber> {
+    let number = match parse_buffer_arg(e.arg()) {
+        BufferArgTarget::Current => BufferNumber::of_opt(reovim_base::live_state::current_buffer()),
+        // The number 0 is the alternate file.
+        BufferArgTarget::Number(0) => BufferNumber::from(
+            crate::value::window::host::curwin_live()
+                .map_or(0, |window| window.read(win::ALT_FNUM)),
+        ),
+        BufferArgTarget::Number(number) => BufferNumber::from(number),
+        BufferArgTarget::Invalid => BufferNumber::from(0),
+    };
+    let Some(buffer) = number.get() else {
+        intake_error(0);
+        return None;
+    };
+    if !buffer.is_loaded() {
+        intake_error(1);
+        return None;
     }
+    let count = buffer.line_count();
+    let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, count) else {
+        if e.addr_count == 0 {
+            e.set_line1(1);
+            e.set_line2(count);
+        }
+        intake_error(2);
+        return None;
+    };
+    e.set_line1(l1);
+    e.set_line2(l2);
+    Some(number)
 }
 /// `:cbuffer`, `:cgetbuffer`, `:caddbuffer` and their `:l...` forms.
 pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
@@ -208,38 +208,29 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
         return;
     }
     let (s, win) = command::allocated_stack(e.cmdidx);
-    let Some(buf_ref) = buffer_args(e) else {
+    let Some(buffer) = buffer_args(e) else {
         return;
     };
-    let b = buf_ref.as_ptr();
-    let typed = command::title_of(e.line());
-    let mut title: *const u8 = typed.as_ptr().cast();
-    let mut with_name = Vec::new();
-    let short = reovim_base::typed_refs::LiveBuffer::find(b)
-        .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::SFNAME));
+    let mut title = command::title_of(e.line());
+    let short = buffer
+        .get()
+        .and_then(|buffer| buffer.read_cstr(buf::SFNAME));
     if let Some(short) = short {
-        with_name.resize(retired::IOSIZE, 0);
-        format_buffer_title(&mut with_name, typed.to_bytes(), short.to_bytes());
-        title = with_name.as_ptr();
+        title = buffer_title(title.to_bytes(), short.to_bytes());
     }
     super::stacks::enter();
-    let mut result = control::reovim_qf_initialize(
-        &s,
-        s.current.get(),
-        ptr::null(),
-        b,
-        ptr::null_mut(),
-        reovim_base::option_values::ERRORFORMAT
-            .read()
-            .as_ptr()
-            .cast_mut()
-            .cast(),
-        new_list(e.cmdidx, 1),
-        e.line1,
-        e.line2,
-        title,
-        ptr::null_mut(),
-    );
+    let from = control::Intake {
+        source: Source::Lines {
+            buffer,
+            first: e.line1,
+            last: e.line2,
+        },
+        format: None,
+        title: Some(&title),
+        encoding: None,
+    };
+    let new = new_list(e.cmdidx, 1);
+    let mut result = control::reovim_qf_initialize(&s, s.current.get(), new, &from);
     if s.is_empty() {
         super::stacks::leave();
         return;
@@ -248,10 +239,11 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
         s.with_current(|l| l.bump_changed());
     }
     let id = s.current_id();
-    let previous = reovim_base::live_state::current_buffer_ptr();
+    let current = || BufferNumber::of_opt(reovim_base::live_state::current_buffer());
+    let previous = current();
     if name(e.cmdidx, 1).is_some() {
         apply(e.cmdidx, 1, true, true);
-        if reovim_base::live_state::current_buffer_ptr() != previous {
+        if current() != previous {
             result = 0;
         }
     }
@@ -267,23 +259,14 @@ fn expr_core(e: &ExCommand<'_>, tv: &mut Value) -> i32 {
         return 0;
     }
     super::stacks::enter();
-    let result = control::reovim_qf_initialize(
-        &s,
-        s.current.get(),
-        ptr::null(),
-        ptr::null_mut(),
-        tv,
-        reovim_base::option_values::ERRORFORMAT
-            .read()
-            .as_ptr()
-            .cast_mut()
-            .cast(),
-        new_list(e.cmdidx, 2),
-        0,
-        0,
-        command::title_of(e.line()).as_ptr().cast(),
-        ptr::null_mut(),
-    );
+    let from = control::Intake {
+        source: Source::Value(tv),
+        format: None,
+        title: Some(&command::title_of(e.line())),
+        encoding: None,
+    };
+    let new = new_list(e.cmdidx, 2);
+    let result = control::reovim_qf_initialize(&s, s.current.get(), new, &from);
     if s.is_empty() {
         super::stacks::leave();
         return 0;
@@ -310,19 +293,11 @@ pub fn reovim_qf_intake_expr(e: &mut ExCommand<'_>) {
     }
 }
 
-fn format_buffer_title(dst: &mut [u8], title: &[u8], short_name: &[u8]) -> usize {
-    if dst.is_empty() {
-        return 0;
-    }
-    let max_len = dst.len() - 1;
-    let mut pos = 0usize;
-    for part in [title, b" (".as_slice(), short_name, b")".as_slice()] {
-        let take = part.len().min(max_len - pos);
-        dst[pos..pos + take].copy_from_slice(&part[..take]);
-        pos += take;
-    }
-    dst[pos] = 0;
-    pos
+/// `title (short_name)`, at most `IOSIZE` with its NUL.
+fn buffer_title(title: &[u8], short_name: &[u8]) -> CString {
+    let mut text = [title, b" (", short_name, b")"].concat();
+    text.truncate(retired::IOSIZE - 1);
+    CString::new(text).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -369,13 +344,10 @@ mod tests {
     }
 
     #[test]
-    fn format_buffer_title_preserves_raw_bytes_and_truncates() {
-        let mut buf = [0xffu8; 32];
-        let n = super::format_buffer_title(&mut buf, b":cbuffer", b"a\xff.txt");
-        assert_eq!(&buf[..n + 1], b":cbuffer (a\xff.txt)\0");
-
-        let mut small = [0xffu8; 8];
-        let n = super::format_buffer_title(&mut small, b":cb", b"file");
-        assert_eq!(&small[..n + 1], b":cb (fi\0");
+    fn buffer_title_keeps_raw_bytes_and_fits_iosize() {
+        let title = super::buffer_title(b":cbuffer", b"a\xff.txt");
+        assert_eq!(title.as_bytes(), b":cbuffer (a\xff.txt)");
+        let long = super::buffer_title(b":cb", &[b'x'; 2 * super::retired::IOSIZE]);
+        assert_eq!(long.as_bytes_with_nul().len(), super::retired::IOSIZE);
     }
 }

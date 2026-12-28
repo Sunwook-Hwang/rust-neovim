@@ -3,14 +3,19 @@ use super::stacks;
 use super::{
     List, Stack,
     adjacent::{EntryNode, count_valid_entries, count_valid_index},
-    buffer, control, lifecycle, properties, retired,
+    buffer, control,
+    input::Source,
+    lifecycle, properties, retired,
 };
 use crate::{
     ex_command::ExCommand,
     safe_facade::{TypvalKind, TypvalMut, TypvalRef},
     value::{self, Value, window},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
 use std::ffi::CString;
@@ -283,54 +288,44 @@ pub(crate) fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-#[allow(clippy::too_many_arguments)]
+/// Reads the file `file` into the stack of the window `w`, or into the global one.
 pub(crate) fn reovim_qf_command_initialize(
     w: Option<WindowId>,
-    file: *const u8,
-    format: *mut u8,
-    new: i32,
-    title: *const u8,
-    encoding: *mut u8,
+    file: &CStr,
+    format: Option<&CStr>,
+    new: bool,
+    title: &CStr,
+    encoding: &CStr,
 ) -> i32 {
     let s = stack_to_fill(w);
-    let curbuf = window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-    control::reovim_qf_initialize(
-        &s,
-        s.current.get(),
-        file,
-        curbuf,
-        ptr::null_mut(),
+    let from = control::Intake {
+        source: Source::File(file),
         format,
-        new != 0,
-        0,
-        0,
-        title,
-        encoding,
-    )
+        title: Some(title),
+        encoding: Some(encoding),
+    };
+    control::reovim_qf_initialize(&s, s.current.get(), new, &from)
 }
 
-/// The title of a list made by the command line `line`: `:<line>`, at most `IOSIZE` with its NUL.
-/// `:helpgrep` cuts its line at the language, `pat@en`, with a NUL: the title ends there.
 /// Reads 'errorfile' into a new quickfix list at startup; negative after an error.
 pub(crate) fn read_errorfile() -> i32 {
     let errorfile = reovim_base::option_values::ERRORFILE.read();
-    let errorformat = reovim_base::option_values::ERRORFORMAT.read();
     let makeencoding = reovim_base::option_values::MAKEENCODING.read();
     let mut title = [0u8; retired::IOSIZE];
     let message = [b"cfile ", errorfile.to_bytes()].concat();
     crate::message::copy_fixed_message(&mut title, &message);
     reovim_qf_command_initialize(
         None,
-        errorfile.as_ptr().cast(),
-        errorformat.as_ptr().cast_mut().cast(),
-        1,
-        title.as_ptr(),
-        makeencoding.as_ptr().cast_mut().cast(),
+        &errorfile,
+        None,
+        true,
+        CStr::from_bytes_until_nul(&title).unwrap_or_default(),
+        &makeencoding,
     )
 }
 
+/// The title of a list made by the command line `line`: `:<line>`, at most `IOSIZE` with its NUL.
+/// `:helpgrep` cuts its line at the language, `pat@en`, with a NUL: the title ends there.
 pub(super) fn title_of(line: &[u8]) -> CString {
     let end = line
         .iter()
