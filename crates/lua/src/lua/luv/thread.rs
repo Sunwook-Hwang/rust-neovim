@@ -98,11 +98,7 @@ pub(super) fn register(s: LuvStack) {
     s.register_safe_functions(FUNCTIONS);
 }
 
-#[repr(C)]
-struct ThreadOptions {
-    flags: u32,
-    stack_size: usize,
-}
+use native_thread::ThreadOptions;
 
 struct ThreadStart {
     code: Vec<u8>,
@@ -153,7 +149,7 @@ unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
         };
         if let Some(n) = entry {
             if !n.thread.is_null() && (*n.thread).tid != 0 {
-                native_thread::uv_thread_join(&raw mut (*n.thread).tid);
+                native_thread::uv_thread_join((*n.thread).tid);
                 (*n.thread).tid = 0;
             }
             let s = LuvStack::from_raw(n.owner_l);
@@ -295,29 +291,27 @@ fn luv_new_thread(s: LuvStack) -> i32 {
                 args: captured.args,
                 notify: notify_raw,
             }));
-            let status = native_thread::uv_thread_create_ex(
-                &raw mut (*thread).tid,
-                (&raw const options).cast(),
-                run_thread,
-                args.cast(),
-            );
-            if status < 0 {
-                drop(Box::from_raw(args));
-                NOTIFICATIONS
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(ThreadNotify {
-                        handle: notify_raw.addr(),
-                        thread: ptr::null_mut(),
-                        owner_l,
-                        thread_ref: NOREF,
-                        parent_refs: Vec::new(),
-                        _storage: notify_storage,
-                    });
-                libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
-                Err(status)
-            } else {
-                Ok(notify_storage)
+            match native_thread::uv_thread_create_ex(Some(&options), run_thread, args.cast()) {
+                Ok(tid) => {
+                    (*thread).tid = tid;
+                    Ok(notify_storage)
+                }
+                Err(status) => {
+                    drop(Box::from_raw(args));
+                    NOTIFICATIONS
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(ThreadNotify {
+                            handle: notify_raw.addr(),
+                            thread: ptr::null_mut(),
+                            owner_l,
+                            thread_ref: NOREF,
+                            parent_refs: Vec::new(),
+                            _storage: notify_storage,
+                        });
+                    libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
+                    Err(status)
+                }
             }
         }
     };
@@ -366,9 +360,9 @@ fn finish_thread(s: LuvStack, detach: bool) -> i32 {
     // before it reaches `pthread_join`/`pthread_detach`.
     unsafe {
         let status = if detach {
-            native_thread::uv_thread_detach(&raw mut (*th).tid)
+            native_thread::uv_thread_detach((*th).tid)
         } else {
-            native_thread::uv_thread_join(&raw mut (*th).tid)
+            native_thread::uv_thread_join((*th).tid)
         };
         if status < 0 {
             return s.push_error(status);
@@ -387,42 +381,33 @@ fn luv_thread_detach(s: LuvStack) -> i32 {
     finish_thread(s, true)
 }
 
-fn call_live_thread_op<A>(s: LuvStack, arg: A, op: unsafe fn(usize, A) -> i32) -> Result<(), i32> {
+fn call_live_thread_arg<A, R>(
+    s: LuvStack,
+    arg: A,
+    op: unsafe fn(usize, A) -> Result<R, i32>,
+) -> Result<R, i32> {
     let tid = check_live_thread_tid(s, 1)?;
     // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
-    let ret = unsafe { op(tid, arg) };
-    if ret < 0 {
-        return Err(s.push_error(ret));
-    }
-    Ok(())
-}
-
-fn call_live_thread_buf_op<T>(
-    s: LuvStack,
-    buf: &mut [T],
-    op: unsafe fn(*mut usize, *mut T, usize) -> i32,
-) -> Result<(), i32> {
-    let mut tid = check_live_thread_tid(s, 1)?;
-    // SAFETY: `check_live_thread_tid` validated `tid` and `buf` has `buf.len()` writable elements.
-    let ret = unsafe { op(&mut tid, buf.as_mut_ptr(), buf.len()) };
-    if ret < 0 {
-        return Err(s.push_error(ret));
-    }
-    Ok(())
+    unsafe { op(tid, arg) }.map_err(|ret| s.push_error(ret))
 }
 
 fn luv_thread_getpriority(s: LuvStack) -> i32 {
-    let mut prio = 0i32;
-    if let Err(ret) = call_live_thread_op(s, &raw mut prio, native_thread::uv_thread_getpriority) {
-        return ret;
-    }
+    let tid = match check_live_thread_tid(s, 1) {
+        Ok(tid) => tid,
+        Err(ret) => return ret,
+    };
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
+    let prio = match unsafe { native_thread::uv_thread_getpriority(tid) } {
+        Ok(prio) => prio,
+        Err(ret) => return s.push_error(ret),
+    };
     s.push_integer(prio as isize);
     1
 }
 
 fn luv_thread_setpriority(s: LuvStack) -> i32 {
     let prio = s.check_integer(2) as i32;
-    if let Err(ret) = call_live_thread_op(s, prio, native_thread::uv_thread_setpriority) {
+    if let Err(ret) = call_live_thread_arg(s, prio, native_thread::uv_thread_setpriority) {
         return ret;
     }
     s.push_bool(true);
@@ -454,7 +439,7 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
         s.arg_error(2, c"cpumask size too small");
     };
     let mut mask = vec![0u8; mask_len];
-    if let Err(ret) = call_live_thread_buf_op(s, &mut mask, native_thread::uv_thread_getaffinity) {
+    if let Err(ret) = call_live_thread_arg(s, &mut mask[..], native_thread::uv_thread_getaffinity) {
         return ret;
     }
     push_cpumask_table(s, &mask);
@@ -462,7 +447,7 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setaffinity(s: LuvStack) -> i32 {
-    let mut tid = match check_live_thread_tid(s, 1) {
+    let tid = match check_live_thread_tid(s, 1) {
         Ok(tid) => tid,
         Err(ret) => return ret,
     };
@@ -484,16 +469,11 @@ fn luv_thread_setaffinity(s: LuvStack) -> i32 {
     } else {
         Vec::new()
     };
-    let old_ptr = if get_old {
-        old_mask.as_mut_ptr()
-    } else {
-        ptr::null_mut()
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
+    let res = unsafe {
+        native_thread::uv_thread_setaffinity(tid, &mask, get_old.then_some(old_mask.as_mut_slice()))
     };
-    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID and `mask`/`old_mask` have `mask_size` bytes.
-    let ret = unsafe {
-        native_thread::uv_thread_setaffinity(&mut tid, mask.as_mut_ptr(), old_ptr, mask_size)
-    };
-    if ret < 0 {
+    if let Err(ret) = res {
         return s.push_error(ret);
     }
     if get_old {
@@ -514,13 +494,12 @@ fn luv_thread_getcpu(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getname(s: LuvStack) -> i32 {
-    let mut buf = [0 as core::ffi::c_char; 64];
-    if let Err(ret) = call_live_thread_buf_op(s, &mut buf, native_thread::uv_thread_getname) {
-        return ret;
-    }
-    let bytes: [u8; 64] = buf.map(|c| c as u8);
-    let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    s.push_bytes(&bytes[..nul]);
+    let mut buf = [0u8; 64];
+    let len = match call_live_thread_arg(s, &mut buf[..], native_thread::uv_thread_getname) {
+        Ok(len) => len,
+        Err(ret) => return ret,
+    };
+    s.push_bytes(&buf[..len]);
     1
 }
 

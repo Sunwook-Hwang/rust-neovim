@@ -17,6 +17,192 @@ pub struct Limit {
     pub hard: u64,
 }
 
+/// Room for a `struct tm`, whose first fields are nine `int` everywhere: at most 56 bytes of 64.
+/// Private field prevents safe code from forging `tm_zone` pointers.
+#[repr(C, align(8))]
+pub struct Tm([i32; 16]);
+
+impl Tm {
+    #[inline]
+    pub const fn zeroed() -> Self {
+        Self([0; 16])
+    }
+
+    #[cfg(unix)]
+    #[inline]
+    pub const fn with_unknown_dst() -> Self {
+        let mut raw = [0; 16];
+        raw[8] = -1;
+        Self(raw)
+    }
+
+    #[cfg(windows)]
+    #[inline]
+    pub const fn from_fields(fields: [i32; 9]) -> Self {
+        let mut raw = [0; 16];
+        let mut i = 0;
+        while i < 9 {
+            raw[i] = fields[i];
+            i += 1;
+        }
+        Self(raw)
+    }
+
+    #[inline]
+    pub const fn as_ptr(&self) -> *const c_void {
+        (&raw const self.0).cast()
+    }
+}
+
+#[cfg(unix)]
+#[repr(C)]
+pub struct Timespec {
+    pub tv_sec: i64,
+    pub tv_nsec: c_long,
+}
+
+#[cfg(unix)]
+#[repr(C)]
+#[derive(Default)]
+pub struct Timeval {
+    pub tv_sec: i64,
+    #[cfg(target_os = "macos")]
+    pub tv_usec: c_int,
+    #[cfg(not(target_os = "macos"))]
+    pub tv_usec: c_long,
+}
+
+#[cfg(unix)]
+#[repr(C)]
+#[derive(Default)]
+pub struct SysRusage {
+    pub ru_utime: Timeval,
+    pub ru_stime: Timeval,
+    pub ru_maxrss: c_long,
+    pub ru_ixrss: c_long,
+    pub ru_idrss: c_long,
+    pub ru_isrss: c_long,
+    pub ru_minflt: c_long,
+    pub ru_majflt: c_long,
+    pub ru_nswap: c_long,
+    pub ru_inblock: c_long,
+    pub ru_oublock: c_long,
+    pub ru_msgsnd: c_long,
+    pub ru_msgrcv: c_long,
+    pub ru_nsignals: c_long,
+    pub ru_nvcsw: c_long,
+    pub ru_nivcsw: c_long,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+pub struct Utsname {
+    pub sysname: [u8; 256],
+    pub nodename: [u8; 256],
+    pub release: [u8; 256],
+    pub version: [u8; 256],
+    pub machine: [u8; 256],
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[repr(C)]
+pub struct Utsname {
+    pub sysname: [u8; 65],
+    pub nodename: [u8; 65],
+    pub release: [u8; 65],
+    pub version: [u8; 65],
+    pub machine: [u8; 65],
+    pub domainname: [u8; 65],
+}
+
+#[cfg(target_os = "macos")]
+impl Default for Utsname {
+    fn default() -> Self {
+        Self {
+            sysname: [0; 256],
+            nodename: [0; 256],
+            release: [0; 256],
+            version: [0; 256],
+            machine: [0; 256],
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+impl Default for Utsname {
+    fn default() -> Self {
+        Self {
+            sysname: [0; 65],
+            nodename: [0; 65],
+            release: [0; 65],
+            version: [0; 65],
+            machine: [0; 65],
+            domainname: [0; 65],
+        }
+    }
+}
+
+/// Guaranteed count token `3` for `getloadavg(&mut [f64; 3], LOAD_AVG_THREE)`.
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct LoadAvgCount(c_int);
+
+#[cfg(unix)]
+pub const LOAD_AVG_THREE: LoadAvgCount = LoadAvgCount(3);
+
+/// 257-byte buffer for `gethostname` (256 bytes + trailing NUL).
+#[cfg(unix)]
+#[repr(transparent)]
+pub struct HostnameBuf(pub [u8; 257]);
+
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct HostnameCap(usize);
+
+#[cfg(unix)]
+pub const HOSTNAME_CAP: HostnameCap = HostnameCap(256);
+
+/// 64-byte buffer for `if_indextoname` (`>= IF_NAMESIZE` on all Unix platforms).
+#[cfg(unix)]
+#[repr(transparent)]
+pub struct IfNameBuf(pub [u8; 64]);
+
+/// Owned, initialized `pthread_attr_t` that destroys itself on drop.
+#[cfg(unix)]
+#[repr(C, align(8))]
+pub struct PthreadAttr([u8; 64]);
+
+#[cfg(unix)]
+impl PthreadAttr {
+    pub fn with_stack_size(stack_size: usize) -> Result<Self, i32> {
+        let mut attr = Self([0u8; 64]);
+        let init_rc = pthread_attr_init(&mut attr);
+        if init_rc != 0 {
+            core::mem::forget(attr);
+            return Err(-init_rc);
+        }
+        let set_rc = pthread_attr_setstacksize(&mut attr, stack_size);
+        if set_rc != 0 {
+            return Err(-set_rc);
+        }
+        Ok(attr)
+    }
+
+    #[inline]
+    pub const fn as_ptr(&self) -> *const c_void {
+        (&raw const self.0).cast()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PthreadAttr {
+    fn drop(&mut self) {
+        let _ = pthread_attr_destroy(self);
+    }
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(target_os = "macos", link(name = "iconv"))]
 unsafe extern "C" {
@@ -65,7 +251,7 @@ unsafe extern "C" {
     pub safe fn kill(pid: i32, signal: i32) -> i32;
     pub fn malloc(size: usize) -> *mut c_void;
     pub fn memchr(data: *const c_void, byte: i32, length: usize) -> *mut c_void;
-    pub fn mktime(tm: *mut c_void) -> i64;
+    pub safe fn mktime(tm: &mut Tm) -> i64;
     #[cfg(unix)]
     pub safe fn nl_langinfo(item: i32) -> *const u8;
     pub safe fn pow(a: f64, b: f64) -> f64;
@@ -136,8 +322,8 @@ unsafe extern "C" {
     pub fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
     #[cfg(unix)]
     pub safe fn setsid() -> i32;
-    pub fn getrlimit(resource: i32, limit: *mut Limit) -> i32;
-    pub fn setrlimit(resource: i32, limit: *const Limit) -> i32;
+    pub safe fn getrlimit(resource: i32, limit: &mut Limit) -> i32;
+    pub safe fn setrlimit(resource: i32, limit: &Limit) -> i32;
     #[cfg(unix)]
     pub fn fork() -> i32;
     #[cfg(unix)]
@@ -214,7 +400,7 @@ unsafe extern "C" {
     #[cfg(all(unix, not(target_os = "macos")))]
     pub static mut environ: *mut c_void;
     #[cfg(unix)]
-    pub fn gethostname(name: *mut c_char, len: usize) -> i32;
+    pub safe fn gethostname(name: &mut HostnameBuf, len: HostnameCap) -> i32;
     #[cfg(target_vendor = "apple")]
     pub safe fn task_self_trap() -> u32;
     #[cfg(target_vendor = "apple")]
@@ -367,11 +553,11 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn pthread_detach(thread: usize) -> c_int;
     #[cfg(unix)]
-    pub fn pthread_attr_init(attr: *mut c_void) -> c_int;
+    safe fn pthread_attr_init(attr: &mut PthreadAttr) -> c_int;
     #[cfg(unix)]
-    pub fn pthread_attr_destroy(attr: *mut c_void) -> c_int;
+    safe fn pthread_attr_destroy(attr: &mut PthreadAttr) -> c_int;
     #[cfg(unix)]
-    pub fn pthread_attr_setstacksize(attr: *mut c_void, stacksize: usize) -> c_int;
+    safe fn pthread_attr_setstacksize(attr: &mut PthreadAttr, stacksize: usize) -> c_int;
     #[cfg(unix)]
     pub fn pthread_getschedparam(thread: usize, policy: *mut c_int, param: *mut c_void) -> c_int;
     #[cfg(unix)]
@@ -383,7 +569,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn pthread_getname_np(thread: usize, name: *mut c_char, len: usize) -> c_int;
     #[cfg(target_os = "macos")]
-    pub fn pthread_setname_np(name: *const c_char) -> c_int;
+    pub safe fn pthread_setname_np(name: crate::cstr_arg::CStrArg<'_>) -> c_int;
     #[cfg(target_os = "linux")]
     pub fn pthread_setname_np(thread: usize, name: *const c_char) -> c_int;
     #[cfg(target_os = "linux")]
@@ -420,11 +606,15 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     pub fn arc4random_buf(buf: *mut c_void, nbytes: usize);
     #[cfg(unix)]
-    pub fn tzset();
+    pub safe fn tzset();
     #[cfg(unix)]
-    pub fn localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
+    pub safe fn localtime_r(clock: &c_long, result: &mut Tm) -> *mut Tm;
     #[cfg(unix)]
-    pub fn strptime(input: *const u8, fmt: *const u8, out: *mut c_void) -> *mut u8;
+    pub safe fn strptime(
+        input: crate::cstr_arg::CStrArg<'_>,
+        fmt: crate::cstr_arg::CStrArg<'_>,
+        out: &mut Tm,
+    ) -> *mut u8;
     #[cfg(windows)]
     pub fn _localtime64(clock: *const i64) -> *mut c_void;
     pub fn vsnprintf(
@@ -438,7 +628,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn if_nametoindex(ifname: crate::cstr_arg::CStrArg<'_>) -> u32;
     #[cfg(unix)]
-    pub fn if_indextoname(ifindex: c_uint, ifname: *mut c_char) -> *mut c_char;
+    pub safe fn if_indextoname(ifindex: c_uint, ifname: &mut IfNameBuf) -> *mut c_char;
     #[cfg(unix)]
     pub fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     #[cfg(unix)]
@@ -449,7 +639,7 @@ unsafe extern "C" {
     pub fn dlerror() -> *const c_char;
     pub fn strdup(s: *const c_char) -> *mut c_char;
     #[cfg(unix)]
-    pub fn clock_gettime(clk_id: c_int, tp: *mut c_void) -> c_int;
+    pub safe fn clock_gettime(clk_id: c_int, tp: &mut Timespec) -> c_int;
     #[cfg(unix)]
     pub fn gettimeofday(tv: *mut c_void, tz: *mut c_void) -> c_int;
     #[cfg(unix)]
@@ -466,15 +656,15 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn unsetenv(name: *const c_char) -> c_int;
     #[cfg(unix)]
-    pub fn getloadavg(loadavg: *mut f64, nelem: c_int) -> c_int;
+    pub safe fn getloadavg(loadavg: &mut [f64; 3], nelem: LoadAvgCount) -> c_int;
     #[cfg(unix)]
     pub safe fn getpriority(which: c_int, who: c_uint) -> c_int;
     #[cfg(unix)]
     pub safe fn setpriority(which: c_int, who: c_uint, prio: c_int) -> c_int;
     #[cfg(unix)]
-    pub fn getrusage(who: c_int, usage: *mut c_void) -> c_int;
+    pub safe fn getrusage(who: c_int, usage: &mut SysRusage) -> c_int;
     #[cfg(unix)]
-    pub fn uname(buf: *mut c_void) -> c_int;
+    pub safe fn uname(buf: &mut Utsname) -> c_int;
     #[cfg(unix)]
     pub fn getpwuid_r(
         uid: u32,

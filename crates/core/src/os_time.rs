@@ -1,9 +1,11 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
 use crate::event::loop_state::poll_main_loop;
 use crate::runtime_rs::uv::os;
+#[cfg(unix)]
+use core::cell::RefCell;
 use core::ffi::CStr;
 #[cfg(unix)]
-use core::{cell::RefCell, ffi::c_void};
+use reovim_base::cstr_arg::CStrArg;
 use reovim_base::text::{strlcat_bytes, strlcpy_bytes};
 
 const LOGLVL_ERR: i32 = 4;
@@ -15,7 +17,7 @@ type TimeT = i64;
 
 #[cfg(windows)]
 use crate::ffi::libc_ext::_localtime64;
-use crate::ffi::libc_ext::strftime;
+use crate::ffi::libc_ext::{Tm, strftime};
 #[cfg(unix)]
 use crate::ffi::libc_ext::{localtime_r, mktime, strptime, tzset};
 
@@ -101,14 +103,6 @@ thread_local! {
     static TZ_CACHE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Room for a `struct tm`, whose first fields are nine `int` everywhere: at most 56 bytes of 64.
-#[repr(C, align(8))]
-struct Tm([i32; 16]);
-
-/// The place of `tm_isdst`.
-#[cfg(unix)]
-const IS_DST: usize = 8;
-
 /// A moment on the calendar of the local time zone.
 pub struct LocalTime(Tm);
 
@@ -119,13 +113,11 @@ impl LocalTime {
         let tz = crate::environment::access::getenv_bytes(c"TZ").unwrap_or_default();
         let changed = TZ_CACHE.with(|cell| update_tz_cache(&mut cell.borrow_mut(), &tz));
         if changed {
-            // SAFETY: only this thread changes the environment that is read here.
-            unsafe { tzset() };
+            tzset();
         }
         let raw = seconds as TimeT;
-        let mut time = Tm([0; 16]);
-        // SAFETY: the clock is read and the record written before the return, and `Tm` has room for it.
-        let found = unsafe { localtime_r(&raw, (&raw mut time).cast()) };
+        let mut time = Tm::zeroed();
+        let found = localtime_r(&raw, &mut time);
         (!found.is_null()).then_some(Self(time))
     }
 
@@ -134,9 +126,7 @@ impl LocalTime {
         let raw = seconds as TimeT;
         // SAFETY: the answer is null or the record of this thread, nine `int`, which is copied here.
         let fields = unsafe { _localtime64(&raw).cast::<[i32; 9]>().as_ref() }?;
-        let mut time = Tm([0; 16]);
-        time.0[..9].copy_from_slice(fields);
-        Some(Self(time))
+        Some(Self(Tm::from_fields(*fields)))
     }
 
     pub fn now() -> Option<Self> {
@@ -152,7 +142,7 @@ impl LocalTime {
                 out.as_mut_ptr(),
                 out.len(),
                 format.as_ptr().cast(),
-                (&raw const self.0).cast(),
+                self.0.as_ptr(),
             )
         }
     }
@@ -162,16 +152,11 @@ impl LocalTime {
 /// has no such number.
 #[cfg(unix)]
 pub fn parse_local(text: &CStr, format: &CStr) -> Option<i64> {
-    let mut time = Tm([0; 16]);
-    time.0[IS_DST] = -1;
-    let record: *mut c_void = (&raw mut time).cast();
-    // SAFETY: both texts are C strings, and `record` has room for a `struct tm`, whose fields all are set.
-    let seconds = unsafe {
-        if strptime(text.as_ptr().cast(), format.as_ptr().cast(), record).is_null() {
-            return None;
-        }
-        mktime(record)
-    };
+    let mut time = Tm::with_unknown_dst();
+    if strptime(CStrArg::new(text), CStrArg::new(format), &mut time).is_null() {
+        return None;
+    }
+    let seconds = mktime(&mut time);
     (seconds != -1).then_some(seconds)
 }
 

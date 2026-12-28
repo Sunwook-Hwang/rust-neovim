@@ -6,7 +6,11 @@ use core::ptr;
 use std::ffi::CString;
 use std::time::Duration;
 
-use crate::ffi::libc_ext;
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::Timespec;
+use crate::ffi::libc_ext::{
+    self, HOSTNAME_CAP, HostnameBuf, IfNameBuf, LOAD_AVG_THREE, SysRusage, Timeval, Utsname,
+};
 
 const EINVAL: i32 = 22;
 const ENOENT: i32 = 2;
@@ -39,44 +43,6 @@ fn clear_errno() {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[repr(C)]
-struct Timespec {
-    tv_sec: i64,
-    tv_nsec: c_long,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Timeval {
-    tv_sec: i64,
-    #[cfg(target_os = "macos")]
-    tv_usec: c_int,
-    #[cfg(target_os = "linux")]
-    tv_usec: c_long,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct SysRusage {
-    ru_utime: Timeval,
-    ru_stime: Timeval,
-    ru_maxrss: c_long,
-    ru_ixrss: c_long,
-    ru_idrss: c_long,
-    ru_isrss: c_long,
-    ru_minflt: c_long,
-    ru_majflt: c_long,
-    ru_nswap: c_long,
-    ru_inblock: c_long,
-    ru_oublock: c_long,
-    ru_msgsnd: c_long,
-    ru_msgrcv: c_long,
-    ru_nsignals: c_long,
-    ru_nvcsw: c_long,
-    ru_nivcsw: c_long,
-}
-
 #[derive(Default)]
 pub struct UvTimeval {
     pub tv_sec: c_long,
@@ -101,54 +67,6 @@ pub struct UvRusage {
     pub ru_nsignals: u64,
     pub ru_nvcsw: u64,
     pub ru_nivcsw: u64,
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct Utsname {
-    sysname: [u8; 256],
-    nodename: [u8; 256],
-    release: [u8; 256],
-    version: [u8; 256],
-    machine: [u8; 256],
-}
-
-#[cfg(target_os = "linux")]
-#[repr(C)]
-struct Utsname {
-    sysname: [u8; 65],
-    nodename: [u8; 65],
-    release: [u8; 65],
-    version: [u8; 65],
-    machine: [u8; 65],
-    domainname: [u8; 65],
-}
-
-#[cfg(target_os = "macos")]
-impl Default for Utsname {
-    fn default() -> Self {
-        Self {
-            sysname: [0; 256],
-            nodename: [0; 256],
-            release: [0; 256],
-            version: [0; 256],
-            machine: [0; 256],
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Default for Utsname {
-    fn default() -> Self {
-        Self {
-            sysname: [0; 65],
-            nodename: [0; 65],
-            release: [0; 65],
-            version: [0; 65],
-            machine: [0; 65],
-            domainname: [0; 65],
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -241,10 +159,7 @@ pub fn uv_hrtime() -> u64 {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        // SAFETY: `ts` is writable.
-        unsafe {
-            let _ = libc_ext::clock_gettime(CLOCK_MONOTONIC, (&raw mut ts).cast());
-        }
+        let _ = libc_ext::clock_gettime(CLOCK_MONOTONIC, &mut ts);
         (ts.tv_sec as u64)
             .saturating_mul(1_000_000_000)
             .saturating_add(ts.tv_nsec as u64)
@@ -500,8 +415,7 @@ pub fn uptime() -> Result<f64, i32> {
 /// The load of the last 1, 5 and 15 minutes; zeros when the system does not say.
 pub fn load_average() -> [f64; 3] {
     let mut avg = [0.0; 3];
-    // SAFETY: `avg` has room for the three samples that are asked for.
-    if unsafe { getloadavg(avg.as_mut_ptr(), 3) } == 3 {
+    if getloadavg(&mut avg, LOAD_AVG_THREE) == 3 {
         avg
     } else {
         [0.0; 3]
@@ -572,12 +486,11 @@ pub fn current_passwd() -> Result<PasswdRecord, i32> {
 /// The name of this machine.
 pub fn hostname() -> Result<CString, i32> {
     // Darwin allows 256 bytes; the last byte stays the NUL that a cut name lacks.
-    let mut name = [0u8; 257];
-    // SAFETY: `name` is writable for the length that is given.
-    if unsafe { gethostname(name.as_mut_ptr().cast(), name.len() - 1) } != 0 {
+    let mut name = HostnameBuf([0u8; 257]);
+    if gethostname(&mut name, HOSTNAME_CAP) != 0 {
         return Err(last_errno());
     }
-    Ok(until_nul(&name))
+    Ok(until_nul(&name.0))
 }
 
 pub fn uv_os_getpid() -> i32 {
@@ -650,8 +563,7 @@ pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
 
 fn rusage_of(who: c_int) -> Result<UvRusage, i32> {
     let mut s = SysRusage::default();
-    // SAFETY: `s` is a valid, properly aligned writable `SysRusage`.
-    if unsafe { libc_ext::getrusage(who, (&raw mut s).cast()) } != 0 {
+    if libc_ext::getrusage(who, &mut s) != 0 {
         return Err(last_errno());
     }
     // macOS `getrusage` reports `ru_maxrss` in bytes; libuv normalizes to KiB.
@@ -760,8 +672,7 @@ pub fn set_process_title(_title: &CStr) -> i32 {
 /// The names of the system: sysname, release, version and machine.
 pub fn uname() -> Result<[CString; 4], i32> {
     let mut u = Utsname::default();
-    // SAFETY: `u` has the layout of `struct utsname`.
-    if unsafe { libc_ext::uname((&raw mut u).cast()) } != 0 {
+    if libc_ext::uname(&mut u) != 0 {
         return Err(last_errno());
     }
     // `uv_utsname_t` has 256 bytes for each, the NUL among them.
@@ -785,12 +696,11 @@ pub fn getcwd(buf: &mut [u8]) -> Result<usize, i32> {
 
 /// The name of the network interface with the number `ifindex`.
 pub fn interface_name(ifindex: u32) -> Result<CString, i32> {
-    let mut name = [0u8; 64];
-    // SAFETY: `name` is larger than `IF_NAMESIZE` (16).
-    if unsafe { if_indextoname(ifindex, name.as_mut_ptr().cast()) }.is_null() {
+    let mut name = IfNameBuf([0u8; 64]);
+    if if_indextoname(ifindex, &mut name).is_null() {
         return Err(-ENXIO);
     }
-    Ok(until_nul(&name))
+    Ok(until_nul(&name.0))
 }
 
 /// The bytes of a field that a system call filled, up to its NUL.

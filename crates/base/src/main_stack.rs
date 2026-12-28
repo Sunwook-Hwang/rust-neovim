@@ -27,13 +27,11 @@ fn stack_pointer() -> usize {
 
 fn limit() -> Option<Limit> {
     let mut limit = Limit { soft: 0, hard: 0 };
-    // SAFETY: `limit` is a writable `struct rlimit`.
-    (unsafe { libc_ext::getrlimit(RLIMIT_STACK, &raw mut limit) } == 0).then_some(limit)
+    (libc_ext::getrlimit(RLIMIT_STACK, &mut limit) == 0).then_some(limit)
 }
 
 fn set_limit(limit: Limit) -> bool {
-    // SAFETY: `limit` is a readable `struct rlimit`.
-    unsafe { libc_ext::setrlimit(RLIMIT_STACK, &raw const limit) == 0 }
+    libc_ext::setrlimit(RLIMIT_STACK, &limit) == 0
 }
 
 /// The limit to run with when started with `inherited`.
