@@ -816,6 +816,16 @@ safe_entry! {
         };
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
+    "makeswapname" fn makeswapname(
+        fname: Option<CStrArg<'_>>,
+        _ffname: *mut u8,
+        _buf: *mut c_void,
+        dir_name: CStrArg<'_>
+    ) -> *mut u8 = super::discovery::make_swap_name(
+        fname.map(CStrArg::text),
+        dir_name.text().to_bytes(),
+    )
+    .map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(name.to_bytes()));
     "get_file_in_dir" fn get_file_in_dir(fname: CStrArg<'_>, dname: CStrArg<'_>) -> *mut u8 =
         crate::value::duplicate_bytes(&super::lifecycle::file_in_directory(
             fname.text().to_bytes(),
