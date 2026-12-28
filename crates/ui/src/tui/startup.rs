@@ -13,17 +13,12 @@ fn term_name() -> Option<Vec<u8>> {
     let term = env("TERM");
     #[cfg(windows)]
     {
-        let mut guessed = core::ptr::null();
-        // SAFETY: the guess is null or a static NUL-terminated name.
+        // Also with $TERM set: this turns on the console's escape sequence processing.
         // UV_TTY_SUPPORTED == 0 in libuv's uv_tty_vtermstate_t.
-        unsafe {
-            // Also with $TERM set: this turns on the console's escape sequence processing.
-            crate::os_win_console::reovim_os_tty_guess_term(&mut guessed, 1, 0);
-            if term.is_none() && !guessed.is_null() {
-                let name = core::ffi::CStr::from_ptr(guessed.cast());
-                crate::environment::access::os_setenv(c"TERM", name, true);
-                return Some(name.to_bytes().to_vec());
-            }
+        let guessed = crate::os_win_console::reovim_os_tty_guess_term(1, 0);
+        if term.is_none() {
+            crate::environment::access::os_setenv(c"TERM", guessed, true);
+            return Some(guessed.to_bytes().to_vec());
         }
     }
     term

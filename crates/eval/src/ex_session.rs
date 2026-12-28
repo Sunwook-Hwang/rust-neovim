@@ -1,17 +1,9 @@
 //! Session window selection, frame traversal and output on owned buffered `File` storage.
-use crate::ffi::libc_ext::fprintf;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::arena::FrameId;
 use reovim_base::output_files::OutputFile;
 use reovim_base::typed_refs::{FrameLayout, LiveBuffer, LiveWindow, buf, win};
 use std::io::{self, Write};
-
-/// # Safety
-/// File is a live writable Native FILE stream; text is NUL terminated.
-pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `file` is a live writable Native FILE stream and `text` is NUL-terminated.
-    unsafe { i32::from(fprintf(file, c"%s\n".as_ptr().cast(), text) >= 0) }
-}
 
 /// Owned buffered writable file for session and view script output.
 pub(super) struct SessionFile {

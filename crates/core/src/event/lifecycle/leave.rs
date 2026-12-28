@@ -49,9 +49,8 @@ fn tab_first_window(tp: TabpageId) -> Handle {
 pub fn getout(exitval: i32) -> ! {
     debug_assert!(super::ui_client_channel_id() == 0);
     let exitval = reovim_getout(exitval);
-    // SAFETY: The console window handle is owned by this process until it exits below.
     #[cfg(windows)]
-    unsafe {
+    {
         crate::os_win_console::reovim_os_icon_reset();
         crate::os_win_console::reovim_os_title_reset();
     }

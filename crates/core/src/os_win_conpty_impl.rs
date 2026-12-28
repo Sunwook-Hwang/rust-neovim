@@ -75,6 +75,7 @@ impl StartupInfoExW {
 #[derive(Clone, Copy)]
 struct ProcessRef<'a>(NonNull<c_void>, PhantomData<&'a OwnedProcessHandle>);
 
+#[repr(transparent)]
 struct OwnedWinHandle(NonNull<c_void>);
 
 impl OwnedWinHandle {
@@ -102,6 +103,10 @@ impl Drop for OwnedWinHandle {
 pub struct OwnedProcessHandle(OwnedWinHandle);
 
 impl OwnedProcessHandle {
+    pub fn open(access: u32, pid: u32) -> Option<Self> {
+        OpenProcess(access, 0, pid).map(Self)
+    }
+
     fn as_ref(&self) -> ProcessRef<'_> {
         ProcessRef(self.0.0, PhantomData)
     }
@@ -120,6 +125,10 @@ impl OwnedProcessHandle {
         TerminateProcess(self.as_ref(), status);
     }
 
+    pub fn debug_break(&self) -> bool {
+        DebugBreakProcess(self.as_ref()) != 0
+    }
+
     pub fn as_raw(&self) -> Handle {
         self.0.as_raw()
     }
@@ -136,6 +145,8 @@ use super::retired::{pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoCon
 unsafe extern "system" {
     fn CloseHandle(h: Handle) -> i32;
     safe fn GetLastError() -> u32;
+    safe fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Option<OwnedWinHandle>;
+    safe fn DebugBreakProcess(handle: ProcessRef<'_>) -> i32;
     safe fn GetProcessId(handle: ProcessRef<'_>) -> u32;
     safe fn GetExitCodeProcess(handle: ProcessRef<'_>, exit: &mut u32) -> i32;
     safe fn TerminateProcess(handle: ProcessRef<'_>, status: u32) -> i32;
@@ -400,13 +411,5 @@ impl ConPty {
                 ),
             );
         }
-    }
-}
-
-/// Legacy compatibility shim for `runtime_rs::uv::backend::libuv::legacy::callbacks::win_pty_free_console`.
-pub(crate) unsafe extern "C" fn reovim_os_conpty_free(p: Handle) {
-    if !p.is_null() {
-        // SAFETY: Caller hands over a boxed `ConPty` pointer once.
-        unsafe { drop(Box::from_raw(p.cast::<ConPty>())) };
     }
 }

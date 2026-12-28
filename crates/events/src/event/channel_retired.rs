@@ -119,13 +119,12 @@ pub(super) fn log_accept_error(error: i32) {
 
 // Exported for plugin `ffi.cdef` callers (fzf-lua).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
+pub extern "C" fn channel_close(id: u64, part: i32, error: Option<&mut *const u8>) -> bool {
     let closed = super::close(id, part);
-    if let Err(message) = closed {
-        // SAFETY: `error` is null or writable. The message lives as long as the program.
-        if let Some(error) = unsafe { error.as_mut() } {
-            *error = message.as_ptr().cast();
-        }
+    if let Err(message) = closed
+        && let Some(error) = error
+    {
+        *error = message.as_ptr().cast();
     }
     closed.is_ok()
 }

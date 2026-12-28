@@ -10,7 +10,6 @@ use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow};
 type B = bool;
 type N = i32;
 type V = *mut c_void;
-type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 
 /// Token for parsed preview command modifiers held in `reovim-command`'s thread-local slot.
@@ -31,7 +30,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
-    pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
     pub safe fn reovim_upcall_l4e_profile_dump();
     pub safe fn reovim_upcall_l4e_time_finish();
     pub safe fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> B;

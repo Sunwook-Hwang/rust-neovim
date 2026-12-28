@@ -34,16 +34,12 @@ pub(super) fn builtin_interrupt_process(pid: i32) -> i32 {
 /// `OpenProcess`/`DebugBreakProcess`/`CloseHandle` for Windows `debugbreak()`.
 #[cfg(windows)]
 pub(super) fn builtin_debugbreak_windows(pid: i32) -> bool {
-    // SAFETY: `pid` is a non-zero Windows process id; handle is closed immediately after breaking.
-    unsafe {
-        let process = OpenProcess(0x001F_FFFF, 0, pid as u32);
-        if process.is_null() {
-            return false;
-        }
-        DebugBreakProcess(process);
-        CloseHandle(process);
-        true
-    }
+    let Some(process) = crate::os_win_conpty::OwnedProcessHandle::open(0x001F_FFFF, pid as u32)
+    else {
+        return false;
+    };
+    process.debug_break();
+    true
 }
 pub(super) fn reovim_builtin_swap_names(list: &mut ListMut<'_>) {
     swap_files(Some(&mut *list));
