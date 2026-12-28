@@ -7,7 +7,7 @@
 
 use super::HandleKind;
 use super::posix as libc;
-use super::request::{AddressList, ClosingDirectory, Dirent, Fs, FsMut, Hook, Ready, Submitted};
+use super::request::{ClosingDirectory, Dirent, Fs, FsMut, Hook, OwnedAddrInfo, Ready, Submitted};
 pub(super) use super::request::{Done, Req};
 use crate::filesystem::{Stat, operations::Owner};
 use crate::runtime_rs::uv::luv_stream::Buffer;
@@ -287,6 +287,46 @@ impl Address<'_> {
     }
 }
 
+/// Fixed-capacity output buffer for libuv path query APIs (`uv_*_getpath`, `uv_pipe_get*name`).
+pub(super) const PATH_CAPACITY: usize = crate::runtime_rs::uv::luv_watch::PATH_CAPACITY;
+
+#[repr(transparent)]
+pub(super) struct PathBuf([u8; PATH_CAPACITY]);
+
+impl PathBuf {
+    pub(super) fn new() -> Self {
+        Self([0u8; PATH_CAPACITY])
+    }
+
+    pub(super) fn as_bytes(&self, len: usize) -> &[u8] {
+        &self.0[..len.min(PATH_CAPACITY)]
+    }
+}
+
+/// Length slot initialized to `PATH_CAPACITY` (never larger than `PathBuf`).
+#[repr(transparent)]
+pub(super) struct PathLen(usize);
+
+impl PathLen {
+    fn capacity() -> Self {
+        Self(PATH_CAPACITY)
+    }
+
+    fn get(self) -> usize {
+        self.0.min(PATH_CAPACITY)
+    }
+}
+
+/// Length slot initialized to `size_of::<libc::sockaddr_storage>()` (never larger).
+#[repr(transparent)]
+pub(super) struct SockAddrLen(i32);
+
+impl SockAddrLen {
+    fn storage() -> Self {
+        Self(core::mem::size_of::<libc::sockaddr_storage>() as i32)
+    }
+}
+
 pub(super) type OnClose = extern "C-unwind" fn(Closed<'_>);
 pub(super) type OnEvent<K> = extern "C-unwind" fn(Native<'_, K>);
 pub(super) type OnStatus<K> = extern "C-unwind" fn(Native<'_, K>, i32);
@@ -298,7 +338,7 @@ pub(super) type OnDone = extern "C-unwind" fn(Done<'_>, i32);
 pub(super) type OnWork = extern "C-unwind" fn(Req<'_>);
 pub(super) type OnAfterWork = extern "C-unwind" fn(Done<'_>, i32);
 pub(super) type OnExit = extern "C-unwind" fn(Native<'_, Process>, i64, i32);
-pub(super) type OnAddresses = extern "C-unwind" fn(Done<'_>, i32, Option<AddressList>);
+pub(super) type OnAddresses = extern "C-unwind" fn(Done<'_>, i32, Option<OwnedAddrInfo>);
 pub(super) type OnAlloc<K> = extern "C-unwind" fn(Native<'_, K>, usize, &mut Buffer);
 pub(super) type OnWalk = extern "C-unwind" fn(Native<'_>, super::LuvStack);
 pub(super) type OnName = extern "C-unwind" fn(Done<'_>, i32, Option<Text<'_>>, Option<Text<'_>>);
@@ -394,8 +434,11 @@ unsafe extern "C-unwind" {
         flags: u32,
     ) -> i32;
     pub(super) safe fn uv_fs_event_stop(watcher: Native<'_, FsEvent>) -> i32;
-    pub(super) fn uv_fs_event_getpath(h: Native<'_, FsEvent>, out: *mut u8, len: &mut usize)
-    -> i32;
+    pub(super) safe fn uv_fs_event_getpath(
+        h: Native<'_, FsEvent>,
+        out: &mut PathBuf,
+        len: &mut PathLen,
+    ) -> i32;
     pub(super) safe fn uv_fs_poll_init<'h>(l: Loop, watcher: Fresh<'h, FsPoll>) -> Initialized<'h>;
     pub(super) safe fn uv_fs_poll_start(
         watcher: Open<'_, FsPoll>,
@@ -404,7 +447,11 @@ unsafe extern "C-unwind" {
         interval: u32,
     ) -> i32;
     pub(super) safe fn uv_fs_poll_stop(watcher: Native<'_, FsPoll>) -> i32;
-    pub(super) fn uv_fs_poll_getpath(h: Native<'_, FsPoll>, out: *mut u8, len: &mut usize) -> i32;
+    pub(super) safe fn uv_fs_poll_getpath(
+        h: Native<'_, FsPoll>,
+        out: &mut PathBuf,
+        len: &mut PathLen,
+    ) -> i32;
 
     pub(super) safe fn uv_listen(
         stream: Native<'_, Stream>,
@@ -481,8 +528,16 @@ unsafe extern "C-unwind" {
         flags: u32,
         callback: OnDone,
     ) -> Submitted<'r>;
-    pub(super) fn uv_pipe_getsockname(h: Native<'_, Pipe>, out: *mut u8, len: &mut usize) -> i32;
-    pub(super) fn uv_pipe_getpeername(h: Native<'_, Pipe>, out: *mut u8, len: &mut usize) -> i32;
+    pub(super) safe fn uv_pipe_getsockname(
+        h: Native<'_, Pipe>,
+        out: &mut PathBuf,
+        len: &mut PathLen,
+    ) -> i32;
+    pub(super) safe fn uv_pipe_getpeername(
+        h: Native<'_, Pipe>,
+        out: &mut PathBuf,
+        len: &mut PathLen,
+    ) -> i32;
     pub(super) safe fn uv_pipe_pending_instances(pipe: Native<'_, Pipe>, count: i32);
     pub(super) safe fn uv_pipe_pending_count(pipe: Native<'_, Pipe>) -> i32;
     pub(super) safe fn uv_pipe_pending_type(pipe: Native<'_, Pipe>) -> i32;
@@ -523,15 +578,15 @@ unsafe extern "C-unwind" {
         callback: OnDone,
     ) -> Submitted<'r>;
     pub(super) safe fn uv_tcp_close_reset(tcp: Open<'_, Tcp>, on_close: OnClose) -> i32;
-    pub(super) fn uv_tcp_getsockname(
+    pub(super) safe fn uv_tcp_getsockname(
         h: Native<'_, Tcp>,
         out: &mut libc::sockaddr_storage,
-        len: &mut i32,
+        len: &mut SockAddrLen,
     ) -> i32;
-    pub(super) fn uv_tcp_getpeername(
+    pub(super) safe fn uv_tcp_getpeername(
         h: Native<'_, Tcp>,
         out: &mut libc::sockaddr_storage,
-        len: &mut i32,
+        len: &mut SockAddrLen,
     ) -> i32;
 
     pub(super) safe fn uv_udp_init_ex<'h>(
@@ -547,15 +602,15 @@ unsafe extern "C-unwind" {
         flags: u32,
     ) -> i32;
     safe fn uv_udp_connect(udp: Native<'_, Udp>, address: Option<&libc::sockaddr_storage>) -> i32;
-    pub(super) fn uv_udp_getsockname(
+    pub(super) safe fn uv_udp_getsockname(
         h: Native<'_, Udp>,
         out: &mut libc::sockaddr_storage,
-        len: &mut i32,
+        len: &mut SockAddrLen,
     ) -> i32;
-    pub(super) fn uv_udp_getpeername(
+    pub(super) safe fn uv_udp_getpeername(
         h: Native<'_, Udp>,
         out: &mut libc::sockaddr_storage,
-        len: &mut i32,
+        len: &mut SockAddrLen,
     ) -> i32;
     pub(super) safe fn uv_udp_set_membership(
         udp: Open<'_, Udp>,
@@ -907,6 +962,7 @@ unsafe extern "C-unwind" {
         service: Option<Text<'_>>,
         hints: Option<&libc::addrinfo>,
     ) -> Submitted<'r>;
+    pub(super) safe fn uv_freeaddrinfo(list: OwnedAddrInfo);
     pub(super) safe fn uv_getnameinfo<'r>(
         l: Loop,
         r: Ready<'r>,
@@ -931,27 +987,26 @@ unsafe extern "C-unwind" {
 }
 
 /// `uv_fs_event_getpath` and the calls of the same form.
-pub(super) type PathOf<K> = unsafe extern "C-unwind" fn(Native<'_, K>, *mut u8, &mut usize) -> i32;
+pub(super) type PathOf<K> = extern "C-unwind" fn(Native<'_, K>, &mut PathBuf, &mut PathLen) -> i32;
 
 /// The path that `op` gives for `handle`, written to the start of `out`.
 pub(super) fn path_of<'o, K>(
     handle: Native<'_, K>,
     op: PathOf<K>,
-    out: &'o mut [u8],
+    out: &'o mut PathBuf,
 ) -> Result<&'o [u8], i32> {
-    let mut len = out.len();
-    // SAFETY: `op` is one of the path calls above: it writes at most `len` bytes to `out`.
-    let status = unsafe { op(handle, out.as_mut_ptr(), &mut len) };
+    let mut len = PathLen::capacity();
+    let status = op(handle, out, &mut len);
     if status < 0 {
         Err(status)
     } else {
-        Ok(&out[..len])
+        Ok(out.as_bytes(len.get()))
     }
 }
 
 /// `uv_tcp_getsockname` and the calls of the same form.
 pub(super) type AddressOf<K> =
-    unsafe extern "C-unwind" fn(Native<'_, K>, &mut libc::sockaddr_storage, &mut i32) -> i32;
+    extern "C-unwind" fn(Native<'_, K>, &mut libc::sockaddr_storage, &mut SockAddrLen) -> i32;
 
 /// The socket address that `op` gives for `handle`.
 pub(super) fn address_of<K>(
@@ -959,8 +1014,7 @@ pub(super) fn address_of<K>(
     op: AddressOf<K>,
 ) -> Result<libc::sockaddr_storage, i32> {
     let mut address = libc::sockaddr_storage::default();
-    let mut len = size_of_val(&address) as i32;
-    // SAFETY: `op` is one of the address calls above: it writes at most `len` bytes to `address`.
-    let status = unsafe { op(handle, &mut address, &mut len) };
+    let mut len = SockAddrLen::storage();
+    let status = op(handle, &mut address, &mut len);
     if status < 0 { Err(status) } else { Ok(address) }
 }

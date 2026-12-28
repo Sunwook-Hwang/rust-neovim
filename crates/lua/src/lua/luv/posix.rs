@@ -530,8 +530,8 @@ pub(super) struct addrinfo {
     pub(super) ai_socktype: c_int,
     pub(super) ai_protocol: c_int,
     pub(super) ai_addrlen: socklen_t,
-    pub(super) ai_canonname: *mut c_char,
-    pub(super) ai_addr: *mut sockaddr,
+    pub(super) ai_canonname: Option<super::native::Text<'static>>,
+    pub(super) ai_addr: Option<super::native::Address<'static>>,
     pub(super) ai_next: *mut addrinfo,
 }
 
@@ -543,8 +543,8 @@ pub(super) struct addrinfo {
     pub(super) ai_socktype: c_int,
     pub(super) ai_protocol: c_int,
     pub(super) ai_addrlen: socklen_t,
-    pub(super) ai_addr: *mut sockaddr,
-    pub(super) ai_canonname: *mut c_char,
+    pub(super) ai_addr: Option<super::native::Address<'static>>,
+    pub(super) ai_canonname: Option<super::native::Text<'static>>,
     pub(super) ai_next: *mut addrinfo,
 }
 
@@ -556,8 +556,8 @@ impl Default for addrinfo {
             ai_socktype: 0,
             ai_protocol: 0,
             ai_addrlen: 0,
-            ai_canonname: core::ptr::null_mut(),
-            ai_addr: core::ptr::null_mut(),
+            ai_canonname: None,
+            ai_addr: None,
             ai_next: core::ptr::null_mut(),
         }
     }

@@ -7,7 +7,7 @@
 //! values above the frame of the caller, or a pointer with its length, and stays unsafe.
 //!
 //! LuaJIT grows the stack itself in every function that pushes.
-use super::{Argument, DebugInfo, Height, LuaStack, OwnedLuaState, SafeLuaFn, Slot};
+use super::{Argument, ClosingLuaState, DebugInfo, Height, LuaStack, SafeLuaFn, Slot};
 use core::ffi::c_void;
 use reovim_base::cstr_arg::CStrArg;
 
@@ -24,7 +24,7 @@ pub(super) type DumpWriter =
 
 #[cfg_attr(test, link(name = "luajit-5.1"))]
 unsafe extern "C-unwind" {
-    pub(super) safe fn luaL_newstate() -> Option<OwnedLuaState>;
+    pub(super) safe fn luaL_newstate() -> Option<ClosingLuaState>;
     pub(super) safe fn luaL_openlibs(lua: LuaStack<'_>);
 
     pub(super) safe fn lua_gettop(lua: LuaStack<'_>) -> Height;
@@ -122,5 +122,5 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub(super) fn lua_dump(lua: LuaStack<'_>, writer: DumpWriter, out: *mut c_void) -> i32;
 
-    pub(super) fn lua_close(lua: LuaStack<'_>);
+    pub(super) safe fn lua_close(lua: ClosingLuaState);
 }

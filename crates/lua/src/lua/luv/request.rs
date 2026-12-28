@@ -97,10 +97,63 @@ enum Kept {
     Directory(OpenDirectory),
 }
 
+#[repr(C, align(16))]
+struct GetAddrInfoStorage {
+    _prefix: [u8; mem::offset_of!(UvGetAddrInfo, addrinfo)],
+    addrinfo: Cell<Option<OwnedAddrInfo>>,
+    _tail: [u8; 384],
+}
+
+const _: () = assert!(
+    mem::offset_of!(GetAddrInfoStorage, addrinfo) == mem::offset_of!(UvGetAddrInfo, addrinfo)
+);
+const _: () = assert!(size_of::<Option<OwnedAddrInfo>>() == size_of::<*mut libc::addrinfo>());
+
+impl GetAddrInfoStorage {
+    fn zeroed() -> Self {
+        Self {
+            _prefix: [0; mem::offset_of!(UvGetAddrInfo, addrinfo)],
+            addrinfo: Cell::new(None),
+            _tail: [0; 384],
+        }
+    }
+}
+
+#[repr(C, align(16))]
+struct GetNameInfoStorage {
+    _prefix: [u8; mem::offset_of!(UvGetNameInfo, host)],
+    host: [u8; 1025],
+    service: [u8; 32],
+    _tail: [u8; 128],
+}
+
+const _: () =
+    assert!(mem::offset_of!(GetNameInfoStorage, host) == mem::offset_of!(UvGetNameInfo, host));
+const _: () = assert!(
+    mem::offset_of!(GetNameInfoStorage, service) == mem::offset_of!(UvGetNameInfo, service)
+);
+
+impl GetNameInfoStorage {
+    fn zeroed() -> Self {
+        Self {
+            _prefix: [0; mem::offset_of!(UvGetNameInfo, host)],
+            host: [0; 1025],
+            service: [0; 32],
+            _tail: [0; 128],
+        }
+    }
+}
+
+enum RequestStorage {
+    Opaque { _storage: OwnedUvStorage },
+    GetAddrInfo(Vec<GetAddrInfoStorage>),
+    GetNameInfo(Vec<GetNameInfoStorage>),
+}
+
 pub(super) struct Request {
     /// The start of `storage`.
     raw: NonNull<c_void>,
-    storage: Option<OwnedUvStorage>,
+    storage: Option<RequestStorage>,
     kind: ReqKind,
     state: Cell<Use>,
     /// Whether libuv has its own copy of the path.
@@ -120,9 +173,29 @@ impl Drop for Request {
 impl Request {
     pub(super) fn new(kind: ReqKind) -> Self {
         let size = crate::ffi::libuv::uv_req_size(kind as i32);
-        let mut storage = OwnedUvStorage::new_zeroed(size);
+        let (raw, storage) = match kind {
+            ReqKind::GetAddrInfo => {
+                assert!(size <= size_of::<GetAddrInfoStorage>());
+                let mut buf = vec![GetAddrInfoStorage::zeroed()];
+                let raw = NonNull::from(buf.as_mut_slice()).cast();
+                (raw, RequestStorage::GetAddrInfo(buf))
+            }
+            ReqKind::GetNameInfo => {
+                assert!(size <= size_of::<GetNameInfoStorage>());
+                let mut buf = vec![GetNameInfoStorage::zeroed()];
+                let raw = NonNull::from(buf.as_mut_slice()).cast();
+                (raw, RequestStorage::GetNameInfo(buf))
+            }
+            _ => {
+                let mut storage = OwnedUvStorage::new_zeroed(size);
+                (
+                    storage.as_non_null(),
+                    RequestStorage::Opaque { _storage: storage },
+                )
+            }
+        };
         Self {
-            raw: storage.as_non_null(),
+            raw,
             storage: Some(storage),
             kind,
             state: Cell::new(Use::Idle),
@@ -212,39 +285,54 @@ impl Request {
             return None;
         }
         self.state.set(Use::Read);
-        // SAFETY: the storage of such a request, which nothing uses. The list is taken once.
-        let list = unsafe { self.raw.cast::<UvGetAddrInfo>().as_ref() }.addrinfo;
-        NonNull::new(list.cast()).map(AddressList)
+        let Some(RequestStorage::GetAddrInfo(buf)) = self.storage.as_ref() else {
+            return None;
+        };
+        buf[0].addrinfo.take().map(AddressList::from_owned)
     }
 
-    /// The names that `uv_getnameinfo` found without a callback, once.
-    pub(super) fn names(&self) -> Option<&UvGetNameInfo> {
+    /// The host and service names that `uv_getnameinfo` found without a callback, once.
+    pub(super) fn names(&self) -> Option<(&[u8], &[u8])> {
         let is_done = self.kind == ReqKind::GetNameInfo && self.state.get() == Use::Idle;
         if !is_done {
             return None;
         }
         self.state.set(Use::Read);
-        // SAFETY: the storage of such a request. No call gets it again after this state.
-        Some(unsafe { self.raw.cast().as_ref() })
+        let Some(RequestStorage::GetNameInfo(buf)) = self.storage.as_ref() else {
+            return None;
+        };
+        Some((&buf[0].host, &buf[0].service))
     }
 }
 
-/// The addresses of a `getaddrinfo` call.
+/// Linear token for a non-null `addrinfo` list owned by libuv; freed once via `uv_freeaddrinfo`.
 #[repr(transparent)]
-pub(super) struct AddressList(NonNull<libc::addrinfo>);
+pub(super) struct OwnedAddrInfo(NonNull<libc::addrinfo>);
+
+/// The addresses of a `getaddrinfo` call.
+pub(super) struct AddressList(Option<OwnedAddrInfo>);
 
 impl Drop for AddressList {
     fn drop(&mut self) {
-        // SAFETY: libuv gave this list to one owner.
-        unsafe { crate::ffi::libuv::uv_freeaddrinfo(self.0.as_ptr().cast()) };
+        if let Some(list) = self.0.take() {
+            native::uv_freeaddrinfo(list);
+        }
     }
 }
 
 impl AddressList {
+    pub(super) fn from_owned(list: OwnedAddrInfo) -> Self {
+        Self(Some(list))
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = &libc::addrinfo> {
         // SAFETY: the list is live and ends with a null pointer.
         let entry = |at: *mut libc::addrinfo| unsafe { at.as_ref() };
-        core::iter::successors(entry(self.0.as_ptr()), move |at| entry(at.ai_next))
+        let head = self
+            .0
+            .as_ref()
+            .map_or(core::ptr::null_mut(), |list| list.0.as_ptr());
+        core::iter::successors(entry(head), move |at| entry(at.ai_next))
     }
 }
 

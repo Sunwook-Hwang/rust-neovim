@@ -1111,14 +1111,19 @@ impl<'l> LuaStack<'l> {
     }
 }
 
-/// A LuaJIT state of its own. It is closed with its owner, and no [`LuaStack`] outlives it.
+/// Linear FFI token for a LuaJIT state owned by [`OwnedLuaState`]; passed to `lua_close` once.
 #[repr(transparent)]
-pub(crate) struct OwnedLuaState(LuaStack<'static>);
+pub(super) struct ClosingLuaState(LuaStack<'static>);
+
+const _: () = assert!(size_of::<Option<ClosingLuaState>>() == size_of::<*mut State>());
+
+/// A LuaJIT state of its own. It is closed with its owner, and no [`LuaStack`] outlives it.
+pub(crate) struct OwnedLuaState(Option<ClosingLuaState>);
 
 impl OwnedLuaState {
     /// `None` when there is no memory.
     pub(crate) fn try_new() -> Option<Self> {
-        luaL_newstate()
+        luaL_newstate().map(|state| Self(Some(state)))
     }
 
     #[cfg(test)]
@@ -1127,16 +1132,16 @@ impl OwnedLuaState {
     }
 
     pub(crate) fn open_libs(&self) {
-        luaL_openlibs(self.0);
+        luaL_openlibs(self.stack());
     }
 
     pub(crate) fn stack(&self) -> LuaStack<'_> {
-        self.0
+        self.0.as_ref().expect("live OwnedLuaState").0
     }
 
     /// The state for an owner in C. Nobody closes it here.
-    pub(crate) fn into_raw(self) -> *mut State {
-        core::mem::ManuallyDrop::new(self).0.as_ptr()
+    pub(crate) fn into_raw(mut self) -> *mut State {
+        self.0.take().expect("live OwnedLuaState").0.as_ptr()
     }
 
     /// Loads and runs a Lua chunk in protected mode, returning any load or runtime error message.
@@ -1159,8 +1164,9 @@ impl OwnedLuaState {
 
 impl Drop for OwnedLuaState {
     fn drop(&mut self) {
-        // SAFETY: The state is closed once, here, and every `LuaStack` of it borrowed `self`.
-        unsafe { lua_close(self.0) };
+        if let Some(state) = self.0.take() {
+            lua_close(state);
+        }
     }
 }
 

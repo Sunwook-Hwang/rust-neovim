@@ -936,7 +936,7 @@ pub(super) fn start_path_watcher<K: Checked, C>(
 
 /// Push the path that `op` gives for the handle that is argument 1.
 pub(super) fn push_path<K: Checked>(s: LuvStack, op: uv::PathOf<K>) -> i32 {
-    let mut path = [0u8; crate::runtime_rs::uv::luv_watch::PATH_CAPACITY];
+    let mut path = uv::PathBuf::new();
     let handle = check::<K>(s, 1);
     match uv::path_of(handle.native(), op, &mut path) {
         Ok(path) => {

@@ -315,9 +315,8 @@ pub fn win_id2wp(id: i32) -> *mut c_void {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn win_findbuf(args: Option<&Value>, list: *mut List) {
-    // SAFETY: C caller passes null or a valid live `List` on the editor main thread.
-    if let Some(list) = unsafe { list.as_mut() } {
+pub extern "C" fn win_findbuf(args: Option<&Value>, list: Option<&mut List>) {
+    if let Some(list) = list {
         super::win_findbuf_live(
             args.map(super::ValueRef::from_value),
             &mut super::ListMut::from_mut(list),

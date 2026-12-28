@@ -1,13 +1,12 @@
 //! Rust `luv` DNS resolution (`uv.getaddrinfo`, `uv.getnameinfo`), matching `luv 1.52.1-0/src/dns.c`.
 
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr::{self, NonNull};
 
 use crate::runtime_rs::uv::luv_req::{UvReqHeader, UvWorkInner};
 
-use super::native::{self, Done, OnAddresses, OnName, Text};
+use super::native::{self, Address, Done, OnAddresses, OnName, Text};
 use super::posix as libc;
-use super::request::AddressList;
+use super::request::{AddressList, OwnedAddrInfo};
 use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, req};
 
 const LUA_TSTRING: i32 = 4;
@@ -90,9 +89,7 @@ fn push_addrinfo_list(s: LuvStack, list: Option<&AddressList>) {
             if let Some(proto_name) = proto_num_to_string(ai.ai_protocol) {
                 s.set_str_field(c"protocol", proto_name.to_bytes());
             }
-            if !ai.ai_canonname.is_null() {
-                // SAFETY: text with a NUL, which lives as long as the list.
-                let name = unsafe { CStr::from_ptr(ai.ai_canonname) };
+            if let Some(name) = ai.ai_canonname {
                 s.set_str_field(c"canonname", name.to_bytes());
             }
             s.raw_seti(-2, idx);
@@ -104,15 +101,11 @@ fn push_addrinfo_list(s: LuvStack, list: Option<&AddressList>) {
 /// The IPv4 or IPv6 address of `ai`.
 fn socket_address(ai: &libc::addrinfo) -> Option<libc::sockaddr_storage> {
     let is_ip = ai.ai_family == libc::AF_INET || ai.ai_family == libc::AF_INET6;
-    let from = NonNull::new(ai.ai_addr).filter(|_| is_ip)?;
-    let mut storage = libc::sockaddr_storage::default();
-    let len = super::udp::sockaddr_copy_len(ai.ai_family);
-    // SAFETY: getaddrinfo gives an address of the size of its family, at most that of `storage`.
-    unsafe { ptr::copy_nonoverlapping(from.as_ptr().cast(), (&raw mut storage).cast::<u8>(), len) };
-    Some(storage)
+    ai.ai_addr.filter(|_| is_ip).map(Address::to_storage)
 }
 
-extern "C-unwind" fn getaddrinfo_cb(r: Done<'_>, status: i32, list: Option<AddressList>) {
+extern "C-unwind" fn getaddrinfo_cb(r: Done<'_>, status: i32, list: Option<OwnedAddrInfo>) {
+    let list = list.map(AddressList::from_owned);
     let Some(data) = req::ReqData::finished(&r) else {
         return;
     };
@@ -314,12 +307,12 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         s.set_top(-2);
         let info = r.request.names();
         for text in info
-            .map(|info| [&info.host[..], &info.service[..]])
+            .map(|(host, service)| [host, service])
             .into_iter()
             .flatten()
         {
-            let bytes = text.iter().map(|&c| c as u8).take_while(|&c| c != 0);
-            s.push_bytes(&bytes.collect::<Vec<_>>());
+            let bytes = text.split(|&c| c == 0).next().unwrap_or_default();
+            s.push_bytes(bytes);
         }
         r.cleanup(s);
         return 2;
