@@ -61,35 +61,87 @@ fn write_cstr_truncated(src: &[u8], out: &mut [u8]) {
     out[len] = 0;
 }
 
+#[cfg(unix)]
+struct PasswdEntry {
+    name: Option<CString>,
+    dir: Option<CString>,
+}
+
+#[cfg(unix)]
+enum PasswdQuery<'a> {
+    Next,
+    Uid(u32),
+    Name(&'a CStr),
+}
+
+#[cfg(unix)]
+fn query_passwd(query: PasswdQuery<'_>) -> Option<PasswdEntry> {
+    // SAFETY: `getpwent`/`getpwuid`/`getpwnam` are POSIX passwd queries on the main thread;
+    // any non-null `pw_name`/`pw_dir` C strings are copied into owned `CString`s immediately.
+    unsafe {
+        let raw = match query {
+            PasswdQuery::Next => getpwent(),
+            PasswdQuery::Uid(uid) => getpwuid(uid),
+            PasswdQuery::Name(name) => getpwnam(name.as_ptr().cast()),
+        }
+        .cast::<Passwd>();
+        if raw.is_null() {
+            return None;
+        }
+        let copy_cstr =
+            |ptr: *mut u8| (!ptr.is_null()).then(|| CStr::from_ptr(ptr.cast()).to_owned());
+        Some(PasswdEntry {
+            name: copy_cstr((*raw).pw_name),
+            dir: copy_cstr((*raw).pw_dir),
+        })
+    }
+}
+
+#[cfg(unix)]
+struct PasswdIter;
+
+#[cfg(unix)]
+impl PasswdIter {
+    fn new() -> Self {
+        setpwent();
+        Self
+    }
+}
+
+#[cfg(unix)]
+impl Iterator for PasswdIter {
+    type Item = PasswdEntry;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        query_passwd(PasswdQuery::Next)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PasswdIter {
+    fn drop(&mut self) {
+        endpwent();
+    }
+}
+
 fn collect_usernames() -> Vec<CString> {
     let mut collected = Vec::new();
     #[cfg(unix)]
-    // SAFETY: `setpwent`/`getpwent`/`endpwent` and `getpwnam` are POSIX passwd queries on the
-    // main thread; each non-null `pw_name` is copied into an owned `CString` before the next call.
-    unsafe {
-        setpwent();
-        loop {
-            let user = getpwent().cast::<Passwd>();
-            if user.is_null() {
-                break;
-            }
-            let name = (*user).pw_name;
-            if !name.is_null() && *name != 0 {
-                collected.push(CStr::from_ptr(name.cast()).to_owned());
+    {
+        for entry in PasswdIter::new() {
+            if let Some(name) = entry.name
+                && !name.is_empty()
+            {
+                collected.push(name);
             }
         }
-        endpwent();
         let remote = crate::upcalls::reovim_upcall_l0_getenv(c"USER");
         if let Some(name) = remote.and_then(|name| CString::new(name).ok())
             && !collected.contains(&name)
+            && let Some(pw_name) = query_passwd(PasswdQuery::Name(&name)).and_then(|e| e.name)
+            && !pw_name.is_empty()
         {
-            let user = getpwnam(name.as_ptr().cast()).cast::<Passwd>();
-            if !user.is_null() {
-                let pw_name = (*user).pw_name;
-                if !pw_name.is_null() && *pw_name != 0 {
-                    collected.push(CStr::from_ptr(pw_name.cast()).to_owned());
-                }
-            }
+            collected.push(pw_name);
         }
     }
     #[cfg(windows)]
@@ -148,25 +200,11 @@ pub fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
         return 0;
     }
     #[cfg(unix)]
+    if let Some(name) = query_passwd(PasswdQuery::Uid(uid)).and_then(|e| e.name)
+        && !name.is_empty()
     {
-        // SAFETY: `getpwuid` returns null or a static `Passwd`; copy `pw_name` immediately.
-        let found = unsafe {
-            let user = getpwuid(uid).cast::<Passwd>();
-            if !user.is_null() {
-                let name = (*user).pw_name;
-                if !name.is_null() && *name != 0 {
-                    write_cstr_truncated(CStr::from_ptr(name.cast()).to_bytes(), out);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        };
-        if found {
-            return 1;
-        }
+        write_cstr_truncated(name.to_bytes(), out);
+        return 1;
     }
     let mut tmp = [0u8; 32];
     let mut cur = &mut tmp[..];
@@ -192,11 +230,7 @@ pub fn current_username(out: &mut [u8]) -> i32 {
 pub fn userdir(name: &CStr) -> Option<CString> {
     #[cfg(unix)]
     if !name.is_empty() {
-        // SAFETY: `getpwnam` returns null or a static record, which is copied before anything else asks for one.
-        return unsafe {
-            let user = getpwnam(name.as_ptr().cast()).cast::<Passwd>();
-            (!user.is_null()).then(|| CStr::from_ptr((*user).pw_dir.cast()).to_owned())
-        };
+        return query_passwd(PasswdQuery::Name(name)).and_then(|e| e.dir);
     }
     #[cfg(not(unix))]
     let _ = name;

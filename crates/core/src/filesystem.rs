@@ -1,8 +1,8 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
+pub use descriptors::open_path;
 #[cfg(unix)]
 #[cfg(windows)]
 pub(crate) use descriptors::translate_sys_error;
-pub use descriptors::{open_path, reovim_os_fopen};
 pub(crate) use reovim_base::filesystem_attributes as attributes;
 pub use reovim_storage::filesystem_buffered as buffered;
 pub use reovim_storage::filesystem_descriptors as descriptors;

@@ -7,10 +7,7 @@ use crate::upcalls::{
     reovim_upcall_l2_fs_uv_from_sys_error as uv_from_sys_error,
     reovim_upcall_l2_fs_uv_open as uv_open,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use std::fs::File;
 
 #[cfg(unix)]
@@ -81,7 +78,6 @@ pub static reovim_fs_io: IoConstants = IoConstants {
 
 #[cfg(unix)]
 use reovim_base::libc_ext::fcntl;
-use reovim_base::libc_ext::fdopen;
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -90,30 +86,6 @@ unsafe extern "system" {
 }
 
 use crate::filesystem_buffered::errno_ptr;
-
-/// Translates a stdio `fopen` mode string (`"r"`, `"w+"`, `"rb"`, etc.) to native open flags.
-fn parse_fopen_flags(bytes: &[u8]) -> i32 {
-    let f = &reovim_fs_io;
-    debug_assert!((1..=2).contains(&bytes.len()));
-    let plus = bytes.get(1).is_some_and(|&b| b != b'b');
-    debug_assert!(!plus || bytes[1] == b'+');
-    let mut mode = match bytes[0] {
-        b'r' => {
-            if plus {
-                f.read_write
-            } else {
-                f.read_only
-            }
-        }
-        b'w' => (if plus { f.read_write } else { f.write_only }) | f.create | f.truncate,
-        b'a' => (if plus { f.read_write } else { f.write_only }) | f.create | f.append,
-        _ => std::process::abort(),
-    };
-    if bytes.get(1) == Some(&b'b') {
-        mode |= f.binary;
-    }
-    mode
-}
 
 #[cfg(windows)]
 /// # Safety
@@ -139,15 +111,6 @@ pub fn open_path(path: &CStr, flags: i32, mode: i32) -> i32 {
 /// # Safety
 /// Closes file descriptor `fd`.
 pub use crate::upcalls::reovim_upcall_l2_fs_uv_close as reovim_os_close;
-/// `os_fopen()`: opens `path` as a stream, null when that fails.
-pub fn reovim_os_fopen(path: &CStr, flags: &CStr) -> *mut c_void {
-    let fd = open_path(path, parse_fopen_flags(flags.to_bytes()), 0o666);
-    if fd < 0 {
-        return ptr::null_mut();
-    }
-    // SAFETY: `flags` ends with a NUL, and `fd` was opened here for the stream alone.
-    unsafe { fdopen(fd, flags.as_ptr().cast()) }
-}
 
 /// Opens the file `name` to read it. The error is that of libuv.
 pub fn open_to_read(name: &CStr) -> Result<File, i32> {
@@ -358,19 +321,6 @@ pub fn script_open_flags(flags: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_fopen_flags_handles_standard_modes() {
-        let f = &reovim_fs_io;
-        assert_eq!(parse_fopen_flags(b"r"), f.read_only);
-        assert_eq!(parse_fopen_flags(b"r+"), f.read_write);
-        assert_eq!(parse_fopen_flags(b"rb"), f.read_only | f.binary);
-        assert_eq!(
-            parse_fopen_flags(b"w"),
-            f.write_only | f.create | f.truncate
-        );
-        assert_eq!(parse_fopen_flags(b"a+"), f.read_write | f.create | f.append);
-    }
 
     #[test]
     fn advance_iov_slices_splits_and_drains_cleanly() {

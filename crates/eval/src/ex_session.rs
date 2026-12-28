@@ -1,18 +1,11 @@
-//! Session window selection, frame traversal and output on Native FILE storage.
-use crate::ffi::libc_ext::{fprintf, fwrite, putc};
-use core::{
-    ffi::{CStr, c_void},
-    ptr::NonNull,
-};
+//! Session window selection, frame traversal and output on owned buffered `File` storage.
+use crate::ffi::libc_ext::fprintf;
+use core::ffi::{CStr, c_void};
 use reovim_base::arena::FrameId;
+use reovim_base::output_files::OutputFile;
 use reovim_base::typed_refs::{FrameLayout, LiveBuffer, LiveWindow, buf, win};
 use std::io::{self, Write};
-/// # Safety
-/// File is a live writable Native FILE stream.
-pub unsafe extern "C" fn reovim_put_eol(file: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `file` is a live writable Native FILE stream.
-    unsafe { i32::from(putc(10, file) >= 0) }
-}
+
 /// # Safety
 /// File is a live writable Native FILE stream; text is NUL terminated.
 pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> i32 {
@@ -20,23 +13,19 @@ pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> 
     unsafe { i32::from(fprintf(file, c"%s\n".as_ptr().cast(), text) >= 0) }
 }
 
-/// Owned writable C `FILE *` stream for session and view script output.
+/// Owned buffered writable file for session and view script output.
 pub(super) struct SessionFile {
-    raw: NonNull<c_void>,
+    file: OutputFile,
 }
 
 impl SessionFile {
     /// Opens a session or view output file via `open_exfile`.
-    pub(super) fn open(filename: &CStr, force: bool, mode: &CStr) -> Option<Self> {
-        NonNull::new(retired::open_exfile(filename, force, mode)).map(|raw| Self { raw })
+    pub(super) fn open(filename: &CStr, force: bool, append: bool) -> Option<Self> {
+        retired::open_exfile(filename, force, append).map(|file| Self { file })
     }
 
-    pub(super) fn as_ptr(&mut self) -> *mut c_void {
-        self.raw.as_ptr()
-    }
-
-    pub(super) fn into_raw(self) -> *mut c_void {
-        self.raw.as_ptr()
+    pub(super) fn finish(mut self) -> bool {
+        self.file.flush().is_ok()
     }
 
     pub(super) fn put_line(&mut self, text: &str) -> bool {
@@ -60,20 +49,11 @@ impl SessionFile {
 
 impl Write for SessionFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        // SAFETY: `self.raw` is a live writable `FILE *` stream and `buf` is valid for `buf.len()` bytes.
-        let written = unsafe { fwrite(buf.as_ptr().cast(), 1, buf.len(), self.raw.as_ptr()) };
-        if written == 0 {
-            Err(io::Error::other("fwrite failed"))
-        } else {
-            Ok(written)
-        }
+        self.file.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.file.flush()
     }
 }
 

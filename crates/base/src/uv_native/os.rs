@@ -452,15 +452,11 @@ pub fn uv_os_getppid() -> i32 {
 
 // --- Environment ---
 
-/// # Safety
-/// `name` and `value` must be NUL-terminated C strings.
-pub unsafe fn uv_os_setenv(name: *const u8, value: *const u8) -> i32 {
-    if name.is_null() || value.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies NUL-terminated strings.
+/// Sets environment variable `name` to `value` on the editor's main thread.
+pub fn uv_os_setenv(name: &CStr, value: &CStr) -> i32 {
+    // SAFETY: `name` and `value` are NUL-terminated C strings on the main thread.
     unsafe {
-        if setenv(name.cast(), value.cast(), 1) != 0 {
+        if setenv(name.as_ptr(), value.as_ptr(), 1) != 0 {
             last_errno()
         } else {
             0
@@ -468,15 +464,11 @@ pub unsafe fn uv_os_setenv(name: *const u8, value: *const u8) -> i32 {
     }
 }
 
-/// # Safety
-/// `name` must be a NUL-terminated C string.
-pub unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
-    if name.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies a NUL-terminated string.
+/// Removes environment variable `name` on the editor's main thread.
+pub fn uv_os_unsetenv(name: &CStr) -> i32 {
+    // SAFETY: `name` is a NUL-terminated C string on the main thread.
     unsafe {
-        if unsetenv(name.cast()) != 0 {
+        if unsetenv(name.as_ptr()) != 0 {
             last_errno()
         } else {
             0

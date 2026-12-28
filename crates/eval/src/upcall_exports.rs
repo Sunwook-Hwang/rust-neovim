@@ -12,7 +12,6 @@ macro_rules! e {
         }
     };
 }
-e!(reovim_upcall_l4e_put_eol, (a: V) -> N, crate::ex_session::reovim_put_eol(a));
 e!(reovim_upcall_l4e_put_line, (a: V, b: U) -> N, crate::ex_session::reovim_put_line(a, b));
 
 use crate::viml as vl;

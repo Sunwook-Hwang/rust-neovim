@@ -11,5 +11,4 @@ macro_rules! c {
     };
 }
 
-c!(reovim_upcall_l4e_put_eol, (V) -> N);
 c!(reovim_upcall_l4e_put_line, (V, U) -> N);

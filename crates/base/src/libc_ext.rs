@@ -729,7 +729,7 @@ unsafe extern "C" {
     pub fn strcasecmp(a: *const u8, b: *const u8) -> i32;
     pub fn strchr(s: *const u8, c: i32) -> *mut u8;
     pub fn strcmp(a: *const u8, b: *const u8) -> i32;
-    pub fn strcoll(a: *const u8, b: *const u8) -> i32;
+    pub safe fn strcoll(a: crate::cstr_arg::CStrArg<'_>, b: crate::cstr_arg::CStrArg<'_>) -> i32;
     pub fn strftime(buf: *mut u8, size: usize, format: *const u8, tm: *const c_void) -> usize;
     #[cfg_attr(windows, link_name = "_strnicmp")]
     pub fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
@@ -760,7 +760,10 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub safe fn _get_errno(value: &mut i32) -> i32;
     #[cfg(windows)]
-    pub fn _putenv_s(name: *const u8, value: *const u8) -> i32;
+    pub safe fn _putenv_s(
+        name: crate::cstr_arg::CStrArg<'_>,
+        value: crate::cstr_arg::CStrArg<'_>,
+    ) -> i32;
     #[cfg(windows)]
     pub fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
@@ -876,11 +879,11 @@ unsafe extern "C" {
         out: &mut LocalePartBuf,
     ) -> i32;
     #[cfg(unix)]
-    pub fn setpwent();
+    pub safe fn setpwent();
     #[cfg(unix)]
     pub fn getpwent() -> *mut c_void;
     #[cfg(unix)]
-    pub fn endpwent();
+    pub safe fn endpwent();
     #[cfg(unix)]
     pub fn getpwnam(name: *const u8) -> *mut c_void;
     #[cfg(unix)]

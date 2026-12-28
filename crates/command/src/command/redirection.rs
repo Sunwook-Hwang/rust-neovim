@@ -3,13 +3,10 @@ use super::ranges::Exarg;
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     environment::expand::expand_env_owned,
-    filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
+    filesystem::{os_isdir, os_path_exists},
     message::{FormatArg, semsg_fmt},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use reovim_base::output_files::{self, REDIRECTION};
 use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
@@ -89,17 +86,23 @@ fn may_write(name: &CStr, force: bool, append: bool) -> bool {
     false
 }
 const CANNOT_OPEN: &CStr = c"E190: Cannot open \"%s\" for writing";
-/// Opens the output file `name` of a command, which `force` lets overwrite another one; null, and the
-/// user knows why, when that fails. The stream is the caller's.
-pub fn reovim_cmd_open_output(name: &CStr, force: bool, mode: &CStr) -> *mut c_void {
-    if !may_write(name, force, mode.to_bytes().starts_with(b"a")) {
-        return ptr::null_mut();
+/// Opens the output file `name` of a command, which `force` lets overwrite another one; `None`,
+/// and the user knows why, when that fails.
+pub fn reovim_cmd_open_output(
+    name: &CStr,
+    force: bool,
+    append: bool,
+) -> Option<output_files::OutputFile> {
+    if !may_write(name, force, append) {
+        return None;
     }
-    let stream = reovim_os_fopen(name, mode);
-    if stream.is_null() {
-        semsg_fmt(CANNOT_OPEN, &[FormatArg::Str(name)]);
+    match output_files::open(name, append) {
+        Ok(file) => Some(file),
+        Err(_) => {
+            semsg_fmt(CANNOT_OPEN, &[FormatArg::Str(name)]);
+            None
+        }
     }
-    stream
 }
 pub fn reovim_cmd_close_redirection() {
     REDIRECTION.close();

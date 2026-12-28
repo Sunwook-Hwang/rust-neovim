@@ -78,8 +78,7 @@ pub fn os_unsetenv(name: &CStr) -> bool {
     if name.to_bytes().is_empty() {
         return false;
     }
-    // SAFETY: `name` is a valid NUL-terminated CStr on the main thread.
-    let status = unsafe { os::unsetenv(name.as_ptr().cast()) };
+    let status = os::unsetenv(name);
     if status != 0 {
         log_failure(c"os_unsetenv", c"uv_os_unsetenv", name, status, line!());
         return false;
@@ -93,36 +92,32 @@ pub fn os_setenv(name: &CStr, value: &CStr, overwrite: bool) -> bool {
     if name.is_empty() {
         return false;
     }
-    let (name_ptr, value_ptr) = (name.as_ptr().cast(), value.as_ptr().cast());
-    // SAFETY: `name` and `value` are NUL-terminated, and the environment is the main thread's.
-    unsafe {
-        #[cfg(windows)]
-        {
-            if !overwrite && !env_exists(name, true) {
-                return true;
-            }
-            if value.is_empty() {
-                return os_unsetenv(name);
-            }
-            if ["LC_ALL", "LANGUAGE", "LANG", "LC_MESSAGES"]
-                .iter()
-                .any(|locale| name.to_bytes().eq_ignore_ascii_case(locale.as_bytes()))
-            {
-                let status = _putenv_s(name_ptr, value_ptr);
-                debug_assert_eq!(status, 0);
-            }
-        }
-        #[cfg(not(windows))]
-        if !overwrite && env_exists(name, false) {
+    #[cfg(windows)]
+    {
+        if !overwrite && !env_exists(name, true) {
             return true;
         }
-        let status = os::setenv(name_ptr, value_ptr);
-        debug_assert_ne!(status, UV_EINVAL);
-        if status != 0 {
-            log_failure(c"os_setenv", c"uv_os_setenv", name, status, line!());
+        if value.is_empty() {
+            return os_unsetenv(name);
         }
-        status == 0
+        if ["LC_ALL", "LANGUAGE", "LANG", "LC_MESSAGES"]
+            .iter()
+            .any(|locale| name.to_bytes().eq_ignore_ascii_case(locale.as_bytes()))
+        {
+            let status = _putenv_s(name.into(), value.into());
+            debug_assert_eq!(status, 0);
+        }
     }
+    #[cfg(not(windows))]
+    if !overwrite && env_exists(name, false) {
+        return true;
+    }
+    let status = os::setenv(name, value);
+    debug_assert_ne!(status, UV_EINVAL);
+    if status != 0 {
+        log_failure(c"os_setenv", c"uv_os_setenv", name, status, line!());
+    }
+    status == 0
 }
 
 /// Removes `name` from the environment; `$VIM` and `$VIMRUNTIME` are found anew after that.

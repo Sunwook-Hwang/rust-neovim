@@ -31,7 +31,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
-    pub fn reovim_upcall_l4e_put_eol(a: V) -> N;
     pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
     pub safe fn reovim_upcall_l4e_profile_dump();
     pub safe fn reovim_upcall_l4e_time_finish();

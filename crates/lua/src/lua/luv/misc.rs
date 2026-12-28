@@ -252,8 +252,7 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
     let (Ok(cname), Ok(cval)) = (CString::new(nbytes), CString::new(vbytes)) else {
         return s.push_uv_error(-libc::EINVAL, None);
     };
-    // SAFETY: `cname` and `cval` are valid NUL-terminated C strings.
-    let status = unsafe { os::setenv(cname.as_ptr().cast(), cval.as_ptr().cast()) };
+    let status = os::setenv(&cname, &cval);
     if status < 0 {
         return s.push_uv_error(status as c_int, None);
     }
@@ -264,8 +263,7 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
 /// `uv.os_unsetenv(name) -> true | (nil, err, name)`
 pub(super) fn luv_os_unsetenv(s: LuvStack) -> i32 {
     let name = s.check_cstr(1);
-    // SAFETY: the name is a C string, which Lua keeps on the stack during the call.
-    let status = unsafe { os::unsetenv(name.as_ptr().cast()) };
+    let status = os::unsetenv(name);
     if status < 0 {
         return s.push_uv_error(status, None);
     }

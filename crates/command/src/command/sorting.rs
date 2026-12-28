@@ -13,7 +13,7 @@ use crate::{
 };
 use core::{
     cell::RefCell,
-    ffi::{CStr, c_void},
+    ffi::CStr,
     ops::Range,
     ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
@@ -327,12 +327,6 @@ fn copy_key<'a>(record: &SortRecord, into: &'a mut Vec<u8>) -> &'a CStr {
     terminated(into)
 }
 
-unsafe extern "C" fn compare_records_qsort(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: `qsort` passes pointers to two elements of the record array.
-    let (a, b) = unsafe { (&*a.cast::<SortRecord>(), &*b.cast::<SortRecord>()) };
-    compare_records(a, b)
-}
-
 /// Redraws after the range lost `deleted` lines and puts the cursor on its first line.
 fn finish_range(first: i32, last: i32, deleted: i32, changed: bool) {
     if changed {
@@ -426,15 +420,8 @@ fn sort_range(e: &mut ExCommand<'_>) -> Option<()> {
     SORT_ABORT.store(false, Relaxed);
     // `qsort` rather than a slice sort: keys such as NaN and an interrupted run have no total
     // order, which `qsort` accepts and `sort_by` may answer with a panic.
-    // SAFETY: `records` holds `count` elements of the size and type the comparison expects.
-    unsafe {
-        crate::ffi::libc_ext::qsort(
-            records.as_mut_ptr().cast(),
-            count,
-            size_of::<SortRecord>(),
-            compare_records_qsort,
-        );
-    }
+    let mut order: Vec<usize> = (0..count).collect();
+    reovim_base::c_sort::sort_indices(&mut order, |a, b| compare_records(&records[a], &records[b]));
     if SORT_ABORT.load(Relaxed) {
         return None;
     }
@@ -445,7 +432,7 @@ fn sort_range(e: &mut ExCommand<'_>) -> Option<()> {
     let mut previous = Vec::new();
     let mut complete = true;
     for i in 0..count {
-        let source = records[sort_source_index(i, count, e.forceit != 0)].line;
+        let source = records[order[sort_source_index(i, count, e.forceit != 0)]].line;
         changed |= source + count as i32 - 1 != target;
         let line = copy_line(source, &mut text);
         let bytes = line.count_bytes() as isize + 1;

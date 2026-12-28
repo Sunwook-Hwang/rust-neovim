@@ -112,6 +112,11 @@ pub fn write_full_name(name: &CStr, buf: &mut [u8]) {
     super::resolve::full_name_into(name, buf, false, PLATFORM);
 }
 
+/// Writes the full name of `name` to `buf`, returning `true` when full resolution succeeded (`OK`).
+pub fn try_write_full_name(name: &CStr, buf: &mut [u8]) -> bool {
+    super::resolve::full_name_into(name, buf, false, PLATFORM) == 1
+}
+
 /// The name by which a buffer knows the file `name`.
 pub fn fix_name_text(name: &CStr) -> CString {
     super::resolve::fix_name(name, PLATFORM)

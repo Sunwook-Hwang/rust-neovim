@@ -9,13 +9,12 @@ use core::{
 };
 
 pub(super) use crate::command::ex_docmd_retired::{open_exfile, vim_mkdir_emsg};
-pub(super) use crate::ffi::libc_ext::fclose;
 pub(super) use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 pub(super) use crate::filesystem::executable::os_chdir;
 pub(super) use crate::filesystem::os_isdir;
 pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::paths::file_search::vim_chdirfile;
-pub(super) use crate::paths::retired::entry_vim_full_name as vim_FullName;
+pub(super) use crate::paths::native::try_write_full_name;
 pub(super) use crate::runtime::commands::do_source;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
 pub(super) use crate::value::expression::evaluator::vars::set_vim_string;
