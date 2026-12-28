@@ -173,7 +173,6 @@ pub(super) fn kernel_check<'w>(
             }
         }
         if state.cell != 0 && text.byte(white) != 0 && can_spell {
-            let mut kind = SPELL_COUNT;
             v -= state.length - 1;
             // Where the word is in the joined end of this line and start of the next one.
             let previous_column = state.previous;
@@ -188,16 +187,13 @@ pub(super) fn kernel_check<'w>(
                 None => text.tail(previous_column),
             };
             spell.capital_column -= previous_column;
-            // SAFETY: `word` ends with a NUL, and the window is drawn.
-            let length = unsafe {
-                crate::spell::incoming::reovim_spell_lookup_check_direct(
-                    w.as_ptr(),
-                    word.as_ptr().cast_mut(),
-                    &mut kind,
-                    &mut spell.capital_column,
-                    spell.unchanged,
-                )
-            };
+            let checked = crate::spell::lookup::check(
+                w,
+                word,
+                Some(&mut spell.capital_column),
+                spell.unchanged,
+            );
+            let (length, mut kind) = (checked.len, checked.bad.unwrap_or(SPELL_COUNT));
             debug_assert!(length <= i32::MAX as usize);
             let length = length as i32;
             state.word_end = v + length;

@@ -34,8 +34,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     // --- spell ---
     pub fn reovim_upcall_l3_spell_option_language(w: *mut c_void) -> *const u8;
-    pub fn reovim_upcall_l3_spell_valid_file(p: *const u8) -> bool;
-    pub fn reovim_upcall_l3_spell_valid_language(p: *const u8) -> bool;
     pub safe fn reovim_upcall_l3_spell_option() -> *const u8;
     pub safe fn reovim_upcall_l3_spell_reload();
     pub safe fn reovim_upcall_l3_spell_table_init();
@@ -64,6 +62,10 @@ unsafe extern "C-unwind" {
 
 // A typed block is a Rust type, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// Whether 'spellfile' can have this value.
+    pub safe fn reovim_upcall_l3_spell_valid_file(value: &[u8]) -> bool;
+    /// Whether 'spelllang' can have this value.
+    pub safe fn reovim_upcall_l3_spell_valid_language(value: &[u8]) -> bool;
     /// Compiles 'spellcapcheck' of `block`; the text of an error, or null.
     pub safe fn reovim_upcall_l3_spell_compile_cap(
         block: reovim_base::typed_refs::LiveSynBlock<'_>,

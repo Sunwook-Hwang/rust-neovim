@@ -88,8 +88,14 @@ upcall_export!(safe reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::sear
 upcall_export!(safe reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
 // --- spell ---
 upcall_export!(safe reovim_upcall_l3_spell_option_language, (w: *mut c_void) -> *const u8, crate::spell::retired::entry_parse_spelllang(w));
-upcall_export!(reovim_upcall_l3_spell_valid_file, (p: *const u8) -> bool, crate::spell::incoming::reovim_spell_valid_file_direct(p));
-upcall_export!(reovim_upcall_l3_spell_valid_language, (p: *const u8) -> bool, crate::spell::incoming::reovim_spell_valid_language_direct(p));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_spell_valid_file(value: &[u8]) -> bool {
+    crate::spell::characters::is_valid_spellfile(value)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_spell_valid_language(value: &[u8]) -> bool {
+    crate::spell::characters::is_valid_language(value)
+}
 upcall_export!(safe reovim_upcall_l3_spell_option, () -> *const u8, crate::spell::incoming::reovim_spell_option_direct());
 upcall_export!(safe reovim_upcall_l3_spell_reload, () -> (), crate::spell::incoming::reovim_spell_reload_direct());
 #[unsafe(no_mangle)]

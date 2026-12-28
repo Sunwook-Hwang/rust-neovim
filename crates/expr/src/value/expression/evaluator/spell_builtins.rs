@@ -1,11 +1,11 @@
 //! Spelling builtin iteration and suggestion ownership use native spell lookup services.
 use super::*;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 use crate::value::ValueMut;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
 use reovim_state::typed_refs::{SynBlockTag, buf, synblock, win};
+use reovim_text::{spell_lookup, spell_navigation};
 
 const HLF_COUNT: i32 = 76;
 const HLF_SPB: i32 = 37;
@@ -51,10 +51,7 @@ fn prepare_spell_window<'a>() -> Option<(reovim_base::typed_refs::LiveWindowMut<
 pub fn reovim_f_soundfold(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
-    // SAFETY: `text` is a valid NUL-terminated `CStr`; `reovim_spell_soundfold_direct` returns an owned NUL-terminated string.
-    let folded =
-        unsafe { funcs_retired::native::reovim_spell_soundfold_direct(text.as_ptr().cast()) };
-    ValueMut::from_value(ret).set_owned_string(folded);
+    safe_tv::set_string_bytes(ret, &reovim_text::spell_phonetic::eval(text.to_bytes()));
 }
 
 pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
@@ -76,41 +73,29 @@ pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
             let mut offset = 0usize;
             let mut capital = -1;
             while offset < bytes.len() {
-                // SAFETY: `cw` is live and `bytes[offset..]` is a NUL-terminated suffix of `text`.
-                let len = unsafe {
-                    funcs_retired::native::reovim_spell_lookup_check_direct(
-                        cw.as_ptr(),
-                        bytes[offset..].as_ptr().cast_mut(),
-                        &mut attr,
-                        &mut capital,
-                        false,
-                    )
-                };
-                if attr != HLF_COUNT {
-                    bad_word = &bytes[offset..offset + len.min(bytes.len() - offset)];
+                let rest = &text.to_bytes_with_nul()[offset..];
+                let checked = spell_lookup::check(cw.as_ref(), rest, Some(&mut capital), false);
+                if let Some(kind) = checked.bad {
+                    attr = kind;
+                    bad_word = &bytes[offset..(offset + checked.len).min(bytes.len())];
                     break;
                 }
-                offset += len;
-                capital -= len as i32;
+                offset += checked.len;
+                capital -= checked.len as i32;
             }
         }
     } else {
-        // SAFETY: `cw` is live on the main thread; `cursor_text()` points into the current line when `len != 0`.
-        let len = unsafe {
-            let len = funcs_retired::native::reovim_spell_navigation_move_direct(
-                cw.as_ptr(),
-                FORWARD,
-                ALL_WORDS,
-                true,
-                &mut attr,
-            );
-            if len != 0 {
-                let ptr = cursor_text();
-                nav_buf.extend_from_slice(core::slice::from_raw_parts(ptr, len));
-            }
-            len
-        };
+        let window = cw.as_ref().to_mut();
+        let len = spell_navigation::move_to(window, FORWARD, ALL_WORDS, true, Some(&mut attr));
         if len != 0 {
+            let cursor = cw.read(win::CURSOR);
+            if let Some(buffer) = cw.as_ref().buffer() {
+                // The word can go on in the next line, which is not given.
+                crate::storage::memline::with_buf_line(buffer, cursor.line, |line| {
+                    let rest = line.get(cursor.col as usize..).unwrap_or_default();
+                    nav_buf.extend_from_slice(&rest[..len.min(rest.len())]);
+                });
+            }
             cw.write(win::SET_CURSWANT, 1);
             bad_word = &nav_buf;
         }

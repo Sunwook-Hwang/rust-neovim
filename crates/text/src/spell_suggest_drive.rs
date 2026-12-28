@@ -16,11 +16,11 @@ use crate::upcalls::{
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use core::{ffi::CStr, ptr};
 use reovim_base::text::option_parts;
 use reovim_base::text_file::LineReader;
-use reovim_base::{found_names::FoundNames, hlf::HLF_COUNT, text, utf8};
+use reovim_base::{found_names::FoundNames, text};
 use std::ffi::CString;
 
 #[allow(non_upper_case_globals)]
@@ -316,137 +316,122 @@ pub(crate) fn find_suggest(
     need_cap: bool,
     interactive: bool,
 ) {
-    // SAFETY: `badptr` is NUL-terminated and only read.
-    unsafe {
-        let badptr = bad.as_ptr().cast_mut().cast::<u8>();
-        let mut flagged = false;
-        let mut buf = vec![0u8; MAXPATHL];
-        let mut do_combine = false;
-        let mut did_intern = false;
+    let mut flagged = false;
+    let mut buf = vec![0u8; MAXPATHL];
+    let mut do_combine = false;
+    let mut did_intern = false;
 
-        // Set the info in "*su".
-        *su = SugInfo::default();
-        if bad.is_empty() {
-            return;
-        }
+    // Set the info in "*su".
+    *su = SugInfo::default();
+    if bad.is_empty() {
+        return;
+    }
 
-        su.badline = bad.to_bytes_with_nul().to_vec();
-        su.badlen = if badlen != 0 {
-            badlen
-        } else {
-            let mut attr = HLF_COUNT;
-            let len = lookup::reovim_spell_lookup_check(
-                reovim_base::live_state::current_window_ptr(),
-                badptr,
-                &mut attr,
-                ptr::null_mut(),
-                false,
-            ) as i32;
-            flagged = attr != HLF_COUNT;
-            len
-        };
-        su.maxcount = maxcount;
-        su.maxscore = SCORE_MAXINIT;
-        su.badlen = su.badlen.min(MAXWLEN as i32 - 1);
-        let len = su.badlen as usize;
-        ptr::copy_nonoverlapping(badptr, su.badword.as_mut_ptr(), len);
-        su.badword[len] = 0;
-        let text = bad.to_bytes();
-        characters::casefold_curwin(&text[..len], &mut su.fbadword);
-        // TODO(vim): make sure su_badword and su_fbadword always end with NUL.
-        su.fbadword[len] = 0;
+    su.badline = bad.to_bytes_with_nul().to_vec();
+    su.badlen = if badlen != 0 {
+        badlen
+    } else {
+        let window = reovim_base::live_state::current_window().expect("curwin is set");
+        let checked = lookup::check(window, bad.to_bytes_with_nul(), None, false);
+        flagged = checked.bad.is_some();
+        checked.len as i32
+    };
+    su.maxcount = maxcount;
+    su.maxscore = SCORE_MAXINIT;
+    su.badlen = su.badlen.min(MAXWLEN as i32 - 1);
+    let len = su.badlen as usize;
+    let text = bad.to_bytes();
+    su.badword[..len].copy_from_slice(&text[..len]);
+    su.badword[len] = 0;
+    characters::casefold_curwin(&text[..len], &mut su.fbadword);
+    // TODO(vim): make sure su_badword and su_fbadword always end with NUL.
+    su.fbadword[len] = 0;
 
-        // get caps flags for bad word
-        let su_ref = &mut *su;
-        su_ref.badflags = suggest_score::badword_captype(text, len);
-        if need_cap {
-            su_ref.badflags |= WF_ONECAP;
-        }
+    // get caps flags for bad word
+    let su_ref = &mut *su;
+    su_ref.badflags = suggest_score::badword_captype(text, len);
+    if need_cap {
+        su_ref.badflags |= WF_ONECAP;
+    }
 
-        // Find the default language for sound folding.
-        let buffer = reovim_base::live_state::current_buffer().expect("curbuf is set");
-        if let Some(lp) = SpellBlock::of_buffer(buffer)
-            .languages()
-            .iter()
-            .find(|lp| !lp.lp_sallang.is_null())
-        {
-            su_ref.sallang = lp.lp_sallang;
-        }
-        // Soundfold the bad word with the default sound folding.
-        if !su_ref.sallang.is_null() {
-            let fbad = su_ref.fbadword;
-            phonetic::fold(
-                &*su_ref.sallang,
-                characters::cstr_slice(&fbad),
-                true,
-                &mut su_ref.sal_badword,
-            );
-        }
+    // Find the default language for sound folding.
+    let buffer = reovim_base::live_state::current_buffer().expect("curbuf is set");
+    if let Some(lp) = SpellBlock::of_buffer(buffer)
+        .languages()
+        .iter()
+        .find(|lp| !lp.lp_sallang.is_null())
+    {
+        su_ref.sallang = lp.lp_sallang;
+    }
+    // Soundfold the bad word with the default sound folding.
+    crate::spell_files::with_slang(su_ref.sallang, |slang| {
+        let bad = characters::cstr_slice(&su_ref.fbadword);
+        phonetic::fold(slang, bad, true, &mut su_ref.sal_badword);
+    });
 
-        // If the word is not capitalised and spell_check() doesn't complain, then it is only
-        // bad because of the missing capital. Suggest the capitalised word.
-        if !suggest_score::isupper(utf8::reovim_utf_ptr2char(badptr)) && !flagged {
-            characters::make_case_slice(su_ref.badword_bytes(), &mut buf, WF_ONECAP);
-            let badlen = su_ref.badlen;
-            let sallang = su_ref.sallang;
-            suggest_list::add(
-                su_ref,
-                SugTarget::Main,
-                characters::cstr_slice(&buf),
-                badlen,
-                SCORE_ICASE,
-                0,
-                true,
-                sallang,
-                false,
-            );
-        }
+    // If the word is not capitalised and spell_check() doesn't complain, then it is only
+    // bad because of the missing capital. Suggest the capitalised word.
+    if !characters::upper(characters::decode_first_char(text).1) && !flagged {
+        characters::make_case_slice(su_ref.badword_bytes(), &mut buf, WF_ONECAP);
+        let badlen = su_ref.badlen;
+        let sallang = su_ref.sallang;
+        suggest_list::add(
+            su_ref,
+            SugTarget::Main,
+            characters::cstr_slice(&buf),
+            badlen,
+            SCORE_ICASE,
+            0,
+            true,
+            sallang,
+            false,
+        );
+    }
 
-        // Ban the bad word itself. It may appear in another region.
-        if banbadword {
-            let bad_copy = su_ref.badword_bytes().to_vec();
-            su_ref.add_banned_bytes(&bad_copy);
-        }
+    // Ban the bad word itself. It may appear in another region.
+    if banbadword {
+        let bad_copy = su_ref.badword_bytes().to_vec();
+        su_ref.add_banned_bytes(&bad_copy);
+    }
 
-        // Make a copy of 'spellsuggest', because the expression may change it.
-        let sps_copy = reovim_base::option_values::SPELLSUGGEST
-            .read()
-            .to_bytes()
-            .to_vec();
-        // Loop over the items in 'spellsuggest'.
-        for part in option_parts(&sps_copy).at_most(MAXPATHL - 1) {
-            let mut buf = part.into_owned();
-            buf.push(0);
-            let item = &buf[..buf.len() - 1];
-            if item.starts_with(b"expr:") {
-                if !EXPR_BUSY.swap(true, Ordering::Relaxed) {
-                    let badword = CString::new(su_ref.badword_bytes()).unwrap_or_default();
-                    let expr = CStr::from_bytes_with_nul(&buf[5..]).unwrap_or_default();
-                    reovim_spell_sugdrive_expr_each(&badword, expr, &mut |word, score| {
-                        visit(su_ref, word, score);
-                    });
-                    finish_list(su_ref);
-                    EXPR_BUSY.store(false, Ordering::Relaxed);
-                }
-            } else if item.starts_with(b"file:") {
-                // Use list of suggestions in a file.
-                suggest_file(su_ref, &CString::new(&item[5..]).unwrap_or_default());
-            } else if item.starts_with(b"timeout:") {
-                spell_suggest_timeout.store(reovim_base::text::atoi(&item[8..]), Ordering::Relaxed);
-            } else if !did_intern {
-                // Use internal method once.
-                suggest_intern(su_ref, interactive);
-                if sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0 {
-                    do_combine = true;
-                }
-                did_intern = true;
+    // Make a copy of 'spellsuggest', because the expression may change it.
+    let sps_copy = reovim_base::option_values::SPELLSUGGEST
+        .read()
+        .to_bytes()
+        .to_vec();
+    // Loop over the items in 'spellsuggest'.
+    for part in option_parts(&sps_copy).at_most(MAXPATHL - 1) {
+        let mut buf = part.into_owned();
+        buf.push(0);
+        let item = &buf[..buf.len() - 1];
+        if item.starts_with(b"expr:") {
+            if !EXPR_BUSY.swap(true, Ordering::Relaxed) {
+                let badword = CString::new(su_ref.badword_bytes()).unwrap_or_default();
+                let expr = CStr::from_bytes_with_nul(&buf[5..]).unwrap_or_default();
+                reovim_spell_sugdrive_expr_each(&badword, expr, &mut |word, score| {
+                    visit(su_ref, word, score);
+                });
+                finish_list(su_ref);
+                EXPR_BUSY.store(false, Ordering::Relaxed);
             }
+        } else if item.starts_with(b"file:") {
+            // Use list of suggestions in a file.
+            suggest_file(su_ref, &CString::new(&item[5..]).unwrap_or_default());
+        } else if item.starts_with(b"timeout:") {
+            spell_suggest_timeout.store(reovim_base::text::atoi(&item[8..]), Ordering::Relaxed);
+        } else if !did_intern {
+            // Use internal method once.
+            suggest_intern(su_ref, interactive);
+            if sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0 {
+                do_combine = true;
+            }
+            did_intern = true;
         }
+    }
 
-        if do_combine {
-            // Combine the two list of suggestions.
-            suggest_list::score_combine(su_ref);
-        }
+    if do_combine {
+        // Combine the two list of suggestions.
+        suggest_list::score_combine(su_ref);
     }
 }
 /// Up to `maxcount` suggestions for `word`.

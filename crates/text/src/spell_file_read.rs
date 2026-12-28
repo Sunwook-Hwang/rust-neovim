@@ -2,7 +2,7 @@
 use crate::{
     regex_engine::Match,
     spell_affix::{FormatArg, semsg_fmt, smsg_fmt},
-    spell_characters::{Table, did_set_spelltab, spelltab},
+    spell_characters::{self as characters, Table},
     spell_dictionary as dictionary,
     spell_models::{RepEntry, SalRule, SalTable, Slang, SpellTrie},
     spell_wordfile::verbose_level,
@@ -15,7 +15,7 @@ use crate::{
 use core::{ffi::CStr, mem};
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
 use reovim_base::{grapheme, libc_ext::strerror, text_file::LineReader, unicode, utf8, utf8proc};
-use std::io::Read as _;
+use std::{cell::RefCell, io::Read as _};
 
 const TRUNC: i32 = -1;
 const FORM: i32 = -2;
@@ -264,22 +264,10 @@ fn build_charflags_table(flags: &[u8], mut fol: &[u8], arabic: bool) -> Table {
     t
 }
 
-fn finish_table(t: &Table) -> i32 {
-    // SAFETY: `spelltab` and `did_set_spelltab` are main-thread globals.
-    let mismatch = unsafe {
-        if *did_set_spelltab.get() {
-            *spelltab.get() != *t
-        } else {
-            *spelltab.get() = *t;
-            *did_set_spelltab.get() = true;
-            false
-        }
-    };
-    if mismatch {
+fn finish_table(table: Table) {
+    if !characters::set_table(table) {
         semsg_fmt(b"E763: Word characters differ between spell files", &[]);
-        return 0;
     }
-    1
 }
 fn read_charflags(r: &mut Reader) -> i32 {
     let f = match read_cnt_vec(r, 1) {
@@ -291,8 +279,7 @@ fn read_charflags(r: &mut Reader) -> i32 {
         Err(e) => return e,
     };
     if !f.is_empty() && !t.is_empty() {
-        let tab = build_charflags_table(&f, &t, arabic_shaping());
-        finish_table(&tab);
+        finish_table(build_charflags_table(&f, &t, arabic_shaping()));
     }
     if f.is_empty() != t.is_empty() {
         FORM
@@ -322,7 +309,7 @@ fn prefcond(r: &mut Reader, slang: &mut Slang) -> i32 {
             *slot = CStr::from_bytes_until_nul(&b)
                 .ok()
                 .and_then(|pat| Match::compile(pat, 3))
-                .map(core::cell::RefCell::new);
+                .map(RefCell::new);
         }
     }
     0
@@ -620,7 +607,8 @@ fn compound(r: &mut Reader, slang: &mut Slang, len: i32) -> i32 {
     };
     slang.sl_compprog = CStr::from_bytes_until_nul(&pat)
         .ok()
-        .and_then(|pat| Match::compile(pat, 7));
+        .and_then(|pat| Match::compile(pat, 7))
+        .map(RefCell::new);
     if slang.sl_compprog.is_none() { FORM } else { 0 }
 }
 

@@ -146,14 +146,14 @@ c!(
 
 // Moved L2/L3 decoration upcalls.
 c_l2!(reovim_upcall_l2_bump_decor_provider_hl_valid, (N));
-const _: unsafe extern "C-unwind" fn(V, N, *mut N, N) -> N =
+const _: fn(reovim_base::typed_refs::LiveWindow<'_>, N, &mut N, N) -> N =
     reovim_text::upcalls::reovim_upcall_l3_decor_spell_col;
-const _: unsafe extern "C-unwind" fn(V, N, *mut N, N) -> N = defs::reovim_upcall_l3_decor_spell_col;
-const _: unsafe extern "C-unwind" fn() -> V =
-    reovim_text::upcalls::reovim_upcall_l3_decor_state_push;
-const _: unsafe extern "C-unwind" fn() -> V = defs::reovim_upcall_l3_decor_state_push;
-const _: unsafe extern "C-unwind" fn(V) = reovim_text::upcalls::reovim_upcall_l3_decor_state_pop;
-const _: unsafe extern "C-unwind" fn(V) = defs::reovim_upcall_l3_decor_state_pop;
+const _: fn(reovim_base::typed_refs::LiveWindow<'_>, N, &mut N, N) -> N =
+    defs::reovim_upcall_l3_decor_spell_col;
+const _: fn() -> Box<dyn core::any::Any> = reovim_text::upcalls::reovim_upcall_l3_decor_state_push;
+const _: fn() -> Box<dyn core::any::Any> = defs::reovim_upcall_l3_decor_state_push;
+const _: fn(Box<dyn core::any::Any>) = reovim_text::upcalls::reovim_upcall_l3_decor_state_pop;
+const _: fn(Box<dyn core::any::Any>) = defs::reovim_upcall_l3_decor_state_pop;
 
 // L4 display (`decoration`) upcalls.
 c!(reovim_upcall_l4d_decor_free_all_mem, ());

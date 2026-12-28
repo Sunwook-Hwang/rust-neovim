@@ -8,7 +8,6 @@ use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
 use crate::spell_window::SpellBlock;
-use reovim_base::hlf::HLF_COUNT;
 use std::collections::HashSet;
 
 use core::{mem, ptr};
@@ -479,6 +478,7 @@ pub fn check(su: &mut SugInfo, target: SugTarget) {
     if list.is_empty() {
         return;
     }
+    let window = reovim_base::live_state::current_window().expect("curwin is set");
     let mut longword = [0u8; MAXWLEN + 1];
     let mut i = list.len();
     while i > 0 {
@@ -491,18 +491,7 @@ pub fn check(su: &mut SugInfo, target: SugTarget) {
             .get(item.orglen.max(0) as usize..)
             .unwrap_or(&[]);
         concat_cstr_truncated(&mut longword, prefix, tail);
-        let mut attr = HLF_COUNT;
-        // SAFETY: Main-thread call to `reovim_spell_lookup_check` with NUL-terminated `longword`.
-        unsafe {
-            lookup::reovim_spell_lookup_check(
-                reovim_base::live_state::current_window_ptr(),
-                longword.as_mut_ptr(),
-                &mut attr,
-                ptr::null_mut(),
-                false,
-            );
-        }
-        if attr != HLF_COUNT {
+        if lookup::check(window, &longword, None, false).bad.is_some() {
             // Remove this entry.
             list.remove(i);
         }

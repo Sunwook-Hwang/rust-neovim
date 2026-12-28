@@ -166,9 +166,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_em_adjust(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(reovim_storage::undo::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
-        reovim_upcall_l3_decor_spell_col(V, N, *mut N, N) -> N;
-        reovim_upcall_l3_decor_state_push() -> V;
-        reovim_upcall_l3_decor_state_pop(V);
         reovim_upcall_l4d_decor_free_all_mem();
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;

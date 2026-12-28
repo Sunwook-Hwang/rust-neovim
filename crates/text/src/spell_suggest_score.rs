@@ -37,10 +37,6 @@ pub fn tofold(c: i32) -> i32 {
     }
 }
 pub use characters::upper as isupper;
-#[inline]
-pub(crate) fn char_len(p: *const u8) -> i32 {
-    characters::cluster_len_at(p, characters::arabic_shaping()) as i32
-}
 /// Whether a word with compound flag `flag` can follow the compound words so far.
 pub fn can_be_compound(sp: &TryState, slang: &Slang, compflags: &mut [u8], flag: i32) -> bool {
     let complen = usize::from(sp.complen);

@@ -92,7 +92,6 @@ pub mod native {
     pub(crate) use crate::search::patterns::retired::entry_last_csearch as last_csearch;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
-    pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
@@ -200,9 +199,6 @@ pub mod native {
     pub(crate) use crate::message::{
         reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
         reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
-    };
-    pub(crate) use crate::spell::incoming::{
-        reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
     };
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;

@@ -3,8 +3,7 @@ use crate::{
     spell_characters as characters, spell_lookup as lookup, spell_suggest_drive,
     spell_window::SpellBlock,
     upcalls::{
-        reovim_upcall_l2s_ml_get_buf as ml_get_buf,
-        reovim_upcall_l2s_ml_get_buf_len as ml_get_length,
+        reovim_upcall_l2s_ml_with_line as ml_with_line,
         reovim_upcall_l3_decor_spell_col as decor_spell_col,
         reovim_upcall_l3_decor_state_pop as decor_state_pop,
         reovim_upcall_l3_decor_state_push as decor_state_push,
@@ -15,11 +14,9 @@ use crate::{
     },
 };
 use core::sync::atomic::{AtomicBool, Ordering};
-use core::{ffi::c_void, ptr};
 use reovim_base::Position;
-use reovim_base::hlf::HLF_COUNT;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, win};
-use reovim_base::{found_names::FoundNames, text};
+use reovim_base::{found_names::FoundNames, text::stored_text};
 
 const HLF_SPB: i32 = 37;
 const HLF_SPR: i32 = 39;
@@ -31,292 +28,265 @@ static spell_expand_need_cap: AtomicBool = AtomicBool::new(false);
 fn buffer(window: LiveWindow<'_>) -> LiveBuffer<'_> {
     window.buffer().expect("a window shows a buffer")
 }
-fn line(w: LiveWindow<'_>, n: i32) -> *mut u8 {
-    // SAFETY: `buffer(w)` is a live buffer and `n` is a valid 1-based line number.
-    unsafe { ml_get_buf(buffer(w).as_ptr(), n) }
+/// Runs `read` on line `n` of the buffer in `w`. `read` reads no other line.
+fn read_line<R: Default>(w: LiveWindow<'_>, n: i32, mut read: impl FnMut(&[u8]) -> R) -> R {
+    let mut result = R::default();
+    ml_with_line(buffer(w), n, &mut |line| result = read(stored_text(line)));
+    result
+}
+/// How many blanks `line` starts with.
+fn leading_blanks(line: &[u8]) -> usize {
+    line.iter()
+        .take_while(|&&byte| matches!(byte, b' ' | b'\t'))
+        .count()
 }
 /// Where the character in front of `at` starts, its composing characters included.
 pub(crate) fn char_before(line: &core::ffi::CStr, at: usize) -> usize {
     let bytes = line.to_bytes();
     characters::char_before(bytes, at.min(bytes.len()))
 }
-use decor_spell_col as decor_column;
-use syn_can_spell as can_syntax;
+/// `check_need_cap()`: whether a word at `col` of line `n` has to start with a capital, because
+/// 'spellcapcheck' matches the text in front of it or it is the first one.
 pub fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
-    // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
-    unsafe {
-        let Some(program) = SpellBlock::of_window(w).cap_program() else {
-            return false;
-        };
-        let mut result = false;
-        let mut input = if col != 0 {
-            line(w, n)
-        } else {
-            ptr::null_mut()
-        };
-        let mut copy_buf: Vec<u8> = Vec::new();
-        let mut end = 0;
-        if col == 0 || text::reovim_text_white_columns(input) >= col as isize {
-            if n == 1 {
-                result = true;
-            } else {
-                input = line(w, n - 1);
-                if *text::reovim_text_skipwhite(input) == 0 {
-                    result = true;
-                } else {
-                    let prev_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-                    copy_buf.reserve(prev_bytes.len() + 2);
-                    copy_buf.extend_from_slice(prev_bytes);
-                    copy_buf.push(b' ');
-                    copy_buf.push(0);
-                    input = copy_buf.as_mut_ptr();
-                    end = (prev_bytes.len() + 1) as i32;
-                }
-            }
-        } else {
-            end = col;
+    let Some(program) = SpellBlock::of_window(w).cap_program() else {
+        return false;
+    };
+    // The text in front of the word is `text[..end]`; what follows is for the pattern.
+    let (text, end);
+    if col == 0 || read_line(w, n, |line| leading_blanks(line) as i32) >= col {
+        if n == 1 {
+            return true;
         }
-        if end > 0 {
-            let mut matched = crate::regex_types::Match::new(Some(program), false);
-            let line_bytes = core::slice::from_raw_parts(input, end as usize);
-            let mut pos = end as usize;
-            loop {
-                pos = characters::char_before(line_bytes, pos);
-                let p = input.add(pos);
-                if pos == 0 || characters::reovim_spell_isword_nmw(p, w.as_ptr()) {
-                    break;
-                }
-                if matched.is_match_at(p)
-                    && matched
-                        .range(0)
-                        .is_some_and(|(_, length)| pos + length == end as usize)
-                {
-                    result = true;
-                    break;
-                }
-            }
+        let mut previous = read_line(w, n - 1, <[u8]>::to_vec);
+        if leading_blanks(&previous) == previous.len() {
+            return true;
         }
-        result
+        // The line break is a blank too.
+        previous.extend_from_slice(b" \0");
+        end = previous.len() - 1;
+        text = previous;
+    } else {
+        text = read_line(w, n, |line| [line, &[0]].concat());
+        end = (col as usize).min(text.len() - 1);
     }
+    let mut matched = crate::regex_types::Match::new(Some(program), false);
+    let mut pos = end;
+    while pos > 0 {
+        pos = characters::char_before(&text[..end], pos);
+        let rest = &text[pos..];
+        if pos == 0 || characters::starts_plain_word(w, rest) {
+            break;
+        }
+        if matched.is_match_start(rest)
+            && matched
+                .range(0)
+                .is_some_and(|(_, length)| pos + length == end)
+        {
+            return true;
+        }
+    }
+    false
 }
+/// `spell_move_to()`: puts the cursor of `window` on the next badly spelled word in direction `dir`,
+/// for `behavior` 1 and 2 on the next bad or rare one. Gives the length of the word, 0 when there is
+/// none, and its highlight in `attribute`.
 pub fn move_to(
     mut window: LiveWindowMut<'_>,
     dir: i32,
     behavior: i32,
     current_line: bool,
-    mut attribute: Option<&mut i32>,
+    attribute: Option<&mut i32>,
 ) -> usize {
     let w = window.as_ref();
     if characters::no_check(w) {
         return 0;
     }
-    let cursor = w.read(win::CURSOR);
-    let mut found = Position {
-        line: 0,
-        col: 0,
-        extra: 0,
+    let saved = decor_state_push();
+    let found = find_bad_word(w, dir, behavior, current_line);
+    decor_state_pop(saved);
+    let Some(found) = found else {
+        return 0;
     };
-    // SAFETY: all column pointers stay in `data_buf`, which has
-    // room for the line and what `reovim_spell_cat_line` appends.
-    let moved = unsafe {
-        let mut found_len = 0;
-        let mut attr = HLF_COUNT;
-        let has_syntax = syntax_present(w);
-        let mut data_buf: Vec<u8> = Vec::new();
-        let mut skip = 0;
-        let mut capcol: i32 = -1;
-        let mut found_one = false;
-        let mut wrapped = false;
-        let mut n = cursor.line;
-        let mut decor_line = -1;
-        let saved = decor_state_push();
-        let result = 'search: {
-            loop {
-                if reovim_base::editor_globals::got_int() {
-                    break;
-                }
-                let mut input = line(w, n);
-                let mut length = ml_get_length(buffer(w).as_ptr(), n) as usize;
-                if data_buf.len() < length + 256 {
-                    data_buf.resize(length + 256, 0);
-                }
-                let data = data_buf.as_mut_ptr();
-                if n == 1 {
-                    capcol = 0;
-                }
-                if capcol == 0 {
-                    capcol = text::reovim_text_white_columns(input) as i32;
-                } else if current_line
-                    && w.as_ptr() == reovim_base::live_state::current_window_ptr()
-                {
-                    let column = text::reovim_text_white_columns(input) as i32;
-                    if needs_cap(w, n, column) {
-                        capcol = column;
-                    }
-                    input = line(w, n);
-                }
-                let empty = *text::reovim_text_skipwhite(input) == 0;
-                ptr::copy_nonoverlapping(input, data, text::length(input) + 1);
-                if n < buffer(w).line_count() {
-                    characters::reovim_spell_cat_line(
-                        data.add(text::length(data)),
-                        line(w, n + 1),
-                        254,
-                    );
-                }
-                let mut p = data.add(skip as usize);
-                let end = data.add(length);
-                while p < end {
-                    if dir == -1
-                        && n == cursor.line
-                        && !wrapped
-                        && p.offset_from(data) as i32 >= cursor.col
-                    {
-                        break;
-                    }
-                    attr = HLF_COUNT;
-                    length = lookup::reovim_spell_lookup_check(
-                        w.as_ptr(),
-                        p,
-                        &mut attr,
-                        &mut capcol,
-                        false,
-                    );
-                    if attr != HLF_COUNT
-                        && (behavior == 0
-                            || (behavior == 1 && attr == HLF_SPB)
-                            || (behavior == 2 && attr == HLF_SPR))
-                    {
-                        if dir == -1
-                            || n != cursor.line
-                            || wrapped
-                            || (p.offset_from(data)
-                                + if current_line { length as isize } else { 0 })
-                                as i32
-                                > cursor.col
-                        {
-                            let col = p.offset_from(data) as i32;
-                            let no_plain = SpellBlock::of_window(w).options()
-                                & OPT_SPO_FLAG_NOPLAINBUFFER
-                                != 0;
-                            let mut allowed = !no_plain;
-                            match decor_column(w.as_ptr(), n, &mut decor_line, col) {
-                                1 => allowed = true,
-                                0 => allowed = false,
-                                _ => {
-                                    if has_syntax {
-                                        allowed = can_syntax(w, n, col);
-                                    }
-                                }
-                            }
-                            if !allowed {
-                                attr = HLF_COUNT;
-                            }
-                            if allowed {
-                                found_one = true;
-                                found = Position {
-                                    line: n,
-                                    col,
-                                    extra: 0,
-                                };
-                                if dir == 1 {
-                                    if let Some(attribute) = attribute.as_deref_mut() {
-                                        *attribute = attr;
-                                    }
-                                    break 'search length;
-                                }
-                                if current_line {
-                                    found.col += length as i32;
-                                }
-                                found_len = length;
-                            }
-                        } else {
-                            found_one = true;
-                        }
-                    }
-                    p = p.add(length);
-                    capcol -= length as i32;
-                }
-                if dir == -1 && found.line != 0 {
-                    break 'search found_len;
-                }
-                if current_line || n == cursor.line && wrapped {
-                    break;
-                }
-                if dir == -1 {
-                    if n > 1 {
-                        n -= 1;
-                    } else if !reovim_base::live_state::wrapscan() {
-                        break;
-                    } else {
-                        n = buffer(w).line_count();
-                        wrapped = true;
-                        nav_wrap_warn(true);
-                    }
-                    capcol = -1;
-                } else {
-                    if n < buffer(w).line_count() {
-                        n += 1;
-                    } else if !reovim_base::live_state::wrapscan() {
-                        break;
-                    } else {
-                        n = 1;
-                        wrapped = true;
-                        nav_wrap_warn(false);
-                    }
-                    if n == cursor.line && !found_one {
-                        break;
-                    }
-                    skip = if attr == HLF_COUNT {
-                        p.offset_from(end) as i32
-                    } else {
-                        0
-                    };
-                    capcol -= 1;
-                    if empty {
-                        capcol = 0;
-                    }
-                }
-                line_breakcheck();
-            }
-            0
-        };
-        decor_state_pop(saved);
-        result
-    };
-    if moved != 0 {
-        window.write(win::CURSOR, found);
+    if let (1, Some(attribute)) = (dir, attribute) {
+        *attribute = found.bad;
     }
-    moved
+    if found.length != 0 {
+        window.write(win::CURSOR, found.start);
+    }
+    found.length
 }
-pub fn word_start(start: i32) -> i32 {
-    // SAFETY: Reads current window/cursor/line on the main editor thread.
-    unsafe {
-        let window = reovim_base::live_state::current_window().expect("curwin is set");
-        if characters::no_check(window) {
-            return start;
+/// A badly spelled word in the buffer.
+struct BadWord {
+    start: Position,
+    length: usize,
+    /// Its highlight.
+    bad: i32,
+}
+fn find_bad_word(
+    w: LiveWindow<'_>,
+    dir: i32,
+    behavior: i32,
+    current_line: bool,
+) -> Option<BadWord> {
+    let cursor = w.read(win::CURSOR);
+    let has_syntax = syntax_present(w);
+    let mut found: Option<BadWord> = None;
+    // The line with the start of the next one, and a NUL behind them.
+    let mut data: Vec<u8> = Vec::new();
+    let mut skip = 0;
+    let mut capcol: i32 = -1;
+    let mut found_one = false;
+    let mut wrapped = false;
+    let mut n = cursor.line;
+    let mut decor_line = -1;
+    while !reovim_base::editor_globals::got_int() {
+        data.clear();
+        read_line(w, n, |line| data.extend_from_slice(line));
+        let end = data.len();
+        let blanks = leading_blanks(&data);
+        if n == 1 {
+            capcol = 0;
         }
-        let w = window.as_ptr();
-        let input = line(window, window.read(win::CURSOR).line);
-        let line_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-        let mut pos = (start.max(0) as usize).min(line_bytes.len());
+        if capcol == 0
+            || (current_line
+                && w.as_ptr() == reovim_base::live_state::current_window_ptr()
+                && needs_cap(w, n, blanks as i32))
+        {
+            capcol = blanks as i32;
+        }
+        data.resize(end + 254, 0);
+        if n < buffer(w).line_count() {
+            read_line(w, n + 1, |next| {
+                characters::cat_line_bytes(&mut data[end..], next);
+            });
+        }
+        let mut bad = None;
+        let mut at = skip;
+        while at < end {
+            if dir == -1 && n == cursor.line && !wrapped && at as i32 >= cursor.col {
+                break;
+            }
+            let checked = lookup::check(w, &data[at..], Some(&mut capcol), false);
+            let length = checked.len;
+            bad = checked.bad;
+            if let Some(kind) = bad
+                && (behavior == 0
+                    || (behavior == 1 && kind == HLF_SPB)
+                    || (behavior == 2 && kind == HLF_SPR))
+            {
+                let col = at as i32;
+                let last = if current_line {
+                    col + length as i32
+                } else {
+                    col
+                };
+                if dir == -1 || n != cursor.line || wrapped || last > cursor.col {
+                    let no_plain =
+                        SpellBlock::of_window(w).options() & OPT_SPO_FLAG_NOPLAINBUFFER != 0;
+                    let allowed = match decor_spell_col(w, n, &mut decor_line, col) {
+                        1 => true,
+                        0 => false,
+                        _ if has_syntax => syn_can_spell(w, n, col),
+                        _ => !no_plain,
+                    };
+                    if allowed {
+                        found_one = true;
+                        // Going back the cursor goes behind the word in this line.
+                        let col = if dir == 1 { col } else { last };
+                        let word = BadWord {
+                            start: Position {
+                                line: n,
+                                col,
+                                extra: 0,
+                            },
+                            length,
+                            bad: kind,
+                        };
+                        if dir == 1 {
+                            return Some(word);
+                        }
+                        // Look further, for the last one in front of the cursor.
+                        found = Some(word);
+                    } else {
+                        bad = None;
+                    }
+                } else {
+                    found_one = true;
+                }
+            }
+            at += length;
+            capcol -= length as i32;
+        }
+        if dir == -1 && found.is_some() {
+            return found;
+        }
+        if current_line || n == cursor.line && wrapped {
+            break;
+        }
+        if dir == -1 {
+            if n > 1 {
+                n -= 1;
+            } else if !reovim_base::live_state::wrapscan() {
+                break;
+            } else {
+                n = buffer(w).line_count();
+                wrapped = true;
+                nav_wrap_warn(true);
+            }
+            capcol = -1;
+        } else {
+            if n < buffer(w).line_count() {
+                n += 1;
+            } else if !reovim_base::live_state::wrapscan() {
+                break;
+            } else {
+                n = 1;
+                wrapped = true;
+                nav_wrap_warn(false);
+            }
+            if n == cursor.line && !found_one {
+                break;
+            }
+            // The words of the next line that were looked at with the end of this one.
+            skip = if bad.is_none() {
+                at.saturating_sub(end)
+            } else {
+                0
+            };
+            capcol -= 1;
+            if blanks == end {
+                capcol = 0;
+            }
+        }
+        line_breakcheck();
+    }
+    None
+}
+/// The column of the word in the cursor line that ends before `start`.
+pub fn word_start(start: i32) -> i32 {
+    let window = reovim_base::live_state::current_window().expect("curwin is set");
+    if characters::no_check(window) {
+        return start;
+    }
+    read_line(window, window.read(win::CURSOR).line, |line| {
+        let mut pos = (start.max(0) as usize).min(line.len());
         while pos > 0 {
-            pos = characters::char_before(line_bytes, pos);
-            if characters::reovim_spell_isword_nmw(input.add(pos), w) {
+            pos = characters::char_before(line, pos);
+            if characters::starts_plain_word(window, &line[pos..]) {
                 break;
             }
         }
         let mut col = 0;
         while pos > 0 {
             col = pos as i32;
-            pos = characters::char_before(line_bytes, pos);
-            if !characters::reovim_spell_isword(input.add(pos), w) {
+            pos = characters::char_before(line, pos);
+            if !characters::starts_word(window, &line[pos..]) {
                 break;
             }
             col = 0;
         }
         col
-    }
+    })
 }
 /// Notes whether the word at `col` needs a capital, for `expand`.
 pub fn expand_cap(col: i32) {
@@ -336,27 +306,4 @@ pub fn expand(pattern: &core::ffi::CStr) -> FoundNames {
 /// Moves the cursor of `window` back to a badly spelled word in its line. Gives the length of that.
 pub fn to_previous_bad_word(window: LiveWindowMut<'_>) -> usize {
     move_to(window, -1, 0, true, None)
-}
-/// # Safety
-/// `w` is null or a live window, `attribute` null or writable; main thread only.
-pub unsafe extern "C-unwind" fn reovim_spell_navigation_move(
-    w: *mut c_void,
-    dir: i32,
-    behavior: i32,
-    current_line: bool,
-    attribute: *mut i32,
-) -> usize {
-    // SAFETY: the caller guarantees it.
-    let (window, attribute) = unsafe { (LiveWindowMut::from_raw(w), attribute.as_mut()) };
-    window.map_or(0, |w| move_to(w, dir, behavior, current_line, attribute))
-}
-/// # Safety
-/// `w` is null or a live window with a line `n`; main thread only.
-pub unsafe extern "C-unwind" fn reovim_spell_navigation_cap(
-    w: *mut c_void,
-    n: i32,
-    c: i32,
-) -> bool {
-    // SAFETY: the caller guarantees it.
-    unsafe { LiveWindow::from_raw(w) }.is_some_and(|w| needs_cap(w, n, c))
 }

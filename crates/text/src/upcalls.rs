@@ -39,6 +39,18 @@ unsafe extern "Rust" {
         win: Option<reovim_base::typed_refs::WindowRef>,
         name: i32,
     ) -> Option<reovim_base::Position>;
+    /// Whether the decorations of `w` ask for spell checking at `col` of line `lnum`: 1 yes, 0 no, else
+    /// they do not say. `previous` is the line that was asked for before.
+    pub safe fn reovim_upcall_l3_decor_spell_col(
+        w: reovim_base::typed_refs::LiveWindow<'_>,
+        lnum: i32,
+        previous: &mut i32,
+        col: i32,
+    ) -> i32;
+    /// Takes the state of the decorations that are drawn now; a fresh one is in its place.
+    pub safe fn reovim_upcall_l3_decor_state_push() -> Box<dyn core::any::Any>;
+    /// Puts the state back that [`reovim_upcall_l3_decor_state_push`] gave.
+    pub safe fn reovim_upcall_l3_decor_state_pop(saved: Box<dyn core::any::Any>);
     pub safe fn reovim_upcall_l6u_syn_present(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
@@ -158,14 +170,6 @@ unsafe extern "C-unwind" {
         lnum: i32,
         col: i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_decor_spell_col(
-        w: *mut c_void,
-        lnum: i32,
-        previous: *mut i32,
-        col: i32,
-    ) -> i32;
-    pub fn reovim_upcall_l3_decor_state_push() -> *mut c_void;
-    pub fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void);
     pub safe fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub safe fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;

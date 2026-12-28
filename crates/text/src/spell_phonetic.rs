@@ -2,8 +2,7 @@
 use crate::spell_characters::{self as characters, class};
 use crate::spell_models::{SalTable, Slang};
 use crate::spell_window::{SpellBlock, checks_spelling};
-use core::ffi::CStr;
-use reovim_base::{allocation, live_state, unicode, utf8};
+use reovim_base::{live_state, unicode, utf8};
 
 /// Pure Safe Rust SOFO soundfolding from `input` into NUL-terminated `res`.
 pub fn sofo_bytes(
@@ -310,28 +309,21 @@ pub fn fold(slang: &Slang, input: &[u8], folded: bool, res: &mut [u8; 254]) {
     }
 }
 
-fn eval(word: &CStr) -> *mut u8 {
+/// What `soundfold()` gives for `word`: the word itself when the languages of the current window have
+/// no rules for sounds.
+pub fn eval(word: &[u8]) -> Vec<u8> {
     let mut sound = [0u8; 254];
-    let mut result = word.to_bytes_with_nul();
+    let mut result = word;
     if checks_spelling(live_state::current_window().expect("curwin is set"))
         && let Some(lp) = SpellBlock::current()
             .languages()
             .iter()
             .find(|lp| lp.slang().sl_sal.has_rules())
     {
-        fold(lp.slang(), word.to_bytes(), false, &mut sound);
-        result = &sound;
+        fold(lp.slang(), word, false, &mut sound);
+        result = characters::cstr_slice(&sound);
     }
-    // SAFETY: `result` is NUL-terminated: a C string, or the output of `fold`.
-    unsafe { allocation::reovim_xstrdup(result.as_ptr()) }
-}
-
-/// # Safety
-/// `word` is a valid NUL-terminated C string on the main thread.
-pub unsafe extern "C-unwind" fn reovim_spell_phonetic_eval(word: *const u8) -> *mut u8 {
-    // SAFETY: `word` is a valid NUL-terminated C string on the main thread.
-    let word = unsafe { CStr::from_ptr(word.cast()) };
-    eval(word)
+    result.to_vec()
 }
 
 /// Pure Safe Rust check for whether a SAL rule suffix contains the `<` follow-up directive.

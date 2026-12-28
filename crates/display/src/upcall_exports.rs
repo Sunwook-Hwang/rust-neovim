@@ -162,8 +162,13 @@ e!(safe reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
 });
 
 // Moved L3 decoration upcall exports (for reovim-text::spell_navigation).
-e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -> N, {
-    let win = reovim_base::typed_refs::LiveWindow::from_raw(w).expect("non-null window");
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_decor_spell_col(
+    win: reovim_base::typed_refs::LiveWindow<'_>,
+    lnum: N,
+    previous: &mut N,
+    col: N,
+) -> N {
     if *previous != lnum {
         crate::decoration::decor_redraw_reset(win);
         crate::decoration::providers_invoke_spell(win, lnum - 1, col, lnum - 1, -1);
@@ -172,17 +177,21 @@ e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -
     }
     crate::decoration::decor_redraw_col(win, col, 0, false, i32::MAX);
     crate::decoration::with_decor_state(|state| state.spell)
-});
-e!(reovim_upcall_l3_decor_state_push, () -> V, {
-    let saved = crate::decoration::with_decor_state(core::mem::take);
-    Box::into_raw(Box::new(saved)).cast()
-});
-e!(reovim_upcall_l3_decor_state_pop, (saved: V), {
-    let saved = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
-    crate::decoration::with_decor_state(|state| {
-        *state = *saved;
-    });
-});
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_decor_state_push() -> Box<dyn core::any::Any> {
+    Box::new(crate::decoration::with_decor_state(core::mem::take))
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_decor_state_pop(saved: Box<dyn core::any::Any>) {
+    let saved = saved
+        .downcast::<crate::decoration::DecorState>()
+        .expect("the state that was taken");
+    // What was there is dropped when the state is not borrowed any more.
+    drop(crate::decoration::with_decor_state(|state| {
+        core::mem::replace(state, *saved)
+    }));
+}
 
 // L4 display (`decoration`) upcall exports.
 e!(

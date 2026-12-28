@@ -153,7 +153,7 @@ fn reset_rust_fields(slang: &mut Slang) {
     slang.sl_syllable = None;
     slang.sl_syl_items.clear();
     slang.sl_comppat.clear();
-    slang.sl_wordcount.clear();
+    slang.sl_wordcount.get_mut().clear();
     slang.sl_map_hash.clear();
     slang.sl_sounddone.clear();
     slang.sl_sugloaded = false;
@@ -349,13 +349,13 @@ pub(crate) fn encode_latin1_flags_utf8(flags: &[u8], out: &mut [u8]) -> usize {
     pos
 }
 
-pub(crate) fn can_compound(slang: &mut Slang, word: &[u8], flag_bytes: &[u8]) -> bool {
-    let Some(prog) = slang.sl_compprog.as_mut() else {
+pub(crate) fn can_compound(slang: &Slang, word: &[u8], flag_bytes: &[u8]) -> bool {
+    let Some(prog) = slang.sl_compprog.as_ref() else {
         return false;
     };
     let mut encoded = [0u8; 508];
     let _ = encode_latin1_flags_utf8(flag_bytes, &mut encoded);
-    if !CStr::from_bytes_until_nul(&encoded).is_ok_and(|s| prog.is_match(s)) {
+    if !CStr::from_bytes_until_nul(&encoded).is_ok_and(|s| prog.borrow_mut().is_match(s)) {
         return false;
     }
     if slang.sl_compsylmax < 254
@@ -419,7 +419,7 @@ pub(crate) fn prefix(
     total: i32,
     index: i32,
     flags: i32,
-    word: *const u8,
+    word: &[u8],
     slang: &Slang,
     required: bool,
 ) -> i32 {
@@ -434,8 +434,7 @@ pub(crate) fn prefix(
         // A damaged file can name a condition that it does not have: no condition, like nvim.
         let condition = ((value as u32 >> 8) & 0xffff) as usize;
         if let Some(prog) = slang.sl_prefprog.get(condition).and_then(Option::as_ref) {
-            // SAFETY: `word` is a NUL-terminated C string from the spell lookup caller.
-            if !unsafe { prog.borrow_mut().is_match_at(word) } {
+            if !prog.borrow_mut().is_match_start(word) {
                 continue;
             }
         } else if required {

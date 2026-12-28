@@ -89,14 +89,17 @@ impl Match {
         }
     }
 
-    /// [`Self::is_match`] in the text at `line` which is measured only when its first
-    /// byte can start a match: a word condition reads a few bytes of what can be a very long line.
-    ///
-    /// # Safety
-    /// `line` is NUL-terminated.
-    pub(crate) unsafe fn is_match_at(&mut self, line: *const u8) -> bool {
-        // SAFETY: the caller passes a NUL-terminated text.
-        unsafe { !self.excludes_start(*line) && self.is_match(CStr::from_ptr(line.cast())) }
+    /// [`Self::is_match`] in `text`, which ends at its first NUL or where the slice ends. It is
+    /// measured only when its first byte can start a match: a word condition reads a few bytes of
+    /// what can be a very long line. A slice without a NUL is copied for that.
+    pub(crate) fn is_match_start(&mut self, text: &[u8]) -> bool {
+        if self.excludes_start(text.first().copied().unwrap_or(0)) {
+            return false;
+        }
+        match CStr::from_bytes_until_nul(text) {
+            Ok(text) => self.is_match(text),
+            Err(_) => CString::new(text).is_ok_and(|text| self.is_match(&text)),
+        }
     }
 
     /// Vim's `do_string_sub()`: `text` with the first match, or every match when `all`, replaced by

@@ -240,15 +240,14 @@ fn trie_walk(
     // SAFETY: Caller ensures `fword` is a writable NUL-terminated buffer and `lp.lp_slang` is live.
     unsafe {
         let ptr2char = utf8::reovim_utf_ptr2char;
-        let utfc_ptr2len = |p: *const u8| suggest_score::char_len(p);
+        let arabic = characters::arabic_shaping();
+        let window = reovim_base::live_state::current_window().expect("curwin is set");
+        let text_at = |p: *const u8| CStr::from_ptr(p.cast()).to_bytes();
+        let utfc_ptr2len = |p: *const u8| characters::cluster_len_spell(text_at(p), arabic) as i32;
         let utf_ptr2len = utf8::reovim_utf_ptr2len;
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
-        let iswordp = |p: *const u8| {
-            characters::reovim_spell_isword(p, reovim_base::live_state::current_window_ptr())
-        };
-        let iswordp_nmw = |p: *const u8| {
-            characters::reovim_spell_isword_nmw(p, reovim_base::live_state::current_window_ptr())
-        };
+        let iswordp = |p: *const u8| characters::starts_word(window, text_at(p));
+        let iswordp_nmw = |p: *const u8| characters::starts_plain_word(window, text_at(p));
         let mb_charlen = |p: *const u8| {
             text_unicode::reovim_text_clusters(
                 p,
@@ -430,9 +429,12 @@ fn trie_walk(
                                 // Move the prefix to preword[] with the right case and make
                                 // find_keepcap_word() works.
                                 *tword.add(usize::from((*sp).twordlen)) = 0;
-                                characters::reovim_spell_make_case(
-                                    tword.add(usize::from((*sp).splitoff)),
-                                    preword.add(usize::from((*sp).prewordlen)),
+                                characters::make_case_slice(
+                                    text_at(tword.add(usize::from((*sp).splitoff))),
+                                    core::slice::from_raw_parts_mut(
+                                        preword.add(usize::from((*sp).prewordlen)),
+                                        MAXWLEN,
+                                    ),
                                     flags,
                                 );
                                 (*sp).prewordlen = strlen(preword) as u8;
@@ -488,7 +490,8 @@ fn trie_walk(
                                     c,
                                     n,
                                     flags,
-                                    tword.add(usize::from((*sp).splitoff)),
+                                    CStr::from_ptr(tword.add(usize::from((*sp).splitoff)).cast())
+                                        .to_bytes(),
                                     &*slang,
                                     false,
                                 );
@@ -605,7 +608,7 @@ fn trie_walk(
                                     let lw = last_word(preword_bytes);
                                     if fword_ends
                                         && !dictionary::can_compound(
-                                            &mut *slang,
+                                            &*slang,
                                             lw,
                                             core::ffi::CStr::from_ptr(
                                                 compflags.add(usize::from((*sp).compsplit)).cast(),
@@ -657,7 +660,8 @@ fn trie_walk(
                             if !p.is_null() && iswordp_nmw(p) {
                                 c &= !WF_ONECAP;
                             }
-                            characters::reovim_spell_make_case(tsplit, pword, c);
+                            let good = core::slice::from_raw_parts_mut(pword, MAXWLEN);
+                            characters::make_case_slice(text_at(tsplit), good, c);
                         }
 
                         if !soundfold {
@@ -694,7 +698,7 @@ fn trie_walk(
 
                             if !characters::valid_case(
                                 su.badflags,
-                                characters::reovim_spell_caps(pword, ptr::null()),
+                                characters::caps_slice(text_at(pword)),
                             ) {
                                 newscore += SCORE_ICASE;
                             }
@@ -749,11 +753,11 @@ fn trie_walk(
                                     if su.badflags & WF_MIXCAP != 0 {
                                         // We really don't know if the word should be upper
                                         // or lower case, add both.
-                                        let c = characters::reovim_spell_caps(preword, ptr::null());
+                                        let c = characters::caps_slice(text_at(preword));
                                         if c == 0 || c == WF_ALLCAP {
-                                            characters::reovim_spell_make_case(
-                                                tsplit,
-                                                pword,
+                                            characters::make_case_slice(
+                                                text_at(tsplit),
+                                                core::slice::from_raw_parts_mut(pword, MAXWLEN),
                                                 if c == 0 { WF_ALLCAP } else { 0 },
                                             );
 
@@ -853,7 +857,7 @@ fn trie_walk(
                                     let lw = last_word(CStr::from_ptr(preword.cast()).to_bytes());
                                     if (*sp).complen > (*sp).compsplit
                                         && !dictionary::can_compound(
-                                            &mut *slang,
+                                            &*slang,
                                             lw,
                                             core::ffi::CStr::from_ptr(
                                                 compflags.add(usize::from((*sp).compsplit)).cast(),

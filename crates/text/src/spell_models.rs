@@ -3,7 +3,7 @@ use crate::spell_wordtree::{NodeId, WordTreeArena};
 use core::{ffi::c_void, ptr};
 use reovim_base::conversion::Conversion;
 use reovim_base::key_table::KeyTable;
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 /// A `REP` / `REPSAL` / `SAL` replacement rule (`from` -> `to`) owned in Safe Rust.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,20 +174,20 @@ pub struct Slang {
     pub sl_info: Option<Vec<u8>>,
     pub sl_regions: [u8; 17],
     pub sl_midword: Option<Vec<u8>>,
-    pub sl_wordcount: HashMap<Vec<u8>, u16>,
+    pub sl_wordcount: RefCell<HashMap<Vec<u8>, u16>>,
     pub sl_compmax: i32,
     pub sl_compminlen: i32,
     pub sl_compsylmax: i32,
     pub sl_compoptions: i32,
     pub sl_comppat: Vec<Vec<u8>>,
-    pub sl_compprog: Option<crate::regex_engine::Match>,
+    pub sl_compprog: Option<RefCell<crate::regex_engine::Match>>,
     pub sl_comprules: Option<Vec<u8>>,
     pub sl_compstartflags: Vec<u8>,
     pub sl_compallflags: Vec<u8>,
     pub sl_nobreak: bool,
     pub sl_syllable: Option<Vec<u8>>,
     pub sl_syl_items: Vec<Syllable>,
-    pub sl_prefprog: Vec<Option<core::cell::RefCell<crate::regex_engine::Match>>>,
+    pub sl_prefprog: Vec<Option<RefCell<crate::regex_engine::Match>>>,
     pub sl_rep: Vec<RepEntry>,
     pub sl_rep_first: [i16; 256],
     pub sl_sal: SalTable,
@@ -227,7 +227,7 @@ impl Slang {
             sl_info: None,
             sl_regions: [0; 17],
             sl_midword: None,
-            sl_wordcount: HashMap::new(),
+            sl_wordcount: RefCell::default(),
             sl_compmax: 254,
             sl_compminlen: 0,
             sl_compsylmax: 254,
@@ -311,18 +311,19 @@ impl Slang {
     }
 
     /// Increment the occurrence count for `word` by `count`, saturating at `u16::MAX`.
-    pub fn record_wordcount(&mut self, word: &[u8], count: u8) {
-        if let Some(entry) = self.sl_wordcount.get_mut(word) {
+    pub fn record_wordcount(&self, word: &[u8], count: u8) {
+        let mut counts = self.sl_wordcount.borrow_mut();
+        if let Some(entry) = counts.get_mut(word) {
             *entry = entry.saturating_add(u16::from(count));
         } else {
-            self.sl_wordcount.insert(word.to_vec(), u16::from(count));
+            counts.insert(word.to_vec(), u16::from(count));
         }
     }
 
     /// Return the recorded occurrence count for `word`, if present.
     #[inline]
     pub fn wordcount(&self, word: &[u8]) -> Option<u16> {
-        self.sl_wordcount.get(word).copied()
+        self.sl_wordcount.borrow().get(word).copied()
     }
 
     /// Return the MAP equivalence-class head codepoint for `c` (or `0` if unmapped).
@@ -599,7 +600,9 @@ mod spell_models_safe_tests {
         s.record_wordcount(b"hello", 250);
         assert_eq!(s.wordcount(b"hello"), Some(260));
         // Saturation at u16::MAX
-        s.sl_wordcount.insert(b"max".to_vec(), u16::MAX - 2);
+        s.sl_wordcount
+            .get_mut()
+            .insert(b"max".to_vec(), u16::MAX - 2);
         s.record_wordcount(b"max", 10);
         assert_eq!(s.wordcount(b"max"), Some(u16::MAX));
 

@@ -1587,12 +1587,20 @@ pub extern "C" fn reovim_did_set_guicursor(_args: &mut OptionSet<'_>) -> *const 
     }
     ptr::null()
 }
-option_cb!(reovim_did_set_spellfile, (args:&mut OptionSet<'_>) -> *const u8, {
-    if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(args.text().read().as_ptr().cast_mut().cast()){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
-});
-option_cb!(reovim_did_set_spelllang, (args:&mut OptionSet<'_>) -> *const u8, {
-    if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(args.text().read().as_ptr().cast_mut().cast()){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
-});
+pub extern "C" fn reovim_did_set_spellfile(args: &mut OptionSet<'_>) -> *const u8 {
+    if crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(args.text().read().to_bytes()) {
+        crate::upcalls_l3::reovim_upcall_l3_spell_option()
+    } else {
+        crate::options::host::invalid_argument()
+    }
+}
+pub extern "C" fn reovim_did_set_spelllang(args: &mut OptionSet<'_>) -> *const u8 {
+    if crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(args.text().read().to_bytes()) {
+        crate::upcalls_l3::reovim_upcall_l3_spell_option()
+    } else {
+        crate::options::host::invalid_argument()
+    }
+}
 option_cb!(reovim_did_set_virtualedit, (args:&mut OptionSet<'_>) -> *const u8, {
     let window=args.window.as_ptr();
     let local=args.flags&2!=0;
