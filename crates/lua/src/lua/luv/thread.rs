@@ -257,9 +257,10 @@ fn new_thread_userdata(s: LuvStack, slot: Arc<ThreadSlot>) {
 }
 
 fn luv_thread_tostring(s: LuvStack) -> i32 {
-    let tid = check_thread_tid(s, 1);
-    let formatted = format!("uv_thread_t: {:p}", tid as *const c_void);
-    s.push_bytes(formatted.as_bytes());
+    match check_thread_tid(s, 1) {
+        0 => s.push_bytes(b"uv_thread_t: NULL"),
+        tid => s.push_bytes(format!("uv_thread_t: {tid:#x}").as_bytes()),
+    }
     1
 }
 
@@ -281,7 +282,8 @@ fn requested_stack_size(opts: &ThreadOptions) -> usize {
     if (opts.flags & 1) == 0 || opts.stack_size == 0 {
         return DEFAULT;
     }
-    let rounded = opts.stack_size.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    // As in libuv a size that is too large wraps around: -1 is the smallest stack.
+    let rounded = opts.stack_size.wrapping_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     rounded.max(MIN_STACK)
 }
 
@@ -468,6 +470,7 @@ fn luv_thread_getpriority(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setpriority(s: LuvStack) -> i32 {
+    let _ = check_thread_id(s, 1);
     let prio = s.check_integer(2) as i32;
     if let Err(ret) = call_live_thread_arg(s, prio, native_thread::uv_thread_setpriority) {
         return ret;
@@ -509,11 +512,12 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setaffinity(s: LuvStack) -> i32 {
+    let _ = check_thread_id(s, 1);
+    s.check_type(2, 5);
     let tid = match check_live_thread_tid(s, 1) {
         Ok(tid) => tid,
         Err(ret) => return ret,
     };
-    s.check_type(2, 5);
     let get_old = s.to_bool(3);
     let min_size = native_thread::uv_cpumask_size();
     if min_size < 0 {
