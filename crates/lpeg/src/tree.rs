@@ -36,7 +36,66 @@ pub(crate) const MAX_RULES: usize = 1000;
 pub(crate) const MAX_BEHIND: u32 = 255;
 
 /// A shared pattern tree.
-pub(crate) type P = Rc<Node>;
+///
+/// A chain can have millions of nodes, each the operand of the next, and the
+/// drop that Rust would derive calls itself for each of them. So whoever holds
+/// a node holds it through this type, whose drop takes the tree apart in a loop.
+#[derive(Clone)]
+pub(crate) struct P(
+    /// `None` only while it is dropped.
+    Option<Rc<Node>>,
+);
+
+impl P {
+    pub fn new(node: Node) -> P {
+        P(Some(Rc::new(node)))
+    }
+
+    /// Whether both are the same node.
+    pub fn same(&self, other: &P) -> bool {
+        std::ptr::eq(&**self, &**other)
+    }
+}
+
+impl std::ops::Deref for P {
+    type Target = Node;
+
+    #[inline]
+    fn deref(&self) -> &Node {
+        self.0
+            .as_deref()
+            .expect("a pattern is there until its drop")
+    }
+}
+
+impl Drop for P {
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        let mut pending = Vec::new();
+        while let Some(node) = next.take().or_else(|| pending.pop()) {
+            // Somebody else may still have the node.
+            match Rc::into_inner(node) {
+                Some(Node::Seq(mut left, mut right) | Node::Choice(mut left, mut right)) => {
+                    next = left.0.take();
+                    pending.extend(right.0.take());
+                }
+                Some(
+                    Node::Rep(mut body)
+                    | Node::RepMax(mut body, _)
+                    | Node::Not(mut body)
+                    | Node::And(mut body)
+                    | Node::Behind(mut body, _)
+                    | Node::Capture(_, mut body),
+                ) => next = body.0.take(),
+                Some(Node::Grammar(grammar)) => {
+                    let rules = Rc::into_inner(grammar).map_or_else(Vec::new, |g| g.rules);
+                    pending.extend(rules.into_iter().filter_map(|mut rule| rule.body.0.take()));
+                }
+                _ => {}
+            }
+        }
+    }
+}
 
 /// A set of bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -291,15 +350,15 @@ pub(crate) fn flatten_choice<'a>(p: &'a Node, out: &mut Vec<&'a Node>) {
 /// also those inside `^-n`, are part of the same chain.
 pub(crate) fn optional_alternatives(p: &P) -> Vec<P> {
     let mut out = Vec::new();
-    let mut stack = vec![Rc::new(Node::True), p.clone()];
+    let mut stack = vec![P::new(Node::True), p.clone()];
     while let Some(p) = stack.pop() {
         match &*p {
             Node::Choice(a, b) => stack.extend([b.clone(), a.clone()]),
-            Node::RepMax(b, 1) => stack.extend([Rc::new(Node::True), b.clone()]),
+            Node::RepMax(b, 1) => stack.extend([P::new(Node::True), b.clone()]),
             Node::RepMax(b, n) => {
-                let rest = Rc::new(Node::RepMax(b.clone(), n - 1));
-                out.push(Rc::new(Node::Seq(b.clone(), rest)));
-                out.push(Rc::new(Node::True));
+                let rest = P::new(Node::RepMax(b.clone(), n - 1));
+                out.push(P::new(Node::Seq(b.clone(), rest)));
+                out.push(P::new(Node::True));
             }
             _ => out.push(p),
         }
@@ -823,7 +882,7 @@ impl<F: Fn(Key) -> Option<usize>> Resolver<F> {
             Node::Open(key) => match (self.rule)(*key) {
                 Some(index) => {
                     self.called[index] = true;
-                    Rc::new(Node::Call(index as u32))
+                    P::new(Node::Call(index as u32))
                 }
                 None => return Err(GrammarErr::Undefined(*key)),
             },
@@ -845,16 +904,16 @@ impl<F: Fn(Key) -> Option<usize>> Resolver<F> {
                 let mut new_ops = Vec::with_capacity(ops.len());
                 for o in &ops {
                     let r = self.resolve(o, depth + 1)?;
-                    changed |= !Rc::ptr_eq(&r, o);
+                    changed |= !r.same(o);
                     new_ops.push(r);
                 }
                 if !changed {
                     p.clone()
                 } else {
                     let mut it = new_ops.into_iter().rev();
-                    let mut acc = it.next().unwrap_or_else(|| Rc::new(Node::True));
+                    let mut acc = it.next().unwrap_or_else(|| P::new(Node::True));
                     for o in it {
-                        acc = Rc::new(if is_seq {
+                        acc = P::new(if is_seq {
                             Node::Seq(o, acc)
                         } else {
                             Node::Choice(o, acc)
@@ -890,11 +949,7 @@ impl<F: Fn(Key) -> Option<usize>> Resolver<F> {
         f: impl FnOnce(P) -> Node,
     ) -> Result<P, GrammarErr> {
         let r = self.resolve(b, depth + 1)?;
-        Ok(if Rc::ptr_eq(&r, b) {
-            p.clone()
-        } else {
-            Rc::new(f(r))
-        })
+        Ok(if r.same(b) { p.clone() } else { P::new(f(r)) })
     }
 }
 

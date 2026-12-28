@@ -384,7 +384,7 @@ pub(crate) fn decode(body: &[u8], shift: u32) -> Option<P> {
                 Node::Capture(cap, done.pop()?)
             }
         };
-        done.push(Rc::new(node));
+        done.push(P::new(node));
     }
     let tree = done.pop()?;
     done.is_empty().then_some(tree)
