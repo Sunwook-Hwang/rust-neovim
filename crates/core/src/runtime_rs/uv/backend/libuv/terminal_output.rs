@@ -2,8 +2,8 @@
 //! and private-loop pipe operations (`legacy::set_blocking`).
 
 use super::{
-    ffi::{self, Fresh, FreshLoop, Handle, Loop, Native, Open, Pipe, Stream, Tty},
-    handles::{HandleKind, INVALID, Storage},
+    ffi::{self, OpenHandle, OwnedLoop, Pipe, Stream, Tty},
+    handles::INVALID,
     luv_stream::Buffer,
 };
 use core::{ffi::CStr, ptr};
@@ -12,138 +12,46 @@ const UV_WRITE: i32 = 3;
 const RUN_DEFAULT: i32 = 0;
 const RUN_NOWAIT: i32 = 2;
 
-/// Owns a heap-pinned, initialized private `uv_loop_t`. Only constructed after `uv_loop_init`
-/// returns `0`, and closed once on consumption via [`Self::close`].
-struct OwnedLoop(Option<Storage>);
-
-impl OwnedLoop {
-    fn new() -> Result<Self, i32> {
-        let storage = Storage::new(ffi::uv_loop_size());
-        // SAFETY: `storage` is zeroed, 16-byte aligned, sized for `uv_loop_t`, and stays pinned
-        // until `close` runs `uv_loop_close`.
-        let status = ffi::uv_loop_init_typed(unsafe { FreshLoop::from_raw(storage.non_null()) });
-        if status != 0 {
-            return Err(status);
-        }
-        Ok(Self(Some(storage)))
-    }
-
-    fn as_loop(&self) -> Loop<'_> {
-        let storage = self.0.as_ref().expect("OwnedLoop is live until closed");
-        // SAFETY: `uv_loop_init` succeeded in `new` and `self.0` stays live until `close`.
-        unsafe { Loop::from_raw(storage.non_null()) }
-    }
-
-    fn close(mut self) -> i32 {
-        self.close_inner()
-    }
-
-    fn close_inner(&mut self) -> i32 {
-        let Some(storage) = self.0.take() else {
-            return 0;
-        };
-        // SAFETY: `storage` was initialized in `new`, all handles attached to it have been closed
-        // and drained, and taking `self.0` prevents any further use before drop.
-        unsafe { ffi::uv_loop_close_typed(Loop::from_raw(storage.non_null())) }
-    }
+enum OutputHandle {
+    Tty(OpenHandle<Tty>),
+    Pipe(OpenHandle<Pipe>),
 }
 
-impl Drop for OwnedLoop {
-    fn drop(&mut self) {
-        let _ = self.close_inner();
+impl OutputHandle {
+    fn init_tty(loop_: ffi::Loop<'_>, fd: i32) -> Result<Self, i32> {
+        OpenHandle::init_tty(loop_, fd, 0).map(Self::Tty)
     }
-}
 
-enum OpenOutput<'h> {
-    Tty(Open<'h, Tty>),
-    Pipe(Open<'h, Pipe>),
-}
+    fn init_pipe(loop_: ffi::Loop<'_>, ipc: i32) -> Result<Self, i32> {
+        OpenHandle::init_pipe(loop_, ipc).map(Self::Pipe)
+    }
 
-impl<'h> OpenOutput<'h> {
-    fn into_tty(self) -> Option<Native<'h, Tty>> {
+    fn as_tty(&self) -> Option<ffi::Native<'_, Tty>> {
         match self {
             Self::Tty(tty) => Some(tty.as_native()),
             Self::Pipe(_) => None,
         }
     }
 
-    fn into_stream(self) -> Native<'h, Stream> {
+    fn as_stream(&self) -> ffi::Native<'_, Stream> {
         match self {
-            Self::Tty(tty) => tty.as_stream().as_native(),
-            Self::Pipe(pipe) => pipe.as_stream().as_native(),
-        }
-    }
-
-    fn any(self) -> Open<'h, Handle> {
-        match self {
-            Self::Tty(tty) => tty.any(),
-            Self::Pipe(pipe) => pipe.any(),
-        }
-    }
-}
-
-enum OutputHandle {
-    Tty(Storage),
-    Pipe(Storage),
-}
-
-impl OutputHandle {
-    fn init_tty(loop_: Loop<'_>, fd: i32) -> Result<Self, i32> {
-        let storage = Storage::new(ffi::uv_handle_size(HandleKind::Tty as i32));
-        // SAFETY: `storage` is zeroed, 16-byte aligned, sized for `uv_tty_t`, and pinned.
-        let code = ffi::uv_tty_init_typed(
-            loop_,
-            unsafe { Fresh::<Tty>::from_raw(storage.non_null()) },
-            fd,
-            0,
-        );
-        if code != 0 {
-            Err(code)
-        } else {
-            Ok(Self::Tty(storage))
-        }
-    }
-
-    fn init_pipe(loop_: Loop<'_>, ipc: i32) -> Result<Self, i32> {
-        let storage = Storage::new(ffi::uv_handle_size(HandleKind::Pipe as i32));
-        // SAFETY: `storage` is zeroed, 16-byte aligned, sized for `uv_pipe_t`, and pinned.
-        let code = ffi::uv_pipe_init_typed(
-            loop_,
-            unsafe { Fresh::<Pipe>::from_raw(storage.non_null()) },
-            ipc,
-        );
-        if code != 0 {
-            Err(code)
-        } else {
-            Ok(Self::Pipe(storage))
-        }
-    }
-
-    fn as_open(&self) -> OpenOutput<'_> {
-        match self {
-            Self::Tty(storage) => {
-                // SAFETY: initialized `uv_tty_t` kept open until `close_on` consumes `self`.
-                OpenOutput::Tty(unsafe { Open::<Tty>::from_raw(storage.non_null()) })
-            }
-            Self::Pipe(storage) => {
-                // SAFETY: initialized `uv_pipe_t` kept open until `close_on` consumes `self`.
-                OpenOutput::Pipe(unsafe { Open::<Pipe>::from_raw(storage.non_null()) })
-            }
+            Self::Tty(tty) => tty.as_stream(),
+            Self::Pipe(pipe) => pipe.as_stream(),
         }
     }
 
     fn open_pipe_fd(&self, fd: i32) -> i32 {
-        match self.as_open() {
-            OpenOutput::Pipe(pipe) => ffi::uv_pipe_open_typed(pipe, fd),
-            OpenOutput::Tty(_) => INVALID.0,
+        match self {
+            Self::Pipe(pipe) => ffi::uv_pipe_open_typed(pipe.as_open(), fd),
+            Self::Tty(_) => INVALID.0,
         }
     }
 
-    fn close_on(self, loop_: Loop<'_>, run_mode: i32) {
-        // SAFETY: `self` is open on `loop_`, and `uv_run_typed` drains the close callback before
-        // `self`'s `Storage` drops at the end of this function.
-        unsafe { ffi::uv_close_typed(self.as_open().any(), None) };
-        ffi::uv_run_typed(loop_, run_mode);
+    fn close_on(self, loop_: ffi::Loop<'_>, run_mode: i32) {
+        match self {
+            Self::Tty(tty) => tty.close_and_drain(loop_, run_mode),
+            Self::Pipe(pipe) => pipe.close_and_drain(loop_, run_mode),
+        }
     }
 }
 
@@ -152,8 +60,7 @@ pub(super) fn set_pipe_blocking(fd: i32, blocking: bool) -> i32 {
     let loop_ = OwnedLoop::new().expect("uv_loop_init failed");
     let pipe = OutputHandle::init_pipe(loop_.as_loop(), 0).expect("uv_pipe_init failed");
     let _ = pipe.open_pipe_fd(fd);
-    let result =
-        ffi::uv_stream_set_blocking_typed(pipe.as_open().into_stream(), i32::from(blocking));
+    let result = ffi::uv_stream_set_blocking_typed(pipe.as_stream(), i32::from(blocking));
     pipe.close_on(loop_.as_loop(), RUN_NOWAIT);
     let _ = loop_.close();
     result
@@ -165,7 +72,7 @@ pub(super) fn set_pipe_blocking(fd: i32, blocking: bool) -> i32 {
 pub struct TerminalOutput {
     handle: Option<OutputHandle>,
     write_loop: Option<OwnedLoop>,
-    write_req: Storage,
+    write_req: ffi::Storage,
 }
 
 impl TerminalOutput {
@@ -174,7 +81,7 @@ impl TerminalOutput {
     pub fn open(fd: i32, is_tty: bool, mut on_error: impl FnMut(&CStr, i32)) -> Self {
         let write_loop = OwnedLoop::new()
             .unwrap_or_else(|status| panic!("uv_loop_init failed with status {status}"));
-        let write_req = Storage::new(ffi::uv_req_size(UV_WRITE));
+        let write_req = ffi::Storage::new(ffi::uv_req_size(UV_WRITE));
         let loop_ = write_loop.as_loop();
 
         let handle = if is_tty {
@@ -210,11 +117,7 @@ impl TerminalOutput {
 
     /// Sets the TTY mode (e.g. raw mode `2`, normal `0`). Returns `INVALID` when not a TTY.
     pub fn set_mode(&mut self, mode: i32) -> i32 {
-        let Some(tty) = self
-            .handle
-            .as_ref()
-            .and_then(|handle| handle.as_open().into_tty())
-        else {
+        let Some(tty) = self.handle.as_ref().and_then(OutputHandle::as_tty) else {
             return INVALID.0;
         };
         ffi::uv_tty_set_mode_typed(tty, mode)
@@ -222,10 +125,7 @@ impl TerminalOutput {
 
     /// Queries the terminal dimensions `(columns, rows)`. Returns `None` when not a TTY or on error.
     pub fn size(&mut self) -> Option<(i32, i32)> {
-        let tty = self
-            .handle
-            .as_ref()
-            .and_then(|handle| handle.as_open().into_tty())?;
+        let tty = self.handle.as_ref().and_then(OutputHandle::as_tty)?;
         let (mut columns, mut rows) = (0, 0);
         let code = ffi::uv_tty_get_winsize_typed(tty, &mut columns, &mut rows);
         (code == 0).then_some((columns, rows))
@@ -240,11 +140,7 @@ impl TerminalOutput {
             on_error(INVALID.0);
             return;
         };
-        let Some(stream) = self
-            .handle
-            .as_ref()
-            .map(|handle| handle.as_open().into_stream())
-        else {
+        let Some(stream) = self.handle.as_ref().map(OutputHandle::as_stream) else {
             on_error(INVALID.0);
             return;
         };

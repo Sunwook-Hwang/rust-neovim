@@ -9,23 +9,18 @@ pub(in crate::runtime_rs::uv) mod wakeup;
 
 use super::{
     ffi::{
-        self, Async, ConnectReq, DoneReq, Fresh, GetAddrInfoReq, Handle, Idle, Loop, Native, Open,
-        Pipe, Process, ReadyReq, Req, Signal, Stream, Tcp, Timer, Tty, WriteReq,
+        self, Async, ClosedHandle, ClosingHandle, Idle, Loop, Native, Open, OpenHandle, Pipe,
+        Process, Signal, Stream, Tcp, Timer, Tty,
     },
     raw_main_loop,
 };
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
-    luv_stream::Buffer,
     registry::{HandleId, UvRegistry},
 };
-use core::{
-    ffi::c_void,
-    ptr::{self, NonNull},
-};
-use reovim_base::cstr_arg::CStrArg;
+use core::{ffi::c_void, ptr};
 use std::{
-    cell::{RefCell, UnsafeCell},
+    cell::RefCell,
     io::Write as _,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
@@ -57,56 +52,180 @@ pub(in crate::runtime_rs::uv) enum HandleKind {
     Signal = 16,
 }
 
-pub(in crate::runtime_rs::uv) trait HandleMeta {
+pub(in crate::runtime_rs::uv) trait HandleMeta: Sized {
     const KIND: HandleKind;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle;
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>>;
 }
 
 impl HandleMeta for Async {
     const KIND: HandleKind = HandleKind::Async;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Async(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Async(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Idle {
     const KIND: HandleKind = HandleKind::Idle;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Idle(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Idle(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Pipe {
     const KIND: HandleKind = HandleKind::Pipe;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Pipe(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Pipe(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Process {
     const KIND: HandleKind = HandleKind::Process;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Process(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Process(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Tcp {
     const KIND: HandleKind = HandleKind::Tcp;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Tcp(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Tcp(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Timer {
     const KIND: HandleKind = HandleKind::Timer;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Timer(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Timer(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Tty {
     const KIND: HandleKind = HandleKind::Tty;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Tty(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Tty(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 impl HandleMeta for Signal {
     const KIND: HandleKind = HandleKind::Signal;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::Signal(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::Signal(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 
-#[repr(C, align(16))]
-struct Align16(UnsafeCell<[u8; 16]>);
+pub(in crate::runtime_rs::uv) enum LiveHandle {
+    Async(OpenHandle<Async>),
+    Idle(OpenHandle<Idle>),
+    Pipe(OpenHandle<Pipe>),
+    Process(OpenHandle<Process>),
+    Tcp(OpenHandle<Tcp>),
+    Timer(OpenHandle<Timer>),
+    Tty(OpenHandle<Tty>),
+    Signal(OpenHandle<Signal>),
+    Closing(ClosingHandle),
+}
 
-pub(in crate::runtime_rs::uv) struct Storage(Box<[Align16]>);
-
-impl Storage {
-    pub(in crate::runtime_rs::uv) fn new(len: usize) -> Self {
-        assert_ne!(len, 0, "libuv reported empty storage");
-        // Libuv requires at least the alignment of its public handle types.
-        let blocks = len.div_ceil(16);
-        let mut storage = Vec::with_capacity(blocks);
-        storage.resize_with(blocks, || Align16(UnsafeCell::new([0; 16])));
-        Self(storage.into_boxed_slice())
+impl LiveHandle {
+    fn active_kind(&self) -> Option<HandleKind> {
+        match self {
+            Self::Async(_) => Some(HandleKind::Async),
+            Self::Idle(_) => Some(HandleKind::Idle),
+            Self::Pipe(_) => Some(HandleKind::Pipe),
+            Self::Process(_) => Some(HandleKind::Process),
+            Self::Tcp(_) => Some(HandleKind::Tcp),
+            Self::Timer(_) => Some(HandleKind::Timer),
+            Self::Tty(_) => Some(HandleKind::Tty),
+            Self::Signal(_) => Some(HandleKind::Signal),
+            Self::Closing(_) => None,
+        }
     }
 
-    pub(in crate::runtime_rs::uv) fn ptr(&self) -> *mut c_void {
-        self.0.as_ptr().cast_mut().cast()
+    fn as_ptr(&self) -> Option<*mut c_void> {
+        match self {
+            Self::Async(h) => Some(h.as_ptr()),
+            Self::Idle(h) => Some(h.as_ptr()),
+            Self::Pipe(h) => Some(h.as_ptr()),
+            Self::Process(h) => Some(h.as_ptr()),
+            Self::Tcp(h) => Some(h.as_ptr()),
+            Self::Timer(h) => Some(h.as_ptr()),
+            Self::Tty(h) => Some(h.as_ptr()),
+            Self::Signal(h) => Some(h.as_ptr()),
+            Self::Closing(_) => None,
+        }
     }
 
-    pub(in crate::runtime_rs::uv) fn non_null(&self) -> NonNull<c_void> {
-        NonNull::from(&self.0[0]).cast()
+    fn as_stream(&self) -> Option<Native<'_, Stream>> {
+        match self {
+            Self::Pipe(h) => Some(h.as_stream()),
+            Self::Tcp(h) => Some(h.as_stream()),
+            Self::Tty(h) => Some(h.as_stream()),
+            _ => None,
+        }
+    }
+
+    fn as_open_stream(&self) -> Option<Open<'_, Stream>> {
+        match self {
+            Self::Pipe(h) => Some(h.as_open_stream()),
+            Self::Tcp(h) => Some(h.as_open_stream()),
+            Self::Tty(h) => Some(h.as_open_stream()),
+            _ => None,
+        }
+    }
+
+    fn begin_close(self, cb: ffi::OnClose) -> ClosingHandle {
+        match self {
+            Self::Async(h) => h.begin_close(cb),
+            Self::Idle(h) => h.begin_close(cb),
+            Self::Pipe(h) => h.begin_close(cb),
+            Self::Process(h) => h.begin_close(cb),
+            Self::Tcp(h) => h.begin_close(cb),
+            Self::Timer(h) => h.begin_close(cb),
+            Self::Tty(h) => h.begin_close(cb),
+            Self::Signal(h) => h.begin_close(cb),
+            Self::Closing(closing) => closing,
+        }
     }
 }
 
@@ -142,16 +261,8 @@ enum EventCallback {
     Exit(Box<dyn FnOnce(i64, i32)>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HandleState {
-    Active,
-    Closing,
-}
-
 struct Entry {
-    raw: Storage,
-    kind: HandleKind,
-    state: HandleState,
+    handle: Option<LiveHandle>,
     event: CallbackSlot<EventCallback>,
     /// Runs once when libuv has let go of the handle.
     closed: Option<Box<dyn FnOnce()>>,
@@ -210,10 +321,7 @@ pub fn close_if_main(editor_loop: *mut c_void) {
 
 pub fn with_loop<T>(call: impl FnOnce(Loop<'_>) -> UvResult<T>) -> UvResult<T> {
     if MAIN.with_borrow(|state| state.attached && !state.closing) {
-        let raw = NonNull::new(raw_main_loop()).expect("the main loop is a static");
-        // SAFETY: the main loop is attached and not closing for the duration of this synchronous call.
-        let loop_ = unsafe { Loop::from_raw(raw) };
-        call(loop_)
+        super::main_loop::with_live(call)
     } else {
         Err(INVALID)
     }
@@ -258,40 +366,37 @@ pub fn fast_callback_boundary(callback: impl FnOnce()) {
 }
 
 pub(in crate::runtime_rs::uv) fn register_handle<K: HandleMeta>(
-    init: impl FnOnce(Loop<'_>, Fresh<'_, K>) -> i32,
+    init: impl FnOnce(Loop<'_>) -> Result<OpenHandle<K>, i32>,
 ) -> UvResult<HandleId> {
     with_loop(|loop_| {
-        let raw = Storage::new(ffi::uv_handle_size(K::KIND as i32));
-        let (id, ptr) = MAIN
+        let id = MAIN
             .with_borrow_mut(|state| {
-                let id = state.handles.insert(Entry {
-                    raw,
-                    kind: K::KIND,
-                    state: HandleState::Active,
+                state.handles.insert(Entry {
+                    handle: None,
                     event: CallbackSlot::new(),
                     closed: None,
                     waker: None,
                     stream: None,
                     clients: None,
-                })?;
-                let ptr = state.handles.get_mut(id)?.raw.non_null();
-                Some((id, ptr))
+                })
             })
             .ok_or(NO_SLOTS)?;
-        // SAFETY: `ptr` is zeroed, 16-byte aligned storage of `uv_handle_size(K::KIND)` owned by
-        // the registry entry until `handle_closed` reclaims it; `init` does not dispatch callbacks.
-        let fresh = unsafe { Fresh::<K>::from_raw(ptr) };
-        let result = status(init(loop_, fresh));
-        if result.is_ok() {
-            // SAFETY: `init` succeeded, so `ptr` is an initialized handle of kind `K` live through
-            // its close callback.
-            let handle = unsafe { Native::<K>::from_raw(ptr) };
-            ffi::uv_handle_set_data_typed(handle.any(), ptr::without_provenance_mut(id.token()));
-        } else {
-            let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
-            drop(entry);
+        match init(loop_) {
+            Ok(handle) => {
+                handle.set_data(ptr::without_provenance_mut(id.token()));
+                MAIN.with_borrow_mut(|state| {
+                    if let Some(entry) = state.handles.get_mut(id) {
+                        entry.handle = Some(K::into_live(handle));
+                    }
+                });
+                Ok(id)
+            }
+            Err(code) => {
+                let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
+                drop(entry);
+                Err(UvError(code))
+            }
         }
-        result.map(|_| id)
     })
 }
 
@@ -301,7 +406,9 @@ fn with_active<T>(
     call: impl FnOnce(&mut Entry) -> T,
 ) -> UvResult<T> {
     MAIN.with_borrow_mut(|state| match state.handles.get_mut(id) {
-        Some(entry) if entry.kind == kind && entry.state == HandleState::Active => Ok(call(entry)),
+        Some(entry) if entry.handle.as_ref().and_then(LiveHandle::active_kind) == Some(kind) => {
+            Ok(call(entry))
+        }
         _ => Err(INVALID),
     })
 }
@@ -311,9 +418,12 @@ pub(in crate::runtime_rs::uv) fn with_active_native<K: HandleMeta, T>(
     call: impl FnOnce(Native<'_, K>) -> T,
 ) -> UvResult<T> {
     with_active(id, K::KIND, |entry| {
-        // SAFETY: `entry` is active and has kind `K::KIND`; its storage lives through `call`.
-        let handle = unsafe { Native::<K>::from_raw(entry.raw.non_null()) };
-        call(handle)
+        let handle = entry
+            .handle
+            .as_ref()
+            .and_then(K::borrow_live)
+            .expect("active handle matches kind");
+        call(handle.as_native())
     })
 }
 
@@ -322,9 +432,12 @@ pub(in crate::runtime_rs::uv) fn with_active_open<K: HandleMeta, T>(
     call: impl FnOnce(Open<'_, K>) -> T,
 ) -> UvResult<T> {
     with_active(id, K::KIND, |entry| {
-        // SAFETY: `entry.state == HandleState::Active` guarantees the handle is not closing.
-        let handle = unsafe { Open::<K>::from_raw(entry.raw.non_null()) };
-        call(handle)
+        let handle = entry
+            .handle
+            .as_ref()
+            .and_then(K::borrow_live)
+            .expect("active handle matches kind");
+        call(handle.as_open())
     })
 }
 
@@ -337,8 +450,11 @@ pub(in crate::runtime_rs::uv) fn with_active_stream<T>(
         return Err(INVALID);
     }
     with_active(id, kind, |entry| {
-        // SAFETY: `kind` is Pipe, Tcp, or Tty (all `uv_stream_t` subtypes) and `entry` is active.
-        let stream = unsafe { Native::<Stream>::from_raw(entry.raw.non_null()) };
+        let stream = entry
+            .handle
+            .as_ref()
+            .and_then(LiveHandle::as_stream)
+            .expect("active stream handle");
         call(stream)
     })
 }
@@ -352,30 +468,31 @@ pub(in crate::runtime_rs::uv) fn with_active_accept<T>(
     if !matches!(kind, HandleKind::Pipe | HandleKind::Tcp) {
         return Err(INVALID);
     }
-    MAIN.with_borrow_mut(|state| {
-        let server_ptr = match state.handles.get_mut(server_id) {
+    MAIN.with_borrow(|state| {
+        let server = match state.handles.get(server_id) {
             Some(entry)
-                if entry.kind == kind
-                    && entry.state == HandleState::Active
+                if entry.handle.as_ref().and_then(LiveHandle::active_kind) == Some(kind)
                     && entry.clients.is_some() =>
             {
-                entry.raw.non_null()
+                entry
+                    .handle
+                    .as_ref()
+                    .and_then(LiveHandle::as_stream)
+                    .ok_or(INVALID)?
             }
             _ => return Err(INVALID),
         };
-        let client_ptr = match state.handles.get_mut(client_id) {
-            Some(entry) if entry.kind == kind && entry.state == HandleState::Active => {
-                entry.raw.non_null()
+        let client = match state.handles.get(client_id) {
+            Some(entry)
+                if entry.handle.as_ref().and_then(LiveHandle::active_kind) == Some(kind) =>
+            {
+                entry
+                    .handle
+                    .as_ref()
+                    .and_then(LiveHandle::as_open_stream)
+                    .ok_or(INVALID)?
             }
             _ => return Err(INVALID),
-        };
-        // SAFETY: both entries are active stream handles of `kind` in `MAIN`, and `uv_accept`
-        // does not invoke callbacks synchronously.
-        let (server, client) = unsafe {
-            (
-                Native::<Stream>::from_raw(server_ptr),
-                Open::<Stream>::from_raw(client_ptr),
-            )
         };
         Ok(call(server, client))
     })
@@ -385,7 +502,13 @@ pub(in crate::runtime_rs::uv) fn handle_ptr(
     id: HandleId,
     kind: HandleKind,
 ) -> UvResult<*mut c_void> {
-    with_active(id, kind, |entry| entry.raw.ptr())
+    with_active(id, kind, |entry| {
+        entry
+            .handle
+            .as_ref()
+            .and_then(LiveHandle::as_ptr)
+            .unwrap_or(ptr::null_mut())
+    })
 }
 
 pub(in crate::runtime_rs::uv) fn handle_id(raw: Native<'_>) -> Option<HandleId> {
@@ -407,29 +530,35 @@ fn close_handle_then(id: HandleId, kind: HandleKind, closed: Box<dyn FnOnce()>) 
 }
 
 fn begin_close(entry: &mut Entry) {
-    if entry.state == HandleState::Active {
-        entry.state = HandleState::Closing;
-        if let Some(waker) = entry.waker.take() {
-            waker.disarm();
+    let Some(live) = entry.handle.take() else {
+        return;
+    };
+    match live {
+        LiveHandle::Closing(closing) => {
+            entry.handle = Some(LiveHandle::Closing(closing));
         }
-        // SAFETY: only active registry entries submit uv_close. The close callback owns reclamation.
-        unsafe {
-            ffi::uv_close_typed(
-                Open::<Handle>::from_raw(entry.raw.non_null()),
-                Some(handle_closed),
-            );
+        open => {
+            if let Some(waker) = entry.waker.take() {
+                waker.disarm();
+            }
+            entry.handle = Some(LiveHandle::Closing(open.begin_close(handle_closed)));
         }
     }
 }
 
-extern "C" fn handle_closed(raw: Native<'_>) {
+extern "C" fn handle_closed(raw: ClosedHandle<'_>) {
     callback_boundary(|| {
-        let Some(id) = handle_id(raw) else {
+        let Some(id) = HandleId::from_token(raw.data().addr()) else {
             return;
         };
         let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
-        if let Some(closed) = entry.and_then(|mut entry| entry.closed.take()) {
-            closed();
+        if let Some(mut entry) = entry {
+            if let Some(LiveHandle::Closing(closing)) = entry.handle.take() {
+                closing.reclaim(raw);
+            }
+            if let Some(closed) = entry.closed.take() {
+                closed();
+            }
         }
     });
 }
@@ -471,161 +600,4 @@ fn dispatch<T>(
             field.callback = current.take();
         }
     });
-}
-
-pub(in crate::runtime_rs::uv) trait ReqMeta {
-    const KIND: i32;
-}
-
-impl ReqMeta for ConnectReq {
-    const KIND: i32 = 2;
-}
-impl ReqMeta for WriteReq {
-    const KIND: i32 = 3;
-}
-impl ReqMeta for GetAddrInfoReq {
-    const KIND: i32 = 8;
-}
-
-pub(super) enum RequestOp<'a> {
-    TcpConnect {
-        socket: Open<'a, Tcp>,
-        address: &'a stream::SocketStorage,
-        cb: ffi::OnDone,
-    },
-    PipeConnect {
-        pipe: Open<'a, Pipe>,
-        name: CStrArg<'a>,
-        cb: ffi::OnDone,
-    },
-    GetAddrInfo {
-        loop_: Loop<'a>,
-        cb: extern "C" fn(DoneReq<'_>, i32, *mut c_void),
-        node: Option<CStrArg<'a>>,
-        service: Option<CStrArg<'a>>,
-        hints: &'a ffi::AddrHintsNative,
-    },
-}
-
-impl RequestOp<'_> {
-    fn kind(&self) -> i32 {
-        match self {
-            Self::TcpConnect { .. } | Self::PipeConnect { .. } => ConnectReq::KIND,
-            Self::GetAddrInfo { .. } => GetAddrInfoReq::KIND,
-        }
-    }
-}
-
-pub(super) enum RequestPayload {
-    Write {
-        bytes: Rc<Vec<u8>>,
-        done: Box<dyn FnOnce(i32)>,
-    },
-    Connect(Box<dyn FnOnce(i32)>),
-    TcpConnect(Box<dyn FnOnce(UvResult<()>)>),
-    Dns(super::os::DnsCompletion),
-}
-
-pub(super) struct Request {
-    _raw: Storage,
-    data: RequestPayload,
-}
-
-impl Request {
-    /// Allocates pinned request storage of `kind` and binds `Box<Self>` into `req->data`.
-    fn alloc_raw(kind: i32, data: RequestPayload) -> NonNull<c_void> {
-        let raw = Storage::new(ffi::uv_req_size(kind));
-        let boxed = Box::new(Self { _raw: raw, data });
-        let req = boxed._raw.non_null();
-        let data = Box::into_raw(boxed);
-        // SAFETY: `req` is freshly allocated with `uv_req_size(kind)` bytes and `data` is the
-        // sole `Box<Self>` owned by this request until `take` reclaims it.
-        unsafe { ffi::uv_req_set_data_typed(Req::from_raw(req), data.cast()) };
-        req
-    }
-
-    /// Allocates and submits a typed libuv request directly to libuv. On synchronous submission
-    /// failure, reclaims and returns the payload alongside the error so the caller can drop it
-    /// outside any `MAIN` registry borrow.
-    pub(super) fn submit(
-        op: RequestOp<'_>,
-        data: RequestPayload,
-    ) -> Result<(), (UvError, RequestPayload)> {
-        let req = Self::alloc_raw(op.kind(), data);
-        let code = match op {
-            RequestOp::TcpConnect {
-                socket,
-                address,
-                cb,
-            } => {
-                // SAFETY: `req` has `uv_req_size(ConnectReq)` bytes and stays pinned until `cb`
-                // runs or `uv_tcp_connect` rejects it synchronously.
-                let ready = unsafe { ReadyReq::<ConnectReq>::from_raw(req) };
-                ffi::uv_tcp_connect(ready, socket, address, cb)
-            }
-            RequestOp::PipeConnect { pipe, name, cb } => {
-                // SAFETY: `req` has `uv_req_size(ConnectReq)` bytes and stays pinned until `cb`
-                // runs (`uv_pipe_connect` always queues `cb` on `pipe`'s loop).
-                let ready = unsafe { ReadyReq::<ConnectReq>::from_raw(req) };
-                ffi::uv_pipe_connect(ready, pipe, name, cb);
-                0
-            }
-            RequestOp::GetAddrInfo {
-                loop_,
-                cb,
-                node,
-                service,
-                hints,
-            } => {
-                // SAFETY: `req` has `uv_req_size(GetAddrInfoReq)` bytes and stays pinned until `cb`
-                // runs or `uv_getaddrinfo` rejects it synchronously.
-                let ready = unsafe { ReadyReq::<GetAddrInfoReq>::from_raw(req) };
-                ffi::uv_getaddrinfo_async(loop_, ready, cb, node, service, hints)
-            }
-        };
-        if let Err(error) = status(code) {
-            // SAFETY: libuv rejected submission synchronously and will not invoke the callback.
-            let done = unsafe { DoneReq::from_raw(req) };
-            return Err((error, Self::take(done)));
-        }
-        Ok(())
-    }
-
-    /// Allocates and submits a `uv_write` request.
-    ///
-    /// # Safety
-    /// `buf` must point to a valid `Buffer` whose backing bytes stay alive and immutable until `cb`
-    /// runs (or this call returns `Err`).
-    pub(super) unsafe fn submit_write(
-        stream: Native<'_, Stream>,
-        buf: *const Buffer,
-        cb: ffi::OnDone,
-        data: RequestPayload,
-    ) -> Result<(), (UvError, RequestPayload)> {
-        let req = Self::alloc_raw(WriteReq::KIND, data);
-        // SAFETY: `req` has `uv_req_size(WriteReq)` bytes; caller guarantees `buf` validity and
-        // backing-slice lifetime through completion.
-        let code = unsafe {
-            let ready = ReadyReq::<WriteReq>::from_raw(req);
-            ffi::uv_write_typed(ready, stream, buf, 1, Some(cb))
-        };
-        if let Err(error) = status(code) {
-            // SAFETY: libuv rejected `uv_write` synchronously and will not invoke `cb`.
-            let done = unsafe { DoneReq::from_raw(req) };
-            return Err((error, Self::take(done)));
-        }
-        Ok(())
-    }
-
-    /// Reclaims the owned [`RequestPayload`] from a completed libuv request.
-    ///
-    /// Safe because `DoneReq` is non-`Copy`, consumed once, `uv_req_set_data_typed` is `unsafe`,
-    /// and every `ReadyReq` is submitted directly by [`Request::submit`] / [`Request::submit_write`]
-    /// storing a `Box<Request>` in `req->data`.
-    pub(super) fn take(req: DoneReq<'_>) -> RequestPayload {
-        let data = ffi::uv_req_get_data_typed(req.as_req());
-        // SAFETY: `DoneReq` is consumed by value once, and `alloc_raw` wrote this exact `Box<Self>`.
-        let boxed = unsafe { Box::<Self>::from_raw(data.cast()) };
-        boxed.data
-    }
 }

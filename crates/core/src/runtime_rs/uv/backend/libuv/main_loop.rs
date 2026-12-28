@@ -74,6 +74,11 @@ pub fn now() -> u64 {
     with_live(|loop_| ffi::uv_now(loop_))
 }
 
+/// The clock of the loop, or `0` before [`init`] has run (matching zeroed static `uv_loop_t`).
+pub(super) fn now_or_zero() -> u64 {
+    if LIVE.get() { now() } else { 0 }
+}
+
 /// Whether the kernel queue of the loop can hold an event. Darwin gives the number of the events that wait in a kqueue
 /// as its size, in 0.15 us; `kevent` takes 11 us to answer that there is none, and would take a waiting event away.
 #[cfg(target_os = "macos")]

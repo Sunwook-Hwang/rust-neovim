@@ -1,7 +1,6 @@
 use super::{
-    HandleKind, Request, RequestOp, RequestPayload, can_dispatch, close_handle,
-    fast_callback_boundary,
-    ffi::{self, DoneReq, Tcp},
+    HandleKind, can_dispatch, close_handle, fast_callback_boundary,
+    ffi::{self, OpenHandle, Tcp},
     register_handle, status, with_active_open,
 };
 use crate::runtime_rs::uv::{
@@ -124,18 +123,16 @@ pub(in crate::runtime_rs::uv) fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<S
 }
 
 pub fn tcp_new() -> UvResult<TcpId> {
-    register_handle::<Tcp>(|loop_, tcp| ffi::uv_tcp_init(loop_, tcp)).map(TcpId)
+    register_handle::<Tcp>(OpenHandle::init_tcp).map(TcpId)
 }
 
 pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
     ffi::parse_socket_addr(host, port).map_err(UvError)
 }
 
-extern "C" fn completed(request: DoneReq<'_>, code: i32) {
+fn completed(callback: Box<dyn FnOnce(UvResult<()>)>, code: i32) {
     fast_callback_boundary(|| {
-        if let RequestPayload::TcpConnect(callback) = Request::take(request)
-            && can_dispatch()
-        {
+        if can_dispatch() {
             callback(status(code));
         }
     });
@@ -147,21 +144,15 @@ pub fn tcp_connect(
     callback: impl FnOnce(UvResult<()>) + 'static,
 ) -> UvResult<()> {
     let address = SocketStorage::for_address(address);
+    let callback: Box<dyn FnOnce(UvResult<()>)> = Box::new(callback);
     let result = with_active_open::<Tcp, _>(id.0, |handle| {
-        Request::submit(
-            RequestOp::TcpConnect {
-                socket: handle,
-                address: &address,
-                cb: completed,
-            },
-            RequestPayload::TcpConnect(Box::new(callback)),
-        )
+        ffi::submit_tcp_connect(handle, &address, callback, completed)
     });
     match result {
         Ok(Ok(())) => Ok(()),
-        Ok(Err((err, completion))) => {
-            drop(completion);
-            Err(err)
+        Ok(Err((code, callback))) => {
+            drop(callback);
+            Err(UvError(code))
         }
         Err(err) => Err(err),
     }

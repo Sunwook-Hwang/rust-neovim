@@ -2,10 +2,7 @@
 
 use super::{
     ffi,
-    handles::{
-        Request, RequestOp, RequestPayload, can_dispatch, fast_callback_boundary,
-        stream::decode_sockaddr_bytes, with_loop,
-    },
+    handles::{can_dispatch, fast_callback_boundary, stream::decode_sockaddr_bytes, with_loop},
 };
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::{
@@ -38,9 +35,7 @@ pub fn hrtime_ns() -> u64 {
 }
 
 pub fn now_ms() -> u64 {
-    let raw = core::ptr::NonNull::new(super::raw_main_loop()).expect("the main loop is a static");
-    // SAFETY: The editor ABI embeds uv_loop_t at LOOP_UV in the initialized main loop.
-    ffi::uv_now(unsafe { ffi::Loop::from_raw(raw) })
+    super::main_loop::now_or_zero()
 }
 
 pub fn realtime_ns() -> UvResult<i64> {
@@ -479,34 +474,29 @@ pub fn getaddrinfo_details(
     let node = node.map(reovim_base::cstr_arg::CStrArg::new);
     let service = service.map(reovim_base::cstr_arg::CStrArg::new);
     let request = DnsRequest(Rc::new(Cell::new(true)));
-    let data = RequestPayload::Dns(DnsCompletion {
+    let completion = DnsCompletion {
         request: request.clone(),
         callback: Some(Box::new(callback)),
-    });
+    };
     let submitted = with_loop(|loop_| {
-        Ok(Request::submit(
-            RequestOp::GetAddrInfo {
-                loop_,
-                cb: dns_complete,
-                node,
-                service,
-                hints: &hints,
-            },
-            data,
+        Ok(ffi::submit_getaddrinfo(
+            loop_,
+            node,
+            service,
+            &hints,
+            completion,
+            dns_complete,
         ))
     })?;
-    if let Err((error, completion)) = submitted {
+    if let Err((code, completion)) = submitted {
         drop(completion);
-        return Err(error);
+        return Err(UvError(code));
     }
     Ok(request)
 }
 
-extern "C" fn dns_complete(request: ffi::DoneReq<'_>, status: i32, addresses: *mut c_void) {
+fn dns_complete(mut completion: DnsCompletion, status: i32, addresses: *mut c_void) {
     fast_callback_boundary(|| {
-        let RequestPayload::Dns(mut completion) = Request::take(request) else {
-            return;
-        };
         completion.request.0.set(false);
         let addresses = ResolvedAddresses(addresses);
         if !can_dispatch() {

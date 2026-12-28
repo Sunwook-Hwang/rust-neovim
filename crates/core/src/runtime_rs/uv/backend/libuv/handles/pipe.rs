@@ -5,9 +5,8 @@
 //! a callback.
 
 use super::{
-    Entry, HandleKind, HandleMeta, INVALID, MAIN, Request, RequestOp, RequestPayload,
-    close_handle_then,
-    ffi::{self, DoneReq, Fresh, Idle, Loop, Native, Pipe, Stream, Tcp, Tty},
+    Entry, HandleKind, HandleMeta, INVALID, MAIN, close_handle_then,
+    ffi::{self, Idle, Loop, Native, OpenHandle, Pipe, Stream, Tcp, Tty},
     handle_id, handle_ptr, register_handle,
     stream::SocketStorage,
     with_active, with_active_accept, with_active_native, with_active_open, with_active_stream,
@@ -111,7 +110,7 @@ pub struct StreamHandle {
 }
 
 fn register<K: HandleMeta>(
-    init: impl FnOnce(Loop<'_>, Fresh<'_, K>) -> i32,
+    init: impl FnOnce(Loop<'_>) -> Result<OpenHandle<K>, i32>,
 ) -> UvResult<StreamHandle> {
     register_handle::<K>(init).map(|id| StreamHandle { id, kind: K::KIND })
 }
@@ -121,22 +120,22 @@ pub const INVALID_STATUS: i32 = INVALID.0;
 
 impl StreamHandle {
     pub fn pipe() -> UvResult<Self> {
-        register::<Pipe>(|loop_, pipe| ffi::uv_pipe_init_typed(loop_, pipe, 0))
+        register::<Pipe>(|loop_| OpenHandle::init_pipe(loop_, 0))
     }
 
     /// A handle for a file, which libuv cannot watch: it is read whenever the loop is idle.
     pub fn file() -> UvResult<Self> {
-        register::<Idle>(|loop_, idle| ffi::uv_idle_init(loop_, idle))
+        register::<Idle>(OpenHandle::init_idle)
     }
 
     /// A console of Windows, where a pipe cannot take one.
     pub fn tty(fd: i32) -> UvResult<Self> {
-        register::<Tty>(|loop_, tty| ffi::uv_tty_init_typed(loop_, tty, fd, 0))
+        register::<Tty>(|loop_| OpenHandle::init_tty(loop_, fd, 0))
     }
 
     /// A socket without the delay of small writes.
     pub fn tcp() -> UvResult<Self> {
-        let handle = register::<Tcp>(|loop_, tcp| ffi::uv_tcp_init(loop_, tcp))?;
+        let handle = register::<Tcp>(OpenHandle::init_tcp)?;
         let _ = with_active_native::<Tcp, _>(handle.id, |tcp| ffi::uv_tcp_nodelay(tcp, 1));
         Ok(handle)
     }
@@ -227,17 +226,19 @@ impl StreamHandle {
         if self.is_file() {
             return INVALID.0;
         }
-        let rest = &bytes[from..];
-        let buf = Buffer::new(rest.as_ptr().cast_mut(), rest.len());
-        let write = RequestPayload::Write {
-            bytes,
-            done: Box::new(done),
-        };
-        submitted(with_active_stream(self.id, self.kind, |stream| {
-            // SAFETY: `write` owns `bytes` (`Rc<Vec<u8>>`) until `written` takes it, and libuv
-            // copies the `Buffer` descriptor synchronously during `uv_write`.
-            unsafe { Request::submit_write(stream, &raw const buf, written, write) }
-        }))
+        let done: Box<dyn FnOnce(i32)> = Box::new(done);
+        let result = with_active_stream(self.id, self.kind, |stream| {
+            ffi::submit_write(stream, bytes, from, done, written)
+        });
+        match result {
+            Ok(Ok(())) => 0,
+            Ok(Err((code, bytes, done))) => {
+                drop(bytes);
+                drop(done);
+                code
+            }
+            Err(error) => error.0,
+        }
     }
 
     /// Connects a socket. `done` runs from the loop with the status, also when the handle is closed before.
@@ -246,16 +247,17 @@ impl StreamHandle {
             return INVALID.0;
         }
         let address = SocketStorage::for_address(address);
-        submitted(with_active_open::<Tcp, _>(self.id, |socket| {
-            Request::submit(
-                RequestOp::TcpConnect {
-                    socket,
-                    address: &address,
-                    cb: connected,
-                },
-                RequestPayload::Connect(Box::new(done)),
-            )
-        }))
+        let done: Box<dyn FnOnce(i32)> = Box::new(done);
+        match with_active_open::<Tcp, _>(self.id, |socket| {
+            ffi::submit_tcp_connect(socket, &address, done, connected)
+        }) {
+            Ok(Ok(())) => 0,
+            Ok(Err((code, done))) => {
+                drop(done);
+                code
+            }
+            Err(error) => error.0,
+        }
     }
 
     /// Connects a pipe, as `connect_tcp`. An error of the name comes to `done` too.
@@ -264,16 +266,13 @@ impl StreamHandle {
             return INVALID.0;
         }
         let name = CStrArg::new(name);
-        submitted(with_active_open::<Pipe, _>(self.id, |pipe| {
-            Request::submit(
-                RequestOp::PipeConnect {
-                    pipe,
-                    name,
-                    cb: connected,
-                },
-                RequestPayload::Connect(Box::new(done)),
-            )
-        }))
+        let done: Box<dyn FnOnce(i32)> = Box::new(done);
+        match with_active_open::<Pipe, _>(self.id, |pipe| {
+            ffi::submit_pipe_connect(pipe, name, done, connected);
+        }) {
+            Ok(()) => 0,
+            Err(error) => error.0,
+        }
     }
 
     /// Gives a socket its address. The status of libuv, which tells of an address in use only at `listen`.
@@ -363,32 +362,12 @@ impl StreamHandle {
     }
 }
 
-fn submitted<T>(result: UvResult<Result<(), (UvError, T)>>) -> i32 {
-    match result {
-        Ok(Ok(())) => 0,
-        Ok(Err((error, payload))) => {
-            drop(payload);
-            error.0
-        }
-        Err(error) => error.0,
-    }
+fn written(done: Box<dyn FnOnce(i32)>, status: i32) {
+    run_trampoline(|| done(status));
 }
 
-extern "C" fn written(request: DoneReq<'_>, status: i32) {
-    run_trampoline(|| {
-        if let RequestPayload::Write { bytes, done } = Request::take(request) {
-            drop(bytes);
-            done(status);
-        }
-    });
-}
-
-extern "C" fn connected(request: DoneReq<'_>, status: i32) {
-    run_trampoline(|| {
-        if let RequestPayload::Connect(done) = Request::take(request) {
-            done(status);
-        }
-    });
+fn connected(done: Box<dyn FnOnce(i32)>, status: i32) {
+    run_trampoline(|| done(status));
 }
 
 extern "C" fn connection(handle: Native<'_, Stream>, status: i32) {

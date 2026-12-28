@@ -1,8 +1,8 @@
 //! A handle with which other threads wake the main loop.
 
 use super::{
-    EventCallback, HandleKind, dispatch, fast_callback_boundary,
-    ffi::{self, Async, Native},
+    EventCallback, HandleKind, HandleMeta, dispatch, fast_callback_boundary,
+    ffi::{self, Async, Native, OpenHandle},
     handle_id, register_handle, update_callback, with_active,
 };
 use crate::runtime_rs::uv::error::UvResult;
@@ -58,16 +58,18 @@ extern "C" fn woken(handle: Native<'_, Async>) {
 /// Calls `callback` in the main loop after each wake, once for wakes that come together. The handle lives until the
 /// loop closes.
 pub fn wakeup(callback: impl FnMut() + 'static) -> UvResult<Waker> {
-    let id =
-        register_handle::<Async>(|loop_, handle| ffi::uv_async_init_typed(loop_, handle, woken))?;
+    let id = register_handle::<Async>(|loop_| OpenHandle::init_async(loop_, woken))?;
     let event = EventCallback::Wakeup(Box::new(callback));
     update_callback(id, KIND, |entry| &mut entry.event, Some(event))?;
     with_active(id, KIND, |entry| {
+        let handle = entry
+            .handle
+            .as_ref()
+            .and_then(Async::borrow_live)
+            .expect("active async handle");
         // SAFETY: `entry` is an active `uv_async_t` and `begin_close` disarms the mutex before
         // calling `uv_close`, so the handle is open for every call under the lock.
-        let target = Some(OpenAsync(unsafe {
-            Native::<Async>::from_raw(entry.raw.non_null())
-        }));
+        let target = Some(OpenAsync(unsafe { handle.detach_async() }));
         entry
             .waker
             .insert(Waker(Arc::new(Mutex::new(target))))

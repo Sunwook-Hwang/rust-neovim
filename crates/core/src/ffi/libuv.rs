@@ -2,8 +2,51 @@
 
 use crate::runtime_rs::uv::backend::libuv::handles::stream::SocketStorage;
 use crate::runtime_rs::uv::luv_stream::Buffer;
-use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
+use core::{cell::UnsafeCell, ffi::c_void, marker::PhantomData, ptr::NonNull};
 use reovim_base::cstr_arg::CStrArg;
+use std::rc::Rc;
+
+const UV_ASYNC: i32 = 1;
+const UV_IDLE: i32 = 6;
+const UV_PIPE: i32 = 7;
+const UV_PROCESS: i32 = 10;
+const UV_TCP: i32 = 12;
+const UV_TIMER: i32 = 13;
+const UV_TTY: i32 = 14;
+const UV_SIGNAL: i32 = 16;
+
+const UV_CONNECT: i32 = 2;
+const UV_WRITE: i32 = 3;
+const UV_GETADDRINFO: i32 = 8;
+
+const RUN_DEFAULT: i32 = 0;
+
+#[repr(C, align(16))]
+struct Align16(UnsafeCell<[u8; 16]>);
+
+/// Heap-pinned, 16-byte aligned zeroed storage for a native libuv object.
+pub(crate) struct Storage(Box<[Align16]>);
+
+impl Storage {
+    pub(crate) fn new(len: usize) -> Self {
+        assert_ne!(len, 0, "libuv reported empty storage");
+        // Libuv requires at least the alignment of its public handle types.
+        let blocks = len.div_ceil(16);
+        let mut storage = Vec::with_capacity(blocks);
+        storage.resize_with(blocks, || Align16(UnsafeCell::new([0; 16])));
+        Self(storage.into_boxed_slice())
+    }
+
+    #[inline]
+    pub(crate) fn ptr(&self) -> *mut c_void {
+        self.0.as_ptr().cast_mut().cast()
+    }
+
+    #[inline]
+    fn non_null(&self) -> NonNull<c_void> {
+        NonNull::from(&self.0[0]).cast()
+    }
+}
 
 pub type FsCallback = Option<unsafe extern "C" fn(*mut c_void)>;
 
@@ -38,13 +81,6 @@ impl<K> Clone for Native<'_, K> {
 impl<K> Copy for Native<'_, K> {}
 
 impl<'h, K> Native<'h, K> {
-    /// # Safety
-    /// `raw` was initialized by libuv as a handle of kind `K` and is not freed before `'h` ends.
-    #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData, PhantomData)
-    }
-
     #[inline]
     pub const fn any(self) -> Native<'h, Handle> {
         Native(self.0, PhantomData, PhantomData)
@@ -81,13 +117,6 @@ impl<K> Clone for Open<'_, K> {
 impl<K> Copy for Open<'_, K> {}
 
 impl<'h, K> Open<'h, K> {
-    /// # Safety
-    /// `raw` is an initialized, non-closing handle of kind `K` live for `'h`.
-    #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(Native(raw, PhantomData, PhantomData))
-    }
-
     #[inline]
     pub const fn any(self) -> Open<'h, Handle> {
         Open(self.0.any())
@@ -106,22 +135,230 @@ impl<'h, K: IsStream> Open<'h, K> {
     }
 }
 
-/// Zeroed, aligned storage of at least `uv_handle_size(K)` bytes that libuv has not initialized.
+/// Handed exclusively to a `uv_close` callback after libuv has detached the handle from its loop.
 #[repr(transparent)]
-pub struct Fresh<'h, K>(NonNull<c_void>, PhantomData<&'h mut c_void>, PhantomData<K>);
+pub struct ClosedHandle<'h>(NonNull<c_void>, PhantomData<&'h mut c_void>);
 
-impl<'h, K> Fresh<'h, K> {
-    /// # Safety
-    /// `raw` points to zeroed, properly aligned storage of at least `uv_handle_size(K)` bytes
-    /// that stays pinned until closed and reclaimed after libuv's close callback.
+impl ClosedHandle<'_> {
     #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData, PhantomData)
+    pub fn data(&self) -> *mut c_void {
+        uv_handle_get_data(Native(self.0, PhantomData, PhantomData))
     }
 
     #[inline]
     pub const fn as_ptr(&self) -> *mut c_void {
         self.0.as_ptr()
+    }
+}
+
+/// Zeroed, aligned storage of at least `uv_handle_size(K)` bytes that libuv has not initialized.
+#[repr(transparent)]
+pub struct Fresh<'h, K>(NonNull<c_void>, PhantomData<&'h mut c_void>, PhantomData<K>);
+
+impl<K> Fresh<'_, K> {
+    #[inline]
+    pub const fn as_ptr(&self) -> *mut c_void {
+        self.0.as_ptr()
+    }
+}
+
+/// Owns a heap-pinned, initialized libuv handle of kind `K` that has not been passed to `uv_close`.
+/// Dropping without closing leaks the pinned storage so libuv never observes a freed handle.
+pub struct OpenHandle<K> {
+    storage: Option<Storage>,
+    _kind: PhantomData<K>,
+}
+
+impl<K> Drop for OpenHandle<K> {
+    fn drop(&mut self) {
+        if let Some(storage) = self.storage.take() {
+            core::mem::forget(storage);
+        }
+    }
+}
+
+impl<K> OpenHandle<K> {
+    fn init_with(kind_id: i32, init: impl FnOnce(Fresh<'_, K>) -> i32) -> Result<Self, i32> {
+        let storage = Storage::new(uv_handle_size(kind_id));
+        let code = init(Fresh(storage.non_null(), PhantomData, PhantomData));
+        if code == 0 {
+            Ok(Self {
+                storage: Some(storage),
+                _kind: PhantomData,
+            })
+        } else {
+            Err(code)
+        }
+    }
+
+    #[inline]
+    fn non_null(&self) -> NonNull<c_void> {
+        self.storage
+            .as_ref()
+            .expect("OpenHandle is live until closed")
+            .non_null()
+    }
+
+    #[inline]
+    pub fn as_native(&self) -> Native<'_, K> {
+        Native(self.non_null(), PhantomData, PhantomData)
+    }
+
+    #[inline]
+    pub fn as_open(&self) -> Open<'_, K> {
+        Open(self.as_native())
+    }
+
+    #[inline]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.non_null().as_ptr()
+    }
+
+    #[inline]
+    pub fn set_data(&self, data: *mut c_void) {
+        uv_handle_set_data_typed(self.as_native().any(), data);
+    }
+
+    /// Starts asynchronous close via `uv_close` and transfers the pinned storage into a
+    /// [`ClosingHandle`] that can only be freed once `cb` receives the matching [`ClosedHandle`].
+    pub fn begin_close(mut self, cb: OnClose) -> ClosingHandle {
+        let storage = self
+            .storage
+            .take()
+            .expect("OpenHandle is live until closed");
+        let open = Open(Native(storage.non_null(), PhantomData, PhantomData));
+        // SAFETY: `self` was initialized and not closing; `ClosingHandle` keeps `storage` pinned
+        // until `cb` passes the matching `ClosedHandle` to `ClosingHandle::reclaim`.
+        unsafe { uv_close_typed(open, Some(cb)) };
+        ClosingHandle(Some(storage))
+    }
+
+    /// Closes this handle on `loop_` and runs `loop_` to drain its close before freeing storage.
+    pub fn close_and_drain(mut self, loop_: Loop<'_>, run_mode: i32) {
+        let storage = self
+            .storage
+            .take()
+            .expect("OpenHandle is live until closed");
+        let native = Native::<Handle>(storage.non_null(), PhantomData, PhantomData);
+        if uv_handle_get_loop(native) != loop_.as_ptr() {
+            core::mem::forget(storage);
+            panic!("OpenHandle closed on a different loop");
+        }
+        // SAFETY: `self` is open on `loop_`; we only drop `storage` once `uv_run` returns `0`
+        // (no active or closing handles left on `loop_`).
+        unsafe { uv_close_typed(Open(native), None) };
+        if uv_run_typed(loop_, run_mode) != 0 && uv_run_typed(loop_, RUN_DEFAULT) != 0 {
+            core::mem::forget(storage);
+        }
+    }
+}
+
+impl<K: IsStream> OpenHandle<K> {
+    #[inline]
+    pub fn as_stream(&self) -> Native<'_, Stream> {
+        self.as_native().as_stream()
+    }
+
+    #[inline]
+    pub fn as_open_stream(&self) -> Open<'_, Stream> {
+        self.as_open().as_stream()
+    }
+}
+
+impl OpenHandle<Async> {
+    pub fn init_async(loop_: Loop<'_>, cb: OnEvent<Async>) -> Result<Self, i32> {
+        Self::init_with(UV_ASYNC, |fresh| uv_async_init_typed(loop_, fresh, cb))
+    }
+
+    /// # Safety
+    /// Caller must ensure any cross-thread holder stops calling `uv_async_send` before `begin_close`.
+    #[inline]
+    pub unsafe fn detach_async(&self) -> Native<'static, Async> {
+        Native(self.non_null(), PhantomData, PhantomData)
+    }
+}
+
+impl OpenHandle<Idle> {
+    pub fn init_idle(loop_: Loop<'_>) -> Result<Self, i32> {
+        Self::init_with(UV_IDLE, |fresh| uv_idle_init(loop_, fresh))
+    }
+}
+
+impl OpenHandle<Pipe> {
+    pub fn init_pipe(loop_: Loop<'_>, ipc: i32) -> Result<Self, i32> {
+        Self::init_with(UV_PIPE, |fresh| uv_pipe_init_typed(loop_, fresh, ipc))
+    }
+}
+
+impl OpenHandle<Tcp> {
+    pub fn init_tcp(loop_: Loop<'_>) -> Result<Self, i32> {
+        Self::init_with(UV_TCP, |fresh| uv_tcp_init(loop_, fresh))
+    }
+}
+
+impl OpenHandle<Timer> {
+    pub fn init_timer(loop_: Loop<'_>) -> Result<Self, i32> {
+        Self::init_with(UV_TIMER, |fresh| uv_timer_init(loop_, fresh))
+    }
+}
+
+impl OpenHandle<Tty> {
+    pub fn init_tty(loop_: Loop<'_>, fd: i32, readable: i32) -> Result<Self, i32> {
+        Self::init_with(UV_TTY, |fresh| {
+            uv_tty_init_typed(loop_, fresh, fd, readable)
+        })
+    }
+}
+
+impl OpenHandle<Signal> {
+    pub fn init_signal(loop_: Loop<'_>) -> Result<Self, i32> {
+        Self::init_with(UV_SIGNAL, |fresh| uv_signal_init(loop_, fresh))
+    }
+}
+
+impl OpenHandle<Process> {
+    /// Allocates `uv_process_t` storage and runs `spawn` (`uv_spawn`). Libuv links the handle into
+    /// `loop_` even when `uv_spawn` returns an error, so the returned `OpenHandle` must be closed.
+    ///
+    /// # Safety
+    /// `spawn` must invoke `uv_spawn` on `loop_` and `fresh`.
+    pub unsafe fn init_process(
+        loop_: Loop<'_>,
+        spawn: impl FnOnce(Loop<'_>, Fresh<'_, Process>) -> i32,
+    ) -> (Self, i32) {
+        let storage = Storage::new(uv_handle_size(UV_PROCESS));
+        let code = spawn(loop_, Fresh(storage.non_null(), PhantomData, PhantomData));
+        (
+            Self {
+                storage: Some(storage),
+                _kind: PhantomData,
+            },
+            code,
+        )
+    }
+}
+
+/// Pinned storage of a handle after `uv_close` has started. Dropping without [`Self::reclaim`]
+/// leaks the storage rather than freeing it before libuv's close callback runs.
+pub struct ClosingHandle(Option<Storage>);
+
+impl ClosingHandle {
+    /// Frees the handle storage after verifying `closed` is this exact handle.
+    pub fn reclaim(mut self, closed: ClosedHandle<'_>) {
+        if let Some(storage) = self.0.take()
+            && storage.ptr() != closed.as_ptr()
+        {
+            core::mem::forget(storage);
+            panic!("ClosingHandle reclaimed with a different ClosedHandle");
+        }
+    }
+}
+
+impl Drop for ClosingHandle {
+    fn drop(&mut self) {
+        if let Some(storage) = self.0.take() {
+            core::mem::forget(storage);
+        }
     }
 }
 
@@ -148,13 +385,47 @@ impl<'l> Loop<'l> {
 #[repr(transparent)]
 pub struct FreshLoop<'l>(NonNull<c_void>, PhantomData<&'l mut c_void>);
 
-impl<'l> FreshLoop<'l> {
-    /// # Safety
-    /// `raw` points to zeroed, aligned storage of at least `uv_loop_size()` bytes that stays
-    /// pinned until `uv_loop_close` succeeds.
+/// Owns a heap-pinned, initialized private `uv_loop_t`. If `uv_loop_close` reports `UV_EBUSY`,
+/// the storage is leaked rather than freed while handles still point back to the loop.
+pub struct OwnedLoop(Option<Storage>);
+
+impl OwnedLoop {
+    pub fn new() -> Result<Self, i32> {
+        let storage = Storage::new(uv_loop_size());
+        let status = uv_loop_init_typed(FreshLoop(storage.non_null(), PhantomData));
+        if status != 0 {
+            return Err(status);
+        }
+        Ok(Self(Some(storage)))
+    }
+
     #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData)
+    pub fn as_loop(&self) -> Loop<'_> {
+        let storage = self.0.as_ref().expect("OwnedLoop is live until closed");
+        Loop(storage.non_null(), PhantomData)
+    }
+
+    pub fn close(mut self) -> i32 {
+        self.close_inner()
+    }
+
+    fn close_inner(&mut self) -> i32 {
+        let Some(storage) = self.0.take() else {
+            return 0;
+        };
+        // SAFETY: `storage` was initialized in `new`; if libuv refuses close (handles still
+        // attached), we leak `storage` so no live handle can dangle.
+        let status = unsafe { uv_loop_close_typed(Loop(storage.non_null(), PhantomData)) };
+        if status != 0 {
+            core::mem::forget(storage);
+        }
+        status
+    }
+}
+
+impl Drop for OwnedLoop {
+    fn drop(&mut self) {
+        let _ = self.close_inner();
     }
 }
 
@@ -168,28 +439,9 @@ pub enum GetAddrInfoReq {}
 #[derive(Clone, Copy)]
 pub struct Req<'r>(NonNull<c_void>, PhantomData<&'r c_void>);
 
-impl<'r> Req<'r> {
-    /// # Safety
-    /// `raw` points to a live libuv request header for `'r`.
-    #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData)
-    }
-}
-
 /// Freshly allocated libuv request storage of kind `K` ready for one submission.
 #[repr(transparent)]
 pub struct ReadyReq<'r, K>(NonNull<c_void>, PhantomData<&'r mut c_void>, PhantomData<K>);
-
-impl<'r, K> ReadyReq<'r, K> {
-    /// # Safety
-    /// `raw` points to storage of at least `uv_req_size(K)` bytes that stays pinned until the
-    /// request's completion callback runs or submission fails synchronously.
-    #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData, PhantomData)
-    }
-}
 
 /// Null pointer token for synchronous `uv_fs_*` calls (`loop_ = NULL`, `cb = NULL`).
 /// Private field prevents safe code from passing a non-null loop or callback.
@@ -381,22 +633,152 @@ impl AddrHintsNative {
 #[repr(transparent)]
 pub struct DoneReq<'r>(NonNull<c_void>, PhantomData<&'r mut c_void>);
 
-impl<'r> DoneReq<'r> {
-    /// # Safety
-    /// `raw` is a request whose submission failed synchronously or completed in its callback and
-    /// has not been reclaimed yet.
+impl DoneReq<'_> {
     #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData)
-    }
-
-    #[inline]
-    pub const fn as_req(&self) -> Req<'_> {
+    const fn as_req(&self) -> Req<'_> {
         Req(self.0, PhantomData)
     }
 }
 
-pub type OnClose = extern "C" fn(Native<'_>);
+pub type ReqDone<T> = fn(T, i32);
+pub type DnsDone<T> = fn(T, i32, *mut c_void);
+
+struct ReqEnvelope<T, Cb> {
+    _raw: Storage,
+    on_done: Cb,
+    data: T,
+}
+
+fn submit_envelope<K, T, Cb>(
+    kind: i32,
+    data: T,
+    on_done: Cb,
+    call: impl FnOnce(ReadyReq<'_, K>) -> i32,
+) -> Result<(), (i32, T)> {
+    let raw = Storage::new(uv_req_size(kind));
+    let boxed = Box::new(ReqEnvelope {
+        _raw: raw,
+        on_done,
+        data,
+    });
+    let req = boxed._raw.non_null();
+    let ptr = Box::into_raw(boxed);
+    // SAFETY: `req` is freshly allocated with `uv_req_size(kind)` bytes and `ptr` is the sole
+    // `Box<ReqEnvelope<T, Cb>>` owned by this request until completion or synchronous rejection.
+    unsafe {
+        uv_req_set_data_typed(Req(req, PhantomData), ptr.cast());
+    }
+    let code = call(ReadyReq(req, PhantomData, PhantomData));
+    if code != 0 {
+        // SAFETY: libuv rejected submission synchronously and will not invoke the callback.
+        let reclaimed = unsafe { Box::from_raw(ptr) };
+        return Err((code, reclaimed.data));
+    }
+    Ok(())
+}
+
+extern "C" fn on_req_done<T>(req: DoneReq<'_>, status: i32) {
+    let data = uv_req_get_data_typed(req.as_req());
+    // SAFETY: `submit_envelope` wrote `Box::into_raw(Box::new(ReqEnvelope<T, ReqDone<T>>))` and
+    // paired it with `on_req_done::<T>`, and libuv invokes the completion callback once.
+    let boxed = unsafe { Box::<ReqEnvelope<T, ReqDone<T>>>::from_raw(data.cast()) };
+    (boxed.on_done)(boxed.data, status);
+}
+
+extern "C" fn on_dns_done<T>(req: DoneReq<'_>, status: i32, addresses: *mut c_void) {
+    let data = uv_req_get_data_typed(req.as_req());
+    // SAFETY: `submit_getaddrinfo` wrote `Box::into_raw(Box::new(ReqEnvelope<T, DnsDone<T>>))`
+    // and paired it with `on_dns_done::<T>`, and libuv invokes the completion callback once.
+    let boxed = unsafe { Box::<ReqEnvelope<T, DnsDone<T>>>::from_raw(data.cast()) };
+    (boxed.on_done)(boxed.data, status, addresses);
+}
+
+pub(crate) fn submit_tcp_connect<T>(
+    socket: Open<'_, Tcp>,
+    address: &SocketStorage,
+    data: T,
+    on_done: ReqDone<T>,
+) -> Result<(), (i32, T)> {
+    submit_envelope::<ConnectReq, _, _>(UV_CONNECT, data, on_done, |ready| {
+        uv_tcp_connect(ready, socket, address, on_req_done::<T>)
+    })
+}
+
+pub(crate) fn submit_pipe_connect<T>(
+    pipe: Open<'_, Pipe>,
+    name: CStrArg<'_>,
+    data: T,
+    on_done: ReqDone<T>,
+) {
+    let _ = submit_envelope::<ConnectReq, _, _>(UV_CONNECT, data, on_done, |ready| {
+        uv_pipe_connect(ready, pipe, name, on_req_done::<T>);
+        0
+    });
+}
+
+pub(crate) fn submit_getaddrinfo<T>(
+    loop_: Loop<'_>,
+    node: Option<CStrArg<'_>>,
+    service: Option<CStrArg<'_>>,
+    hints: &AddrHintsNative,
+    data: T,
+    on_done: DnsDone<T>,
+) -> Result<(), (i32, T)> {
+    submit_envelope::<GetAddrInfoReq, _, _>(UV_GETADDRINFO, data, on_done, |ready| {
+        uv_getaddrinfo_async(loop_, ready, on_dns_done::<T>, node, service, hints)
+    })
+}
+
+struct WritePayload<T> {
+    bytes: Rc<Vec<u8>>,
+    data: T,
+    on_done: ReqDone<T>,
+}
+
+fn finish_write<T>(payload: WritePayload<T>, status: i32) {
+    let WritePayload {
+        bytes,
+        data,
+        on_done,
+    } = payload;
+    drop(bytes);
+    on_done(data, status);
+}
+
+/// Submits an asynchronous `uv_write` of `&bytes[from..]`, holding `bytes` alive until completion
+/// and dropping `bytes` before invoking `on_done`.
+pub(crate) fn submit_write<T>(
+    stream: Native<'_, Stream>,
+    bytes: Rc<Vec<u8>>,
+    from: usize,
+    data: T,
+    on_done: ReqDone<T>,
+) -> Result<(), (i32, Rc<Vec<u8>>, T)> {
+    let rest = &bytes[from..];
+    let buf = Buffer::new(rest.as_ptr().cast_mut(), rest.len());
+    let payload = WritePayload {
+        bytes,
+        data,
+        on_done,
+    };
+    submit_envelope::<WriteReq, _, _>(UV_WRITE, payload, finish_write::<T>, |ready| {
+        // SAFETY: `payload.bytes` stays heap-pinned and immutable inside the boxed `ReqEnvelope`
+        // until `finish_write` runs (or synchronous error returns it), and libuv copies `buf`
+        // synchronously during `uv_write`.
+        unsafe {
+            uv_write_typed(
+                ready,
+                stream,
+                &raw const buf,
+                1,
+                Some(on_req_done::<WritePayload<T>>),
+            )
+        }
+    })
+    .map_err(|(code, payload)| (code, payload.bytes, payload.data))
+}
+
+pub type OnClose = extern "C" fn(ClosedHandle<'_>);
 pub type OnEvent<K> = extern "C" fn(Native<'_, K>);
 pub type OnStatus<K> = extern "C" fn(Native<'_, K>, i32);
 pub type OnDone = extern "C" fn(DoneReq<'_>, i32);
@@ -568,6 +950,7 @@ unsafe extern "C" {
     ) -> i32;
     #[link_name = "uv_handle_set_data"]
     pub safe fn uv_handle_set_data_typed(handle: Native<'_>, data: *mut c_void);
+    pub safe fn uv_handle_get_loop(handle: Native<'_>) -> *mut c_void;
     #[link_name = "uv_req_set_data"]
     pub fn uv_req_set_data_typed(req: Req<'_>, data: *mut c_void);
     #[link_name = "uv_req_get_data"]

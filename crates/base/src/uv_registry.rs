@@ -63,6 +63,14 @@ impl<T> UvRegistry<T> {
         Some(HandleId::new(index, 1))
     }
 
+    pub fn get(&self, id: HandleId) -> Option<&T> {
+        let slot = self.slots.get(id.index())?;
+        if slot.generation != id.generation() {
+            return None;
+        }
+        slot.entry.as_ref()
+    }
+
     pub fn get_mut(&mut self, id: HandleId) -> Option<&mut T> {
         let slot = self.slots.get_mut(id.index())?;
         if slot.generation != id.generation() {

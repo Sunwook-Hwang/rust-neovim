@@ -1,6 +1,6 @@
 use super::{
     EventCallback, HandleKind, close_handle, close_handle_then, dispatch, fast_callback_boundary,
-    ffi::{self, Native, Timer},
+    ffi::{self, Native, OpenHandle, Timer},
     handle_id, register_handle, status, update_callback, with_active_native,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
@@ -11,7 +11,7 @@ pub struct TimerId(HandleId);
 const KIND: HandleKind = HandleKind::Timer;
 
 pub fn timer_new() -> UvResult<TimerId> {
-    register_handle::<Timer>(|loop_, timer| ffi::uv_timer_init(loop_, timer)).map(TimerId)
+    register_handle::<Timer>(OpenHandle::init_timer).map(TimerId)
 }
 
 extern "C" fn tick(timer: Native<'_, Timer>) {

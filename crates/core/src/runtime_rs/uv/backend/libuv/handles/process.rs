@@ -1,6 +1,6 @@
 use super::{
     EventCallback, HandleKind, callback_boundary, close_handle, close_handle_then,
-    ffi::{self, Native, Process},
+    ffi::{self, Native, OpenHandle, Process},
     handle_id, register_handle, status, with_active, with_active_native,
 };
 use crate::event::stream::StreamId;
@@ -87,13 +87,16 @@ impl ProcessHandle {
         let mut spawned = 0;
         // libuv has the handle in its loop also when the process does not start, so it is registered in both
         // cases and closed.
-        let id = register_handle::<Process>(|loop_, handle| {
-            // SAFETY: register_handle gives a live loop and the storage of a process; the options and all that
-            // they name live until this returns, and libuv keeps nothing of them.
-            spawned = unsafe {
-                ffi::uv_spawn(loop_.as_ptr(), handle.as_ptr(), (&raw const options).cast())
+        let id = register_handle::<Process>(|loop_| {
+            // SAFETY: `init_process` gives a live loop and the storage of a process; the options
+            // and all that they name live until `uv_spawn` returns, and libuv keeps nothing of them.
+            let (handle, code) = unsafe {
+                OpenHandle::init_process(loop_, |loop_, handle| {
+                    ffi::uv_spawn(loop_.as_ptr(), handle.as_ptr(), (&raw const options).cast())
+                })
             };
-            0
+            spawned = code;
+            Ok(handle)
         })?;
         if let Err(error) = status(spawned) {
             close_handle(id, KIND);

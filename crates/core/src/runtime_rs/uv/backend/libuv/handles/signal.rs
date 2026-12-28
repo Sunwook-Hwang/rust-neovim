@@ -1,6 +1,6 @@
 use super::{
     EventCallback, HandleKind, close_handle, dispatch, fast_callback_boundary,
-    ffi::{self, Native, Signal},
+    ffi::{self, Native, OpenHandle, Signal},
     handle_id, register_handle, status, update_callback, with_active_open,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
@@ -11,7 +11,7 @@ pub struct SignalId(HandleId);
 const KIND: HandleKind = HandleKind::Signal;
 
 pub fn signal_new() -> UvResult<SignalId> {
-    register_handle::<Signal>(|loop_, handle| ffi::uv_signal_init(loop_, handle)).map(SignalId)
+    register_handle::<Signal>(OpenHandle::init_signal).map(SignalId)
 }
 
 extern "C" fn received(handle: Native<'_, Signal>, signum: i32) {
