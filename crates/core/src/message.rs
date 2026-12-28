@@ -1751,7 +1751,13 @@ fn scroll_flush() {
         for i in (rows - delta.max(1)).max(0)..rows {
             let row = i - pos;
             debug_assert!(row >= 0);
-            let end = core::mem::take(&mut g.dirty_col.borrow_mut()[row as usize]);
+            // Without a full screen 'lines' can be more than the grid has rows.
+            let Some(end) = usize::try_from(row)
+                .ok()
+                .and_then(|row| g.dirty_col.borrow_mut().get_mut(row).map(core::mem::take))
+            else {
+                continue;
+            };
             crate::upcalls_l6_ui::reovim_upcall_l6u_line(
                 g,
                 row,

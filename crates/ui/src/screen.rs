@@ -1069,10 +1069,12 @@ pub fn reovim_setcursor_mayforce(win: *mut c_void, force: bool) {
     }
 }
 
-fn allocate_default_grid(rows: i32, columns: i32) -> bool {
+fn allocate_default_grid() -> bool {
     let Some(_guard) = try_enter_allocating_grid() else {
         return false;
     };
+    let rows = host::rows_val();
+    let columns = host::columns_val();
     let grid = default_grid();
     if (grid.has_cells() && rows == grid.rows() && columns == grid.cols())
         || rows == 0
@@ -1131,20 +1133,8 @@ fn clear_screen() {
         reovim_base::editor_globals::set_clear_cmdline(true);
     }
 }
-/// Makes the default grid at least as large as the screen. Without a full screen (`-es`, `-l`)
-/// 'lines' and 'columns' change with no [`reovim_screen_resize`]: the windows keep their places until
-/// the next split puts them anywhere on the new screen, and everything drawn has to be on the grid.
-/// The message grid, once it is there, is as large as the screen.
 pub fn reovim_default_grid_alloc() -> bool {
-    let grid = default_grid();
-    let grown = allocate_default_grid(
-        host::rows_val().max(grid.rows()),
-        host::columns_val().max(grid.cols()),
-    );
-    if message_grid().has_cells() {
-        crate::message::reovim_msg_grid_validate();
-    }
-    grown
+    allocate_default_grid()
 }
 pub fn reovim_screenclear() {
     clear_screen();
@@ -1216,7 +1206,7 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
     let mut retries = 0;
     {
         let _resizing_guard = enter_resizing_autocmd();
-        while allocate_default_grid(host::rows_val(), host::columns_val()) {
+        while allocate_default_grid() {
             crate::compositor::reovim_ui_comp_set_screen_valid(false);
             if message_grid().has_cells() {
                 SCREEN_FLAGS.with(|f| f.msg_grid_invalid.set(true));

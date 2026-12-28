@@ -406,6 +406,8 @@ impl GridLineState {
         }
     }
 
+    /// Without a full screen (`-l`, `-es`) 'lines' and 'columns' change and the grids do not, so a line
+    /// can begin below the grid or right of it. `maxcol` is then 0 or less and nothing is drawn.
     fn start(&mut self, grid: &'static ScreenGrid, row: i32, col: i32) {
         assert!(self.grid.is_none());
         let grid_cols = grid.cols();
@@ -420,7 +422,7 @@ impl GridLineState {
         self.bg_attr = 0;
         self.clear_attr = 0;
         self.flags = 0;
-        assert!(self.maxcol as usize <= linebuf_len);
+        assert!(self.maxcol <= linebuf_len as i32);
     }
 
     fn ensure_scratch(&mut self, len: usize) {
