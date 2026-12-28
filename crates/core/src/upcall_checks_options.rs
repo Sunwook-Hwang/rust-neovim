@@ -102,7 +102,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));
 check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) -> bool);
 
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
-check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
     decls::reovim_upcall_opt_ret_get_fileformat_name;
 const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
@@ -115,6 +114,10 @@ macro_rules! check_rust_upcall_opt {
         const _: $($type)+ = defs::$name;
     };
 }
+check_rust_upcall_opt!(
+    reovim_upcall_opt_was_set_insecurely,
+    fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool
+);
 check_rust_upcall_opt!(
     reovim_upcall_opt_set_value,
     fn(i32, GivenValue<'_>, i32) -> Option<std::ffi::CString>

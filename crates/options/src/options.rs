@@ -4453,9 +4453,6 @@ pub fn was_set_insecurely(window: Option<LiveWindow<'_>>, index: i32, flags: i32
     let option = lifecycle::reovim_get_option(index);
     insecure_word(window, option, flags).load(Relaxed) & (1 << 18) != 0
 }
-export!(reovim_was_set_insecurely, (window:*mut c_void,index:i32,flags:i32) -> i32, {
-    i32::from(was_set_insecurely(LiveWindow::from_raw(window), index, flags))
-});
 #[allow(non_snake_case)]
 pub extern "C" fn reovim_option_is_global_only(index: i32) -> bool {
     option_single_scope(index, 0)

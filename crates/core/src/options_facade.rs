@@ -119,7 +119,7 @@ pub use up::{
 };
 
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
-pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
+pub use up::reovim_upcall_opt_was_set_insecurely as was_set_insecurely;
 
 pub mod lifecycle {
     use super::*;

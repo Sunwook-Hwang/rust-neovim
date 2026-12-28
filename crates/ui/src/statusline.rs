@@ -4,10 +4,7 @@ use crate::value::TypedPayload;
 use crate::value::window::host::{
     buffers_live_iter, curbuf_live, curwin_live, firstwin_live, is_window_aucmd,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::{self, ClickAction, ClickArea, ClickTable};
 use reovim_base::typed_refs::BufferText;
@@ -20,22 +17,24 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct ClickRecord {
     pub action: ClickAction,
-    pub start: *const u8,
+    pub start: usize,
 }
-#[repr(C)]
+/// The highlight of a drawn line from the byte `start` on.
 #[derive(Clone, Copy)]
 pub struct HighlightRecord {
-    pub start: *mut u8,
+    pub start: usize,
     pub user_highlight: i32,
     pub item: i32,
 }
+/// What 'statuscolumn' is built from. It has the layout of C's `statuscol_T`, which plugins hand in.
 #[repr(C)]
 pub struct StatusColumn {
     pub width: i32,
     pub line: i32,
     pub sign_cursorline: i32,
     pub draw: bool,
-    pub highlights: *mut HighlightRecord,
+    /// The place of `hlrec`: only the C entry writes it, for a C caller.
+    c_records: usize,
     pub fold: crate::screen::FoldInfo,
     pub fold_columns: [i32; 9],
     pub signs: [crate::decoration::SignTextAttrs; 9],
@@ -49,7 +48,7 @@ impl Default for StatusColumn {
             line: 0,
             sign_cursorline: 0,
             draw: false,
-            highlights: ptr::null_mut(),
+            c_records: 0,
             fold: crate::screen::FoldInfo::default(),
             fold_columns: [0; 9],
             signs: [crate::decoration::SignTextAttrs {
@@ -156,14 +155,6 @@ pub(crate) mod status_hf {
         [54, 65, 66, 63]
     }
     pub(crate) use retired::reovim_status_global_attribute as global_attribute;
-    #[inline(always)]
-    pub(super) fn builder() -> *mut retired::StatusBuilder {
-        retired::builder_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn allowed_items() -> *const u8 {
-        retired::STL_ALL.as_ptr()
-    }
     #[inline(always)]
     pub(crate) fn ruler_column_drawn() -> i32 {
         retired::ruler_column()
@@ -386,24 +377,12 @@ fn format_stl_number(
     pos
 }
 
-macro_rules! export {
-    ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $body:block) => {
-        /// # Safety
-        /// Host and pointers obey the native status-line lifetime and allocation contracts.
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller satisfies the status-line ABI contract for `host` and pointer arguments.
-            unsafe { $body }
-        }
-    };
-}
 /// Spreads the click `records` of a line over its first `width` columns (`stl_fill_click_defs`).
-/// Each record starts at a byte of `text` (whose first byte lives at address `text_base`);
-/// the bytes before it are `measure`d to find the record's first column.
+/// The bytes of `text` before a record are `measure`d to find the record's first column.
 fn spread_clicks(
     table: &mut ClickTable,
     records: &[ClickRecord],
     text: &[u8],
-    text_base: usize,
     (width, tabline): (i32, bool),
     measure: &dyn Fn(&[u8]) -> i32,
 ) {
@@ -412,9 +391,7 @@ fn spread_clicks(
     let mut cursor = 0usize;
     let mut current = &ClickAction::None;
     for record in records {
-        let start = (record.start as usize)
-            .saturating_sub(text_base)
-            .min(text.len());
+        let start = record.start.min(text.len());
         if start > cursor {
             length += measure(&text[cursor..start]);
         }
@@ -430,7 +407,7 @@ fn spread_clicks(
     }
     table.fill(column..width, current);
 }
-/// Fills `table` from the click `records` that point into the drawn line `text`.
+/// Fills `table` from the click `records` of the drawn line `text`.
 fn fill_click_table(
     table: &mut ClickTable,
     records: &[ClickRecord],
@@ -440,8 +417,7 @@ fn fill_click_table(
 ) {
     let arabic = reovim_base::live_state::arabic_shaping();
     let measure = |span: &[u8]| slice_text_width(span, arabic);
-    let base = text.as_ptr() as usize;
-    spread_clicks(table, records, text, base, (width, tabline), &measure);
+    spread_clicks(table, records, text, (width, tabline), &measure);
 }
 /// Pure Safe Rust check whether `win` is horizontally connected to a sibling frame
 /// (`stl_connected`: true when some ancestor frame has a next non-column sibling).
@@ -544,81 +520,63 @@ pub fn reovim_win_redr_status(win_live: LiveWindow<'_>) {
             reovim_base::screen_grid::default_view(),
             win_live.row() + win_live.height(),
         );
-        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+        crate::grid::controller::grid_line_put_schar(
             win_live.col() + win_live.width(),
             character,
             attr,
         );
-        crate::grid::controller::abi::reovim_grid_grid_line_flush();
+        crate::grid::controller::grid_line_flush();
     }
     status_hf::set_status_busy(false);
 }
 
-thread_local! {
-    static STATUSCOL_FORMAT_SCRATCH: std::cell::Cell<Option<Vec<u8>>> =
-        const { std::cell::Cell::new(None) };
-}
-
-struct StatuscolFormatGuard(Option<Vec<u8>>);
-
-impl StatuscolFormatGuard {
-    fn take() -> Self {
-        let buf = STATUSCOL_FORMAT_SCRATCH
-            .with(|slot| slot.take())
-            .unwrap_or_else(|| Vec::with_capacity(128));
-        Self(Some(buf))
-    }
-
-    fn get_mut(&mut self) -> &mut Vec<u8> {
-        self.0.as_mut().expect("statuscolumn format guard active")
-    }
-}
-
-const MAX_RETAINED_STATUSCOL_FORMAT_CAP: usize = 8192;
-
-impl Drop for StatuscolFormatGuard {
-    fn drop(&mut self) {
-        if let Some(buf) = self.0.take()
-            && buf.capacity() <= MAX_RETAINED_STATUSCOL_FORMAT_CAP
-        {
-            STATUSCOL_FORMAT_SCRATCH.with(|slot| {
-                let existing = slot.take();
-                slot.set(Some(existing.unwrap_or(buf)));
-            });
-        }
-    }
-}
-
-export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32, buffer: *mut u8, column: *mut StatusColumn) -> i32, {
-    let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    let fill_click = relative >= 0 && (*column).width > 0 && line == win_live.topline();
+/// `build_statuscol_str()`: the 'statuscolumn' of a line of `win`, in `out`. Its width is returned.
+/// `relative` is -1 for the lines that keep the numbers of the line before.
+pub fn build_statuscol_str(
+    win: LiveWindow<'_>,
+    (line, relative): (i32, i32),
+    out: &mut [u8],
+    highlights: &mut Vec<HighlightRecord>,
+    column: &mut StatusColumn,
+) -> i32 {
+    let fill_click = relative >= 0 && column.width > 0 && line == win.topline();
     if relative >= 0 {
-        crate::value::expression::evaluator::vars::set_vim_number(status_hf::line_variable(), line as i64);
-        crate::value::expression::evaluator::vars::set_vim_number(status_hf::relative_line_variable(), relative as i64);
+        use crate::value::expression::evaluator::vars::set_vim_number;
+        set_vim_number(status_hf::line_variable(), i64::from(line));
+        set_vim_number(status_hf::relative_line_variable(), i64::from(relative));
     }
-    let mut records = Vec::new();
-    let src = win_live.read_cstr_bytes(win::STATUSCOLUMN);
-    let mut format_guard = StatuscolFormatGuard::take();
-    let format_buf = format_guard.get_mut();
-    format_buf.clear();
-    format_buf.extend_from_slice(&src);
-    format_buf.push(0);
-    let width = reovim_build_stl_str_hl(win, buffer, NAME_CAPACITY, format_buf.as_mut_ptr(), STATUSCOLUMN_OPTION, LOCAL_OPTION,
-        0, (*column).width, ptr::addr_of_mut!((*column).highlights), ptr::null_mut(),
-        if fill_click { &raw mut records } else { ptr::null_mut() }, column);
-    drop(format_guard);
-    if fill_click && let Some(window) = WindowId::from_ptr(win) {
+    let mut clicks = Vec::new();
+    let format = win.read_cstr(win::STATUSCOLUMN);
+    let source = LineFormat {
+        format: format.as_deref().unwrap_or(c""),
+        option: STATUSCOLUMN_OPTION,
+        scope: LOCAL_OPTION,
+        fill: 0,
+        maximum: column.width,
+    };
+    let marks = LineMarks {
+        highlights: Some(highlights),
+        clicks: fill_click.then_some(&mut clicks),
+    };
+    let window = win.id();
+    let width = build_line(win, &mut *out, &source, marks, Some(column));
+    if fill_click && let Some(window) = window {
         let mut table = window.take_clicks(ClickArea::StatusColumn);
         table.reset(width);
-        let text = CStr::from_ptr(buffer.cast()).to_bytes();
-        fill_click_table(&mut table, &records, text, width, false);
+        fill_click_table(&mut table, &clicks, line_text(out), width, false);
         window.store_clicks(ClickArea::StatusColumn, table);
     }
     width
-});
+}
+
+/// The text of a built line, up to its NUL.
+pub fn line_text(line: &[u8]) -> &[u8] {
+    CStr::from_bytes_until_nul(line).map_or(&[], CStr::to_bytes)
+}
 
 struct CustomRedrawScratch {
-    format_buf: Vec<u8>,
+    highlights: Vec<HighlightRecord>,
+    clicks: Vec<ClickRecord>,
     buffer: Box<[u8; NAME_CAPACITY]>,
     translated: Box<[u8; NAME_CAPACITY]>,
     ui_strings: Vec<u8>,
@@ -630,7 +588,8 @@ struct CustomRedrawScratch {
 impl CustomRedrawScratch {
     fn new() -> Self {
         Self {
-            format_buf: Vec::with_capacity(256),
+            highlights: Vec::new(),
+            clicks: Vec::new(),
             buffer: Box::new([0u8; NAME_CAPACITY]),
             translated: Box::new([0u8; NAME_CAPACITY]),
             ui_strings: Vec::new(),
@@ -666,11 +625,9 @@ impl CustomRedrawScratchGuard {
 impl Drop for CustomRedrawScratchGuard {
     fn drop(&mut self) {
         if let Some(mut scratch) = self.0.take() {
-            // Keep steady-state memory bounded if a huge format or external ruler occurred.
-            if scratch.format_buf.capacity() > 8192 {
-                scratch.format_buf.clear();
-                scratch.format_buf.shrink_to(256);
-            }
+            // The functions of the clicks are not kept.
+            scratch.clicks.clear();
+            // Keep steady-state memory bounded if a huge external ruler occurred.
             if scratch.ui_strings.capacity() > 8192 {
                 scratch.ui_strings.clear();
                 scratch.ui_strings.shrink_to(0);
@@ -695,362 +652,349 @@ pub fn reovim_win_redr_custom(
     draw_ruler: bool,
     ui_event: bool,
 ) {
-    // SAFETY: the format is copied before an expression in it runs, and `highlights` are the records the
-    // builder just wrote, up to the one without a start.
-    unsafe {
-        use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-        let global = crate::value::window::reovim_global_stl_height() > 0;
-        let mut grid = if let Some(wl) = win_opt
-            && wl.is_floating()
-            && !global
-        {
-            wl.grid()
-        } else {
-            reovim_base::screen_grid::default_grid()
-        };
-        if status_hf::render_busy() {
-            return;
-        }
-        status_hf::set_render_busy(true);
-        let mut column = 0;
-        let mut scope = 0;
-        let mut row;
-        let mut width;
-        let mut group;
-        let mut fill;
-        let attribute;
-        // Held until the format is copied: the expressions in it can set the option.
-        let global_format;
-        let mut format;
-        let option;
-        if let Some(win_live) = win_opt {
-            if draw_winbar {
-                option = status_hf::option_indices()[1];
-                let local = win_live.text_ptr(win::WINBAR);
-                let is_local = win_live.first_byte(win::WINBAR) != 0;
-                global_format = reovim_base::option_values::WINBAR.read();
-                format = if is_local {
-                    local
-                } else {
-                    global_format.as_ptr().cast_mut().cast::<u8>()
-                };
-                scope = if is_local { LOCAL_OPTION } else { 0 };
-                row = -1;
-                (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
-                if row < 0 {
-                    status_hf::set_render_busy(false);
-                    return;
-                }
-                fill = win_live.read(win::FILL_WBR);
-                group = if Some(win_live) == curwin_live() {
-                    status_hf::groups()[1]
-                } else {
-                    status_hf::groups()[2]
-                };
-                attribute = win_live.group_attribute(group);
-                width = win_live.read(win::VIEW_WIDTH);
-                if let Some(window) = win_live.id() {
-                    window.reset_clicks(ClickArea::Winbar, width);
-                }
-            } else {
-                let in_status = win_live.read(win::STATUS_HEIGHT) != 0 || global;
-                if win_live.is_floating() && !global && !draw_ruler {
-                    row = win_live.read(win::ROW_OFFSET) + win_live.read(win::VIEW_HEIGHT);
-                    column = win_live.read(win::COL_OFFSET);
-                    width = win_live.read(win::VIEW_WIDTH);
-                } else {
-                    row = if global {
-                        reovim_base::live_state::screen_rows()
-                            - reovim_base::option_values::CMDHEIGHT.get() as i32
-                            - 1
-                    } else {
-                        win_live.read(win::ROW) + win_live.read(win::HEIGHT)
-                    };
-                    width = if in_status && !global {
-                        win_live.read(win::WIDTH)
-                    } else {
-                        reovim_base::live_state::screen_columns()
-                    };
-                }
-                group = 0;
-                fill = reovim_fillchar_status(&mut group, win_live);
-                if let Some(window) = win_live.id() {
-                    window.reset_clicks(ClickArea::Status, width);
-                }
-                if draw_ruler {
-                    global_format = reovim_base::option_values::RULERFORMAT.read();
-                    format = global_format.as_ptr().cast_mut().cast::<u8>();
-                    option = status_hf::option_indices()[2];
-                    let format_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
-                    format = format.add(ruler_format_group_body_offset(format_bytes));
-                    column = (reovim_base::editor_globals::ru_col()
-                        - (reovim_base::live_state::screen_columns() - width))
-                        .max((width + 1) / 2);
-                    width -= column;
-                    if !in_status {
-                        row = reovim_base::live_state::screen_rows() - 1;
-                        (grid, row, column) =
-                            reovim_base::screen_grid::message_view().adjust(row, column);
-                        width -= 1;
-                        fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
-                        group = status_hf::groups()[3];
-                    }
-                } else {
-                    option = status_hf::option_indices()[3];
-                    let local = win_live.text_ptr(win::STATUSLINE);
-                    let is_local = win_live.first_byte(win::STATUSLINE) != 0;
-                    global_format = reovim_base::option_values::STATUSLINE.read();
-                    format = if is_local {
-                        local
-                    } else {
-                        global_format.as_ptr().cast_mut().cast::<u8>()
-                    };
-                    scope = if is_local { LOCAL_OPTION } else { 0 };
-                }
-                attribute = win_live.group_attribute(group);
-                if !win_live.is_floating() && in_status && !global {
-                    column += win_live.read(win::COL);
-                }
-            }
-        } else {
-            global_format = reovim_base::option_values::TABLINE.read();
-            format = global_format.as_ptr().cast_mut().cast::<u8>();
-            row = 0;
-            fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
-            group = status_hf::groups()[0];
-            attribute = status_hf::global_attribute(group);
-            width = reovim_base::live_state::screen_columns();
-            option = status_hf::option_indices()[0];
-        }
-        if width <= 0 {
-            status_hf::set_render_busy(false);
-            return;
-        }
-        let Some(evaluation_window) = win_opt.or_else(curwin_live) else {
-            status_hf::set_render_busy(false);
-            return;
-        };
-        let mut eval_win_mut = evaluation_window.to_mut();
-        let saved_cursorbind = eval_win_mut.read(win::CURSORBIND);
-        eval_win_mut.write(win::CURSORBIND, 0);
-        let mut scratch_guard = CustomRedrawScratchGuard::take();
-        let scratch = scratch_guard.get_mut();
-        scratch.format_buf.clear();
-        // SAFETY: `format` is a valid NUL-terminated statusline/winbar/tabline/ruler C string
-        // for the duration of `reovim_win_redr_custom`.
-        scratch
-            .format_buf
-            .extend_from_slice(core::ffi::CStr::from_ptr(format.cast()).to_bytes_with_nul());
-        let mut highlights = ptr::null_mut();
-        let mut clicks = Vec::new();
-        reovim_build_stl_str_hl(
-            evaluation_window.as_ptr(),
-            scratch.buffer.as_mut_ptr(),
-            scratch.buffer.len(),
-            scratch.format_buf.as_mut_ptr(),
-            option,
-            scope,
-            fill,
-            width,
-            &mut highlights,
-            ptr::null_mut(),
-            &raw mut clicks,
-            ptr::null_mut(),
-        );
-        evaluation_window
-            .to_mut()
-            .write(win::CURSORBIND, saved_cursorbind);
-        let buffer = scratch.buffer.as_slice();
-        let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-        let start_column = column;
-        if !ui_event {
-            crate::grid::controller::screengrid_line_start(grid, row, 0);
-        }
-        let mut current_attribute = attribute;
-        let mut current_group = group;
-        // Builder highlight arrays end with a record whose `start` is null.
-        let mut count = 0;
-        while !(*highlights.add(count)).start.is_null() {
-            count += 1;
-        }
-        let records = core::slice::from_raw_parts(highlights, count);
-        let mut text_pos = 0usize;
-        let buf_base = buffer.as_ptr() as usize;
-        if ui_event {
-            scratch.ui_strings.clear();
-            scratch.ui_spans.clear();
-        }
-        // Each record closes the text segment before it; the segment after the last runs to the end.
-        for index in 0..=records.len() {
-            let rec = records.get(index);
-            let end_pos = rec.map_or(length, |r| {
-                (r.start as usize).saturating_sub(buf_base).min(length)
-            });
-            let source = buffer.get(text_pos..length).unwrap_or_default();
-            let size = crate::value::expression::text::transstr_buf_host(
-                source,
-                Some(end_pos.saturating_sub(text_pos)),
-                &mut scratch.translated[..],
-                true,
-            );
-            if !ui_event {
-                if size > 0 {
-                    column += crate::grid::controller::grid_line_puts_slice(
-                        column,
-                        &scratch.translated[..size],
-                        true,
-                        current_attribute,
-                    );
-                }
-            } else {
-                let start = scratch.ui_strings.len();
-                scratch
-                    .ui_strings
-                    .extend_from_slice(&scratch.translated[..size]);
-                scratch.ui_strings.push(0);
-                scratch
-                    .ui_spans
-                    .push((current_attribute, start, size, current_group));
-            }
-            let Some(rec) = rec else { break };
-            text_pos = end_pos;
-            if rec.user_highlight == 0 {
-                current_attribute = attribute;
-                current_group = group;
-            } else if rec.user_highlight < 0 {
-                let new =
-                    crate::highlight_group::boundary::reovim_group_syn_id2attr(-rec.user_highlight);
-                current_attribute = if rec.item == b'$' as i32 {
-                    crate::highlight::core::hl_combine_attr_safe(current_attribute, new)
-                } else {
-                    new
-                };
-                current_group = -rec.user_highlight;
-            } else {
-                let attributes = if let Some(wl) = win_opt
-                    && Some(wl) != curwin_live()
-                    && wl.read(win::STATUS_HEIGHT) != 0
-                {
-                    &reovim_base::editor_globals::HIGHLIGHT_STLNC
-                } else {
-                    &reovim_base::editor_globals::HIGHLIGHT_USER
-                };
-                let mut name = *b"User0";
-                name[4] = (rec.user_highlight as u8).wrapping_add(b'0');
-                current_attribute = attributes.get((rec.user_highlight - 1) as usize);
-                current_group =
-                    crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len());
-            }
-            if current_attribute != attribute {
-                current_attribute =
-                    crate::highlight::core::hl_combine_attr_safe(attribute, current_attribute);
-            }
-        }
-        if ui_event {
-            scratch.ui_chunks.clear();
-            scratch.ui_chunks.reserve(scratch.ui_spans.len());
-            let strings_base = scratch.ui_strings.as_mut_ptr();
-            for &(attr, start, size, grp) in &scratch.ui_spans {
-                scratch.ui_chunks.push([
-                    ApiObject {
-                        kind: 2,
-                        data: ApiData {
-                            integer: attr as i64,
-                        },
-                    },
-                    ApiObject {
-                        kind: 4,
-                        data: ApiData {
-                            string: ApiString {
-                                data: strings_base.add(start),
-                                size,
-                            },
-                        },
-                    },
-                    ApiObject {
-                        kind: 2,
-                        data: ApiData {
-                            integer: grp as i64,
-                        },
-                    },
-                ]);
-            }
-            scratch.ui_content.clear();
-            scratch.ui_content.reserve(scratch.ui_chunks.len());
-            for chunk in &mut scratch.ui_chunks {
-                scratch.ui_content.push(ApiObject {
-                    kind: 5,
-                    data: ApiData {
-                        array: ApiArray {
-                            size: 3,
-                            capacity: 3,
-                            items: chunk.as_mut_ptr(),
-                        },
-                    },
-                });
-            }
-            crate::ui::retired::ui_call_msg_ruler(ApiArray {
-                size: scratch.ui_content.len(),
-                capacity: scratch.ui_content.capacity(),
-                items: scratch.ui_content.as_mut_ptr(),
-            });
-            status_hf::set_external_ruler(true);
-        } else {
-            crate::grid::controller::abi::reovim_grid_grid_line_fill(
-                column,
-                start_column + width,
-                fill,
-                current_attribute,
-            );
-            crate::grid::controller::abi::reovim_grid_grid_line_flush();
-            let text = CStr::from_bytes_until_nul(buffer).map_or(&[][..], CStr::to_bytes);
-            // The expressions in the format ran since the table was reset, and may have closed the window.
-            if win_opt.is_none() {
-                let mut table = click_table::take_tabline_clicks();
-                fill_click_table(&mut table, &clicks, text, width, true);
-                click_table::store_tabline_clicks(table);
-            } else if let Some(window) = win_opt.and_then(LiveWindow::id) {
-                let area = if draw_winbar {
-                    ClickArea::Winbar
-                } else {
-                    ClickArea::Status
-                };
-                let mut table = window.take_clicks(area);
-                fill_click_table(&mut table, &clicks, text, width, false);
-                window.store_clicks(area, table);
-            }
-        }
-        status_hf::set_render_busy(false);
+    use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+    let global = crate::value::window::reovim_global_stl_height() > 0;
+    let mut grid = if let Some(wl) = win_opt
+        && wl.is_floating()
+        && !global
+    {
+        wl.grid()
+    } else {
+        reovim_base::screen_grid::default_grid()
+    };
+    if status_hf::render_busy() {
+        return;
     }
+    status_hf::set_render_busy(true);
+    let mut column = 0;
+    let mut scope = 0;
+    let mut row;
+    let mut width;
+    let mut group;
+    let mut fill;
+    let attribute;
+    // What is held here stays as it is when an expression in the format sets the option.
+    let shown_format;
+    let mut format_start = 0;
+    let option;
+    if let Some(win_live) = win_opt {
+        if draw_winbar {
+            option = status_hf::option_indices()[1];
+            let local = win_live.read_cstr(win::WINBAR).filter(|f| !f.is_empty());
+            let is_local = local.is_some();
+            shown_format = local.unwrap_or_else(|| reovim_base::option_values::WINBAR.read());
+            scope = if is_local { LOCAL_OPTION } else { 0 };
+            row = -1;
+            (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
+            if row < 0 {
+                status_hf::set_render_busy(false);
+                return;
+            }
+            fill = win_live.read(win::FILL_WBR);
+            group = if Some(win_live) == curwin_live() {
+                status_hf::groups()[1]
+            } else {
+                status_hf::groups()[2]
+            };
+            attribute = win_live.group_attribute(group);
+            width = win_live.read(win::VIEW_WIDTH);
+            if let Some(window) = win_live.id() {
+                window.reset_clicks(ClickArea::Winbar, width);
+            }
+        } else {
+            let in_status = win_live.read(win::STATUS_HEIGHT) != 0 || global;
+            if win_live.is_floating() && !global && !draw_ruler {
+                row = win_live.read(win::ROW_OFFSET) + win_live.read(win::VIEW_HEIGHT);
+                column = win_live.read(win::COL_OFFSET);
+                width = win_live.read(win::VIEW_WIDTH);
+            } else {
+                row = if global {
+                    reovim_base::live_state::screen_rows()
+                        - reovim_base::option_values::CMDHEIGHT.get() as i32
+                        - 1
+                } else {
+                    win_live.read(win::ROW) + win_live.read(win::HEIGHT)
+                };
+                width = if in_status && !global {
+                    win_live.read(win::WIDTH)
+                } else {
+                    reovim_base::live_state::screen_columns()
+                };
+            }
+            group = 0;
+            fill = reovim_fillchar_status(&mut group, win_live);
+            if let Some(window) = win_live.id() {
+                window.reset_clicks(ClickArea::Status, width);
+            }
+            if draw_ruler {
+                shown_format = reovim_base::option_values::RULERFORMAT.read();
+                option = status_hf::option_indices()[2];
+                format_start = ruler_format_group_body_offset(shown_format.to_bytes());
+                column = (reovim_base::editor_globals::ru_col()
+                    - (reovim_base::live_state::screen_columns() - width))
+                    .max((width + 1) / 2);
+                width -= column;
+                if !in_status {
+                    row = reovim_base::live_state::screen_rows() - 1;
+                    (grid, row, column) =
+                        reovim_base::screen_grid::message_view().adjust(row, column);
+                    width -= 1;
+                    fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
+                    group = status_hf::groups()[3];
+                }
+            } else {
+                option = status_hf::option_indices()[3];
+                let local = win_live
+                    .read_cstr(win::STATUSLINE)
+                    .filter(|f| !f.is_empty());
+                let is_local = local.is_some();
+                shown_format =
+                    local.unwrap_or_else(|| reovim_base::option_values::STATUSLINE.read());
+                scope = if is_local { LOCAL_OPTION } else { 0 };
+            }
+            attribute = win_live.group_attribute(group);
+            if !win_live.is_floating() && in_status && !global {
+                column += win_live.read(win::COL);
+            }
+        }
+    } else {
+        shown_format = reovim_base::option_values::TABLINE.read();
+        row = 0;
+        fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
+        group = status_hf::groups()[0];
+        attribute = status_hf::global_attribute(group);
+        width = reovim_base::live_state::screen_columns();
+        option = status_hf::option_indices()[0];
+    }
+    if width <= 0 {
+        status_hf::set_render_busy(false);
+        return;
+    }
+    let Some(evaluation_window) = win_opt.or_else(curwin_live) else {
+        status_hf::set_render_busy(false);
+        return;
+    };
+    let mut eval_win_mut = evaluation_window.to_mut();
+    let saved_cursorbind = eval_win_mut.read(win::CURSORBIND);
+    eval_win_mut.write(win::CURSORBIND, 0);
+    let mut scratch_guard = CustomRedrawScratchGuard::take();
+    let scratch = scratch_guard.get_mut();
+    let format = &shown_format.to_bytes_with_nul()[format_start..];
+    let source = LineFormat {
+        format: CStr::from_bytes_with_nul(format).unwrap_or_default(),
+        option,
+        scope,
+        fill,
+        maximum: width,
+    };
+    let marks = LineMarks {
+        highlights: Some(&mut scratch.highlights),
+        clicks: Some(&mut scratch.clicks),
+    };
+    build_line(
+        evaluation_window,
+        &mut scratch.buffer[..],
+        &source,
+        marks,
+        None,
+    );
+    evaluation_window
+        .to_mut()
+        .write(win::CURSORBIND, saved_cursorbind);
+    let buffer = line_text(&scratch.buffer[..]);
+    let length = buffer.len();
+    let start_column = column;
+    if !ui_event {
+        crate::grid::controller::screengrid_line_start(grid, row, 0);
+    }
+    let mut current_attribute = attribute;
+    let mut current_group = group;
+    let records = &scratch.highlights;
+    let mut text_pos = 0usize;
+    if ui_event {
+        scratch.ui_strings.clear();
+        scratch.ui_spans.clear();
+    }
+    // Each record closes the text segment before it; the segment after the last runs to the end.
+    for index in 0..=records.len() {
+        let rec = records.get(index);
+        let end_pos = rec.map_or(length, |r| r.start.min(length));
+        let source = buffer.get(text_pos..).unwrap_or_default();
+        let size = crate::value::expression::text::transstr_buf_host(
+            source,
+            Some(end_pos.saturating_sub(text_pos)),
+            &mut scratch.translated[..],
+            true,
+        );
+        if !ui_event {
+            if size > 0 {
+                column += crate::grid::controller::grid_line_puts_slice(
+                    column,
+                    &scratch.translated[..size],
+                    true,
+                    current_attribute,
+                );
+            }
+        } else {
+            let start = scratch.ui_strings.len();
+            scratch
+                .ui_strings
+                .extend_from_slice(&scratch.translated[..size]);
+            scratch.ui_strings.push(0);
+            scratch
+                .ui_spans
+                .push((current_attribute, start, size, current_group));
+        }
+        let Some(rec) = rec else { break };
+        text_pos = end_pos;
+        if rec.user_highlight == 0 {
+            current_attribute = attribute;
+            current_group = group;
+        } else if rec.user_highlight < 0 {
+            let new =
+                crate::highlight_group::boundary::reovim_group_syn_id2attr(-rec.user_highlight);
+            current_attribute = if rec.item == b'$' as i32 {
+                crate::highlight::core::hl_combine_attr_safe(current_attribute, new)
+            } else {
+                new
+            };
+            current_group = -rec.user_highlight;
+        } else {
+            let attributes = if let Some(wl) = win_opt
+                && Some(wl) != curwin_live()
+                && wl.read(win::STATUS_HEIGHT) != 0
+            {
+                &reovim_base::editor_globals::HIGHLIGHT_STLNC
+            } else {
+                &reovim_base::editor_globals::HIGHLIGHT_USER
+            };
+            let mut name = *b"User0";
+            name[4] = (rec.user_highlight as u8).wrapping_add(b'0');
+            current_attribute = attributes.get((rec.user_highlight - 1) as usize);
+            current_group = crate::highlight_group::lookup_slice(&name);
+        }
+        if current_attribute != attribute {
+            current_attribute =
+                crate::highlight::core::hl_combine_attr_safe(attribute, current_attribute);
+        }
+    }
+    if ui_event {
+        scratch.ui_chunks.clear();
+        scratch.ui_chunks.reserve(scratch.ui_spans.len());
+        for &(attr, start, size, grp) in &scratch.ui_spans {
+            scratch.ui_chunks.push([
+                ApiObject {
+                    kind: 2,
+                    data: ApiData {
+                        integer: attr as i64,
+                    },
+                },
+                ApiObject {
+                    kind: 4,
+                    data: ApiData {
+                        string: ApiString {
+                            data: scratch.ui_strings[start..].as_mut_ptr(),
+                            size,
+                        },
+                    },
+                },
+                ApiObject {
+                    kind: 2,
+                    data: ApiData {
+                        integer: grp as i64,
+                    },
+                },
+            ]);
+        }
+        scratch.ui_content.clear();
+        scratch.ui_content.reserve(scratch.ui_chunks.len());
+        for chunk in &mut scratch.ui_chunks {
+            scratch.ui_content.push(ApiObject {
+                kind: 5,
+                data: ApiData {
+                    array: ApiArray {
+                        size: 3,
+                        capacity: 3,
+                        items: chunk.as_mut_ptr(),
+                    },
+                },
+            });
+        }
+        crate::ui::retired::ui_call_msg_ruler(ApiArray {
+            size: scratch.ui_content.len(),
+            capacity: scratch.ui_content.capacity(),
+            items: scratch.ui_content.as_mut_ptr(),
+        });
+        status_hf::set_external_ruler(true);
+    } else {
+        crate::grid::controller::grid_line_fill(
+            column,
+            start_column + width,
+            fill,
+            current_attribute,
+        );
+        crate::grid::controller::grid_line_flush();
+        // The expressions in the format ran since the table was reset, and may have closed the window.
+        if win_opt.is_none() {
+            let mut table = click_table::take_tabline_clicks();
+            fill_click_table(&mut table, &scratch.clicks, buffer, width, true);
+            click_table::store_tabline_clicks(table);
+        } else if let Some(window) = win_opt.and_then(LiveWindow::id) {
+            let area = if draw_winbar {
+                ClickArea::Winbar
+            } else {
+                ClickArea::Status
+            };
+            let mut table = window.take_clicks(area);
+            fill_click_table(&mut table, &scratch.clicks, buffer, width, false);
+            window.store_clicks(area, table);
+        }
+    }
+    status_hf::set_render_busy(false);
 }
 
-export!(reovim_ui_ext_tabline_update, () -> (), {
-    use crate::api::helpers::{arena_array_of, arena_dict_of, dictionary, pair, with_scratch_arena};
+/// Tells the UIs that draw the tab line on their own what is in it.
+fn update_external_tabline() {
+    use crate::api::helpers::{
+        arena_array_of, arena_bytes, arena_dict_of, dictionary, pair, string, with_scratch_arena,
+    };
     use crate::decoration::{ApiData, ApiObject};
-    let handle = |kind, handle: i64| ApiObject { kind, data: ApiData { integer: handle } };
+    let handle = |kind, handle: i64| ApiObject {
+        kind,
+        data: ApiData { integer: handle },
+    };
     with_scratch_arena(|arena| {
         let cur_tab = reovim_base::live_state::current_tab();
         let cur_win = curwin_live();
         let mut name = [0; NAME_CAPACITY];
         let tabs: Vec<ApiObject> = TabpageId::all()
             .map(|tab| {
-                let win = if Some(tab) == cur_tab { cur_win } else { tab.current_win() };
-                if let Some(buffer) = win.and_then(LiveWindow::buffer) {
-                    write_translated_name(buffer, BufferText::Shown, &mut name);
+                let win = if Some(tab) == cur_tab {
+                    cur_win
                 } else {
-                    name[0] = 0;
-                }
-                let name = crate::decoration_retired::arena_text(ptr::from_mut(arena).cast(), name.as_ptr().cast());
-                let info = [pair(c"tab", handle(10, tab.handle() as i64)), pair(c"name", name)];
+                    tab.current_win()
+                };
+                let buffer = win.and_then(LiveWindow::buffer);
+                let length = buffer.map_or(0, |buffer| {
+                    write_translated_name(buffer, BufferText::Shown, &mut name)
+                });
+                let name = string(arena_bytes(Some(arena), &name[..length]));
+                let info = [
+                    pair(c"tab", handle(10, tab.handle() as i64)),
+                    pair(c"name", name),
+                ];
                 dictionary(arena_dict_of(Some(arena), 2, &info))
             })
             .collect();
         let buffers: Vec<ApiObject> = buffers_live_iter()
             .filter(|b| b.read(buf::LISTED) != 0)
             .map(|buffer| {
-                write_translated_name(buffer, BufferText::Shown, &mut name);
-                let name = crate::decoration_retired::arena_text(ptr::from_mut(arena).cast(), name.as_ptr().cast());
-                let info = [pair(c"buffer", handle(8, buffer.number() as i64)), pair(c"name", name)];
+                let length = write_translated_name(buffer, BufferText::Shown, &mut name);
+                let name = string(arena_bytes(Some(arena), &name[..length]));
+                let info = [
+                    pair(c"buffer", handle(8, buffer.number() as i64)),
+                    pair(c"name", name),
+                ];
                 dictionary(arena_dict_of(Some(arena), 2, &info))
             })
             .collect();
@@ -1061,7 +1005,7 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
             arena_array_of(Some(arena), &buffers),
         );
     });
-});
+}
 
 /// Trims leading grapheme clusters from `name_bytes` until its display width fits within
 /// `room`, returning `(byte_offset, resulting_width)`.
@@ -1121,402 +1065,380 @@ fn clamp_ruler_buffer_width(buffer: &mut [u8], column: i32, width: i32, arabic: 
 }
 
 pub fn reovim_draw_tabline() {
-    // SAFETY: the names are written in the name buffer, which is as long as is said.
-    unsafe {
-        let inactive = status_hf::global_attribute(status_hf::tab_groups()[0]);
-        let fill_attr = status_hf::global_attribute(status_hf::groups()[0]);
-        let separators = reovim_base::editor_globals::t_colors() < 8;
-        if !reovim_base::screen_grid::default_grid().has_cells() {
-            return;
-        }
-        reovim_base::editor_globals::set_redraw_tabline(false);
-        if crate::ui::reovim_ui_has(2) {
-            reovim_ui_ext_tabline_update();
-            return;
-        }
-        if crate::value::window::reovim_tabline_height() < 1 {
-            return;
-        }
-        click_table::reset_tabline_clicks(reovim_base::live_state::screen_columns());
-        if reovim_base::option_values::TABLINE.first_byte() != 0 {
-            reovim_win_redr_custom(None, false, false, false);
+    let inactive = status_hf::global_attribute(status_hf::tab_groups()[0]);
+    let fill_attr = status_hf::global_attribute(status_hf::groups()[0]);
+    let separators = reovim_base::editor_globals::t_colors() < 8;
+    if !reovim_base::screen_grid::default_grid().has_cells() {
+        return;
+    }
+    reovim_base::editor_globals::set_redraw_tabline(false);
+    if crate::ui::reovim_ui_has(2) {
+        update_external_tabline();
+        return;
+    }
+    if crate::value::window::reovim_tabline_height() < 1 {
+        return;
+    }
+    click_table::reset_tabline_clicks(reovim_base::live_state::screen_columns());
+    if reovim_base::option_values::TABLINE.first_byte() != 0 {
+        reovim_win_redr_custom(None, false, false, false);
+    } else {
+        let total_tabs = TabpageId::all().count() as i32;
+        let mut column = 0;
+        let cols = reovim_base::live_state::screen_columns();
+        let arabic = reovim_base::live_state::arabic_shaping();
+        let mut clicks = click_table::take_tabline_clicks();
+        let mut name = [0; NAME_CAPACITY];
+        crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), 0);
+        let tab_width = (if total_tabs > 0 {
+            (cols - 1 + total_tabs / 2) / total_tabs
         } else {
-            let total_tabs = TabpageId::all().count() as i32;
-            let mut column = 0;
-            let cols = reovim_base::live_state::screen_columns();
-            let arabic = reovim_base::live_state::arabic_shaping();
-            let mut name = [0; NAME_CAPACITY];
-            let mut clicks = click_table::take_tabline_clicks();
-            crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), 0);
-            let tab_width = (if total_tabs > 0 {
-                (cols - 1 + total_tabs / 2) / total_tabs
+            0
+        })
+        .max(6);
+        let mut attr = inactive;
+        let mut count = 0;
+        let cur_tab = reovim_base::live_state::current_tab();
+        let topframe = reovim_base::frame_store::topframe();
+        for tab in TabpageId::all() {
+            if column >= cols - 4 {
+                break;
+            }
+            let start = column;
+            let (current_window_live, mut win_opt) = if Some(tab) == cur_tab {
+                (curwin_live(), firstwin_live())
             } else {
-                0
-            })
-            .max(6);
-            let mut attr = inactive;
-            let mut count = 0;
-            let cur_tab = reovim_base::live_state::current_tab();
-            let topframe = reovim_base::frame_store::topframe();
-            for tab in TabpageId::all() {
-                if column >= cols - 4 {
-                    break;
-                }
-                let start = column;
-                let (current_window_live, mut win_opt) = if Some(tab) == cur_tab {
-                    (curwin_live(), firstwin_live())
-                } else {
-                    (tab.current_win(), tab.first_win())
-                };
-                let attributes = current_window_live.map_or_else(
-                    reovim_base::group_attributes::active,
-                    LiveWindow::group_attributes,
-                );
-                let is_topframe = topframe.is_some() && tab.frame() == topframe;
-                if is_topframe {
-                    attr = attributes.get(status_hf::tab_groups()[1]);
-                }
-                if separators && column > 0 {
-                    crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
-                        column,
-                        u32::from_ne_bytes([b'|', 0, 0, 0]),
-                        attr,
-                    );
-                    column += 1;
-                }
-                if !is_topframe {
-                    attr = attributes.get(status_hf::tab_groups()[0]);
-                }
-                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                (tab.current_win(), tab.first_win())
+            };
+            let attributes = current_window_live.map_or_else(
+                reovim_base::group_attributes::active,
+                LiveWindow::group_attributes,
+            );
+            let is_topframe = topframe.is_some() && tab.frame() == topframe;
+            if is_topframe {
+                attr = attributes.get(status_hf::tab_groups()[1]);
+            }
+            if separators && column > 0 {
+                crate::grid::controller::grid_line_put_schar(
                     column,
-                    u32::from_ne_bytes([b' ', 0, 0, 0]),
+                    u32::from_ne_bytes([b'|', 0, 0, 0]),
                     attr,
                 );
                 column += 1;
-                let mut modified = false;
-                let mut windows = 0;
-                while let Some(w) = win_opt {
-                    if w.is_focusable() && !w.is_hidden() {
-                        windows += 1;
-                        if let Some(b) = w.buffer()
-                            && crate::value::window::eval_retired::reovim_window_buffer_changed(
-                                b.as_ptr(),
-                            )
-                        {
-                            modified = true;
-                        }
+            }
+            if !is_topframe {
+                attr = attributes.get(status_hf::tab_groups()[0]);
+            }
+            crate::grid::controller::grid_line_put_schar(
+                column,
+                u32::from_ne_bytes([b' ', 0, 0, 0]),
+                attr,
+            );
+            column += 1;
+            let mut modified = false;
+            let mut windows = 0;
+            while let Some(w) = win_opt {
+                if w.is_focusable() && !w.is_hidden() {
+                    windows += 1;
+                    if let Some(b) = w.buffer()
+                        && crate::storage::undo::undo_buffer_changed(b)
+                    {
+                        modified = true;
                     }
-                    win_opt = w.next();
                 }
-                if modified || windows > 1 {
-                    if windows > 1 {
-                        let mut shown_count = [0; 16];
-                        let length = format_count(&mut shown_count, windows);
-                        if column + length >= cols - 3 {
-                            break;
-                        }
-                        crate::grid::controller::grid_line_puts_slice(
-                            column,
-                            &shown_count[..length as usize],
-                            true,
-                            crate::highlight::core::hl_combine_attr_safe(
-                                attr,
-                                attributes.get(status_hf::tab_groups()[2]),
-                            ),
-                        );
-                        column += length;
+                win_opt = w.next();
+            }
+            if modified || windows > 1 {
+                if windows > 1 {
+                    let mut shown_count = [0; 16];
+                    let length = format_count(&mut shown_count, windows);
+                    if column + length >= cols - 3 {
+                        break;
                     }
-                    if modified {
-                        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
-                            column,
-                            u32::from_ne_bytes([b'+', 0, 0, 0]),
-                            attr,
-                        );
-                        column += 1;
-                    }
-                    crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
-                        column,
-                        u32::from_ne_bytes([b' ', 0, 0, 0]),
-                        attr,
-                    );
-                    column += 1;
-                }
-                let room = start - column + tab_width - 1;
-                if room > 0 {
-                    if let Some(buffer) = current_window_live.and_then(LiveWindow::buffer) {
-                        write_translated_name(buffer, BufferText::Shown, &mut name);
-                    } else {
-                        name[0] = 0;
-                    }
-                    crate::paths::shorten_dir_text(&mut name, 1, status_hf::path_flags(), arabic);
-                    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len() - 1);
-                    let name_bytes = &name[..=end];
-                    let (name_offset, mut length) =
-                        trim_tab_name_to_width(name_bytes, room, arabic);
-                    length = length.min(cols - column - 1);
                     crate::grid::controller::grid_line_puts_slice(
                         column,
-                        &name[name_offset..end],
-                        false,
-                        attr,
+                        &shown_count[..length as usize],
+                        true,
+                        crate::highlight::core::hl_combine_attr_safe(
+                            attr,
+                            attributes.get(status_hf::tab_groups()[2]),
+                        ),
                     );
                     column += length;
                 }
-                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                if modified {
+                    crate::grid::controller::grid_line_put_schar(
+                        column,
+                        u32::from_ne_bytes([b'+', 0, 0, 0]),
+                        attr,
+                    );
+                    column += 1;
+                }
+                crate::grid::controller::grid_line_put_schar(
                     column,
                     u32::from_ne_bytes([b' ', 0, 0, 0]),
                     attr,
                 );
                 column += 1;
-                count += 1;
-                clicks.fill(start..column, &ClickAction::SelectTab(count));
             }
-            clicks.fill(column..cols, &ClickAction::SelectTab(0));
-            crate::grid::controller::abi::reovim_grid_grid_line_fill(
-                column,
-                cols,
-                u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]),
-                fill_attr,
-            );
-            if reovim_base::option_values::SHOWCMD.get()
-                && reovim_base::option_values::SHOWCMDLOC.first_byte() == b't'
-            {
-                let size = 10.min(cols - column - i32::from(count > 1) * 3);
-                if size > 0 {
-                    let showcmd = reovim_base::editor_globals::showcmd_buf();
-                    crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                        cols - size - i32::from(count > 1) * 2,
-                        showcmd.as_ptr(),
-                        size,
-                        inactive,
-                    );
+            let room = start - column + tab_width - 1;
+            if room > 0 {
+                if let Some(buffer) = current_window_live.and_then(LiveWindow::buffer) {
+                    write_translated_name(buffer, BufferText::Shown, &mut name);
+                } else {
+                    name[0] = 0;
                 }
+                crate::paths::shorten_dir_text(&mut name, 1, status_hf::path_flags(), arabic);
+                let end = name.iter().position(|&b| b == 0).unwrap_or(name.len() - 1);
+                let name_bytes = &name[..=end];
+                let (name_offset, mut length) = trim_tab_name_to_width(name_bytes, room, arabic);
+                length = length.min(cols - column - 1);
+                crate::grid::controller::grid_line_puts_slice(
+                    column,
+                    &name[name_offset..end],
+                    false,
+                    attr,
+                );
+                column += length;
             }
-            if count > 1 {
-                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
-                    cols - 1,
-                    u32::from_ne_bytes([b'X', 0, 0, 0]),
+            crate::grid::controller::grid_line_put_schar(
+                column,
+                u32::from_ne_bytes([b' ', 0, 0, 0]),
+                attr,
+            );
+            column += 1;
+            count += 1;
+            clicks.fill(start..column, &ClickAction::SelectTab(count));
+        }
+        clicks.fill(column..cols, &ClickAction::SelectTab(0));
+        crate::grid::controller::grid_line_fill(
+            column,
+            cols,
+            u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]),
+            fill_attr,
+        );
+        if reovim_base::option_values::SHOWCMD.get()
+            && reovim_base::option_values::SHOWCMDLOC.first_byte() == b't'
+        {
+            let size = 10.min(cols - column - i32::from(count > 1) * 3);
+            if size > 0 {
+                let showcmd = reovim_base::editor_globals::showcmd_buf();
+                let shown = line_text(&showcmd);
+                crate::grid::controller::grid_line_puts_slice(
+                    cols - size - i32::from(count > 1) * 2,
+                    &shown[..shown.len().min(size as usize)],
+                    true,
                     inactive,
                 );
-                clicks.fill(cols - 1..cols, &ClickAction::CloseTab(999));
             }
-            click_table::store_tabline_clicks(clicks);
-            crate::grid::controller::abi::reovim_grid_grid_line_flush();
         }
-        reovim_base::editor_globals::set_redraw_tabline(false);
+        if count > 1 {
+            crate::grid::controller::grid_line_put_schar(
+                cols - 1,
+                u32::from_ne_bytes([b'X', 0, 0, 0]),
+                inactive,
+            );
+            clicks.fill(cols - 1..cols, &ClickAction::CloseTab(999));
+        }
+        click_table::store_tabline_clicks(clicks);
+        crate::grid::controller::grid_line_flush();
     }
+    reovim_base::editor_globals::set_redraw_tabline(false);
 }
 
 pub fn reovim_redraw_ruler() {
-    // SAFETY: the ruler is written in buffers of this function, which are as long as is said.
-    unsafe {
-        use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-        let win = if let Some(cw) = curwin_live()
-            && !is_window_aucmd(cw)
-            && cw.status_height() == 0
-        {
-            cw.as_ptr()
-        } else {
-            crate::value::window::lastwin_nofloating(None)
-                .map_or(ptr::null_mut(), |win| win.as_ptr())
-        };
-        let win_live = WindowRef::from_raw_unchecked(win).as_live();
-        let global = crate::value::window::reovim_global_stl_height() > 0;
-        if !reovim_base::option_values::RULER.get()
-            || win_live.status_height() > 0
-            || global
-            || (reovim_base::option_values::CMDHEIGHT.get() == 0 && !crate::ui::reovim_ui_has(4))
-        {
-            if status_hf::external_ruler() && crate::ui::reovim_ui_has(4) {
-                crate::ui::retired::ui_call_msg_ruler(ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                });
-                status_hf::set_external_ruler(false);
-            } else if status_hf::ruler_column_drawn() > 0 {
-                reovim_base::editor_globals::set_msg_col(status_hf::ruler_column_drawn());
-                reovim_base::editor_globals::set_msg_row(
-                    reovim_base::live_state::screen_rows() - 1,
-                );
-                crate::message::reovim_msg_clr_eos();
-            }
-            status_hf::set_ruler_column_drawn(-1);
-            return;
+    use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+    let last = curwin_live()
+        .filter(|win| !is_window_aucmd(*win) && win.status_height() == 0)
+        .or_else(|| crate::value::window::lastwin_nofloating(None));
+    let Some(win_live) = last else { return };
+    let global = crate::value::window::reovim_global_stl_height() > 0;
+    if !reovim_base::option_values::RULER.get()
+        || win_live.status_height() > 0
+        || global
+        || (reovim_base::option_values::CMDHEIGHT.get() == 0 && !crate::ui::reovim_ui_has(4))
+    {
+        if status_hf::external_ruler() && crate::ui::reovim_ui_has(4) {
+            crate::ui::retired::ui_call_msg_ruler(ApiArray {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            });
+            status_hf::set_external_ruler(false);
+        } else if status_hf::ruler_column_drawn() > 0 {
+            reovim_base::editor_globals::set_msg_col(status_hf::ruler_column_drawn());
+            reovim_base::editor_globals::set_msg_row(reovim_base::live_state::screen_rows() - 1);
+            crate::message::reovim_msg_clr_eos();
         }
-        let cursor = win_live.read(win::CURSOR);
-        let buf_live = win_live.buffer().expect("window has buffer");
-        if cursor.line > buf_live.line_count() {
-            return;
-        }
-        if win_live.status_height() == 0
-            && !global
-            && reovim_base::editor_globals::has_edit_submode(
-                reovim_base::editor_globals::EditSubmode::Mode,
-            )
-        {
-            return;
-        }
-        let part_of_status = win_live.status_height() != 0 || global;
-        if reovim_base::option_values::RULERFORMAT.first_byte() != 0
-            && (reovim_base::option_values::CMDHEIGHT.get() > 0
-                || (crate::ui::reovim_ui_has(4) && !part_of_status))
-        {
-            reovim_win_redr_custom(Some(win_live), false, true, crate::ui::reovim_ui_has(4));
-            return;
-        }
-        let arabic = reovim_base::live_state::arabic_shaping();
-        let mut group = status_hf::groups()[3];
-        let offset = if win_live.status_height() != 0 {
-            win_live.col()
-        } else {
-            0
-        };
-        let width = if win_live.status_height() != 0 {
-            win_live.width()
-        } else {
-            reovim_base::live_state::screen_columns()
-        };
-        let fill = if part_of_status {
-            reovim_fillchar_status(&mut group, win_live)
-        } else {
-            u32::from_ne_bytes([b' ', 0, 0, 0])
-        };
-        let attribute = if part_of_status {
-            win_live.group_attribute(group)
-        } else {
-            status_hf::global_attribute(group)
-        };
-        let mut virtual_column = win_live.read(win::VIRTUAL_COLUMN);
-        if win_live.read(win::LIST) != 0 && win_live.read(win::LIST_CHAR_STATE).tab1 == 0 {
-            let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-            win_mut.write(win::LIST, 0);
-            status_hf::virtual_column(
-                WindowRef::from_raw_unchecked(win).as_live(),
-                &mut virtual_column,
-            );
-            win_mut.write(win::LIST, 1);
-        }
-        let empty_line = reovim_base::live_state::mode_state() & 16 == 0
-            && *crate::value::window::eval_retired::reovim_buffer_get_line(
-                buf_live.as_ptr(),
-                cursor.line,
-            ) == 0;
-        let mut buffer = [0u8; 70];
-        let line = if buf_live.has_no_lines() {
-            0
-        } else {
-            cursor.line as i64
-        };
-        let mut length = format_line(&mut buffer, line);
-        length += crate::value::window::frame::col_print_slice(
-            &mut buffer[length as usize..],
-            if empty_line { 0 } else { cursor.col + 1 },
-            virtual_column + 1,
-        ) as i32;
-        let mut relative = [0u8; 70];
-        let relative_length =
-            crate::value::window::frame::get_rel_pos(Some(win_live), &mut relative);
-        let mut occupied = length + slice_text_width(&relative, arabic);
-        if win_live.status_height() == 0 && !global {
+        status_hf::set_ruler_column_drawn(-1);
+        return;
+    }
+    let cursor = win_live.read(win::CURSOR);
+    let buf_live = win_live.buffer().expect("window has buffer");
+    if cursor.line > buf_live.line_count() {
+        return;
+    }
+    if win_live.status_height() == 0
+        && !global
+        && reovim_base::editor_globals::has_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Mode,
+        )
+    {
+        return;
+    }
+    let part_of_status = win_live.status_height() != 0 || global;
+    if reovim_base::option_values::RULERFORMAT.first_byte() != 0
+        && (reovim_base::option_values::CMDHEIGHT.get() > 0
+            || (crate::ui::reovim_ui_has(4) && !part_of_status))
+    {
+        reovim_win_redr_custom(Some(win_live), false, true, crate::ui::reovim_ui_has(4));
+        return;
+    }
+    let arabic = reovim_base::live_state::arabic_shaping();
+    let mut group = status_hf::groups()[3];
+    let offset = if win_live.status_height() != 0 {
+        win_live.col()
+    } else {
+        0
+    };
+    let width = if win_live.status_height() != 0 {
+        win_live.width()
+    } else {
+        reovim_base::live_state::screen_columns()
+    };
+    let fill = if part_of_status {
+        reovim_fillchar_status(&mut group, win_live)
+    } else {
+        u32::from_ne_bytes([b' ', 0, 0, 0])
+    };
+    let attribute = if part_of_status {
+        win_live.group_attribute(group)
+    } else {
+        status_hf::global_attribute(group)
+    };
+    let mut virtual_column = win_live.read(win::VIRTUAL_COLUMN);
+    if win_live.read(win::LIST) != 0 && win_live.read(win::LIST_CHAR_STATE).tab1 == 0 {
+        let mut win_mut = win_live.to_mut();
+        win_mut.write(win::LIST, 0);
+        status_hf::virtual_column(win_live, &mut virtual_column);
+        win_mut.write(win::LIST, 1);
+    }
+    let empty_line = reovim_base::live_state::mode_state() & 16 == 0
+        && crate::storage::memline::buf_line_len(buf_live, cursor.line) == 0;
+    let mut buffer = [0u8; 70];
+    let line = if buf_live.has_no_lines() {
+        0
+    } else {
+        cursor.line as i64
+    };
+    let mut length = format_line(&mut buffer, line);
+    length += crate::value::window::frame::col_print_slice(
+        &mut buffer[length as usize..],
+        if empty_line { 0 } else { cursor.col + 1 },
+        virtual_column + 1,
+    ) as i32;
+    let mut relative = [0u8; 70];
+    let relative_length = crate::value::window::frame::get_rel_pos(Some(win_live), &mut relative);
+    let mut occupied = length + slice_text_width(&relative, arabic);
+    if win_live.status_height() == 0 && !global {
+        occupied += 1;
+    }
+    let column = (reovim_base::editor_globals::ru_col()
+        - (reovim_base::live_state::screen_columns() - width))
+        .max((width + 1) / 2);
+    if column + occupied < width {
+        while column + occupied < width && 70 > length + relative_length + 1 {
+            length +=
+                crate::grid::controller::schar_write_into(fill, &mut buffer[length as usize..])
+                    as i32;
             occupied += 1;
         }
-        let column = (reovim_base::editor_globals::ru_col()
-            - (reovim_base::live_state::screen_columns() - width))
-            .max((width + 1) / 2);
-        if column + occupied < width {
-            while column + occupied < width && 70 > length + relative_length + 1 {
-                length +=
-                    crate::grid::controller::schar_write_into(fill, &mut buffer[length as usize..])
-                        as i32;
-                occupied += 1;
-            }
-            reovim_base::text::strlcpy_bytes(
-                &mut buffer[length as usize..],
-                &relative[..relative_length as usize],
-            );
-        }
-        if crate::ui::reovim_ui_has(4) && !part_of_status {
-            let length = buffer
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(buffer.len());
-            let mut chunk = [
-                ApiObject {
-                    kind: 2,
-                    data: ApiData {
-                        integer: attribute as i64,
-                    },
-                },
-                ApiObject {
-                    kind: 4,
-                    data: ApiData {
-                        string: ApiString {
-                            data: buffer.as_mut_ptr(),
-                            size: length,
-                        },
-                    },
-                },
-                ApiObject {
-                    kind: 2,
-                    data: ApiData {
-                        integer: status_hf::groups()[3] as i64,
-                    },
-                },
-            ];
-            debug_assert!(attribute == status_hf::global_attribute(status_hf::groups()[3]));
-            let mut content = ApiObject {
-                kind: 5,
+        reovim_base::text::strlcpy_bytes(
+            &mut buffer[length as usize..],
+            &relative[..relative_length as usize],
+        );
+    }
+    if crate::ui::reovim_ui_has(4) && !part_of_status {
+        let length = buffer
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(buffer.len());
+        let mut chunk = [
+            ApiObject {
+                kind: 2,
                 data: ApiData {
-                    array: ApiArray {
-                        size: 3,
-                        capacity: 3,
-                        items: chunk.as_mut_ptr(),
+                    integer: attribute as i64,
+                },
+            },
+            ApiObject {
+                kind: 4,
+                data: ApiData {
+                    string: ApiString {
+                        data: buffer.as_mut_ptr(),
+                        size: length,
                     },
                 },
-            };
+            },
+            ApiObject {
+                kind: 2,
+                data: ApiData {
+                    integer: status_hf::groups()[3] as i64,
+                },
+            },
+        ];
+        debug_assert!(attribute == status_hf::global_attribute(status_hf::groups()[3]));
+        let mut content = ApiObject {
+            kind: 5,
+            data: ApiData {
+                array: ApiArray {
+                    size: 3,
+                    capacity: 3,
+                    items: chunk.as_mut_ptr(),
+                },
+            },
+        };
+        crate::ui::retired::ui_call_msg_ruler(ApiArray {
+            size: 1,
+            capacity: 1,
+            items: &mut content,
+        });
+        status_hf::set_external_ruler(true);
+        status_hf::set_ruler_column_drawn(1);
+    } else {
+        if status_hf::external_ruler() {
             crate::ui::retired::ui_call_msg_ruler(ApiArray {
-                size: 1,
-                capacity: 1,
-                items: &mut content,
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
             });
-            status_hf::set_external_ruler(true);
-            status_hf::set_ruler_column_drawn(1);
-        } else {
-            if status_hf::external_ruler() {
-                crate::ui::retired::ui_call_msg_ruler(ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                });
-                status_hf::set_external_ruler(false);
-            }
-            clamp_ruler_buffer_width(&mut buffer, column, width, arabic);
-            crate::grid::controller::grid_line_start(
-                reovim_base::screen_grid::message_view(),
-                reovim_base::live_state::screen_rows() - 1,
-            );
-            status_hf::set_ruler_column_drawn(offset + column);
-            let printed = crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                status_hf::ruler_column_drawn(),
-                buffer.as_ptr(),
-                -1,
-                attribute,
-            );
-            crate::grid::controller::abi::reovim_grid_grid_line_fill(
-                status_hf::ruler_column_drawn() + printed,
-                offset + width,
-                fill,
-                attribute,
-            );
-            crate::grid::controller::abi::reovim_grid_grid_line_flush();
+            status_hf::set_external_ruler(false);
         }
+        clamp_ruler_buffer_width(&mut buffer, column, width, arabic);
+        crate::grid::controller::grid_line_start(
+            reovim_base::screen_grid::message_view(),
+            reovim_base::live_state::screen_rows() - 1,
+        );
+        status_hf::set_ruler_column_drawn(offset + column);
+        let printed = crate::grid::controller::grid_line_puts_slice(
+            status_hf::ruler_column_drawn(),
+            line_text(&buffer),
+            false,
+            attribute,
+        );
+        crate::grid::controller::grid_line_fill(
+            status_hf::ruler_column_drawn() + printed,
+            offset + width,
+            fill,
+            attribute,
+        );
+        crate::grid::controller::grid_line_flush();
     }
 }
 
 #[derive(Clone)]
 pub struct StatusItem {
-    pub start: *mut u8,
+    /// The byte of the output that it starts at.
+    pub start: usize,
     /// The function a click calls, for a click item (`kind` 9).
     pub command: Option<Rc<CStr>>,
     pub minimum: i32,
@@ -1524,23 +1446,22 @@ pub struct StatusItem {
     pub kind: i32,
 }
 /// Finds the `%<` truncation marker item (or the first item if none exists) in `active_items`.
-/// Returns `(absolute_item_index, truncation_start_ptr)`.
-fn find_stl_truncation_item(active_items: &[StatusItem], start: i32) -> Option<(i32, *mut u8)> {
+/// Returns its index and the byte it starts at.
+fn find_stl_truncation_item(active_items: &[StatusItem]) -> Option<(usize, usize)> {
     let first = active_items.first()?;
     if let Some((offset, item)) = active_items
         .iter()
         .enumerate()
         .find(|(_, item)| item.kind == 10)
     {
-        Some((start + offset as i32, item.start))
+        Some((offset, item.start))
     } else {
-        Some((start, first.start))
+        Some((0, first.start))
     }
 }
 
-/// Returns the relative offset of the first item in `active_items` whose `start` pointer lies
-/// strictly past `cutoff`.
-fn find_stl_items_past_cutoff(active_items: &[StatusItem], cutoff: *mut u8) -> Option<usize> {
+/// Returns the index of the first item in `active_items` that starts behind `cutoff`.
+fn find_stl_items_past_cutoff(active_items: &[StatusItem], cutoff: usize) -> Option<usize> {
     active_items.iter().position(|item| item.start > cutoff)
 }
 
@@ -1569,38 +1490,23 @@ fn build_stl_reeval_format(prefix: &[u8], evaluated: &[u8], suffix: &[u8]) -> Ve
     out
 }
 
-/// Adjusts item `start` pointers in `items` after removing `removed` bytes at `truncation`
+/// Adjusts the starts of `items` after removing `removed` bytes at `truncation`
 /// and inserting the 1-byte `<` marker.
-fn shift_stl_items_after_truncation(
-    items: &mut [StatusItem],
-    truncation: *mut u8,
-    truncation_end: *mut u8,
-    removed: usize,
-) {
-    let delta = 1isize - removed as isize;
+fn shift_stl_items_after_truncation(items: &mut [StatusItem], truncation: usize, removed: usize) {
     for item in items {
-        if item.start >= truncation_end {
-            item.start = item.start.wrapping_offset(delta);
+        if item.start >= truncation + removed {
+            item.start = item.start - removed + 1;
         } else {
             item.start = truncation;
         }
     }
 }
 
-/// Collects absolute indices of all `%=` separator items (`kind == 3`) into `separators`.
-fn collect_stl_separators(
-    active_items: &[StatusItem],
-    start: i32,
-    separators: &mut [i32],
-) -> usize {
-    let mut count = 0;
-    for (offset, item) in active_items.iter().enumerate() {
-        if item.kind == 3 && count < separators.len() {
-            separators[count] = start + offset as i32;
-            count += 1;
-        }
-    }
-    count
+/// Collects the indices of all `%=` separator items (`kind == 3`) into `separators`.
+fn collect_stl_separators(active_items: &[StatusItem], separators: &mut Vec<usize>) {
+    let is_separator = |(index, item): (usize, &StatusItem)| (item.kind == 3).then_some(index);
+    separators.clear();
+    separators.extend(active_items.iter().enumerate().filter_map(is_separator));
 }
 
 /// Computes `(per_separator_cells, last_separator_cells)` to distribute `maximum - width` fill
@@ -1612,29 +1518,22 @@ fn compute_separator_fill_plan(width: i32, maximum: i32, separator_count: usize)
     (spaces, last_spaces)
 }
 
-/// Populates `out` with highlight records from `active_items` (`kind` in `4..=7`) and writes a
-/// trailing sentinel record (`start = null, user_highlight = 0`). Returns the number of records
-/// written (excluding the sentinel).
-fn collect_stl_highlights(active_items: &[StatusItem], out: &mut [HighlightRecord]) -> usize {
-    let mut written = 0;
-    for item in active_items {
-        if matches!(item.kind, 4..=7) {
-            out[written] = HighlightRecord {
-                start: item.start,
-                user_highlight: item.minimum,
-                item: match item.kind {
-                    6 => b's' as i32,
-                    7 => b'C' as i32,
-                    5 => b'$' as i32,
-                    _ => 0,
-                },
-            };
-            written += 1;
-        }
-    }
-    out[written].start = ptr::null_mut();
-    out[written].user_highlight = 0;
-    written
+/// The highlight records of `active_items` (`kind` 4 to 7).
+fn stl_highlights(active_items: &[StatusItem]) -> impl Iterator<Item = HighlightRecord> + '_ {
+    active_items.iter().filter_map(|item| {
+        let mark = match item.kind {
+            4 => 0,
+            5 => b'$',
+            6 => b's',
+            7 => b'C',
+            _ => return None,
+        };
+        Some(HighlightRecord {
+            start: item.start,
+            user_highlight: item.minimum,
+            item: i32::from(mark),
+        })
+    })
 }
 
 /// The click records of `active_items`: tab page labels (`kind` 8) and function items (9).
@@ -1682,7 +1581,7 @@ fn should_collapse_empty_group(items: &[StatusItem], group: usize) -> bool {
 
 /// Neutralizes highlight items (`kind` `4 | 5` -> `1`) and resets tab click starts inside a
 /// collapsed empty `%(`...`%)` group.
-fn collapse_empty_group_items(group_items: &mut [StatusItem], output: *mut u8) {
+fn collapse_empty_group_items(group_items: &mut [StatusItem], output: usize) {
     for item in group_items {
         if matches!(item.kind, 4 | 5) {
             item.kind = 1;
@@ -1704,17 +1603,11 @@ fn copy_stl_literal_run(input: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
-struct PostprocessOutcome {
-    width: i32,
-    new_count: usize,
-    truncated_cut: Option<usize>,
-}
-
-struct StlPostprocessRecords<'a> {
-    start: i32,
-    separators: &'a mut [i32],
-    highlights: Option<&'a mut [HighlightRecord]>,
-    clicks: Option<&'a mut Vec<ClickRecord>>,
+/// What a caller of [`build_line`] wants to know of the line next to its text.
+#[derive(Default)]
+pub struct LineMarks<'a> {
+    pub highlights: Option<&'a mut Vec<HighlightRecord>>,
+    pub clicks: Option<&'a mut Vec<ClickRecord>>,
 }
 
 struct StlPostprocessParams<'a, 't> {
@@ -1727,20 +1620,15 @@ struct StlPostprocessParams<'a, 't> {
 }
 
 /// Pure Safe Rust statusline postprocessor: applies `%<` truncation or `%=` separator
-/// expansion on `out_buf`, updates `active_items` start pointers, and populates `highlight_records`
-/// and `click_records` when provided.
+/// expansion on `out_buf`, moves the starts of `active_items`, and fills the `marks` that are wanted.
+/// Returns the display width.
 fn stl_postprocess_buf_with(
     out_buf: &mut [u8],
     active_items: &mut [StatusItem],
-    records: StlPostprocessRecords<'_>,
+    separators: &mut Vec<usize>,
+    marks: LineMarks<'_>,
     params: StlPostprocessParams<'_, '_>,
-) -> PostprocessOutcome {
-    let StlPostprocessRecords {
-        start,
-        separators,
-        highlights: highlight_records,
-        clicks: click_records,
-    } = records;
+) -> i32 {
     let StlPostprocessParams {
         output_length,
         maximum,
@@ -1749,18 +1637,13 @@ fn stl_postprocess_buf_with(
         table,
         arabic,
     } = params;
-    let out_base = out_buf.as_mut_ptr();
-    let out_len = out_buf.len();
-    let ptr_to_offset =
-        |p: *mut u8| -> usize { (p as usize).saturating_sub(out_base as usize).min(out_len) };
     let mut width = slice_text_width_with(&out_buf[..output_length], table, arabic);
     let mut new_count = active_items.len();
-    let mut truncated_cut = None;
 
     if maximum > 0 && width > maximum && (!is_statuscolumn || width > MAXIMUM_STATUS_WIDTH) {
-        let (item_index, trunc_ptr) =
-            find_stl_truncation_item(active_items, start).unwrap_or((start, out_base));
-        let mut trunc_pos = ptr_to_offset(trunc_ptr);
+        let (item_index, mut trunc_pos) = find_stl_truncation_item(active_items).unwrap_or((0, 0));
+        // An item of a group that collapsed can be behind the end of the text.
+        trunc_pos = trunc_pos.min(output_length);
         if width - slice_text_width_with(&out_buf[trunc_pos..output_length], table, arabic)
             >= maximum
         {
@@ -1774,9 +1657,7 @@ fn stl_postprocess_buf_with(
                 }
                 trunc_pos += slice_cluster_len(rest, arabic).max(1);
             }
-            let cutoff_ptr = out_base.wrapping_add(trunc_pos);
-            if let Some(cut) = find_stl_items_past_cutoff(active_items, cutoff_ptr) {
-                truncated_cut = Some(cut);
+            if let Some(cut) = find_stl_items_past_cutoff(active_items, trunc_pos) {
                 new_count = cut;
             }
             if trunc_pos + 1 < out_buf.len() {
@@ -1790,20 +1671,9 @@ fn stl_postprocess_buf_with(
                 width -= slice_character_cells_with(rest, table);
                 removed += slice_cluster_len(rest, arabic).max(1);
             }
-            let trunc_end_pos = trunc_pos + removed;
-            let trunc_ptr = out_base.wrapping_add(trunc_pos);
-            let trunc_end_ptr = out_base.wrapping_add(trunc_end_pos);
             truncate_stl_slice_with_marker(&mut out_buf[trunc_pos..=output_length], removed);
             let end_pos = output_length - (removed - 1);
-            let tail_offset = (item_index - start).max(0) as usize;
-            if tail_offset < active_items.len() {
-                shift_stl_items_after_truncation(
-                    &mut active_items[tail_offset..],
-                    trunc_ptr,
-                    trunc_end_ptr,
-                    removed,
-                );
-            }
+            shift_stl_items_after_truncation(&mut active_items[item_index..], trunc_pos, removed);
             let mut fill_pos = if width + 1 < maximum {
                 end_pos
             } else {
@@ -1824,20 +1694,20 @@ fn stl_postprocess_buf_with(
         && output_length + (maximum - width) as usize * crate::grid::controller::schar_len(fill) + 1
             < out_buf.len()
     {
-        let separator_count = collect_stl_separators(active_items, start, separators);
+        collect_stl_separators(active_items, separators);
+        let separator_count = separators.len();
         if separator_count != 0 {
             let (spaces, last_spaces) =
                 compute_separator_fill_plan(width, maximum, separator_count);
             let fill_len = crate::grid::controller::schar_len(fill);
-            for (index, &item_index) in separators[..separator_count].iter().enumerate() {
+            for (index, &separator) in separators.iter().enumerate() {
                 let cells = if index == separator_count - 1 {
                     last_spaces
                 } else {
                     spaces
                 };
                 let displacement = cells as usize * fill_len;
-                let rel = (item_index - start) as usize;
-                let begin_pos = ptr_to_offset(active_items[rel].start);
+                let begin_pos = active_items[separator].start;
                 let live_with_nul = out_buf[begin_pos..]
                     .iter()
                     .position(|&b| b == 0)
@@ -1849,8 +1719,8 @@ fn stl_postprocess_buf_with(
                     offset +=
                         crate::grid::controller::schar_write_into(fill, &mut sep_slice[offset..]);
                 }
-                for item in &mut active_items[rel + 1..] {
-                    item.start = item.start.wrapping_add(displacement);
+                for item in &mut active_items[separator + 1..] {
+                    item.start += displacement;
                 }
             }
             width = maximum;
@@ -1858,85 +1728,15 @@ fn stl_postprocess_buf_with(
     }
 
     let final_items = &active_items[..new_count];
-    if let Some(hl_out) = highlight_records {
-        collect_stl_highlights(final_items, hl_out);
+    if let Some(highlights) = marks.highlights {
+        highlights.clear();
+        highlights.extend(stl_highlights(final_items));
     }
-    if let Some(click_out) = click_records {
-        click_out.clear();
-        click_out.extend(stl_clicks(final_items));
+    if let Some(clicks) = marks.clicks {
+        clicks.clear();
+        clicks.extend(stl_clicks(final_items));
     }
-
-    PostprocessOutcome {
-        width,
-        new_count,
-        truncated_cut,
-    }
-}
-
-fn stl_postprocess_buf(
-    out_buf: &mut [u8],
-    active_items: &mut [StatusItem],
-    records: StlPostprocessRecords<'_>,
-    output_length: usize,
-    maximum: i32,
-    fill: u32,
-    (is_statuscolumn, arabic): (bool, bool),
-) -> PostprocessOutcome {
-    crate::grid::controller::with_width_table(|table| {
-        stl_postprocess_buf_with(
-            out_buf,
-            active_items,
-            records,
-            StlPostprocessParams {
-                output_length,
-                maximum,
-                fill,
-                is_statuscolumn,
-                table,
-                arabic,
-            },
-        )
-    })
-}
-
-/// Post-processes the formatted `out_buf` for the `count` builder items starting at `start`:
-/// truncation, separator fill, highlight and click records. Click commands of truncated items
-/// are freed and `count` shrinks to the native absolute cut index. Returns the display width.
-fn stl_postprocess(
-    out_buf: &mut [u8],
-    state: &mut retired::StatusBuilder,
-    start: i32,
-    count: &mut i32,
-    (output_length, maximum, fill): (usize, i32, u32),
-    (want_highlights, clicks): (bool, Option<&mut Vec<ClickRecord>>),
-    (is_statuscolumn, arabic): (bool, bool),
-) -> i32 {
-    let (active_items, separators, highlights) =
-        state.postprocess_views(start.max(0) as usize, (*count).max(0) as usize);
-    let outcome = stl_postprocess_buf(
-        out_buf,
-        active_items,
-        StlPostprocessRecords {
-            start,
-            separators,
-            highlights: want_highlights.then_some(highlights),
-            clicks,
-        },
-        output_length,
-        maximum,
-        fill,
-        (is_statuscolumn, arabic),
-    );
-    if let Some(cut) = outcome.truncated_cut {
-        for item in &mut active_items[cut..] {
-            if item.kind == 9 {
-                item.command = None;
-            }
-        }
-        // Preserve the native recursive-index assignment, including its absolute index.
-        *count = start + cut as i32;
-    }
-    outcome.width
+    width
 }
 
 /// The cells and the bytes that go when the first character of `text` is cut off. A maximum width of
@@ -1950,22 +1750,23 @@ fn stl_cut_step(text: &[u8], table: &crate::unicode::WidthTable<'_>, arabic: boo
 }
 
 /// Pure Safe Rust `%(`...`%)` group closing: collapses empty groups, truncates over-width
-/// groups with `<`, and pads under-width groups with `fill`.
+/// groups with `<`, and pads under-width groups with `fill`. `out_buf` starts where the group does,
+/// the items start at bytes of the whole line.
 fn stl_close_group_buf_with(
     out_buf: &mut [u8],
     out_pos: &mut usize,
     items_slice: &mut [StatusItem],
     group_idx: usize,
-    begin_ptr: *mut u8,
     fill: u32,
     (table, arabic): (&crate::unicode::WidthTable<'_>, bool),
 ) {
+    let begin = items_slice[group_idx].start;
     out_buf[*out_pos] = 0;
     let mut length = slice_text_width_with(&out_buf[..*out_pos], table, arabic) as isize;
     if should_collapse_empty_group(items_slice, group_idx) {
         *out_pos = 0;
         length = 0;
-        collapse_empty_group_items(&mut items_slice[group_idx + 1..], begin_ptr);
+        collapse_empty_group_items(&mut items_slice[group_idx + 1..], begin);
     }
     let mut minimum = items_slice[group_idx].minimum;
     let maximum = items_slice[group_idx].maximum;
@@ -1989,9 +1790,7 @@ fn stl_close_group_buf_with(
         }
         let delta = 1 - removed as isize;
         for item in &mut items_slice[group_idx + 1..] {
-            // Clamp after displacement; wrapping arithmetic avoids forming an out-of-allocation
-            // pointer with in-bounds offset before the native clamp takes effect.
-            item.start = item.start.wrapping_offset(delta).max(begin_ptr);
+            item.start = item.start.saturating_add_signed(delta).max(begin);
         }
     } else if minimum.abs() as isize > length {
         let cell_bytes = crate::grid::controller::schar_len(fill);
@@ -2014,7 +1813,7 @@ fn stl_close_group_buf_with(
             shift_stl_slice_right(&mut out_buf[..live_len + bytes], live_len, bytes);
             *out_pos += bytes;
             for item in &mut items_slice[group_idx + 1..] {
-                item.start = item.start.wrapping_add(bytes);
+                item.start += bytes;
             }
             let mut fill_pos = 0usize;
             while cells > 0 {
@@ -2031,7 +1830,6 @@ fn stl_close_group_buf(
     out_pos: &mut usize,
     items_slice: &mut [StatusItem],
     group_idx: usize,
-    begin_ptr: *mut u8,
     fill: u32,
     arabic: bool,
 ) {
@@ -2041,14 +1839,12 @@ fn stl_close_group_buf(
             out_pos,
             items_slice,
             group_idx,
-            begin_ptr,
             fill,
             (table, arabic),
         );
     });
 }
 
-#[repr(C)]
 pub struct ItemPrefix {
     pub minimum: i32,
     pub maximum: i32,
@@ -2250,12 +2046,12 @@ fn trim_stl_flag_prefix(text: &[u8], previous_item: bool, previous_flag: bool) -
 }
 
 /// Applies one `%` item prefix to the builder: records the highlight / tab / click / group item
-/// starting at `output` and updates the group and `%{}` evaluation depths.
+/// starting at the byte `output` and updates the group and `%{}` evaluation depths.
 /// A click item is recorded with a null command; the caller owns duplicating its label.
 /// Returns `(bytes_consumed, prefix, action)`.
 fn apply_stl_item_prefix(
     input: &[u8],
-    output: *mut u8,
+    output: usize,
     state: &mut retired::StatusBuilder,
     group_depth: &mut i32,
     evaluation_depth: &mut i32,
@@ -2298,19 +2094,39 @@ fn apply_stl_item_prefix(
     (consumed, prefix, action)
 }
 
-#[repr(C)]
-pub struct ItemValue {
-    pub text: *mut u8,
-    pub number: i32,
-    pub base: i32,
-    pub minimum: i32,
-    pub maximum: i32,
-    pub fold_sign: i32,
-    pub option: u8,
-    pub flag: bool,
-    pub fillable: bool,
-    pub left_number: bool,
-    pub zero_pad: bool,
+/// The text of an item. A text that is empty is shown like one that is not there.
+enum ItemText {
+    None,
+    /// In the scratch text of the builder, up to its NUL.
+    Scratch,
+    /// In the name buffer of the builder, from this byte up to its NUL.
+    Name(usize),
+    Fixed(&'static CStr),
+    Own(CString),
+}
+impl ItemText {
+    fn bytes<'a>(&'a self, scratch: &'a [u8], name: &'a [u8]) -> Option<&'a [u8]> {
+        match self {
+            Self::None => None,
+            Self::Scratch => Some(line_text(scratch)),
+            Self::Name(start) => name.get(*start..).map(line_text),
+            Self::Fixed(text) => Some(text.to_bytes()),
+            Self::Own(text) => Some(text.to_bytes()),
+        }
+    }
+}
+struct ItemValue {
+    text: ItemText,
+    number: i32,
+    base: i32,
+    minimum: i32,
+    maximum: i32,
+    fold_sign: i32,
+    option: u8,
+    flag: bool,
+    fillable: bool,
+    left_number: bool,
+    zero_pad: bool,
 }
 struct StlOutputTarget<'a> {
     out_buf: &'a mut [u8],
@@ -2344,11 +2160,10 @@ fn stl_output_item_buf_with(
         previous_flag,
         previous_item,
     } = flags;
-    let out_base = out_buf.as_mut_ptr();
     let max_pos = out_buf.len().saturating_sub(1);
     {
         let item = item_at_current(state);
-        item.start = out_base.wrapping_add(*out_pos);
+        item.start = *out_pos;
         item.kind = 0;
     }
     let mut minimum = v.minimum;
@@ -2393,11 +2208,10 @@ fn stl_output_item_buf_with(
             if v.fold_sign >= 0 {
                 let start_idx = v.fold_sign as usize;
                 let fold_start = state.items_mut()[start_idx].start;
-                let new_start = out_base.wrapping_add(*out_pos);
-                let displacement = (new_start as usize).wrapping_sub(fold_start as usize) as isize;
+                let displacement = *out_pos - fold_start;
                 let cur_idx = state.current as usize;
                 for item in &mut state.items_mut()[start_idx..cur_idx] {
-                    item.start = item.start.wrapping_offset(displacement);
+                    item.start += displacement;
                 }
             }
         } else {
@@ -2423,7 +2237,7 @@ fn stl_output_item_buf_with(
             let cur_idx = state.current as usize;
             let item = &mut state.items_mut()[cur_idx];
             item.kind = 4;
-            item.start = out_base.wrapping_add(*out_pos);
+            item.start = *out_pos;
             item.minimum = 0;
         }
         while width < minimum && *out_pos + fill_bytes <= max_pos {
@@ -2455,7 +2269,7 @@ fn stl_output_item_buf_with(
     if v.left_number {
         let item = item_at_current(state);
         item.kind = 3;
-        item.start = out_base.wrapping_add(*out_pos);
+        item.start = *out_pos;
         state.current += 1;
     }
     true
@@ -2481,8 +2295,8 @@ enum StlExpressionStep {
     /// is empty.
     Unclosed { consumed: usize, shown: usize },
     /// `%{%expr%}` produced text containing `%`: re-parse it in place of the block.
-    /// `value.text` holds the evaluated text; the block spans `consumed` bytes past the `{`.
-    Reevaluate { consumed: usize },
+    /// The block spans `consumed` bytes past the `{`.
+    Reevaluate { consumed: usize, text: CString },
 }
 
 /// Evaluates the expression item whose body starts at `tail` (the format just past `{`) in
@@ -2533,49 +2347,45 @@ fn stl_expression(
         c"g:actual_curwin",
         &count_text(&temporary),
     );
-    // SAFETY: `win` is live; the expression is NUL-terminated inside `out_buf`, and the current window/buffer/Visual globals are restored
-    // before returning. `value.text` receives an owned `xmalloc` string or null.
-    unsafe {
-        let saved = reovim_base::live_state::SavedView::current();
-        let saved_visual = reovim_base::editor_globals::visual_active();
-        reovim_base::live_state::show_window(win);
-        if win.id() != saved.window() {
-            reovim_base::editor_globals::set_visual_active(false);
-        }
-        let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(win));
-        value.text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
-            out_buf[out_pos..].as_mut_ptr(),
-            sandbox,
-            false,
-        );
-        saved.restore();
-        reovim_base::editor_globals::set_visual_active(saved_visual);
-        *defer_unlet =
-            !crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet();
-        if !*defer_unlet {
-            crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curbuf", true);
-            crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curwin", true);
-        }
-        if !value.text.is_null()
-            && let Some(number) =
-                parse_all_ascii_digits_i32(core::ffi::CStr::from_ptr(value.text.cast()).to_bytes())
-        {
-            value.number = number;
-            crate::allocation::reovim_xfree(value.text.cast());
-            value.text = ptr::null_mut();
-            value.flag = false;
-        }
-        if scan.reevaluate
-            && depth < 100
-            && !value.text.is_null()
-            && core::ffi::CStr::from_ptr(value.text.cast())
-                .to_bytes()
-                .contains(&b'%')
-        {
-            return StlExpressionStep::Reevaluate { consumed };
-        }
+    let saved = reovim_base::live_state::SavedView::current();
+    let saved_visual = reovim_base::editor_globals::visual_active();
+    reovim_base::live_state::show_window(win);
+    if win.id() != saved.window() {
+        reovim_base::editor_globals::set_visual_active(false);
+    }
+    let drawn = reovim_base::live_state::DrawnExpression::enter(Some(win));
+    let text = crate::value::expression::evaluator::parser::eval_text_safe(
+        CStr::from_bytes_until_nul(&out_buf[out_pos..]).unwrap_or_default(),
+        sandbox,
+        false,
+    );
+    saved.restore();
+    reovim_base::editor_globals::set_visual_active(saved_visual);
+    *defer_unlet =
+        !crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet();
+    if !*defer_unlet {
+        unlet_actual_view();
+    }
+    drop(drawn);
+    let Some(text) = text else {
+        return StlExpressionStep::Item { consumed };
+    };
+    if let Some(number) = parse_all_ascii_digits_i32(text.to_bytes()) {
+        value.number = number;
+        value.flag = false;
+    } else if scan.reevaluate && depth < 100 && text.to_bytes().contains(&b'%') {
+        return StlExpressionStep::Reevaluate { consumed, text };
+    } else {
+        value.text = ItemText::Own(text);
     }
     StlExpressionStep::Item { consumed }
+}
+
+/// Takes away what an expression reads to learn the current buffer and window.
+fn unlet_actual_view() {
+    use crate::value::expression::evaluator::parser::unlet_variable;
+    unlet_variable(c"g:actual_curbuf", true);
+    unlet_variable(c"g:actual_curwin", true);
 }
 
 /// Scans `bytes` for the closing highlight delimiter (`#` or `$`), returning the name length.
@@ -2583,13 +2393,13 @@ fn scan_stl_highlight_name(bytes: &[u8], delim: u8) -> Option<usize> {
     bytes.iter().position(|&b| b == delim)
 }
 
-/// `%#group#` / `%$group$`: records a highlight item starting at `output` for the group named
+/// `%#group#` / `%$group$`: records a highlight item starting at the byte `output` for the group named
 /// at the start of `tail` (the format just past `#`/`$`). Returns the format bytes consumed:
 /// through the closing delimiter, or all of `tail` when it is missing.
 fn stl_highlight_item(
     tail: &[u8],
     delimiter: u8,
-    output: *mut u8,
+    output: usize,
     state: &mut retired::StatusBuilder,
 ) -> usize {
     let Some(len) = scan_stl_highlight_name(tail, delimiter) else {
@@ -2604,208 +2414,192 @@ fn stl_highlight_item(
 }
 
 /// Every remaining value item: file names, positions, flags and the like are written into `v`
-/// (texts may borrow `temporary` or `shown_name`). Unknown items leave `v` as is.
+/// (a text may be in `temporary` or `name`). Unknown items leave `v` as is.
 fn stl_basic_value(
     win: LiveWindow<'_>,
     temporary: &mut [u8; 70],
-    shown_name: &mut Option<Box<[u8; NAME_CAPACITY]>>,
+    name: &mut [u8; NAME_CAPACITY],
     (option_index, byte_value, empty_line): (i32, i32, bool),
     v: &mut ItemValue,
 ) {
-    // SAFETY: `win` and its buffer are live; the native name/showcmd/temporary buffers passed
-    // to the C-ported helpers are NUL-terminated and sized as each helper requires.
-    unsafe {
-        let buf_live = win.buffer().expect("window has buffer");
-        let buffer = buf_live.as_ptr();
-        let cursor = win.read(win::CURSOR);
-        match v.option {
-            b'f' | b'F' | b't' => {
-                v.fillable = false;
-                let which = if v.option == b'F' {
-                    BufferText::Own(buf::FULL_NAME)
-                } else {
-                    BufferText::Shown
-                };
-                let shown_name = shown_name.get_or_insert_with(|| Box::new([0; NAME_CAPACITY]));
-                let length = write_translated_name(buf_live, which, shown_name);
-                let start = if v.option == b't' {
-                    length
-                        - reovim_state::paths::native::path_tail_slice(&shown_name[..length]).len()
-                } else {
-                    0
-                };
-                v.text = shown_name[start..].as_mut_ptr();
-            }
-            b'L' => v.number = buf_live.line_count(),
-            b'c' => {
-                v.number = if reovim_base::live_state::mode_state() & 16 == 0 && empty_line {
-                    0
-                } else {
-                    cursor.col + 1
-                }
-            }
-            b'v' | b'V' => {
-                let column = win.read(win::VIRTUAL_COLUMN).wrapping_add(1);
-                if v.option != b'V'
-                    || column
-                        != if reovim_base::live_state::mode_state() & 16 == 0 && empty_line {
-                            0
-                        } else {
-                            cursor.col + 1
-                        }
-                {
-                    v.number = column;
-                }
-            }
-            b'p' => {
-                v.number = crate::value::window::reovim_calc_percentage(
-                    cursor.line as i64,
-                    buf_live.line_count() as i64,
-                )
-            }
-            b'P' => {
-                crate::value::window::get_rel_pos(Some(win), temporary);
-                v.text = temporary.as_mut_ptr();
-            }
-            b'S' => {
-                if reovim_base::option_values::SHOWCMD.get()
-                    && (option_index == INVALID_OPTION
-                        || crate::options::lookup::find(
-                            reovim_base::option_values::SHOWCMDLOC.read().to_bytes(),
-                        ) == option_index)
-                {
-                    let showcmd = reovim_base::editor_globals::showcmd_buf();
-                    temporary[..showcmd.len()].copy_from_slice(&showcmd);
-                    v.text = temporary.as_mut_ptr();
-                }
-            }
-            b'a' => {
-                v.fillable = false;
-                temporary[0] = 0;
-                if crate::value::window::append_arg_number(Some(win), temporary) > 0 {
-                    v.text = temporary.as_mut_ptr();
-                }
-            }
-            b'k' => {
-                v.fillable = false;
-                if crate::input::digraph::reovim_get_keymap_str(
-                    win.as_ptr(),
-                    c"<%s>".as_ptr().cast_mut().cast(),
-                    temporary.as_mut_ptr(),
-                    temporary.len() as i32,
-                ) > 0
-                {
-                    v.text = temporary.as_mut_ptr();
-                }
-            }
-            b'N' => v.number = 0,
-            b'n' => v.number = buf_live.number(),
-            b'o' | b'O' => {
-                if v.option == b'O' {
-                    v.base = 16;
-                }
-                let offset = crate::storage::memline::find_line_or_offset(
-                    buf_live,
-                    cursor.line,
-                    None,
-                    false,
-                );
-                v.number = if buf_live.has_no_lines() || offset < 0 {
-                    0
-                } else {
-                    offset
-                        + 1
-                        + if reovim_base::live_state::mode_state() & 16 == 0 && empty_line {
-                            0
-                        } else {
-                            cursor.col
-                        }
-                };
-            }
-            b'b' | b'B' => {
-                if v.option == b'B' {
-                    v.base = 16;
-                }
-                v.number = byte_value;
-                if v.number == 10 {
-                    v.number = 0;
-                } else if v.number == 13 && crate::options::reovim_get_fileformat(buffer) == 2 {
-                    v.number = 10;
-                }
-            }
-            b'r' | b'R' => {
-                v.flag = true;
-                if buf_live.read(buf::READONLY) != 0 {
-                    v.text = if v.option == b'R' {
-                        c",RO".as_ptr().cast_mut().cast()
-                    } else {
-                        c"[RO]".as_ptr().cast_mut().cast()
-                    };
-                }
-            }
-            b'h' | b'H' => {
-                v.flag = true;
-                if buf_live.is_help() {
-                    v.text = if v.option == b'H' {
-                        c",HLP".as_ptr().cast_mut().cast()
-                    } else {
-                        c"[Help]".as_ptr().cast_mut().cast()
-                    };
-                }
-            }
-            b'y' | b'Y' => {
-                if v.option == b'Y' {
-                    v.flag = true;
-                }
-                let ft_bytes = buf_live.read_cstr_bytes(buf::FILETYPE);
-                if !ft_bytes.is_empty()
-                    && format_stl_filetype_into(&ft_bytes, v.option == b'Y', temporary).is_some()
-                {
-                    v.text = temporary.as_mut_ptr();
-                }
-            }
-            b'w' | b'W' => {
-                v.flag = true;
-                if win.read(win::PREVIEW) != 0 {
-                    v.text = if v.option == b'W' {
-                        c",PRV".as_ptr().cast_mut().cast()
-                    } else {
-                        c"[Preview]".as_ptr().cast_mut().cast()
-                    };
-                }
-            }
-            b'q' => {
-                if buf_live.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix) {
-                    v.text = retired::reovim_status_quickfix_name(win.read(win::LLIST_REF) != 0);
-                }
-            }
-            b'm' | b'M' => {
-                v.flag = true;
-                let flags = i32::from(v.option == b'M')
-                    + i32::from(
-                        crate::value::window::eval_retired::reovim_window_buffer_changed(buffer),
-                    ) * 2
-                    + i32::from(buf_live.modifiable() == 0) * 4;
-                v.text = match flags {
-                    2 => c"[+]".as_ptr().cast_mut().cast(),
-                    3 => c",+".as_ptr().cast_mut().cast(),
-                    4 => c"[-]".as_ptr().cast_mut().cast(),
-                    5 => c",-".as_ptr().cast_mut().cast(),
-                    6 => c"[+-]".as_ptr().cast_mut().cast(),
-                    7 => c",+-".as_ptr().cast_mut().cast(),
-                    _ => v.text,
-                };
-            }
-            _ => {}
+    let buf_live = win.buffer().expect("window has buffer");
+    let cursor = win.read(win::CURSOR);
+    match v.option {
+        b'f' | b'F' | b't' => {
+            v.fillable = false;
+            let which = if v.option == b'F' {
+                BufferText::Own(buf::FULL_NAME)
+            } else {
+                BufferText::Shown
+            };
+            let length = write_translated_name(buf_live, which, name);
+            v.text = ItemText::Name(if v.option == b't' {
+                length - reovim_state::paths::native::path_tail_slice(&name[..length]).len()
+            } else {
+                0
+            });
         }
+        b'L' => v.number = buf_live.line_count(),
+        b'c' => {
+            v.number = if reovim_base::live_state::mode_state() & 16 == 0 && empty_line {
+                0
+            } else {
+                cursor.col + 1
+            }
+        }
+        b'v' | b'V' => {
+            let column = win.read(win::VIRTUAL_COLUMN).wrapping_add(1);
+            if v.option != b'V'
+                || column
+                    != if reovim_base::live_state::mode_state() & 16 == 0 && empty_line {
+                        0
+                    } else {
+                        cursor.col + 1
+                    }
+            {
+                v.number = column;
+            }
+        }
+        b'p' => {
+            v.number = crate::value::window::reovim_calc_percentage(
+                cursor.line as i64,
+                buf_live.line_count() as i64,
+            )
+        }
+        b'P' => {
+            crate::value::window::get_rel_pos(Some(win), temporary);
+            v.text = ItemText::Scratch;
+        }
+        b'S' => {
+            if reovim_base::option_values::SHOWCMD.get()
+                && (option_index == INVALID_OPTION
+                    || crate::options::lookup::find(
+                        reovim_base::option_values::SHOWCMDLOC.read().to_bytes(),
+                    ) == option_index)
+            {
+                let showcmd = reovim_base::editor_globals::showcmd_buf();
+                temporary[..showcmd.len()].copy_from_slice(&showcmd);
+                v.text = ItemText::Scratch;
+            }
+        }
+        b'a' => {
+            v.fillable = false;
+            temporary[0] = 0;
+            if crate::value::window::append_arg_number(Some(win), temporary) > 0 {
+                v.text = ItemText::Scratch;
+            }
+        }
+        b'k' => {
+            v.fillable = false;
+            if crate::input::digraph::keymap_text(win, c"<%s>", temporary) > 0 {
+                v.text = ItemText::Scratch;
+            }
+        }
+        b'N' => v.number = 0,
+        b'n' => v.number = buf_live.number(),
+        b'o' | b'O' => {
+            if v.option == b'O' {
+                v.base = 16;
+            }
+            let offset =
+                crate::storage::memline::find_line_or_offset(buf_live, cursor.line, None, false);
+            v.number = if buf_live.has_no_lines() || offset < 0 {
+                0
+            } else {
+                offset
+                    + 1
+                    + if reovim_base::live_state::mode_state() & 16 == 0 && empty_line {
+                        0
+                    } else {
+                        cursor.col
+                    }
+            };
+        }
+        b'b' | b'B' => {
+            if v.option == b'B' {
+                v.base = 16;
+            }
+            v.number = byte_value;
+            if v.number == 10 {
+                v.number = 0;
+            } else if v.number == 13
+                && buf_live.first_byte(buf::FORMAT) == b'm'
+                && buf_live.read(buf::BINARY) == 0
+            {
+                v.number = 10;
+            }
+        }
+        b'r' | b'R' => {
+            v.flag = true;
+            if buf_live.read(buf::READONLY) != 0 {
+                v.text = ItemText::Fixed(if v.option == b'R' { c",RO" } else { c"[RO]" });
+            }
+        }
+        b'h' | b'H' => {
+            v.flag = true;
+            if buf_live.is_help() {
+                v.text = ItemText::Fixed(if v.option == b'H' { c",HLP" } else { c"[Help]" });
+            }
+        }
+        b'y' | b'Y' => {
+            if v.option == b'Y' {
+                v.flag = true;
+            }
+            let ft_bytes = buf_live.read_cstr_bytes(buf::FILETYPE);
+            if !ft_bytes.is_empty()
+                && format_stl_filetype_into(&ft_bytes, v.option == b'Y', temporary).is_some()
+            {
+                v.text = ItemText::Scratch;
+            }
+        }
+        b'w' | b'W' => {
+            v.flag = true;
+            if win.read(win::PREVIEW) != 0 {
+                v.text = ItemText::Fixed(if v.option == b'W' {
+                    c",PRV"
+                } else {
+                    c"[Preview]"
+                });
+            }
+        }
+        b'q' => {
+            if buf_live.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix) {
+                v.text = ItemText::Fixed(quickfix_name(win.read(win::LLIST_REF) != 0));
+            }
+        }
+        b'm' | b'M' => {
+            v.flag = true;
+            let flags = i32::from(v.option == b'M')
+                + i32::from(crate::storage::undo::undo_buffer_changed(buf_live)) * 2
+                + i32::from(buf_live.modifiable() == 0) * 4;
+            let text = match flags {
+                2 => c"[+]",
+                3 => c",+",
+                4 => c"[-]",
+                5 => c",-",
+                6 => c"[+-]",
+                7 => c",+-",
+                _ => return,
+            };
+            v.text = ItemText::Fixed(text);
+        }
+        _ => {}
+    }
+}
+
+fn quickfix_name(local: bool) -> &'static CStr {
+    if local {
+        c"[Location List]"
+    } else {
+        c"[Quickfix List]"
     }
 }
 
 /// `%l`, `%C` and `%s`: the line number and the status-column fold/sign items. Fold and sign
-/// cells are rendered into `temporary`, one builder item per cell starting at `output`.
+/// cells are rendered into `temporary`, one builder item per cell from the byte `output` on.
 fn stl_special_value(
     win: LiveWindow<'_>,
-    output: *mut u8,
+    output: usize,
     temporary: &mut [u8; 70],
     column: Option<&mut StatusColumn>,
     state: &mut retired::StatusBuilder,
@@ -2903,7 +2697,7 @@ fn stl_special_value(
     let mut length = 0;
     for index in 0..width as usize {
         let item = item_at_current(state);
-        item.start = output.wrapping_add(length);
+        item.start = output + length;
         if fold_width == 0 {
             let sign = &col.signs[index];
             if sign.text[0] != 0 && virtual_line_zero {
@@ -2925,23 +2719,12 @@ fn stl_special_value(
         item.kind = if fold_width > 0 { 7 } else { 6 };
         state.current += 1;
     }
-    v.text = temporary.as_mut_ptr();
+    v.text = ItemText::Scratch;
 }
 
-#[repr(C)]
-pub struct BuilderState {
-    pub capacity: usize,
-    pub items: *mut StatusItem,
-    pub groups: *mut i32,
-    pub highlights: *mut HighlightRecord,
-    pub clicks: *mut ClickRecord,
-    pub separators: *mut i32,
-    pub current: i32,
-}
 /// The builder item at `state.current`, growing the builder arrays first when `state.current` has
 /// reached their capacity. `%s`, `%C` and a left-aligned `%l` add items mid-format, after
-/// the per-format-byte growth check in `reovim_build_stl_str_hl` (Neovim 04197decd6).
-/// Growth moves the arrays, so callers must not keep an older `items` pointer.
+/// the growth check of [`build_line`] per byte of the format (Neovim 04197decd6).
 fn item_at_current(state: &mut retired::StatusBuilder) -> &mut StatusItem {
     if state.current >= state.capacity as i32 {
         state.grow();
@@ -2950,196 +2733,261 @@ fn item_at_current(state: &mut retired::StatusBuilder) -> &mut StatusItem {
     &mut state.items_mut()[idx]
 }
 
-export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8,
-    option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut *mut HighlightRecord,
-    highlight_length: *mut usize, clicks: *mut Vec<ClickRecord>, statuscolumn: *mut StatusColumn) -> i32, {
+/// What a line is built from: a format like the one of 'statusline'.
+pub struct LineFormat<'a> {
+    pub format: &'a CStr,
+    /// The option that has the format, `INVALID_OPTION` for none.
+    pub option: i32,
+    pub scope: i32,
+    /// The character that fills the line, 0 for a space.
+    pub fill: u32,
+    /// The cells that the line has, 0 for no limit.
+    pub maximum: i32,
+}
+
+/// `build_stl_str_hl()`: builds the line of `win` that `source` describes in `out`, with a NUL behind it,
+/// and returns its width. `column` is what the items of 'statuscolumn' show.
+pub fn build_line(
+    win: LiveWindow<'_>,
+    out: &mut [u8],
+    source: &LineFormat<'_>,
+    marks: LineMarks<'_>,
+    mut column: Option<&mut StatusColumn>,
+) -> i32 {
+    use crate::value::expression::evaluator::{parser, vars};
+    let &LineFormat {
+        option,
+        scope,
+        maximum,
+        ..
+    } = source;
     let mut builder_guard = retired::StatusBuilderGuard::take();
     let state = builder_guard.get_mut();
     let mut temporary = [0u8; 70];
-    let mut used_format = format;
+    let mut name = state
+        .name
+        .take()
+        .unwrap_or_else(|| Box::new([0; NAME_CAPACITY]));
     let saved_forbidden = reovim_base::editor_globals::redraw_not_allowed();
     let saved_typed_key = reovim_base::editor_globals::key_typed();
     let saved_errors = reovim_base::editor_globals::did_emsg();
-    if reovim_base::editor_globals::updating_screen() { reovim_base::editor_globals::set_redraw_not_allowed(true); }
-    let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope) != 0);
-    if *format == b'%' && *format.add(1) == b'!' {
-        let win_id = WindowRef::from_raw_unchecked(win).as_live().handle() as i64;
-        let name = c"g:statusline_winid";
-        crate::value::expression::evaluator::vars::set_variable(name, &mut number_value(win_id), false, false);
-        let drawn = reovim_base::live_state::DrawnExpression::enter(LiveWindow::from_raw(win));
-        used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(format.add(2), sandbox, false);
-        drop(drawn);
-        if used_format.is_null() { used_format = format; }
-        crate::value::expression::evaluator::parser::unlet_variable(c"g:statusline_winid", true);
+    if reovim_base::editor_globals::updating_screen() {
+        reovim_base::editor_globals::set_redraw_not_allowed(true);
     }
-    let fill = if fill == 0 { u32::from_ne_bytes([b' ', 0, 0, 0]) } else { fill };
+    let sandbox =
+        option != INVALID_OPTION && crate::options::was_set_insecurely(Some(win), option, scope);
+    let given = source.format.to_bytes();
+    // The format that an expression gave in place of the one of the caller.
+    let mut evaluated: Option<Vec<u8>> = None;
+    if given.starts_with(b"%!") {
+        let name = c"g:statusline_winid";
+        vars::set_variable(
+            name,
+            &mut number_value(i64::from(win.handle())),
+            false,
+            false,
+        );
+        let drawn = reovim_base::live_state::DrawnExpression::enter(Some(win));
+        let expression = CStr::from_bytes_with_nul(&source.format.to_bytes_with_nul()[2..]);
+        evaluated = parser::eval_text_safe(expression.unwrap_or_default(), sandbox, false)
+            .map(CString::into_bytes);
+        drop(drawn);
+        parser::unlet_variable(name, true);
+    }
+    let fill = if source.fill == 0 {
+        u32::from_ne_bytes([b' ', 0, 0, 0])
+    } else {
+        source.fill
+    };
     let arabic = reovim_base::live_state::arabic_shaping();
-    let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-    let mut cursor = win_mut.read(win::CURSOR);
-    let mut cursor_dirty = false;
-    let buf_live = win_mut.as_ref().buffer().expect("window has buffer");
+    let mut cursor = win.read(win::CURSOR);
+    let buf_live = win.buffer().expect("window has buffer");
     let line_count = buf_live.line_count();
+    let mut cursor_dirty = false;
     if cursor.line > line_count {
         cursor.line = line_count;
         cursor_dirty = true;
     }
     let mut line_number = cursor.line;
-    let line = crate::value::window::eval_retired::reovim_buffer_get_line(buf_live.as_ptr(), line_number);
-    let empty_line = *line == 0;
-    let length = crate::value::window::eval_retired::reovim_buffer_get_line_len(buf_live.as_ptr(), line_number);
-    let byte_value = if cursor.col > length {
+    let (length, byte_value) =
+        crate::storage::memline::with_buf_line(buf_live, line_number, |line| {
+            let rest = line.get(cursor.col as usize..).unwrap_or_default();
+            (line.len() as i32, reovim_base::mbyte::char_value(rest))
+        });
+    let empty_line = length == 0;
+    if cursor.col > length {
         cursor.col = length;
         cursor.extra = 0;
         cursor_dirty = true;
-        0
-    } else {
-        crate::utf8::reovim_utf_ptr2char(line.add(cursor.col as usize))
-    };
+    }
     if cursor_dirty {
-        win_mut.write(win::CURSOR, cursor);
+        win.to_mut().write(win::CURSOR, cursor);
     }
     let mut group_depth = 0;
     let mut evaluation_depth = 0;
-    let evaluation_start = state.current;
     let mut previous_flag = true;
     let mut previous_item = false;
-    let mut shown_name = None;
-    let out_buf = core::slice::from_raw_parts_mut(out, capacity);
     let mut out_pos = 0usize;
-    let max_pos = capacity.saturating_sub(1);
-    let mut input = used_format;
+    let max_pos = out.len().saturating_sub(1);
     let mut actual_cur_dirty = false;
-    while *input != 0 {
-        if state.current == state.capacity as i32 { state.grow(); }
-        if *input != b'%' { previous_flag = false; previous_item = false; }
-        let rem_out = max_pos.saturating_sub(out_pos);
-        if rem_out > 0 {
-            let in_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-            let copied = copy_stl_literal_run(in_bytes, &mut out_buf[out_pos..max_pos]);
-            out_pos += copied;
-            input = input.add(copied);
+    let mut at = 0usize;
+    loop {
+        let format = evaluated.as_deref().unwrap_or(given);
+        let Some(&next) = format.get(at) else { break };
+        if state.current == state.capacity as i32 {
+            state.grow();
         }
-        if *input == 0 || out_pos >= max_pos { break; }
-        input = input.add(1);
-        if *input == 0 { break; }
-        if *input == b'%' {
-            out_buf[out_pos] = *input;
+        if next != b'%' {
+            previous_flag = false;
+            previous_item = false;
+        }
+        if out_pos < max_pos {
+            let copied = copy_stl_literal_run(&format[at..], &mut out[out_pos..max_pos]);
+            out_pos += copied;
+            at += copied;
+        }
+        if at == format.len() || out_pos >= max_pos {
+            break;
+        }
+        at += 1;
+        let Some(&token) = format.get(at) else { break };
+        if token == b'%' {
+            out[out_pos] = token;
             out_pos += 1;
-            input = input.add(1);
+            at += 1;
             previous_flag = false;
             previous_item = false;
             continue;
         }
-        if *input == b'=' {
-            input = input.add(1);
-            if group_depth > 0 { continue; }
-            let start_ptr = out_buf.as_mut_ptr().add(out_pos);
-            let idx = state.current as usize;
-            let item = &mut state.items_mut()[idx];
-            item.kind = 3;
-            item.start = start_ptr;
+        if token == b'=' || token == b'<' {
+            at += 1;
+            if token == b'=' && group_depth > 0 {
+                continue;
+            }
+            let item = item_at_current(state);
+            item.kind = if token == b'=' { 3 } else { 10 };
+            item.start = out_pos;
             state.current += 1;
             continue;
         }
-        if *input == b'<' {
-            input = input.add(1);
-            let start_ptr = out_buf.as_mut_ptr().add(out_pos);
-            let idx = state.current as usize;
-            let item = &mut state.items_mut()[idx];
-            item.kind = 10;
-            item.start = start_ptr;
-            state.current += 1;
-            continue;
-        }
-        if *input == b')' {
-            input = input.add(1);
-            if group_depth < 1 { continue; }
+        if token == b')' {
+            at += 1;
+            if group_depth < 1 {
+                continue;
+            }
             group_depth -= 1;
             let group_idx = state.groups_mut()[group_depth as usize] as usize;
             let current_idx = state.current.max(group_idx as i32 + 1) as usize;
             let items_slice = &mut state.items_mut()[..current_idx];
-            let begin_ptr = items_slice[group_idx].start;
-            let begin_pos = (begin_ptr as usize) - (out_buf.as_ptr() as usize);
-            let mut group_pos = out_pos - begin_pos;
+            let begin = items_slice[group_idx].start;
+            let mut group_pos = out_pos - begin;
             stl_close_group_buf(
-                &mut out_buf[begin_pos..capacity],
+                &mut out[begin..],
                 &mut group_pos,
                 items_slice,
                 group_idx,
-                begin_ptr,
                 fill,
                 arabic,
             );
-            out_pos = begin_pos + group_pos;
+            out_pos = begin + group_pos;
             continue;
         }
-        let cur_out_ptr = out_buf.as_mut_ptr().add(out_pos);
-        let in_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-        let (consumed, prefix, action) = apply_stl_item_prefix(in_bytes, cur_out_ptr, state,
-            &mut group_depth, &mut evaluation_depth);
-        if let ParsedStlPrefix::ClickLabel { label_start, label_len, .. } = action
-            && !clicks.is_null()
+        let rest = &format[at..];
+        let (consumed, prefix, action) = apply_stl_item_prefix(
+            rest,
+            out_pos,
+            state,
+            &mut group_depth,
+            &mut evaluation_depth,
+        );
+        if let ParsedStlPrefix::ClickLabel {
+            label_start,
+            label_len,
+            ..
+        } = action
+            && marks.clicks.is_some()
         {
-            let label = &in_bytes[label_start..label_start + label_len];
+            let label = &rest[label_start..label_start + label_len];
             let idx = state.current as usize - 1;
             // The label is a part of a C string, so it has no NUL.
-            state.items_mut()[idx].command = std::ffi::CString::new(label).ok().map(Rc::from);
+            state.items_mut()[idx].command = CString::new(label).ok().map(Rc::from);
         }
-        input = input.add(consumed);
+        at += consumed;
         match action {
             ParsedStlPrefix::EndOfInput => break,
             ParsedStlPrefix::Item => {}
             _ => continue,
         }
-        let token = *input; input = input.add(1);
-        let mut value = ItemValue { text: ptr::null_mut(), number: -1, base: 10,
-            minimum: prefix.minimum, maximum: prefix.maximum, fold_sign: -1,
-            option: token, flag: false, fillable: true, left_number: false, zero_pad: prefix.zero_pad };
-        let win_live = WindowRef::from_raw_unchecked(win).as_live();
-        if token == b'{' {
-            let tail = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-            let step = stl_expression(win_live, (&mut *out_buf, out_pos, max_pos), tail,
-                &mut value, evaluation_depth, sandbox, &mut actual_cur_dirty);
-            match step {
-                StlExpressionStep::Item { consumed } => input = input.add(consumed),
-                StlExpressionStep::Unclosed { consumed, shown } => {
-                    input = input.add(consumed);
-                    out_pos += shown;
-                }
-                StlExpressionStep::Reevaluate { consumed } => {
-                    let parsed = input.offset_from(used_format) as usize - 1;
-                    let built = build_stl_reeval_format(
-                        core::slice::from_raw_parts(used_format, parsed),
-                        core::ffi::CStr::from_ptr(value.text.cast()).to_bytes(),
-                        core::ffi::CStr::from_ptr(input.add(consumed).cast()).to_bytes(),
-                    );
-                    let new_format = crate::allocation::reovim_xmemdupz(built.as_ptr().cast(), built.len()).cast::<u8>();
-                    if used_format != format { crate::allocation::reovim_xfree(used_format.cast()); }
-                    crate::allocation::reovim_xfree(value.text.cast());
-                    used_format = new_format;
-                    input = new_format.add(parsed);
-                    evaluation_depth += 1;
-                    continue;
+        let Some(&token) = format.get(at) else { break };
+        at += 1;
+        let mut value = ItemValue {
+            text: ItemText::None,
+            number: -1,
+            base: 10,
+            minimum: prefix.minimum,
+            maximum: prefix.maximum,
+            fold_sign: -1,
+            option: token,
+            flag: false,
+            fillable: true,
+            left_number: false,
+            zero_pad: prefix.zero_pad,
+        };
+        let tail = &format[at..];
+        match token {
+            b'{' => {
+                let step = stl_expression(
+                    win,
+                    (&mut *out, out_pos, max_pos),
+                    tail,
+                    &mut value,
+                    evaluation_depth,
+                    sandbox,
+                    &mut actual_cur_dirty,
+                );
+                match step {
+                    StlExpressionStep::Item { consumed } => at += consumed,
+                    StlExpressionStep::Unclosed { consumed, shown } => {
+                        at += consumed;
+                        out_pos += shown;
+                    }
+                    StlExpressionStep::Reevaluate { consumed, text } => {
+                        // The text takes the place of the block, from its `{` on.
+                        at -= 1;
+                        evaluated = Some(build_stl_reeval_format(
+                            &format[..at],
+                            text.to_bytes(),
+                            &tail[consumed..],
+                        ));
+                        evaluation_depth += 1;
+                        continue;
+                    }
                 }
             }
-        } else if matches!(token, b'l' | b'C' | b's') {
-            stl_special_value(win_live, cur_out_ptr, &mut temporary, statuscolumn.as_mut(),
-                state, &mut line_number, &mut value);
-        } else if matches!(token, b'#' | b'$') {
-            let tail = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-            input = input.add(stl_highlight_item(tail, token, cur_out_ptr, state));
-            continue;
-        } else {
-            stl_basic_value(win_live, &mut temporary, &mut shown_name, (option, byte_value, empty_line), &mut value);
+            b'l' | b'C' | b's' => stl_special_value(
+                win,
+                out_pos,
+                &mut temporary,
+                column.as_deref_mut(),
+                state,
+                &mut line_number,
+                &mut value,
+            ),
+            b'#' | b'$' => {
+                at += stl_highlight_item(tail, token, out_pos, state);
+                continue;
+            }
+            _ => stl_basic_value(
+                win,
+                &mut temporary,
+                &mut name,
+                (option, byte_value, empty_line),
+                &mut value,
+            ),
         }
-        let text_opt = if value.text.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(value.text.cast()).to_bytes())
-        };
-        let ok = stl_output_item_buf(
+        let shown = stl_output_item_buf(
             StlOutputTarget {
-                out_buf: &mut *out_buf,
+                out_buf: &mut *out,
                 out_pos: &mut out_pos,
                 fill,
                 arabic,
@@ -3150,151 +2998,38 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
                 previous_item: &mut previous_item,
             },
             &value,
-            text_opt,
+            value.text.bytes(&temporary, &name[..]),
         );
-        if value.option == b'{' {
-            crate::allocation::reovim_xfree(value.text.cast());
+        if !shown {
+            break;
         }
-        if !ok { break; }
     }
     if actual_cur_dirty {
-        crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curbuf", true);
-        crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curwin", true);
+        unlet_actual_view();
     }
-    if !out_buf.is_empty() {
-        out_buf[out_pos] = 0;
+    if let Some(end) = out.get_mut(out_pos) {
+        *end = 0;
     }
-    let output_length = out_pos;
-    let mut count = state.current - evaluation_start;
-    state.current = evaluation_start;
-    if used_format != format { crate::allocation::reovim_xfree(used_format.cast()); }
-    if !highlights.is_null() { *highlights = state.highlights_ptr(); }
-    let arabic = reovim_base::live_state::arabic_shaping();
-    let width = stl_postprocess(out_buf, state, evaluation_start, &mut count,
-        (output_length, maximum, fill), (!highlights.is_null(), clicks.as_mut()),
-        (!statuscolumn.is_null(), arabic));
-    if !highlight_length.is_null() { *highlight_length = count as usize; }
+    state.name = Some(name);
+    let count = core::mem::take(&mut state.current).max(0) as usize;
+    let (items, separators) = state.items_and_separators(count);
+    let width = crate::grid::controller::with_width_table(|table| {
+        let params = StlPostprocessParams {
+            output_length: out_pos,
+            maximum,
+            fill,
+            is_statuscolumn: column.is_some(),
+            table,
+            arabic: reovim_base::live_state::arabic_shaping(),
+        };
+        stl_postprocess_buf_with(out, items, separators, marks, params)
+    });
     reovim_base::editor_globals::set_redraw_not_allowed(saved_forbidden);
     if option != INVALID_OPTION && reovim_base::editor_globals::did_emsg() > saved_errors {
         crate::options::set_direct_to_default(option, scope, ERROR_SCRIPT_ID);
     }
     reovim_base::editor_globals::set_key_typed(saved_typed_key);
     width
-});
-
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-#[cfg(test)]
-fn copy_layout(out: &mut [usize], values: &[usize]) -> usize {
-    if out.len() >= values.len() {
-        out[..values.len()].copy_from_slice(values);
-    }
-    values.len()
-}
-
-#[cfg(test)]
-fn layout_builderstate(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<BuilderState>(),
-            core::mem::align_of::<BuilderState>(),
-            core::mem::offset_of!(BuilderState, capacity),
-            core::mem::offset_of!(BuilderState, items),
-            core::mem::offset_of!(BuilderState, groups),
-            core::mem::offset_of!(BuilderState, highlights),
-            core::mem::offset_of!(BuilderState, clicks),
-            core::mem::offset_of!(BuilderState, separators),
-            core::mem::offset_of!(BuilderState, current),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_itemprefix(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<ItemPrefix>(),
-            core::mem::align_of::<ItemPrefix>(),
-            core::mem::offset_of!(ItemPrefix, minimum),
-            core::mem::offset_of!(ItemPrefix, maximum),
-            core::mem::offset_of!(ItemPrefix, zero_pad),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_itemvalue(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<ItemValue>(),
-            core::mem::align_of::<ItemValue>(),
-            core::mem::offset_of!(ItemValue, text),
-            core::mem::offset_of!(ItemValue, number),
-            core::mem::offset_of!(ItemValue, base),
-            core::mem::offset_of!(ItemValue, minimum),
-            core::mem::offset_of!(ItemValue, maximum),
-            core::mem::offset_of!(ItemValue, fold_sign),
-            core::mem::offset_of!(ItemValue, option),
-            core::mem::offset_of!(ItemValue, flag),
-            core::mem::offset_of!(ItemValue, fillable),
-            core::mem::offset_of!(ItemValue, left_number),
-            core::mem::offset_of!(ItemValue, zero_pad),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_statusitem(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<StatusItem>(),
-            core::mem::align_of::<StatusItem>(),
-            core::mem::offset_of!(StatusItem, start),
-            core::mem::offset_of!(StatusItem, command),
-            core::mem::offset_of!(StatusItem, minimum),
-            core::mem::offset_of!(StatusItem, maximum),
-            core::mem::offset_of!(StatusItem, kind),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_highlightrecord(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<HighlightRecord>(),
-            core::mem::align_of::<HighlightRecord>(),
-            core::mem::offset_of!(HighlightRecord, start),
-            core::mem::offset_of!(HighlightRecord, user_highlight),
-            core::mem::offset_of!(HighlightRecord, item),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_statuscolumn(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<StatusColumn>(),
-            core::mem::align_of::<StatusColumn>(),
-            core::mem::offset_of!(StatusColumn, width),
-            core::mem::offset_of!(StatusColumn, line),
-            core::mem::offset_of!(StatusColumn, sign_cursorline),
-            core::mem::offset_of!(StatusColumn, draw),
-            core::mem::offset_of!(StatusColumn, highlights),
-            core::mem::offset_of!(StatusColumn, fold),
-            core::mem::offset_of!(StatusColumn, fold_columns),
-            core::mem::offset_of!(StatusColumn, signs),
-        ],
-    )
 }
 
 pub mod retired;
@@ -3364,27 +3099,17 @@ fn format_stl_filetype_into(filetype: &[u8], uppercase: bool, out: &mut [u8]) ->
 #[cfg(test)]
 mod layout_tests {
     use super::*;
-    #[test]
-    fn statusline_struct_invariants() {
-        let mut buf = [0usize; 32];
-        assert!(layout_builderstate(&mut buf) >= 2);
-        assert!(layout_itemprefix(&mut buf) >= 2);
-        assert!(layout_itemvalue(&mut buf) >= 2);
-        assert!(layout_statusitem(&mut buf) >= 2);
-        assert!(layout_highlightrecord(&mut buf) >= 2);
-        assert!(layout_statuscolumn(&mut buf) >= 2);
-    }
 
     #[test]
     fn nested_custom_redraw_scratch_preserves_slot() {
         let mut outer = CustomRedrawScratchGuard::take();
         let inner_ptr = {
             let mut inner = CustomRedrawScratchGuard::take();
-            inner.get_mut().format_buf.push(b'x');
+            inner.get_mut().ui_strings.push(b'x');
             inner.get_mut() as *const CustomRedrawScratch
         };
         // Inner dropped and restored its scratch to TLS; dropping outer must preserve it.
-        outer.get_mut().format_buf.push(b'y');
+        outer.get_mut().ui_strings.push(b'y');
         drop(outer);
 
         let mut reused = CustomRedrawScratchGuard::take();
@@ -3394,10 +3119,9 @@ mod layout_tests {
     #[test]
     fn click_records_spread_over_columns() {
         let text = b"ab[x]cd";
-        let base = text.as_ptr() as usize;
         let record = |offset: usize, action| ClickRecord {
             action,
-            start: text[offset..].as_ptr(),
+            start: offset,
         };
         let call = ClickAction::Call {
             function: c"Click".into(),
@@ -3414,7 +3138,7 @@ mod layout_tests {
         let spread = |width, tabline| {
             let mut table = ClickTable::new();
             table.reset(width);
-            spread_clicks(&mut table, &records, text, base, (width, tabline), &measure);
+            spread_clicks(&mut table, &records, text, (width, tabline), &measure);
             (0..width)
                 .filter_map(|column| table.get(column).cloned())
                 .collect::<Vec<_>>()
@@ -3449,24 +3173,18 @@ mod layout_tests {
     #[test]
     fn status_builder_grows_vec_storage_without_xmalloc() {
         let mut outer = retired::StatusBuilderGuard::take();
-        let outer_ptr = outer.as_ptr();
-        {
-            let mut inner = retired::StatusBuilderGuard::take();
-            let inner_ptr = inner.as_ptr();
-            assert_ne!(outer_ptr, inner_ptr);
-            assert_eq!(retired::builder_ptr(), inner_ptr);
-        }
-        assert_eq!(retired::builder_ptr(), outer_ptr);
+        outer.get_mut().current = 7;
+        // A line built inside of a format has a builder of its own.
+        assert_eq!(retired::StatusBuilderGuard::take().get_mut().current, 0);
         let builder = outer.get_mut();
+        assert_eq!(core::mem::take(&mut builder.current), 7);
         let initial_cap = builder.capacity;
         assert!(initial_cap >= 20);
         builder.grow();
         assert!(builder.capacity > initial_cap);
         assert_eq!(builder.items_mut().len(), builder.capacity);
         assert_eq!(builder.groups_mut().len(), builder.capacity);
-        let (items, separators, highlights) = builder.postprocess_views(2, 3);
-        assert_eq!((items.len(), separators.len()), (3, 3));
-        assert_eq!(highlights.len(), 4);
+        assert_eq!(builder.items_and_separators(3).0.len(), 3);
     }
 
     #[test]
@@ -3474,11 +3192,8 @@ mod layout_tests {
         let mut guard = retired::StatusBuilderGuard::take();
         let state = guard.get_mut();
         state.current = 0;
-        assert_eq!(
-            stl_highlight_item(b"Group", b'#', ptr::null_mut(), state),
-            5
-        );
-        assert_eq!(stl_highlight_item(b"", b'$', ptr::null_mut(), state), 0);
+        assert_eq!(stl_highlight_item(b"Group", b'#', 0, state), 5);
+        assert_eq!(stl_highlight_item(b"", b'$', 0, state), 0);
         assert_eq!(state.current, 0);
     }
 
@@ -3488,7 +3203,7 @@ mod layout_tests {
         let state = guard.get_mut();
         state.current = 0;
         let (mut depth, mut eval_depth) = (0, 1);
-        let output = ptr::null_mut();
+        let output = 0;
         let (used, prefix, action) =
             apply_stl_item_prefix(b"-5.9(x", output, state, &mut depth, &mut eval_depth);
         assert_eq!(used, 5);
@@ -3528,20 +3243,6 @@ mod layout_tests {
             apply_stl_item_prefix(b"f", output, state, &mut depth, &mut eval_depth);
         assert_eq!((used, action, state.current), (0, ParsedStlPrefix::Item, 2));
         state.current = 0;
-    }
-
-    #[test]
-    fn statuscol_format_guard_drops_oversized_buffer() {
-        let mut guard = StatuscolFormatGuard::take();
-        guard
-            .get_mut()
-            .reserve(MAX_RETAINED_STATUSCOL_FORMAT_CAP + 1024);
-        let big_cap = guard.get_mut().capacity();
-        assert!(big_cap > MAX_RETAINED_STATUSCOL_FORMAT_CAP);
-        drop(guard);
-
-        let mut next = StatuscolFormatGuard::take();
-        assert!(next.get_mut().capacity() <= MAX_RETAINED_STATUSCOL_FORMAT_CAP);
     }
 
     #[test]
@@ -3631,7 +3332,7 @@ mod layout_tests {
     #[test]
     fn stl_tab_close_lookup_and_number_formatting() {
         let mk = |kind: i32, minimum: i32| StatusItem {
-            start: core::ptr::null_mut(),
+            start: 0,
             command: None,
             minimum,
             maximum: 0,
@@ -3771,9 +3472,8 @@ mod layout_tests {
 
     #[test]
     fn stl_postprocess_truncation_separator_highlight_and_click_helpers() {
-        let ptr_at = core::ptr::without_provenance_mut::<u8>;
         let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
-            start: ptr_at(start),
+            start: start,
             command: Some(c"Click".into()),
             minimum,
             maximum: 0,
@@ -3789,31 +3489,24 @@ mod layout_tests {
             mk(60, 7, 9),
         ];
 
-        assert_eq!(find_stl_truncation_item(&items, 5), Some((7, ptr_at(30))));
-        assert_eq!(
-            find_stl_truncation_item(&items[..2], 5),
-            Some((5, ptr_at(10)))
-        );
-        assert_eq!(find_stl_truncation_item(&[], 5), None);
+        assert_eq!(find_stl_truncation_item(&items), Some((2, 30)));
+        assert_eq!(find_stl_truncation_item(&items[..2]), Some((0, 10)));
+        assert_eq!(find_stl_truncation_item(&[]), None);
 
-        assert_eq!(find_stl_items_past_cutoff(&items, ptr_at(30)), Some(3));
-        assert_eq!(find_stl_items_past_cutoff(&items, ptr_at(99)), None);
+        assert_eq!(find_stl_items_past_cutoff(&items, 30), Some(3));
+        assert_eq!(find_stl_items_past_cutoff(&items, 99), None);
 
-        let mut seps = [0i32; 6];
-        assert_eq!(collect_stl_separators(&items, 5, &mut seps), 1);
-        assert_eq!(seps[0], 8);
+        let mut seps = vec![9];
+        collect_stl_separators(&items, &mut seps);
+        assert_eq!(seps, [3]);
         assert_eq!(compute_separator_fill_plan(10, 21, 3), (3, 5));
 
-        let mut hls = [HighlightRecord {
-            start: core::ptr::null_mut(),
-            user_highlight: 0,
-            item: 0,
-        }; 7];
-        assert_eq!(collect_stl_highlights(&items, &mut hls), 1);
-        assert_eq!(hls[0].start, ptr_at(20));
-        assert_eq!(hls[0].user_highlight, 3);
-        assert_eq!(hls[0].item, 0);
-        assert!(hls[1].start.is_null());
+        let hls: Vec<HighlightRecord> = stl_highlights(&items).collect();
+        assert_eq!(hls.len(), 1);
+        assert_eq!(
+            (hls[0].start, hls[0].user_highlight, hls[0].item),
+            (20, 3, 0)
+        );
 
         let clicks: Vec<ClickRecord> = stl_clicks(&items).collect();
         assert_eq!(clicks.len(), 2);
@@ -3826,18 +3519,17 @@ mod layout_tests {
             }
         );
 
-        shift_stl_items_after_truncation(&mut items[2..], ptr_at(30), ptr_at(45), 15);
-        assert_eq!(items[2].start, ptr_at(30));
-        assert_eq!(items[3].start, ptr_at(30));
-        assert_eq!(items[4].start, ptr_at(36));
-        assert_eq!(items[5].start, ptr_at(46));
+        shift_stl_items_after_truncation(&mut items[2..], 30, 15);
+        assert_eq!(items[2].start, 30);
+        assert_eq!(items[3].start, 30);
+        assert_eq!(items[4].start, 36);
+        assert_eq!(items[5].start, 46);
     }
 
     #[test]
     fn stl_close_group_collapse_and_literal_run_copy() {
-        let ptr_at = core::ptr::without_provenance_mut::<u8>;
         let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
-            start: ptr_at(start),
+            start: start,
             command: None,
             minimum,
             maximum: 0,
@@ -3852,10 +3544,10 @@ mod layout_tests {
             mk(16, 1, 8), // tab click
         ];
         assert!(should_collapse_empty_group(&items, 1));
-        collapse_empty_group_items(&mut items[2..], ptr_at(10));
+        collapse_empty_group_items(&mut items[2..], 10);
         assert_eq!(items[2].kind, 1);
         assert_eq!(items[3].kind, 1);
-        assert_eq!(items[4].start, ptr_at(10));
+        assert_eq!(items[4].start, 10);
 
         // Non-empty visible item (`kind == 0`) inside group prevents collapse.
         items[2].kind = 0;
@@ -3937,7 +3629,7 @@ mod layout_tests {
         let mut prev_flag = false;
         let mut prev_item = false;
         let v_text = ItemValue {
-            text: core::ptr::null_mut(),
+            text: ItemText::None,
             number: -1,
             base: 10,
             minimum: 6,
@@ -3968,7 +3660,7 @@ mod layout_tests {
         assert_eq!(&out[..pos], b"<   def");
 
         let v_num = ItemValue {
-            text: core::ptr::null_mut(),
+            text: ItemText::None,
             number: 42,
             base: 10,
             minimum: 4,
@@ -4002,18 +3694,17 @@ mod layout_tests {
 
         // 2. `stl_close_group_buf_with`: right-padding a group shifts inner item starts.
         let mut grp_buf = *b"hi\0\0\0\0\0\0\0\0";
-        let grp_ptr = grp_buf.as_mut_ptr();
         let mut grp_pos = 2usize;
         let mut grp_items = [
             StatusItem {
-                start: grp_ptr,
+                start: 0,
                 command: None,
                 minimum: 5,
                 maximum: 99,
                 kind: 2,
             },
             StatusItem {
-                start: grp_ptr,
+                start: 0,
                 command: None,
                 minimum: 0,
                 maximum: 0,
@@ -4025,60 +3716,53 @@ mod layout_tests {
             &mut grp_pos,
             &mut grp_items,
             0,
-            grp_ptr,
             fill,
             (&table, false),
         );
         assert_eq!(grp_pos, 5);
         assert_eq!(&grp_buf[..5], b"   hi");
-        assert_eq!(grp_items[1].start, grp_ptr.wrapping_add(3));
+        assert_eq!(grp_items[1].start, 3);
 
         // 3. `stl_postprocess_buf_with`: expands `%=` separator and collects highlights.
         let mut pp_buf = [0u8; 32];
         pp_buf[..5].copy_from_slice(b"abxy\0");
-        let pp_ptr = pp_buf.as_mut_ptr();
         let mut pp_items = [
             StatusItem {
-                start: pp_ptr,
+                start: 0,
                 command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 0,
             },
             StatusItem {
-                start: pp_ptr.wrapping_add(2),
+                start: 2,
                 command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 3,
             },
             StatusItem {
-                start: pp_ptr.wrapping_add(2),
+                start: 2,
                 command: None,
                 minimum: 2,
                 maximum: 0,
                 kind: 4,
             },
             StatusItem {
-                start: pp_ptr.wrapping_add(2),
+                start: 2,
                 command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 0,
             },
         ];
-        let mut seps = [0i32; 4];
-        let mut hls = [HighlightRecord {
-            start: core::ptr::null_mut(),
-            user_highlight: 0,
-            item: 0,
-        }; 5];
-        let outcome = stl_postprocess_buf_with(
+        let mut seps = Vec::new();
+        let mut hls = Vec::new();
+        let width = stl_postprocess_buf_with(
             &mut pp_buf,
             &mut pp_items,
-            StlPostprocessRecords {
-                start: 0,
-                separators: &mut seps,
+            &mut seps,
+            LineMarks {
                 highlights: Some(&mut hls),
                 clicks: None,
             },
@@ -4091,27 +3775,20 @@ mod layout_tests {
                 arabic: false,
             },
         );
-        assert_eq!(outcome.width, 8);
-        assert_eq!(outcome.truncated_cut, None);
+        assert_eq!(width, 8);
         assert_eq!(&pp_buf[..9], b"ab    xy\0");
-        assert_eq!(hls[0].start, pp_ptr.wrapping_add(6));
-        assert_eq!(hls[0].user_highlight, 2);
-        assert!(hls[1].start.is_null());
+        assert_eq!(hls.len(), 1);
+        assert_eq!((hls[0].start, hls[0].user_highlight), (6, 2));
 
         // 4. Statuscolumn does not truncate when `width > maximum` unless `width > MAXIMUM_STATUS_WIDTH`.
         let mut stc_buf = [0u8; 32];
         stc_buf[..13].copy_from_slice(b"JAVASCRIPT|\0\0");
         let mut stc_items = [];
-        let mut stc_seps = [];
-        let stc_outcome = stl_postprocess_buf_with(
+        let width = stl_postprocess_buf_with(
             &mut stc_buf,
             &mut stc_items,
-            StlPostprocessRecords {
-                start: 0,
-                separators: &mut stc_seps,
-                highlights: None,
-                clicks: None,
-            },
+            &mut seps,
+            LineMarks::default(),
             StlPostprocessParams {
                 output_length: 11,
                 maximum: 9,
@@ -4121,8 +3798,32 @@ mod layout_tests {
                 arabic: false,
             },
         );
-        assert_eq!(stc_outcome.width, 11);
-        assert_eq!(stc_outcome.truncated_cut, None);
+        assert_eq!(width, 11);
         assert_eq!(&stc_buf[..12], b"JAVASCRIPT|\0");
+
+        // 5. `aaa%(xyz%<%)` in 2 cells: the group collapsed, and its `%<` is behind the end of the text.
+        let mut cut_buf = *b"aaa\0yz\0\0";
+        let mut cut_items = [StatusItem {
+            start: 6,
+            command: None,
+            minimum: 0,
+            maximum: 0,
+            kind: 10,
+        }];
+        let width = stl_postprocess_buf_with(
+            &mut cut_buf,
+            &mut cut_items,
+            &mut seps,
+            LineMarks::default(),
+            StlPostprocessParams {
+                output_length: 3,
+                maximum: 2,
+                fill,
+                is_statuscolumn: false,
+                table: &table,
+                arabic: false,
+            },
+        );
+        assert_eq!((width, line_text(&cut_buf)), (2, &b"a>"[..]));
     }
 }

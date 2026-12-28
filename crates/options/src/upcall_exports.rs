@@ -245,7 +245,14 @@ upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_tty_option, (name: *cons
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
     crate::options::reovim_ui_refresh_options()
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
+#[unsafe(export_name = "reovim_upcall_opt_was_set_insecurely")]
+pub fn reovim_upcall_opt_was_set_insecurely(
+    window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    index: i32,
+    flags: i32,
+) -> bool {
+    crate::options::was_set_insecurely(window, index, flags)
+}
 #[unsafe(export_name = "reovim_upcall_opt_ret_get_fileformat_name")]
 pub fn reovim_upcall_opt_ret_get_fileformat_name(
     context: &reovim_base::expand::Expand,

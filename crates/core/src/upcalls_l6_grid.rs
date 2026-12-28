@@ -56,6 +56,14 @@ unsafe extern "Rust" {
         width: i32,
     );
     pub safe fn reovim_upcall_l6g_grid_line_start(view: GridView, row: i32);
+    /// Builds in `out` the title that the option describes, with a NUL behind it.
+    pub safe fn reovim_upcall_l6g_stl_build_title(
+        win: LiveWindow<'_>,
+        out: &mut [u8],
+        format: &core::ffi::CStr,
+        option: i32,
+        width: i32,
+    );
     /// Whether the status line of `win` goes on in the window to its right.
     pub safe fn reovim_upcall_l6g_stl_connected(win: LiveWindow<'_>) -> bool;
     /// The character that fills the status line of `win`, and in `group` its highlight group.
@@ -123,20 +131,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
     pub fn reovim_upcall_l6g_stl_string_width(p0: *const u8) -> i32;
     pub fn reovim_upcall_l6g_stl_global_attribute(p0: i32) -> i32;
-    pub fn reovim_upcall_l6g_stl_build_stl_str_hl(
-        p0: V,
-        p1: *mut u8,
-        p2: usize,
-        p3: *mut u8,
-        p4: i32,
-        p5: i32,
-        p6: u32,
-        p7: i32,
-        p8: V,
-        p9: *mut usize,
-        p10: V,
-        p11: V,
-    ) -> i32;
     pub safe fn reovim_upcall_l6g_pum_visible() -> bool;
     pub safe fn reovim_upcall_l6g_pum_drawn() -> bool;
     pub safe fn reovim_upcall_l6g_pum_get_height() -> i32;
@@ -215,6 +209,15 @@ mod tui_test_stubs {
     ) {
     }
     pub fn reovim_upcall_l6g_grid_line_start(_: GridView, _: i32) {}
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6g_stl_build_title(
+        _: LiveWindow<'_>,
+        _: &mut [u8],
+        _: &core::ffi::CStr,
+        _: i32,
+        _: i32,
+    ) {
+    }
     pub fn reovim_upcall_l6g_win_grid_alloc(_: &mut LiveWindowMut<'_>) {}
     pub fn reovim_upcall_l6g_trans_bufname(
         _: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -304,7 +307,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_schar_from_buf(*const u8, usize) -> u32;
         reovim_upcall_l6g_schar_from_char(i32) -> u32;
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
-        reovim_upcall_l6g_stl_build_stl_str_hl(V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32;
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;
         reovim_upcall_l6g_stl_string_width(*const u8) -> i32;
         reovim_upcall_l6g_terminal_alloc(V, TerminalOptions) -> V;

@@ -119,17 +119,18 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_reovim_set_tty_option(name: *const u8, value: *mut u8) -> bool;
 
     pub safe fn reovim_upcall_opt_reovim_ui_refresh_options();
-    pub fn reovim_upcall_opt_reovim_was_set_insecurely(
-        window: *mut c_void,
-        index: i32,
-        flags: i32,
-    ) -> i32;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
 }
 
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Whether option `index` got its value from a modeline or in the sandbox.
+    pub safe fn reovim_upcall_opt_was_set_insecurely(
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+        index: i32,
+        flags: i32,
+    ) -> bool;
     /// Sets an option as `:set` does; the error message when that is refused.
     pub safe fn reovim_upcall_opt_set_value(
         index: i32,

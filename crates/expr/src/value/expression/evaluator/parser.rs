@@ -1945,14 +1945,7 @@ fn func_name_bytes(tv: &Value) -> Option<&[u8]> {
 }
 
 pub use crate::value::abi_types::ScriptContext;
-parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
-    with_saved_funccal(|| {
-        let _lock = EvalLockGuard::enter(sandbox, false, None);
-        // SAFETY: `source` is a NUL-terminated expression string.
-        eval_to_owned_string(e, unsafe { CStr::from_ptr(source.cast()) }, false, simple)
-    })
-});
-/// [`eval_to_string_safe`] for the crates below, which get a copy.
+/// `eval_to_string_safe()`: the text of the expression `source`, `None` when it fails.
 pub fn eval_text_safe(source: &CStr, sandbox: bool, simple: bool) -> Option<CString> {
     let frame = EvaluatorFrame::new();
     with_saved_funccal(|| {
@@ -1981,7 +1974,7 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
     // SAFETY: `window` is a live `win_T*` and `prefix` is a writable `i32` out-pointer.
     unsafe {
         let sandbox =
-            crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2) != 0;
+            crate::options::was_set_insecurely(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()), K_OPT_FOLDEXPR, 2);
         let source =
             whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
         let next_sctx = super::retired::hosts::reovim_parser_window_context(window);
@@ -2005,7 +1998,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
     // SAFETY: `window` is a live `win_T*` and `output` is a writable `Object*`.
     unsafe {
         let sandbox =
-            crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDTEXT, 2) != 0;
+            crate::options::was_set_insecurely(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()), K_OPT_FOLDTEXT, 2);
         let source = super::retired::hosts::reovim_parser_window_expression(window, true);
         with_saved_funccal(|| {
             let _lock = EvalLockGuard::enter(sandbox, false, None);
@@ -2089,7 +2082,6 @@ pub(crate) fn var_redir_append(text: &[u8]) {
 pub extern "C-unwind" fn reovim_var_redir_stop() {
     redirection::stop();
 }
-parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
 

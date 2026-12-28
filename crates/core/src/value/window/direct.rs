@@ -940,27 +940,14 @@ pub mod host_fns {
         icon: bool,
         width: i32,
     ) {
-        // SAFETY: `window` is a live `win_T`, `output` is writable for `output.len()` bytes, and `format` is a valid CStr.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_stl_str_hl(
-                window.as_ptr(),
-                output.as_mut_ptr(),
-                output.len(),
-                format.as_ptr().cast_mut().cast(),
-                if icon {
-                    K_OPT_ICONSTRING
-                } else {
-                    K_OPT_TITLESTRING
-                },
-                0,
-                0,
-                width,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-        }
+        let option = if icon {
+            K_OPT_ICONSTRING
+        } else {
+            K_OPT_TITLESTRING
+        };
+        crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_title(
+            window, output, format, option, width,
+        );
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     #[inline]

@@ -1797,8 +1797,7 @@ fn submode_fits(
 /// Displays the current insert/replace/visual/recording mode indicator on the command line.
 pub fn reovim_showmode() -> i32 {
     let h = &Screen;
-    // SAFETY: Mode, message, option, and screen globals are live on the main editor thread.
-    unsafe {
+    {
         crate::message::reovim_msg_ext_ui_flush();
         crate::message::reovim_msg_grid_validate();
         let mut length = 0;
@@ -1893,13 +1892,9 @@ pub fn reovim_showmode() -> i32 {
                             put_mode(c" Arabic");
                         } else {
                             let mut keymap = [0; NAME_BUFFER_SIZE];
-                            if crate::input::digraph::reovim_get_keymap_str(
-                                host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-                                c" (%s)".as_ptr().cast_mut().cast(),
-                                keymap.as_mut_ptr(),
-                                NAME_BUFFER_SIZE as i32,
-                            ) > 0
-                            {
+                            if host::curwin_live().is_some_and(|win| {
+                                crate::input::digraph::keymap_text(win, c" (%s)", &mut keymap) > 0
+                            }) {
                                 let end = keymap
                                     .iter()
                                     .position(|&b| b == 0)

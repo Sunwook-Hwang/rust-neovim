@@ -98,7 +98,6 @@ pub fn reovim_upcall_l6g_trans_bufname(
     stl::write_translated_name(buffer, reovim_base::typed_refs::BufferText::Shown, out);
 }
 upcall_export!(safe reovim_upcall_l6g_stl_global_attribute, (group: i32) -> i32, stl::retired::reovim_status_global_attribute(group));
-upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast()));
 upcall_export!(safe reovim_upcall_l6g_pum_visible, () -> bool, pum::reovim_pum_visible());
 upcall_export!(safe reovim_upcall_l6g_pum_drawn, () -> bool, pum::reovim_pum_drawn());
 upcall_export!(safe reovim_upcall_l6g_pum_get_height, () -> i32, pum::reovim_pum_get_height());
@@ -216,6 +215,23 @@ pub fn reovim_upcall_l6g_grid_ins_lines(
     width: i32,
 ) {
     super::controller::grid_ins_lines(grid, row, count, end, col, width);
+}
+#[unsafe(export_name = "reovim_upcall_l6g_stl_build_title")]
+pub fn reovim_upcall_l6g_stl_build_title(
+    win: LiveWindow<'_>,
+    out: &mut [u8],
+    format: &core::ffi::CStr,
+    option: i32,
+    width: i32,
+) {
+    let source = stl::LineFormat {
+        format,
+        option,
+        scope: 0,
+        fill: 0,
+        maximum: width,
+    };
+    stl::build_line(win, out, &source, stl::LineMarks::default(), None);
 }
 #[unsafe(export_name = "reovim_upcall_l6g_grid_line_start")]
 pub fn reovim_upcall_l6g_grid_line_start(view: GridView, row: i32) {

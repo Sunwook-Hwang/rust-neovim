@@ -1954,49 +1954,35 @@ fn eval_statusline(
         };
         let mut pairs = Vec::with_capacity(3);
         let mut scratch = [0u8; MAX_PATH_SCRATCH];
-        let buffer = scratch.as_mut_ptr();
-        let mut records = ptr::null_mut();
-        let mut n = 0;
+        let mut records = Vec::new();
         let mut win_mut = win_live.raw().as_live_mut();
         let saved = win_mut.read(win::CURSORBIND);
         win_mut.write(win::CURSORBIND, 0);
-        let width = crate::statusline::reovim_build_stl_str_hl(
-            win,
-            buffer,
-            MAX_PATH_SCRATCH,
-            text.data,
-            -1,
-            0,
+        let source = crate::statusline::LineFormat {
+            format: core::ffi::CStr::from_ptr(text.data.cast()),
+            option: -1,
+            scope: 0,
             fill,
             maximum,
-            if opts.highlights {
-                &mut records
-            } else {
-                ptr::null_mut()
-            },
-            &mut n,
-            ptr::null_mut(),
-            if line != 0 {
-                &mut column
-            } else {
-                ptr::null_mut()
-            },
+        };
+        let marks = crate::statusline::LineMarks {
+            highlights: opts.highlights.then_some(&mut records),
+            clicks: None,
+        };
+        let width = crate::statusline::build_line(
+            win_live,
+            &mut scratch,
+            &source,
+            marks,
+            (line != 0).then_some(&mut column),
         );
         pairs.push(helpers::pair(c"width", integer(width as i64)));
         win_mut.write(win::CURSORBIND, saved);
         if opts.highlights {
-            let mut values = Vec::with_capacity(n + 1);
+            let mut values = Vec::with_capacity(records.len() + 1);
             let default_window = (!opts.use_tabline).then_some(win_live.raw());
             let default = helpers::stl(default_window, opts.use_winbar, stc_id);
-            let record_slice = if records.is_null() || n == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(records, n)
-            };
-            if record_slice
-                .first()
-                .is_none_or(|first| first.start.is_null() || first.start != buffer)
-            {
+            if records.first().is_none_or(|first| first.start != 0) {
                 values.push(statusline_highlight(
                     arena.as_deref_mut(),
                     0,
@@ -2005,7 +1991,7 @@ fn eval_statusline(
                     false,
                 ));
             }
-            for r in record_slice.iter().take_while(|r| !r.start.is_null()) {
+            for r in &records {
                 let group = if r.user_highlight == 0 {
                     helpers::stl(default_window, opts.use_winbar, stc_id)
                 } else if r.user_highlight < 0 {
@@ -2025,7 +2011,7 @@ fn eval_statusline(
                 };
                 values.push(statusline_highlight(
                     arena.as_deref_mut(),
-                    r.start.offset_from(buffer) as i64,
+                    r.start as i64,
                     group,
                     combine,
                     combine != group,
@@ -2041,7 +2027,7 @@ fn eval_statusline(
                 },
             ));
         }
-        let rendered = CStr::from_bytes_until_nul(&scratch).map_or(&scratch[..0], CStr::to_bytes);
+        let rendered = crate::statusline::line_text(&scratch);
         pairs.push(helpers::pair(
             c"str",
             string(helpers::arena_bytes(arena.as_deref_mut(), rendered)),
@@ -2439,7 +2425,6 @@ mod vim_api_safe_tests {
         );
 
         let col = crate::statusline::StatusColumn::default();
-        assert!(col.highlights.is_null());
         assert!(
             col.signs
                 .iter()

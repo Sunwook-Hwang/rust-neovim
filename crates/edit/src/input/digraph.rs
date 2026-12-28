@@ -895,6 +895,36 @@ pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
         redraw();
     }
 }
+/// `get_keymap_str()`: puts the name of the keymap of `window` in the `%s` of `format` and that in
+/// `output`. The bytes it has, 0 when no keymap is in use or there is no room.
+pub fn keymap_text(window: LiveWindow<'_>, format: &CStr, output: &mut [u8]) -> i32 {
+    let Some(buf_live) = window.buffer() else {
+        return 0;
+    };
+    if output.is_empty() || buf_live.read(buf::INSERT_MODE) != 1 {
+        return 0;
+    }
+    let saved = reovim_base::live_state::SavedView::current();
+    reovim_base::live_state::show_window(window);
+    reovim_base::editor_globals::add_emsg_skip(1);
+    let evaluated = evaluate_string(c"b:keymap_name", false, false);
+    reovim_base::editor_globals::add_emsg_skip(-1);
+    saved.restore();
+    let name = evaluated
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            let buf = window.buffer().expect("window has buffer");
+            let name = (buf.read(buf::KEYMAP_STATE) & 2 != 0)
+                .then(|| buf.read_cstr(buf::KEYMAP))
+                .flatten();
+            name.as_deref().unwrap_or(c"lang").to_owned()
+        });
+    let mut text = crate::message::format_message(format, &[crate::message::FormatArg::Str(&name)]);
+    if text.len() >= output.len() {
+        text.clear();
+    }
+    crate::message::copy_fixed_message(output, &text) as i32
+}
 /// # Safety
 /// `window`, `format`, and `output` (with at least `length` writable bytes) must be valid pointers.
 pub unsafe fn reovim_get_keymap_str(
@@ -908,48 +938,10 @@ pub unsafe fn reovim_get_keymap_str(
     }
     // SAFETY: Caller supplies valid `win_T`, format C string, and `output` with `length` writable bytes.
     unsafe {
-        let Some(win_live) = LiveWindow::from_raw(window) else {
-            return 0;
-        };
-        let Some(buf_live) = win_live.buffer() else {
-            return 0;
-        };
-        if buf_live.read(buf::INSERT_MODE) != 1 {
-            return 0;
-        }
-        let old_buffer = reovim_base::live_state::current_buffer_ptr();
-        let old_window = reovim_base::live_state::current_window_ptr();
-        reovim_base::live_state::set_current_buffer(Some(buf_live));
-        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
-            window,
-        ));
-        reovim_base::editor_globals::add_emsg_skip(1);
-        let evaluated = evaluate_string(c"b:keymap_name", false, false);
-        reovim_base::editor_globals::add_emsg_skip(-1);
-        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
-            old_buffer,
-        ));
-        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
-            old_window,
-        ));
-        let name = evaluated
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| {
-                let fresh_buf = win_live.buffer().expect("window has buffer");
-                let name = (fresh_buf.read(buf::KEYMAP_STATE) & 2 != 0)
-                    .then(|| fresh_buf.read_cstr(buf::KEYMAP))
-                    .flatten();
-                name.as_deref().unwrap_or(c"lang").to_owned()
-            });
-        let mut text = crate::message::format_message(
-            CStr::from_ptr(format.cast()),
-            &[crate::message::FormatArg::Str(&name)],
-        );
-        if text.len() >= length as usize {
-            text.clear();
-        }
-        let output = core::slice::from_raw_parts_mut(output, length as usize);
-        crate::message::copy_fixed_message(output, &text) as i32
+        LiveWindow::from_raw(window).map_or(0, |window| {
+            let output = core::slice::from_raw_parts_mut(output, length as usize);
+            keymap_text(window, CStr::from_ptr(format.cast()), output)
+        })
     }
 }
 

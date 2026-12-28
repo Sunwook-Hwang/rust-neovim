@@ -1442,26 +1442,17 @@ pub(crate) fn reovim_wlv_put_linebuf(
 
 fn build_statuscol_str(
     win: LiveWindow<'_>,
-    lnum: i32,
-    rel: i32,
+    lines: (i32, i32),
     virtual_line: i64,
     buffer: &mut [u8],
+    highlights: &mut Vec<crate::statusline::HighlightRecord>,
     column: &mut crate::statusline::StatusColumn,
 ) -> i32 {
-    // SAFETY: Statusline variable and builder APIs run on the main editor thread with valid `buffer`.
-    unsafe {
-        crate::value::expression::evaluator::vars::set_vim_number(
-            crate::statusline::status_hf::virtual_line_variable(),
-            virtual_line,
-        );
-        crate::statusline::reovim_build_statuscol_str(
-            win.as_ptr(),
-            lnum,
-            rel,
-            buffer.as_mut_ptr(),
-            column,
-        )
-    }
+    crate::value::expression::evaluator::vars::set_vim_number(
+        crate::statusline::status_hf::virtual_line_variable(),
+        virtual_line,
+    );
+    crate::statusline::build_statuscol_str(win, lines, buffer, highlights, column)
 }
 
 /// Translates `text[from..to]` into `translated` (`transstr_buf`); a range running backwards
@@ -1474,22 +1465,6 @@ fn transstr_range(text: &[u8], from: usize, to: usize, translated: &mut [u8]) ->
         &mut translated[..capacity],
         true,
     )
-}
-
-fn statuscol_highlights<'a>(
-    highlights: *const crate::statusline::HighlightRecord,
-) -> &'a [crate::statusline::HighlightRecord] {
-    if highlights.is_null() {
-        return &[];
-    }
-    // SAFETY: `highlights` is a sentinel-terminated array whose terminator has `.start.is_null()`.
-    unsafe {
-        let mut len = 0usize;
-        while !(*highlights.add(len)).start.is_null() {
-            len += 1;
-        }
-        core::slice::from_raw_parts(highlights, len)
-    }
 }
 
 pub(crate) fn reovim_draw_statuscol(
@@ -1512,12 +1487,19 @@ pub(crate) fn reovim_draw_statuscol(
     };
     let capacity = crate::statusline::status_hf::name_capacity();
     let mut scratch = StatusColScratch::acquire(capacity);
-    let (buffer, translated) = scratch.buffers_mut();
+    let (buffer, translated, highlights) = scratch.buffers_mut();
     buffer[0] = 0;
     if live_win.read(win::STATUSCOL_LINE_COUNT) != live_win.read(win::NRWIDTH_LINES) {
         let count = live_win.read(win::NRWIDTH_LINES);
         live_win.write(win::STATUSCOL_LINE_COUNT, count);
-        let width = build_statuscol_str(live_win.as_ref(), count, count, 0, buffer, column);
+        let width = build_statuscol_str(
+            live_win.as_ref(),
+            (count, count),
+            0,
+            buffer,
+            highlights,
+            column,
+        );
         if width > column.width {
             let extra = (width - column.width).min(MAXIMUM_STATUS_WIDTH - column.width);
             let new_nrwidth = live_win.read(win::NRWIDTH) + extra;
@@ -1534,10 +1516,10 @@ pub(crate) fn reovim_draw_statuscol(
     }
     let width = build_statuscol_str(
         live_win.as_ref(),
-        line_number,
-        relative,
+        (line_number, relative),
         virtual_line as i64,
         buffer,
+        highlights,
         column,
     );
     let empty = live_win
@@ -1575,13 +1557,10 @@ pub(crate) fn reovim_draw_statuscol(
     let number_attr = number_attribute(live_win.as_ref(), line);
     let mut attr = number_attr;
     let text = &buffer[..length];
-    let text_base = text.as_ptr() as usize;
     let mut segment_start = 0usize;
     let mut fold_columns: Option<&[i32]> = None;
-    for record in statuscol_highlights(column.highlights) {
-        let segment_end = (record.start as usize)
-            .saturating_sub(text_base)
-            .min(length);
+    for record in &*highlights {
+        let segment_end = record.start.min(length);
         let count = transstr_range(text, segment_start, segment_end, translated);
         reovim_draw_col_buf(
             live_win.as_ref(),
@@ -1650,44 +1629,52 @@ pub(crate) fn reovim_attr_has_line_deco(attr: i32, mask: i32) -> bool {
     attr_entry_has_line_deco(&a, mask)
 }
 
-std::thread_local! {
-    static STATUSCOL_SCRATCH: core::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> =
-        const { core::cell::RefCell::new(None) };
+/// The memory that a drawn status column is built in.
+#[derive(Default)]
+struct StatusColBuffers {
+    text: Vec<u8>,
+    translated: Vec<u8>,
+    highlights: Vec<crate::statusline::HighlightRecord>,
 }
 
-struct StatusColScratch(Option<(Vec<u8>, Vec<u8>)>);
+thread_local! {
+    static STATUSCOL_SCRATCH: core::cell::Cell<Option<Box<StatusColBuffers>>> =
+        const { core::cell::Cell::new(None) };
+}
+
+/// The memory while a status column is drawn. An expression in it that draws another one finds the
+/// slot empty and gets its own.
+struct StatusColScratch(Option<Box<StatusColBuffers>>);
 
 impl StatusColScratch {
     fn acquire(capacity: usize) -> Self {
-        let mut pair = STATUSCOL_SCRATCH
-            .with(|slot| slot.borrow_mut().take())
-            .unwrap_or_else(|| (Vec::new(), Vec::new()));
-        if pair.0.len() < capacity {
-            pair.0.resize(capacity, 0);
-        }
-        if pair.1.len() < capacity {
-            pair.1.resize(capacity, 0);
-        }
-        Self(Some(pair))
+        let mut buffers = STATUSCOL_SCRATCH
+            .with(core::cell::Cell::take)
+            .unwrap_or_default();
+        buffers.text.resize(capacity, 0);
+        buffers.translated.resize(capacity, 0);
+        Self(Some(buffers))
     }
 
-    fn buffers_mut(&mut self) -> (&mut [u8], &mut [u8]) {
-        let (buf, trans) = self.0.as_mut().expect("active scratch");
-        (buf.as_mut_slice(), trans.as_mut_slice())
+    fn buffers_mut(
+        &mut self,
+    ) -> (
+        &mut [u8],
+        &mut [u8],
+        &mut Vec<crate::statusline::HighlightRecord>,
+    ) {
+        let buffers = self.0.as_mut().expect("active scratch");
+        (
+            &mut buffers.text,
+            &mut buffers.translated,
+            &mut buffers.highlights,
+        )
     }
 }
 
 impl Drop for StatusColScratch {
     fn drop(&mut self) {
-        let Some(pair) = self.0.take() else {
-            return;
-        };
-        let _ = STATUSCOL_SCRATCH.try_with(|slot| {
-            let mut guard = slot.borrow_mut();
-            if guard.is_none() {
-                *guard = Some(pair);
-            }
-        });
+        let _ = STATUSCOL_SCRATCH.try_with(|slot| slot.set(self.0.take()));
     }
 }
 
