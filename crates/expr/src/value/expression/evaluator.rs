@@ -873,16 +873,18 @@ fn evaluate_prefix(text: &CStr, ret: &mut Value) -> bool {
         Some(&mut context),
     )
 }
+thread_local! {
+    /// The flags of the evaluating context that callers outside the parser share.
+    static SHARED_FLAGS: core::cell::Cell<i32> = const { core::cell::Cell::new(1) };
+}
 /// Runs `parse` with the evaluating context that callers outside the parser share. When an
 /// operand of `&&` or `||` fails the context stays switched off, as in C.
 fn with_evaluate_context<R>(parse: impl FnOnce(&mut EvalArg) -> R) -> R {
-    let shared = eval_host::evaluate_context();
-    // SAFETY: a main-thread static; it is not borrowed while `parse` runs.
-    let flags = unsafe { (*shared).flags };
-    let mut context = EvalArg { flags };
+    let mut context = EvalArg {
+        flags: SHARED_FLAGS.get(),
+    };
     let result = parse(&mut context);
-    // SAFETY: as above.
-    unsafe { (*shared).flags = context.flags };
+    SHARED_FLAGS.set(context.flags);
     result
 }
 /// `a && b` or, without `AND`, `a || b`. Short circuit only stops evaluation: every operand is
@@ -1975,13 +1977,7 @@ fn variable_error(message: &CStr, name: VarErrName<'_>) {
     let name = match name {
         VarErrName::Bytes(bytes) => bytes,
         VarErrName::CStr(text) => text.to_bytes(),
-        // SAFETY: `label` is NUL-terminated, and so is its translation, which is static.
-        VarErrName::Translate(label) => unsafe {
-            CStr::from_ptr(
-                crate::value::typval_retired::reovim_value_translate(label.as_ptr().cast()).cast(),
-            )
-        }
-        .to_bytes(),
+        VarErrName::Translate(label) => label.to_bytes(),
     };
     crate::value::refusal::report(message, name);
 }
@@ -3268,21 +3264,17 @@ fn optval_bool_to_value(boolean: i32, numeric_bool: bool) -> Value {
 }
 
 fn set_option_from_tv(name: &CStr, tv: &mut Value) {
-    let name_ptr = name.as_ptr().cast::<u8>();
-    // SAFETY: `name` is a valid NUL-terminated CStr and `tv` is a live `Value`; owned option storage is freed on all paths.
-    unsafe {
-        let index = crate::options::lookup::find(name.to_bytes());
-        if index == -1 {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                eval_host::unknown_option(),
-                name_ptr,
-            );
-            return;
-        }
-        let option = OptionRef::new(name, index, 2);
-        if let Ok(Some(value)) = option.convert(tv) {
-            option.set(&value);
-        }
+    let index = crate::options::lookup::find(name.to_bytes());
+    if index == -1 {
+        crate::message::semsg_fmt(
+            c"E355: Unknown option: %s",
+            &[crate::message::FormatArg::Str(name)],
+        );
+        return;
+    }
+    let option = OptionRef::new(name, index, 2);
+    if let Ok(Some(value)) = option.convert(tv) {
+        option.set(&value);
     }
 }
 pub use crate::value::abi_types::AutoCommandSave;
@@ -3341,14 +3333,7 @@ pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
         };
         s.to_bytes()
     };
-    // SAFETY: `text_bytes` is valid for `text_bytes.len()` bytes across the call.
-    let decoded = unsafe {
-        crate::value::expression::evaluator::vars::retired::reovim_evaluator_json_decode(
-            text_bytes.as_ptr(),
-            text_bytes.len(),
-            ret,
-        )
-    };
+    let decoded = crate::value::decode::json::decode_json_slice(text_bytes, ret);
     if decoded == 0 {
         crate::value::refusal::report(c"E474: Failed to parse %.*s", text_bytes);
         ValueMut::from_value(ret).set_number(0);
@@ -3381,88 +3366,6 @@ pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         ret.set_blob_bytes(packed);
     } else if let Some(mut list) = ret.alloc_list(-3) {
         encode::append_lines(&mut list, &packed);
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union MpackData {
-    pointer: *mut c_void,
-    unsigned: u64,
-    signed: i64,
-    float: f64,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union TokenData {
-    value: [u32; 2],
-    chunk: *const u8,
-    extension: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Token {
-    kind: i32,
-    len: u32,
-    data: TokenData,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct TokenBuffer {
-    pending: [u8; 9],
-    token: Token,
-    position: usize,
-    len: usize,
-    passthrough: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MpackNode {
-    token: Token,
-    position: usize,
-    key_visited: i32,
-    data: [MpackData; 2],
-}
-#[repr(C)]
-pub struct MpackParser {
-    data: MpackData,
-    size: u32,
-    capacity: u32,
-    status: i32,
-    exiting: i32,
-    buffer: TokenBuffer,
-    items: [MpackNode; 33],
-}
-
-impl MpackParser {
-    #[inline]
-    const fn empty() -> Self {
-        let zero_data = MpackData { unsigned: 0 };
-        let zero_token = Token {
-            kind: 0,
-            len: 0,
-            data: TokenData { value: [0, 0] },
-        };
-        let zero_node = MpackNode {
-            token: zero_token,
-            position: 0,
-            key_visited: 0,
-            data: [zero_data; 2],
-        };
-        Self {
-            data: zero_data,
-            size: 0,
-            capacity: 0,
-            status: 0,
-            exiting: 0,
-            buffer: TokenBuffer {
-                pending: [0; 9],
-                token: zero_token,
-                position: 0,
-                len: 0,
-                passthrough: 0,
-            },
-            items: [zero_node; 33],
-        }
     }
 }
 /// The text of a List of Strings: a NL between its lines, and a NUL for each NL in them.
@@ -3524,27 +3427,15 @@ fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
     if bytes.is_empty() {
         return;
     }
-    let mut data = bytes.as_ptr();
-    let mut remaining = bytes.len();
-    while remaining != 0 {
+    let mut rest = bytes;
+    while !rest.is_empty() {
         let mut tv = empty_value();
-        // SAFETY: `data` stays within `bytes` for `remaining` bytes; unpacked `tv` transfers ownership to `output`.
-        let status = unsafe {
-            let s =
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_unpack_value(
-                    &mut data,
-                    &mut remaining,
-                    &mut tv,
-                );
-            if s == 0 {
-                output.append_owned(tv);
-            }
-            s
-        };
+        let status = crate::value::decode::msgpack::mpack_unpack_slice(&mut rest, &mut tv);
         if status != 0 {
             emsg_mpack_error(status);
             return;
         }
+        output.append_owned(tv);
     }
 }
 fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
@@ -3558,58 +3449,40 @@ fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
     };
     let mut reader = ListReader { lines, rest };
     let mut block = [0u8; 4096];
-    // SAFETY: parser and token storage stay on the stack; partial read/parse states retain the same compaction and cleanup branches.
-    unsafe {
-        let mut size = 0usize;
-        let mut current = empty_value();
-        let mut parser = MpackParser::empty();
-        crate::value::expression::evaluator::vars::retired::mpack_parser_init(
-            ptr::addr_of_mut!(parser).cast(),
-            0,
-        );
-        parser.data.pointer = ptr::addr_of_mut!(current).cast();
-        let mut status = 0;
-        let mut read_failed = false;
-        loop {
-            let Some((read, more)) = reader.read(&mut block[size..]) else {
-                safe_tv::emit_string_error(
-                    c"E475: Invalid argument: %s",
-                    c"List item is not a string",
-                );
-                read_failed = true;
-                break;
-            };
-            size += read;
-            let mut p = block.as_ptr();
-            while size != 0 {
-                status = crate::value::expression::evaluator::vars::retired::reovim_evaluator_parse_value(
-                    ptr::addr_of_mut!(parser).cast(),
-                    &mut p,
-                    &mut size,
-                );
-                if status == 0 {
-                    output.append_owned(current);
-                    current.kind = UNKNOWN;
-                } else {
-                    break;
-                }
-            }
-            if !more {
+    let mut size = 0usize;
+    let mut current = empty_value();
+    let mut parser = crate::value::decode::msgpack::BlockReader::default();
+    let mut status = 0;
+    loop {
+        let Some((read, more)) = reader.read(&mut block[size..]) else {
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"List item is not a string");
+            return;
+        };
+        size += read;
+        let mut input = &block[..size];
+        while !input.is_empty() {
+            status = parser.read(&mut input, &mut current);
+            if status != 0 {
                 break;
             }
-            if status == 1 {
-                let parsed = p.offset_from(block.as_ptr()) as usize;
-                block.copy_within(parsed..parsed + size, 0);
-            } else if status != 0 {
-                break;
-            }
+            output.append_owned(core::mem::replace(&mut current, empty_value()));
         }
-        if !read_failed && status != 0 {
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_parser_error_free(
-                ptr::addr_of_mut!(parser).cast(),
-            );
-            emsg_mpack_error(status);
+        if !more {
+            break;
         }
+        if status == 1 {
+            let parsed = size - input.len();
+            size = input.len();
+            block.copy_within(parsed..parsed + size, 0);
+        } else if status != 0 {
+            break;
+        } else {
+            size = 0;
+        }
+    }
+    if status != 0 {
+        safe_tv::clear_val(&mut current);
+        emsg_mpack_error(status);
     }
 }
 #[inline]

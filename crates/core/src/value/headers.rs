@@ -1,6 +1,5 @@
 //! Original typval inline accessors share the existing Native layouts.
 use super::*;
-use crate::value::TypedPayload;
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
@@ -12,31 +11,6 @@ pub unsafe extern "C" fn reovim_header_list_lock(list: *mut List, lock: i32, deb
             }
         } else {
             (*list).lock = lock;
-        }
-    }
-}
-/// # Safety
-/// Inputs follow the original typval accessor contract: non-null pointers
-/// address live Native records, and mutation targets are exclusively owned.
-pub unsafe extern "C" fn reovim_header_checked_float(
-    value: *const Value,
-    output: *mut f64,
-    error: unsafe extern "C" fn(),
-) -> bool {
-    unsafe {
-        match (*value).payload() {
-            TypedPayload::Float(float) => {
-                *output = float;
-                true
-            }
-            TypedPayload::Number(number) => {
-                *output = number as f64;
-                true
-            }
-            _ => {
-                error();
-                false
-            }
         }
     }
 }

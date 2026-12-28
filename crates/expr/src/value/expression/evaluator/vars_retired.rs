@@ -7,7 +7,6 @@ use super::*;
 use crate::decoration::{ApiArray, ApiString};
 use crate::script::{Call, Keep};
 use crate::startup::globals_retired;
-use crate::value::expression::evaluator::MpackParser;
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
@@ -19,8 +18,6 @@ const fn reovim_gc_host() -> *const gc::GcHost {
 const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
     (&raw const crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host).cast()
 }
-/// `mpack_parser_init()` over the evaluator's parser view.
-pub(crate) use crate::mpack::parser_init as mpack_parser_init;
 pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
@@ -360,13 +357,6 @@ pub(crate) use crate::upcalls::reovim_lua_is_table as reovim_evaluator_lua_table
 pub(crate) use crate::upcalls::reovim_lua_table_callable as reovim_evaluator_lua_register_table;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exists as reovim_evaluator_command_exists;
 
-pub(crate) use crate::value::decode::json::reovim_json_decode as reovim_evaluator_json_decode;
-pub(crate) use crate::value::decode::msgpack::reovim_mpack_unpack as reovim_evaluator_unpack_value;
-
-pub(crate) use crate::value::decode::msgpack::reovim_mpack_parse as reovim_evaluator_parse_value;
-
-pub(crate) use crate::value::decode::msgpack::reovim_mpack_error_free as reovim_evaluator_parser_error_free;
-
 pub(crate) use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name as reovim_evaluator_function_completion;
 
 pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluator_option_tty;
@@ -420,10 +410,6 @@ pub mod eval_host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn evaluate_context() -> *mut EvalArg {
-        globals_retired::EVALARG_EVALUATE.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn list_end() -> *const u8 {
         c"E697: Missing end of List ']': %s".as_ptr().cast()
     }
@@ -450,10 +436,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub(crate) fn unknown_func() -> *const u8 {
         c"E117: Unknown function: %s".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn unknown_option() -> *const u8 {
-        c"E355: Unknown option: %s".as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn string_required() -> *const u8 {

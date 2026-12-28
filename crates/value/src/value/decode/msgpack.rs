@@ -311,24 +311,26 @@ pub fn mpack_unpack_slice(input: &mut &[u8], result: &mut Value) -> i32 {
     status
 }
 
-/// # Safety
-/// Active Native parser nodes contain an initialized stashed `MpackStreamState` pointer (or null).
-pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
-    // SAFETY: `parser` is valid (or null) and `items[0].data[0].pointer`, if non-null, owns a `Box<MpackStreamState>`.
-    let state = unsafe {
-        let Some(parser) = parser.as_mut() else {
-            return;
-        };
-        let raw_state = parser.items[0].data[0].pointer;
-        parser.items[0].data[0].pointer = ptr::null_mut();
-        parser.size = 0;
-        if raw_state.is_null() {
-            None
-        } else {
-            Some(Box::from_raw(raw_state.cast::<MpackStreamState>()))
-        }
-    };
-    drop(state);
+/// Reads values out of blocks of bytes: a value can go over the end of a block.
+#[derive(Default)]
+pub struct BlockReader {
+    token: TokenBuffer,
+    state: MpackStreamState,
+}
+
+impl BlockReader {
+    /// Reads one value from `input` and moves over what was read. `MPACK_EOF` when the value goes
+    /// on in the next block; `result` is then the same variable in the next call.
+    pub fn read(&mut self, input: &mut &[u8], result: &mut Value) -> i32 {
+        mpack_parse_slice(
+            &mut self.token,
+            crate::mpack::MPACK_MAX_OBJECT_DEPTH,
+            0,
+            &mut self.state,
+            result,
+            input,
+        )
+    }
 }
 
 fn key_bytes_if_valid<'a>(key: &'a Value, numbuf: &'a mut [u8; 65]) -> Option<&'a [u8]> {
@@ -432,61 +434,6 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
     });
 }
 
-/// # Safety
-/// Native parser retains input cursor and root typval storage across partial calls.
-pub unsafe extern "C" fn reovim_mpack_parse(
-    parser: *mut Parser,
-    data: *mut *const u8,
-    size: *mut usize,
-) -> i32 {
-    // SAFETY: Caller guarantees `parser`, `data`, `size`, `*data` (for `*size` bytes),
-    // `parser.data.pointer` (`*mut Value`), and any stashed `MpackStreamState` pointer are valid.
-    let (parser, data_ptr, size_ref, mut input, root, mut state) = unsafe {
-        let Some(parser) = parser.as_mut() else {
-            return crate::mpack::MPACK_ERROR;
-        };
-        let (Some(data_ptr), Some(size_ref)) = (data.as_mut(), size.as_mut()) else {
-            return crate::mpack::MPACK_ERROR;
-        };
-        let input = if (*data_ptr).is_null() || *size_ref == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*data_ptr, *size_ref)
-        };
-        let Some(root) = parser.data.pointer.cast::<Value>().as_mut() else {
-            return crate::mpack::MPACK_ERROR;
-        };
-        let raw_state = parser.items[0].data[0].pointer;
-        parser.items[0].data[0].pointer = ptr::null_mut();
-        let state = if raw_state.is_null() {
-            Box::<MpackStreamState>::default()
-        } else {
-            Box::from_raw(raw_state.cast::<MpackStreamState>())
-        };
-        (parser, data_ptr, size_ref, input, root, state)
-    };
-    let orig_len = input.len();
-    let status = mpack_parse_slice(
-        &mut parser.tokbuf,
-        parser.capacity,
-        parser.status,
-        &mut state,
-        root,
-        &mut input,
-    );
-    let consumed = orig_len - input.len();
-    if consumed != 0 {
-        *data_ptr = input.as_ptr();
-        *size_ref = input.len();
-    }
-    if status == crate::mpack::MPACK_EOF && !state.frames.is_empty() {
-        parser.size = state.frames.len() as u32;
-        parser.items[0].data[0].pointer = Box::into_raw(state).cast();
-    } else {
-        parser.size = 0;
-    }
-    status
-}
 /// # Safety
 /// Cursor, remaining byte count and result follow unpack_typval's Native contract.
 pub unsafe extern "C" fn reovim_mpack_unpack(

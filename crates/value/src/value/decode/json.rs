@@ -683,7 +683,8 @@ fn skip_json_whitespace(bytes: &[u8]) -> usize {
     }
     n
 }
-fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
+/// `json_decode()`: 1, or 0 after a message.
+pub fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
     let initial_pos = skip_json_whitespace(buf);
     if initial_pos == buf.len() {
         crate::message::emsg_cstr(c"E474: Attempt to decode a blank string");
@@ -944,28 +945,6 @@ fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
         }
     }
     status
-}
-
-/// # Safety
-/// Backing bytes follow Native JSON decoder bounds and termination rules; output is writable.
-pub unsafe extern "C" fn reovim_json_decode(
-    buffer: *const u8,
-    length: usize,
-    result: *mut Value,
-) -> i32 {
-    // SAFETY: `buffer[..length]` is readable when non-empty and `result` is a writable `Value`.
-    let (buf, out) = unsafe {
-        let buf = if buffer.is_null() || length == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(buffer, length)
-        };
-        let Some(out) = result.as_mut() else {
-            return 0;
-        };
-        (buf, out)
-    };
-    decode_json_slice(buf, out)
 }
 
 #[path = "json/retired.rs"]

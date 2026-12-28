@@ -541,6 +541,18 @@ pub unsafe fn reovim_trans_special(
     }
 }
 
+/// The length of the `<...>` at the start of `src`, if it names a key.
+pub fn special_key_slice(src: &[u8], flags: i32) -> Option<usize> {
+    let (key, _, after, _) = find_special_key_slice(
+        src,
+        flags,
+        cluster_len_default,
+        |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
+        || retired::host::message(c"E474: Invalid argument"),
+    )?;
+    (key != 0).then_some(after)
+}
+
 /// [`reovim_trans_special`] on slices: writes the key that the `<...>` at the start of `src` names
 /// to `dst` (9 bytes are enough without `escape`) and returns the lengths read and written.
 pub fn trans_special_slice(

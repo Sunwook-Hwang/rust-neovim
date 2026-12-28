@@ -96,30 +96,26 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand<'_>) {
 
 /// What `:execute`, `:echomsg` or `:echoerr` does with its joined values.
 fn run_joined(command: &Exarg, text: &CStr) {
-    let ptr = text.as_ptr().cast();
-    // SAFETY: `text` is NUL-terminated and `command` the live command, on the main thread.
-    unsafe {
-        match command.cmdidx {
-            CMD_ECHOMSG => {
-                hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echomsg);
-                crate::message::msg_cstr(text, hosts::echo_hl_id_get());
-            }
-            CMD_ECHOERR => {
-                let saved = reovim_base::editor_globals::did_emsg();
-                hosts::reovim_message_error(ptr);
-                if !reovim_base::editor_globals::force_abort() {
-                    reovim_base::editor_globals::set_did_emsg(saved);
-                }
-            }
-            CMD_EXECUTE => {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
-                    Some(text),
-                    command.source.get(),
-                    hosts::DOCMD_NOWAIT_VERBOSE,
-                );
-            }
-            _ => {}
+    match command.cmdidx {
+        CMD_ECHOMSG => {
+            hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echomsg);
+            crate::message::msg_cstr(text, hosts::echo_hl_id_get());
         }
+        CMD_ECHOERR => {
+            let saved = reovim_base::editor_globals::did_emsg();
+            hosts::reovim_message_error(text);
+            if !reovim_base::editor_globals::force_abort() {
+                reovim_base::editor_globals::set_did_emsg(saved);
+            }
+        }
+        CMD_EXECUTE => {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+                Some(text),
+                command.source.get(),
+                hosts::DOCMD_NOWAIT_VERBOSE,
+            );
+        }
+        _ => {}
     }
 }
 

@@ -576,41 +576,16 @@ fn is_valid_string_terminator(bytes: &[u8], idx: usize, interpolate: bool) -> bo
 
 /// Length of the `<Key>` at the start of `bytes` (`<` included), `None` when it is no special key.
 fn special_key_len(bytes: &[u8]) -> Option<usize> {
-    let mut end = bytes.as_ptr();
-    let mut modifiers = 0;
-    let flags = special_key_scan_flags(&bytes[1..]);
-    // SAFETY: at most `bytes.len()` bytes are read and `end` stays inside them.
-    unsafe {
-        let key = crate::keycodes::reovim_find_special_key(
-            &mut end,
-            bytes.len(),
-            &mut modifiers,
-            flags,
-            ptr::null_mut(),
-        );
-        (key != 0).then(|| end.offset_from(bytes.as_ptr()) as usize)
-    }
+    crate::keycodes::special_key_slice(bytes, special_key_scan_flags(&bytes[1..]))
 }
 
 /// Appends the key code of the `<Key>` at the start of `bytes`; returns its length in the source.
 fn push_special_key(bytes: &[u8], out: &mut Vec<u8>) -> Option<usize> {
-    let mut end = bytes.as_ptr();
     let mut code = [0u8; 32];
     let flags = special_key_scan_flags(&bytes[1..]);
-    // SAFETY: as in `special_key_len`; a key code needs far less than 32 bytes.
-    let (len, used) = unsafe {
-        let len = crate::keycodes::reovim_trans_special(
-            &mut end,
-            bytes.len(),
-            code.as_mut_ptr(),
-            flags,
-            false,
-            ptr::null_mut(),
-        );
-        (len as usize, end.offset_from(bytes.as_ptr()) as usize)
-    };
+    let (used, len) = crate::keycodes::trans_special_slice(bytes, flags, false, &mut code)?;
     out.extend_from_slice(&code[..len]);
-    (len != 0).then_some(used)
+    Some(used)
 }
 
 /// `"text"`.
@@ -1958,19 +1933,17 @@ pub unsafe fn reovim_eval_foldtext(window: *const c_void, output: *mut c_void) {
     let e = &EvaluatorFrame::new();
     // SAFETY: `window` is a live `win_T*` and `output` is a writable `Object*`.
     unsafe {
-        let sandbox = crate::options::was_set_insecurely(
-            reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()),
-            K_OPT_FOLDTEXT,
-            2,
-        );
-        let source = super::retired::hosts::reovim_parser_window_expression(window);
+        let window = LiveWindow::from_raw(window.cast_mut());
+        let sandbox = crate::options::was_set_insecurely(window, K_OPT_FOLDTEXT, 2);
+        // The expression can change the option.
+        let source = window
+            .and_then(|w| w.text(win::FOLDTEXT))
+            .map(StringOption::read);
         with_saved_funccal(|| {
             let _lock = EvalLockGuard::enter(sandbox, false, None);
-            let _drawn = reovim_base::live_state::DrawnExpression::enter(
-                reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()),
-            );
+            let _drawn = reovim_base::live_state::DrawnExpression::enter(window);
             let mut tv = OwnedValue::empty();
-            let source = CStr::from_ptr(source.cast());
+            let source = source.as_deref().unwrap_or_default();
             let evaluated = with_evaluate_context(|context| {
                 eval0_simple(e, source, tv.as_mut(), Some(context))
             });

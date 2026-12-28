@@ -184,30 +184,7 @@ fn vv_key_or_val(which: i32) -> i32 {
 pub(crate) fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
     get_vim_var_tv(vv_key_or_val(which)).cast()
 }
-/// `static inline void reovim_header_float_error(void)` (typval.h).
-extern "C" fn reovim_header_float_error() {
-    crate::value::expression::safe_tv::emit_error(c"E808: Number or Float required");
-}
-/// `static inline bool tv_get_float_chk(const typval_T *tv, float_T *ret_f)` (typval.h).
-pub(crate) unsafe extern "C" fn tv_get_float_chk(
-    tv: *const crate::value::Value,
-    ret: *mut f64,
-) -> bool {
-    // SAFETY: Caller supplies valid `tv` and writable `ret` pointers on the editor main thread.
-    unsafe {
-        crate::value::headers::reovim_header_checked_float(tv, ret, reovim_header_float_error)
-    }
-}
-
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
-pub(crate) unsafe extern "C" fn reovim_parser_window_expression(window: *const c_void) -> *mut u8 {
-    // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())
-            .as_live()
-            .text_ptr(win::FOLDTEXT)
-    }
-}
 pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
     // `*(Object *)out = STRING_OBJ(NULL_STRING);`
     // SAFETY: Caller supplies writable `ApiObject`-aligned storage for `out`.
@@ -307,16 +284,13 @@ pub(crate) fn reovim_message_empty() {
     crate::message::msg_puts_part(b"", 0, false, true);
 }
 pub(crate) use msg_end as reovim_message_end;
-pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
-    // SAFETY: Caller supplies a valid NUL-terminated error string on the editor main thread.
-    unsafe {
-        crate::message::reovim_emsg_multiline(
-            core::ffi::CStr::from_ptr(text.cast()),
-            Some(reovim_base::message_kind::MessageKind::Echoerr.into()),
-            HLF_E,
-            true,
-        )
-    }
+pub(crate) fn reovim_message_error(text: &core::ffi::CStr) -> bool {
+    crate::message::reovim_emsg_multiline(
+        text,
+        Some(reovim_base::message_kind::MessageKind::Echoerr.into()),
+        HLF_E,
+        true,
+    )
 }
 
 pub static reovim_message_host: u8 = 0;
