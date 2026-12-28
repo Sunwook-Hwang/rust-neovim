@@ -112,7 +112,8 @@ pub enum ValueViewMut<'a> {
 pub enum OwnedPayload {
     None,
     Text(Option<crate::allocation::HeapText>),
-    Func(Option<crate::allocation::HeapText>),
+    /// Its drop gives the reference to the function back.
+    Func(Option<FunctionName>),
     List(Option<OwnedList>),
     Dict(Option<OwnedDict>),
     Blob(Option<OwnedBlob>),
@@ -371,9 +372,9 @@ impl Value {
                 TypedPayload::Text(p) => {
                     OwnedPayload::Text(crate::allocation::HeapText::from_raw(p))
                 }
-                TypedPayload::Func(p) => {
-                    OwnedPayload::Func(crate::allocation::HeapText::from_raw(p))
-                }
+                TypedPayload::Func(p) => OwnedPayload::Func(
+                    crate::allocation::HeapText::from_raw(p).map(FunctionName::from_heap),
+                ),
                 TypedPayload::List(p) => OwnedPayload::List(OwnedList::from_raw(p)),
                 TypedPayload::Dict(p) => OwnedPayload::Dict(OwnedDict::from_raw(p)),
                 TypedPayload::Blob(p) => OwnedPayload::Blob(OwnedBlob::from_raw(p)),
@@ -443,7 +444,7 @@ impl Value {
             return None;
         }
         match self.take_owned() {
-            OwnedPayload::Func(name) => name.map(FunctionName::from_heap),
+            OwnedPayload::Func(name) => name,
             _ => None,
         }
     }
