@@ -137,34 +137,21 @@ fn display_showcmd_grid(clear: bool, text: &core::ffi::CStr) {
         return;
     }
     crate::message::reovim_msg_grid_validate();
-    let pad_bytes = b"          \0";
+    let pad_bytes = b"          ";
     let sc_col = reovim_base::editor_globals::sc_col();
-    // SAFETY: Single-threaded editor runtime; message grid view, rows, and highlight are live.
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-            reovim_base::screen_grid::message_view(),
-            reovim_base::live_state::screen_rows() - 1,
-        );
-        let hl = crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight();
-        let width = if clear {
-            0
-        } else {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                sc_col,
-                text.as_ptr().cast(),
-                -1,
-                hl,
-            )
-        };
-        let pad = &pad_bytes[(width.max(0) as usize).min(COLS)..];
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-            sc_col + width,
-            pad.as_ptr(),
-            -1,
-            hl,
-        );
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
-    }
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
+        reovim_base::screen_grid::message_view(),
+        reovim_base::live_state::screen_rows() - 1,
+    );
+    let hl = crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight();
+    let width = if clear {
+        0
+    } else {
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(sc_col, text.to_bytes(), hl)
+    };
+    let pad = &pad_bytes[(width.max(0) as usize).min(COLS)..];
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(sc_col + width, pad, hl);
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
 }
 
 pub fn reovim_display_showcmd() {

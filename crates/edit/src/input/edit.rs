@@ -469,6 +469,10 @@ pub fn reovim_free_last_insert() {
 pub fn reovim_get_last_insert() -> ApiString {
     with_edit_state(|s| s.last_insert.as_api_string())
 }
+/// The text of the last insert with the <Esc> that ended it.
+pub(crate) fn last_insert_with_esc() -> Option<RegisterLine> {
+    with_edit_state(|s| s.last_insert.as_slice().map(RegisterLine::new))
+}
 /// The text of the last insert without the <Esc> that ended it.
 pub(crate) fn last_insert_text() -> Option<RegisterLine> {
     with_edit_state(|s| {

@@ -6,8 +6,8 @@
 #![allow(non_upper_case_globals)]
 use super::Header;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
+use crate::value::Value;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
-use crate::{garray::GArray, value::Value};
 use core::{cell::Cell, ffi::c_void, ptr};
 
 mod table;
@@ -27,7 +27,6 @@ pub(super) const HLF_CM: i32 = 11;
 pub(super) const HLF_8: i32 = 1;
 /// `offsetof(buf_T, …)` / `offsetof(win_T, w_buffer)` of the original initializer.
 pub(super) const B_KMAP_STATE: usize = 7856;
-pub(super) const B_KMAP_GA: usize = 7864;
 pub(super) const B_P_KEYMAP: usize = 10792;
 pub(crate) const B_P_IMINSERT: usize = 7840;
 pub(super) const W_BUFFER: usize = 8;
@@ -161,12 +160,15 @@ entry! {
 entry! {
     body
     digraph_getlist_common(list_all: bool, rettv: *mut Value) -> () => super::reovim_digraph_getlist_common(list_all, &mut *rettv);
-    keymap_ga_clear(kmap_ga: *mut GArray) -> () => super::reovim_keymap_ga_clear(&mut *kmap_ga);
 }
 entry! {
     get_keymap_str => reovim_get_keymap_str(wp: *mut c_void, fmt: *mut u8, buf: *mut u8,
         len: i32) -> i32;
 }
+
+/// `keymap_ga_clear()`: the entries of 'keymap' have an owner, so no array of them is left to clear.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn keymap_ga_clear(_: *mut c_void) {}
 
 pub static reovim_digraph_host: u8 = 0;
 

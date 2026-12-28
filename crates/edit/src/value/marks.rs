@@ -1104,31 +1104,14 @@ fn fname2fnum(name: &CStr) {
     let name_bytes = name.to_bytes();
     let mut path_buf = [0u8; crate::value::marks::retired::MAXPATHL];
     let mut dir_buf = [0u8; crate::value::mbyte::retired::IOSIZE];
-    // SAFETY: `path_buf` and `dir_buf` are valid stack buffers and env/buffer list globals are live.
-    unsafe {
-        build_mark_path_into(&mut path_buf, name_bytes, |dst| {
-            crate::environment::reovim_expand_env(
-                c"~/".as_ptr().cast(),
-                dst.as_mut_ptr(),
-                dst.len() as i32,
-            )
-        });
-        let short = crate::runtime_rs::uv::os::current_dir(&mut dir_buf).map_or(
-            core::ptr::null_mut(),
-            |dir| {
-                crate::paths::retired::entry_path_shorten_fname(
-                    path_buf.as_mut_ptr(),
-                    dir.as_ptr().cast_mut().cast(),
-                )
-            },
-        );
-        let _ = crate::value::window::buflist_new(
-            Some(core::ffi::CStr::from_ptr(path_buf.as_ptr().cast())),
-            (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
-            1,
-            0,
-        );
-    }
+    build_mark_path_into(&mut path_buf, name_bytes, |dst| {
+        crate::environment::expand::expand_env_to(c"~/", dst)
+    });
+    let path = CStr::from_bytes_until_nul(&path_buf).unwrap_or_default();
+    let short = crate::runtime_rs::uv::os::current_dir(&mut dir_buf)
+        .ok()
+        .and_then(|dir| crate::paths::native::text_in_directory(path, dir));
+    let _ = crate::value::window::buflist_new(Some(path), short, 1, 0);
 }
 
 /// Pure Safe Rust core of `mark_line`: trims leading spaces/tabs, caps to `columns * 5` bytes,

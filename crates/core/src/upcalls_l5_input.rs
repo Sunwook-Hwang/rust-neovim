@@ -89,7 +89,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_dig_list(a: B);
     pub safe fn reovim_upcall_l5i_dig_do(a: N) -> N;
     pub safe fn reovim_upcall_l5i_dig_get(a: B) -> N;
-    pub fn reovim_upcall_l5i_dig_keymap_ga_clear(a: V);
     pub safe fn reovim_upcall_l5i_prompt_get_keystroke(a: Option<Queue>) -> N;
     pub fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
     pub safe fn reovim_upcall_l5i_map_langmap_init();
@@ -408,7 +407,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_dig_do(N) -> N;
         reovim_upcall_l5i_dig_get(B) -> N;
         reovim_upcall_l5i_dig_get_for_char(N) -> *mut u8;
-        reovim_upcall_l5i_dig_keymap_ga_clear(V);
         reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
         reovim_upcall_l5i_dig_list(B);
         reovim_upcall_l5i_edit_beginline(N);

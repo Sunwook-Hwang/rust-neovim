@@ -190,7 +190,6 @@ pub fn reovim_upcall_l5i_dig_put(definitions: &[u8]) {
 }
 e!(safe reovim_upcall_l5i_dig_do, (a: N) -> N, id::reovim_do_digraph(a));
 e!(safe reovim_upcall_l5i_dig_get, (a: B) -> N, id::reovim_get_digraph(a));
-e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mut *a.cast()));
 #[unsafe(export_name = "reovim_upcall_l5i_st_enter")]
 pub fn reovim_upcall_l5i_st_enter(mode: &mut dyn reovim_base::input_mode::InputMode) {
     ist::reovim_state_enter(mode);

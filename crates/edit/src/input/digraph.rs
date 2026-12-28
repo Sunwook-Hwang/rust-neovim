@@ -84,11 +84,6 @@ pub(crate) fn evaluate_string(
         owned
     }
 }
-#[repr(C)]
-pub struct KeymapEntry {
-    pub from: *mut u8,
-    pub to: *mut u8,
-}
 fn find_digraph_exact(
     first: i32,
     second: i32,
@@ -753,55 +748,27 @@ fn format_keymap_cmd(out: &mut [u8], from: &[u8], to: Option<&[u8]>) {
     }
 }
 
-pub fn reovim_keymap_ga_clear(array: &mut GArray) {
-    if array.data.is_null() || array.len <= 0 {
-        return;
-    }
-    // SAFETY: `array.data` holds `array.len` initialized `KeymapEntry` items with xmalloc'd strings.
-    unsafe {
-        let entries =
-            core::slice::from_raw_parts(array.data.cast::<KeymapEntry>(), array.len as usize);
-        for entry in entries {
-            crate::input::free(entry.from.cast());
-            crate::input::free(entry.to.cast());
-        }
-    }
-}
 pub fn reovim_keymap_unload() {
     let mut curbuf = curbuf_live_mut();
     if curbuf.read(buf::KEYMAP_STATE) & 2 == 0 {
         return;
     }
-    let array_ptr = curbuf.field_ptr(buf::KEYMAP_ENTRIES);
-    // SAFETY: Single-threaded editor runtime; `curbuf`'s keymap array and `p_cpo` are live globals.
-    unsafe {
-        let c_only_cpo = reovim_base::option_values::CPOPTIONS
-            .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
-        let entries = if (*array_ptr).data.is_null() || (*array_ptr).len <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(
-                (*array_ptr).data.cast::<KeymapEntry>(),
-                (*array_ptr).len as usize,
-            )
-        };
-        let mut command = [0u8; 30];
-        for entry in entries {
-            format_keymap_cmd(
-                &mut command,
-                CStr::from_ptr(entry.from.cast()).to_bytes(),
-                None,
-            );
-            if let Ok(argument) = CStr::from_bytes_until_nul(&command) {
-                super::mapping::map_from_argument(super::mapping::MapKind::Unmap, argument, 32);
-            }
+    let c_only_cpo = reovim_base::option_values::CPOPTIONS
+        .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
+    let mut command = [0u8; 30];
+    for from in curbuf
+        .replace(buf::KEYMAP_ENTRIES, None)
+        .iter()
+        .flat_map(|entries| entries.iter())
+    {
+        format_keymap_cmd(&mut command, from, None);
+        if let Ok(argument) = CStr::from_bytes_until_nul(&command) {
+            super::mapping::map_from_argument(super::mapping::MapKind::Unmap, argument, 32);
         }
-        reovim_keymap_ga_clear(&mut *array_ptr);
-        drop(c_only_cpo);
-        crate::garray::clear(array_ptr);
-        curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !2);
-        redraw();
     }
+    drop(c_only_cpo);
+    curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !2);
+    redraw();
 }
 pub fn reovim_keymap_init() -> *mut u8 {
     let mut curbuf = curbuf_live_mut();
@@ -833,67 +800,36 @@ pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
         error(c"E105: Using :loadkeymap not in a sourced file");
         return;
     };
-    // SAFETY: The array of the current buffer holds its entries, whose texts it owns.
-    unsafe {
-        reovim_keymap_unload();
-        let mut curbuf = curbuf_live_mut();
-        curbuf.write(buf::KEYMAP_STATE, 0);
-        curbuf.write(
-            buf::KEYMAP_ENTRIES,
-            GArray {
-                len: 0,
-                maxlen: 0,
-                itemsize: core::mem::size_of::<KeymapEntry>() as i32,
-                growsize: 20,
-                data: ptr::null_mut(),
-            },
-        );
-        let array_ptr = curbuf.field_ptr(buf::KEYMAP_ENTRIES);
-        let c_only_cpo = reovim_base::option_values::CPOPTIONS
-            .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
-        while let Some(line) = source.next_line(0, 0, true) {
-            if let Some((from, to)) = parse_keymap_line(line.to_bytes()) {
-                match validate_keymap_pair(from, to) {
-                    Ok(()) => {
-                        crate::garray::grow(array_ptr, 1);
-                        let entry = (*array_ptr)
-                            .data
-                            .cast::<KeymapEntry>()
-                            .add((*array_ptr).len as usize);
-                        (*array_ptr).len += 1;
-                        (*entry).from = crate::input::save_string(from.as_ptr(), from.len());
-                        (*entry).to = crate::input::save_string(to.as_ptr(), to.len());
-                    }
-                    Err(KeymapPairError::EmptyTarget) => {
-                        error(c"E791: Empty keymap entry");
-                    }
-                    Err(KeymapPairError::EmptyFrom | KeymapPairError::TooLong) => {}
+    reovim_keymap_unload();
+    curbuf_live_mut().write(buf::KEYMAP_STATE, 0);
+    let c_only_cpo = reovim_base::option_values::CPOPTIONS
+        .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
+    let mut entries = Vec::new();
+    while let Some(line) = source.next_line(0, 0, true) {
+        if let Some((from, to)) = parse_keymap_line(line.to_bytes()) {
+            match validate_keymap_pair(from, to) {
+                Ok(()) => entries.push((Box::<[u8]>::from(from), Box::<[u8]>::from(to))),
+                Err(KeymapPairError::EmptyTarget) => {
+                    error(c"E791: Empty keymap entry");
                 }
+                Err(KeymapPairError::EmptyFrom | KeymapPairError::TooLong) => {}
             }
         }
-        let entries = if (*array_ptr).data.is_null() || (*array_ptr).len <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(
-                (*array_ptr).data.cast::<KeymapEntry>(),
-                (*array_ptr).len as usize,
-            )
-        };
-        let mut buffer = [0u8; 211];
-        for entry in entries {
-            format_keymap_cmd(
-                &mut buffer,
-                CStr::from_ptr(entry.from.cast()).to_bytes(),
-                Some(CStr::from_ptr(entry.to.cast()).to_bytes()),
-            );
-            if let Ok(argument) = CStr::from_bytes_until_nul(&buffer) {
-                super::mapping::map_from_argument(super::mapping::MapKind::Map, argument, 32);
-            }
-        }
-        drop(c_only_cpo);
-        curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) | 2);
-        redraw();
     }
+    let mut buffer = [0u8; 211];
+    for (from, to) in &entries {
+        format_keymap_cmd(&mut buffer, from, Some(to));
+        if let Ok(argument) = CStr::from_bytes_until_nul(&buffer) {
+            super::mapping::map_from_argument(super::mapping::MapKind::Map, argument, 32);
+        }
+    }
+    drop(c_only_cpo);
+    // Only what is mapped is needed again: it is what unloading the keymap takes away.
+    let mapped = entries.into_iter().map(|(from, _)| from).collect();
+    let mut curbuf = curbuf_live_mut();
+    drop(curbuf.replace(buf::KEYMAP_ENTRIES, Some(mapped)));
+    curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) | 2);
+    redraw();
 }
 /// `get_keymap_str()`: puts the name of the keymap of `window` in the `%s` of `format` and that in
 /// `output`. The bytes it has, 0 when no keymap is in use or there is no room.

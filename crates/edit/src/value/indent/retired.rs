@@ -67,10 +67,6 @@ const FO_Q_COMS: i32 = b'q' as i32;
 pub(crate) const W_CURSOR: usize = 136;
 pub(super) const W_P_BRIOPT: usize = 816;
 pub(crate) const B_ML_LINE_COUNT: usize = reovim_state::typed_refs::buf::LINES.offset();
-pub(super) const B_ML_LINE_PTR: usize = crate::storage::memline::LINES_OFFSET
-    + core::mem::offset_of!(crate::storage::memline::Lines, text);
-/// `b_p_script_ctx[kBufOptIndentexpr]`.
-pub(super) const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
 pub(crate) use crate::value::abi_types::B_P_AI;
 pub(crate) use crate::value::abi_types::B_P_LISP;
 pub(crate) const B_P_LOP: usize = 10552;
@@ -131,15 +127,6 @@ fn schedule_curbuf_redraw(kind: CurbufRedrawKind) {
 }
 
 // reovim_indent_edit_host
-pub(super) use crate::storage::memline::native::{
-    ml_get_buf as native_edit_line, ml_get_buf_len as native_edit_len,
-};
-pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
-    let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) else {
-        return 0;
-    };
-    buf_ref.live().map_or(0, |buffer| buffer.changedtick())
-}
 pub(super) extern "C" fn native_edit_format() -> bool {
     has_format_option(FO_Q_COMS)
 }
@@ -216,7 +203,6 @@ pub(super) extern "C" fn native_edit_redraw_invalid() {
 pub(super) fn native_edit_vartabs(stops: &CStr) {
     crate::options::set_direct(OPT_VARTABSTOP, GivenValue::Text(stops), OPT_LOCAL, 0);
 }
-pub(super) use crate::storage::undo::retired::entry_u_clearline as native_edit_undo_clear;
 /// `emsg_text_too_long()`.
 pub(super) use options::emsg_text_too_long as native_text_too_long;
 

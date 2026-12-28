@@ -227,14 +227,8 @@ pub(crate) mod host {
     }
     /// The name of the alternate file; `None`, with an error when `errors`, when there is none.
     pub(crate) fn alternate_filename(errors: bool) -> Option<RegisterLine> {
-        let name = crate::value::window::reovim_getaltfname(errors);
-        if name.is_null() {
-            return None;
-        }
-        // SAFETY: the name belongs to a buffer and is copied before anything runs.
-        Some(RegisterLine::new(
-            unsafe { CStr::from_ptr(name.cast()) }.to_bytes(),
-        ))
+        crate::value::window::alternate_file_name(errors)
+            .map(|name| RegisterLine::new(name.to_bytes()))
     }
     pub(crate) fn set_search_pattern(text: &[u8]) {
         let pattern = &text[..memchr::memchr(0, text).unwrap_or(text.len())];

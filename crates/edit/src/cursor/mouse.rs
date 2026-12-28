@@ -402,59 +402,56 @@ fn horizontal(left: i32) -> bool {
     super::reovim_set_leftcol(left)
 }
 fn mouse_position(p: &mut Position) -> i32 {
-    // SAFETY: Single-threaded editor runtime; mouse globals and window list are live.
-    unsafe {
-        let mut grid = reovim_base::editor_globals::mouse_grid();
-        let mut row = reovim_base::editor_globals::mouse_row();
-        let mut col = reovim_base::editor_globals::mouse_col();
-        if row < 0 || col < 0 {
-            return 0;
-        }
-        let Some(win) = inner(&mut grid, &mut row, &mut col) else {
-            return 0;
-        };
-        let wr = row;
-        let wc = col;
-        let past = reovim_mouse_comp_pos(win, &mut row, &mut col, &mut p.line);
-        let offset = super::viewport::col_off(win);
-        if !past
-            && *win.text_ptr(reovim_state::typed_refs::win::STATUSCOLUMN) != 0
-            && (if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
-                wc >= win.view_width() - offset
-            } else {
-                wc < offset
-            })
-        {
-            return 0x1000;
-        }
-        let height = win.view_height();
-        if wr >= height + win.status_height() {
-            let bottom = crate::value::window::host::rows_val()
-                - crate::value::window::host::command_height_val() as i32;
-            return if reovim_base::editor_globals::mouse_grid() <= 1
-                && reovim_base::editor_globals::mouse_row() < bottom
-                && reovim_base::editor_globals::mouse_row()
-                    >= bottom - crate::value::window::reovim_global_stl_height()
-            {
-                2
-            } else {
-                0
-            };
-        } else if wr >= height {
-            return 2;
-        }
-        if wr < 0 && wr + win.bar_height() >= 0 {
-            return 0x800;
-        }
-        if wc >= win.view_width() {
-            return 4;
-        }
-        if Some(win.raw()) != crate::value::window::host::curwin_live().map(|cw| cw.raw()) || past {
-            return 0;
-        }
-        p.col = vcol2col(win, p.line, col, Some(&mut p.extra));
-        1
+    let mut grid = reovim_base::editor_globals::mouse_grid();
+    let mut row = reovim_base::editor_globals::mouse_row();
+    let mut col = reovim_base::editor_globals::mouse_col();
+    if row < 0 || col < 0 {
+        return 0;
     }
+    let Some(win) = inner(&mut grid, &mut row, &mut col) else {
+        return 0;
+    };
+    let wr = row;
+    let wc = col;
+    let past = reovim_mouse_comp_pos(win, &mut row, &mut col, &mut p.line);
+    let offset = super::viewport::col_off(win);
+    if !past
+        && win.first_byte(reovim_state::typed_refs::win::STATUSCOLUMN) != 0
+        && (if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
+            wc >= win.view_width() - offset
+        } else {
+            wc < offset
+        })
+    {
+        return 0x1000;
+    }
+    let height = win.view_height();
+    if wr >= height + win.status_height() {
+        let bottom = crate::value::window::host::rows_val()
+            - crate::value::window::host::command_height_val() as i32;
+        return if reovim_base::editor_globals::mouse_grid() <= 1
+            && reovim_base::editor_globals::mouse_row() < bottom
+            && reovim_base::editor_globals::mouse_row()
+                >= bottom - crate::value::window::reovim_global_stl_height()
+        {
+            2
+        } else {
+            0
+        };
+    } else if wr >= height {
+        return 2;
+    }
+    if wr < 0 && wr + win.bar_height() >= 0 {
+        return 0x800;
+    }
+    if wc >= win.view_width() {
+        return 4;
+    }
+    if Some(win.raw()) != crate::value::window::host::curwin_live().map(|cw| cw.raw()) || past {
+        return 0;
+    }
+    p.col = vcol2col(win, p.line, col, Some(&mut p.extra));
+    1
 }
 fn check_grid(col: &mut i32, flags: &mut i32) {
     let win = crate::value::window::host::curwin_live().expect("live curwin");

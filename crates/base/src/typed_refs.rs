@@ -431,6 +431,9 @@ macro_rules! link_from {
 }
 link_from!(BufferTag, WindowTag, SynBlockTag);
 
+/// The left sides of the mappings that a keymap made.
+pub type MappedKeys = Box<[Box<[u8]>]>;
+
 /// The type of a field that is itself a record with typed fields.
 pub struct Inline<Tag>(PhantomData<Tag>);
 
@@ -1938,16 +1941,17 @@ pub mod buf {
     pub const MARKS_READ: FieldOffset<BufferTag, bool> = FieldOffset::new(7740);
     /// `b_scanned`: insert mode completion has read the buffer.
     pub const SCANNED: FieldOffset<BufferTag, bool> = FieldOffset::new(7832);
-    /// `b_kmap_ga`: the entries of 'keymap'.
-    pub const KEYMAP_ENTRIES: FieldOffset<BufferTag, crate::garray::GArray> =
+    /// `b_kmap_ga`: what the 'keymap' of the buffer maps, to take the mappings away again.
+    pub const KEYMAP_ENTRIES: FieldOffset<BufferTag, Option<super::MappedKeys>> =
         FieldOffset::new(window::CLEANUP_B_KMAP_GA);
     /// `b_ind_level` to `b_ind_pragma`: the values of 'cinoptions'.
     pub const INDENT_RULES: FieldOffset<BufferTag, [i32; 37]> = FieldOffset::new(10952);
     /// `b_ml`, whose type is in the storage crate.
     pub const MEMLINE: FieldOffset<BufferTag, c_void> = FieldOffset::new(8);
-    /// Where 'formatexpr' and 'includeexpr' were set.
+    /// Where 'formatexpr', 'includeexpr' and 'indentexpr' were set.
     pub const FORMATEXPR_CONTEXT: FieldOffset<BufferTag, oc::OptionContext> = context(36);
     pub const INCLUDEEXPR_CONTEXT: FieldOffset<BufferTag, oc::OptionContext> = context(46);
+    pub const INDENTEXPR_CONTEXT: FieldOffset<BufferTag, oc::OptionContext> = context(47);
     const fn context(option: usize) -> FieldOffset<BufferTag, oc::OptionContext> {
         FieldOffset::new(
             oc::BUFFER_SCRIPT_CONTEXTS + option * core::mem::size_of::<oc::OptionContext>(),

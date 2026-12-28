@@ -194,8 +194,7 @@ pub fn reovim_jump_to_mouse(mut flags: i32, inclusive: Option<&mut bool>, button
                 wp = host::cmdwin_live().expect("the command-line window is open");
             }
             if drag_win.is_none() || flags & 0x20 != 0 {
-                // SAFETY: `wp` is a live window that was found just now.
-                unsafe { crate::value::window::control::reovim_win_enter(wp.as_ptr(), true) };
+                crate::value::window::control::enter(wp);
             }
             if curwin().raw() != old {
                 let cur = curwin();

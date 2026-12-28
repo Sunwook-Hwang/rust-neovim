@@ -661,13 +661,11 @@ fn has_at_least_chars(idx: &BufferWordIndex, entry: &WordEntry, min_chars: usize
     if bytes.is_ascii() {
         return true;
     }
-    let base = idx.word_ptr(entry);
+    let arabic = reovim_base::live_state::arabic_shaping();
     let mut i = 0usize;
     let mut count = 0usize;
     while i < bytes.len() {
-        // SAFETY: `idx.word_ptr(entry)` is NUL-terminated at `bytes.len()` inside `idx.arena`.
-        let clen = (unsafe { crate::grapheme::reovim_utfc_ptr2len(base.add(i)) } as usize)
-            .clamp(1, bytes.len() - i);
+        let clen = crate::cursor::cluster_len_in_cstr(bytes, i, arabic).clamp(1, bytes.len() - i);
         count += 1;
         if count >= min_chars {
             return true;
@@ -818,11 +816,8 @@ pub(crate) fn next_match(
     let prefix_single_cluster = if query.pattern.is_empty() {
         true
     } else if query.pattern.len() <= 16 {
-        let mut stack = [0u8; 17];
-        stack[..query.pattern.len()].copy_from_slice(query.pattern);
-        // SAFETY: `stack` is NUL-terminated after the copied pattern.
-        let len = unsafe { crate::grapheme::reovim_utfc_ptr2len(stack.as_ptr()) };
-        len as usize >= query.pattern.len()
+        let arabic = reovim_base::live_state::arabic_shaping();
+        crate::cursor::cluster_len_in_cstr(query.pattern, 0, arabic) >= query.pattern.len()
     } else {
         false
     };

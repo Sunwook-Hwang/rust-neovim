@@ -64,11 +64,6 @@ pub(super) use crate::message::reovim_msgmore as msgmore;
 pub(super) use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 pub(super) use crate::value::textobject_retired::startPS;
 
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn cmdmod() -> *mut i32 {
-    crate::startup::globals_retired::cmdmod.get().cast()
-}
 /// `FORWARD` (vim_defs.h).
 pub(super) const FORWARD: i32 = 1;
 /// `INDENT_SET` (indent.h).

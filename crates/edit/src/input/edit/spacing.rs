@@ -1,242 +1,240 @@
 //! Tab insertion composes Rust input/indent/memline ownership without a Native controller hop.
-use super::{buffer, cursor, set_cursor_col, text::CharacterSizeContext};
+use super::{cursor, set_cursor_col};
 use crate::cursor::plines::LineCells;
-use core::ptr;
-use reovim_state::typed_refs::BufferRef;
-/// `offsetof(buf_T,b_p_sw)`.
-pub(crate) const SHIFT: usize = 10624;
-/// `offsetof(buf_T,b_p_sts)`.
-pub(crate) const SOFT: usize = 10648;
-/// `offsetof(buf_T,b_p_et)`.
-pub(crate) const EXPAND: usize = 10388;
+use reovim_state::typed_refs::LiveWindow;
 pub(super) fn shift() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is a live initialized `buf_T`.
     let curbuf = crate::cursor::curbuf();
     crate::value::indent_options::get_sw_value(curbuf)
 }
 pub(super) fn soft() -> i32 {
     crate::value::indent_options::get_sts_value()
 }
+/// The blanks before the cursor after tabs took their place.
+#[derive(Default)]
+struct TabRun {
+    /// The first byte that became a tab, `None` when all of them were tabs.
+    changed_from: Option<usize>,
+    /// The end of the tabs and of the spaces that stay behind them.
+    end: usize,
+    /// The spaces behind the tabs; -1 when the last tab is one too many.
+    spaces: i32,
+}
+
+/// Puts tabs over the blanks of `text`, a line with its NUL, from the byte `at` in the cell `vcol` as
+/// far as they fit before the cell `wanted`.
+fn put_tabs(
+    window: LiveWindow<'_>,
+    text: &mut [u8],
+    mut at: usize,
+    mut vcol: i32,
+    wanted: i32,
+) -> TabRun {
+    let mut changed_from = None;
+    let mut tab = LineCells::new(window, 0, b"\t\0", 0);
+    while let Some(b' ' | b'\t') = text.get(at) {
+        let width = tab.width(vcol);
+        if vcol + width > wanted {
+            break;
+        }
+        if text[at] != b'\t' {
+            text[at] = b'\t';
+            changed_from.get_or_insert(at);
+        }
+        at += 1;
+        vcol += width;
+    }
+    let mut spaces = 0;
+    if changed_from.is_some() {
+        let mut blanks = LineCells::new(window, 0, text, at);
+        while vcol < wanted && blanks.byte() == b' ' {
+            vcol += blanks.width(vcol);
+            blanks.advance_byte();
+            spaces += 1;
+        }
+        if vcol > wanted {
+            spaces -= 1;
+        }
+    }
+    TabRun {
+        changed_from,
+        end: at.wrapping_add_signed(spaces as isize),
+        spaces,
+    }
+}
+
 /// Handle `<Tab>` insertion in Insert/Replace mode.
 pub fn reovim_ins_tab() -> bool {
-    // SAFETY: Single-threaded editor runtime; current buffer/window and insert services are live.
-    unsafe {
-        let curbuf = crate::cursor::curbuf();
-        if super::with_edit_state(|s| s.insstart_blank_vcol)
-            == crate::input::edit::movement::MAX_COLUMN
-            && cursor().line == reovim_base::editor_globals::INSSTART.get().line
-        {
-            let vcol = super::ui::reovim_get_nolist_virtcol();
-            super::with_edit_state(|s| s.insstart_blank_vcol = vcol);
-        }
-        if super::arrow::reovim_echeck_abbr(265) {
-            return false;
-        }
-        let in_indent = crate::value::indent::reovim_inindent(0);
-        if in_indent {
-            super::with_edit_state(|s| s.can_cindent = false);
-        }
-        if *buffer().add(EXPAND).cast::<i32>() == 0
-            && !(reovim_base::option_values::SMARTTAB.get()
-                && in_indent
-                && match &*curbuf.tabstops() {
-                    [] => {
-                        curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
-                            != i64::from(shift())
-                    }
-                    [first] => *first != shift(),
-                    _ => true,
-                })
-            && curbuf.soft_tabstops().is_empty()
-            && soft() == 0
-        {
-            return true;
-        }
-        if !super::arrow::reovim_stop_arrow() {
-            return true;
-        }
-        reovim_base::editor_globals::set_did_ai(false);
-        reovim_base::editor_globals::set_did_si(false);
-        reovim_base::editor_globals::set_can_si(false);
-        reovim_base::editor_globals::set_can_si_back(false);
-        crate::input::buffer::append_to_redobuff(b"\t");
-        let mut padding = if reovim_base::option_values::SMARTTAB.get() && in_indent {
-            let width = shift();
-            width - super::ui::reovim_get_nolist_virtcol() % width
-        } else if !curbuf.soft_tabstops().is_empty()
-            || curbuf.read(reovim_state::typed_refs::buf::SOFT_TABSTOP) != 0
-        {
-            crate::render::tabstop_padding(
-                super::ui::reovim_get_nolist_virtcol(),
-                i64::from(soft()),
-                &curbuf.soft_tabstops(),
-            )
-        } else {
-            crate::render::tabstop_padding(
-                super::ui::reovim_get_nolist_virtcol(),
-                curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                &curbuf.tabstops(),
-            )
-        };
-        crate::storage::change::insert_char(32);
-        loop {
-            padding -= 1;
-            if padding <= 0 {
-                break;
-            }
-            if reovim_base::live_state::mode_state() & 0x200 != 0 {
-                crate::storage::change::insert_char(32);
-            } else {
-                crate::storage::change::insert_text(b" ");
-                if reovim_base::live_state::mode_state() & 0x100 != 0 {
-                    super::reovim_replace_push_nul();
-                }
-            }
-        }
-        if *buffer().add(EXPAND).cast::<i32>() == 0
-            && (!curbuf.soft_tabstops().is_empty()
-                || soft() > 0
-                || (reovim_base::option_values::SMARTTAB.get() && in_indent))
-        {
-            let mut saved_line = ptr::null_mut();
-            // Virtual Replace mode edits a copy of the line, and moves this copy of the cursor in it.
-            let mut target = cursor();
-            let mut change_column = -1;
-            let saved_list = crate::cursor::win_read(
-                crate::cursor::curwin(),
-                reovim_state::typed_refs::win::LIST,
-            );
-            let mut p;
-            if reovim_base::live_state::mode_state() & 0x200 != 0 {
-                let line = super::arrow::current_line();
-                let length = crate::storage::memline::reovim_ml_length(cursor().line);
-                saved_line = crate::allocation::reovim_xstrnsave(line, length as usize);
-                p = saved_line.add(target.col as usize);
-            } else {
-                p = super::lifecycle::cursor_text();
-            }
-            if !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
-                crate::cursor::win_write(
-                    crate::cursor::curwin(),
-                    reovim_state::typed_refs::win::LIST,
-                    0,
-                );
-            }
-            let mut first = cursor();
-            while first.col > 0 && matches!(*p.sub(1), b' ' | b'\t') {
-                first.col -= 1;
-                p = p.sub(1);
-            }
-            if reovim_base::live_state::mode_state() & 0x100 != 0
-                && first.line == reovim_base::editor_globals::INSSTART.get().line
-                && first.col < reovim_base::editor_globals::INSSTART.get().col
-            {
-                p = p.add((reovim_base::editor_globals::INSSTART.get().col - first.col) as usize);
-                first.col = reovim_base::editor_globals::INSSTART.get().col;
-            }
-            let mut vcol = 0;
-            let mut wanted = 0;
-            crate::input::edit::lifecycle::virtual_column(
-                crate::cursor::curwin(),
-                &mut first,
-                Some(&mut vcol),
-                None,
-                None,
-            );
-            crate::input::edit::lifecycle::virtual_column(
-                crate::cursor::curwin(),
-                &mut target,
-                Some(&mut wanted),
-                None,
-                None,
-            );
-            let mut tab = LineCells::new(crate::cursor::curwin(), 0, b"\t\0", 0);
-            while matches!(*p, b' ' | b'\t') {
-                let width = tab.width(vcol);
-                if vcol + width > wanted {
-                    break;
-                }
-                if *p != 9 {
-                    *p = 9;
-                    if change_column < 0 {
-                        change_column = first.col;
-                        if first.line == reovim_base::editor_globals::INSSTART.get().line
-                            && first.col < reovim_base::editor_globals::INSSTART.get().col
-                        {
-                            reovim_base::editor_globals::INSSTART.update(|p| p.col = first.col);
-                        }
-                    }
-                }
-                first.col += 1;
-                p = p.add(1);
-                vcol += width;
-            }
-            if change_column >= 0 {
-                let mut replace_offset = 0;
-                let rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes_with_nul();
-                let mut blanks = LineCells::new(crate::cursor::curwin(), 0, rest, 0);
-                while vcol < wanted && blanks.byte() == b' ' {
-                    vcol += blanks.width(vcol);
-                    blanks.advance_byte();
-                    p = p.add(1);
-                    replace_offset += 1;
-                }
-                if vcol > wanted {
-                    p = p.sub(1);
-                    replace_offset -= 1;
-                }
-                first.col += replace_offset;
-                let removed = target.col - first.col;
-                if removed > 0 {
-                    if reovim_base::live_state::mode_state() & 0x200 == 0 {
-                        // `p` is at column `first.col` of the line, and points into it no longer.
-                        crate::storage::memline::replace_in_line(
-                            &mut crate::value::indent::current_buffer_mut(),
-                            first.line,
-                            first.col as usize..target.col as usize,
-                            b"",
-                        );
-                        crate::storage::change::inserted_bytes(
-                            first.line,
-                            change_column,
-                            target.col - change_column,
-                            first.col - change_column,
-                        );
-                    } else {
-                        let length = core::ffi::CStr::from_ptr(p.add(removed as usize).cast())
-                            .to_bytes()
-                            .len()
-                            + 1;
-                        ptr::copy(p.add(removed as usize), p, length);
-                    }
-                    if reovim_base::live_state::mode_state() & 0x100 != 0
-                        && reovim_base::live_state::mode_state() & 0x200 == 0
-                    {
-                        for _ in 0..removed {
-                            super::reovim_replace_join(replace_offset);
-                        }
-                    }
-                }
-                target.col -= removed;
-                if reovim_base::live_state::mode_state() & 0x200 == 0 {
-                    set_cursor_col(target.col);
-                } else {
-                    super::lifecycle::reovim_backspace_until_column(change_column);
-                    crate::storage::change::insert_bytes(core::slice::from_raw_parts(
-                        saved_line.add(change_column as usize),
-                        (target.col - change_column) as usize,
-                    ));
-                }
-            }
-            if reovim_base::live_state::mode_state() & 0x200 != 0 {
-                crate::allocation::reovim_xfree(saved_line.cast());
-            }
-            crate::cursor::win_write(
-                crate::cursor::curwin(),
-                reovim_state::typed_refs::win::LIST,
-                saved_list,
-            );
-        }
-        false
+    let curbuf = crate::cursor::curbuf();
+    if super::with_edit_state(|s| s.insstart_blank_vcol) == crate::input::edit::movement::MAX_COLUMN
+        && cursor().line == reovim_base::editor_globals::INSSTART.get().line
+    {
+        let vcol = super::ui::reovim_get_nolist_virtcol();
+        super::with_edit_state(|s| s.insstart_blank_vcol = vcol);
     }
+    if super::arrow::reovim_echeck_abbr(265) {
+        return false;
+    }
+    let in_indent = crate::value::indent::reovim_inindent(0);
+    if in_indent {
+        super::with_edit_state(|s| s.can_cindent = false);
+    }
+    if curbuf.read(reovim_state::typed_refs::buf::EXPANDTAB) == 0
+        && !(reovim_base::option_values::SMARTTAB.get()
+            && in_indent
+            && match &*curbuf.tabstops() {
+                [] => {
+                    curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) != i64::from(shift())
+                }
+                [first] => *first != shift(),
+                _ => true,
+            })
+        && curbuf.soft_tabstops().is_empty()
+        && soft() == 0
+    {
+        return true;
+    }
+    if !super::arrow::reovim_stop_arrow() {
+        return true;
+    }
+    reovim_base::editor_globals::set_did_ai(false);
+    reovim_base::editor_globals::set_did_si(false);
+    reovim_base::editor_globals::set_can_si(false);
+    reovim_base::editor_globals::set_can_si_back(false);
+    crate::input::buffer::append_to_redobuff(b"\t");
+    let mut padding = if reovim_base::option_values::SMARTTAB.get() && in_indent {
+        let width = shift();
+        width - super::ui::reovim_get_nolist_virtcol() % width
+    } else if !curbuf.soft_tabstops().is_empty()
+        || curbuf.read(reovim_state::typed_refs::buf::SOFT_TABSTOP) != 0
+    {
+        crate::render::tabstop_padding(
+            super::ui::reovim_get_nolist_virtcol(),
+            i64::from(soft()),
+            &curbuf.soft_tabstops(),
+        )
+    } else {
+        crate::render::tabstop_padding(
+            super::ui::reovim_get_nolist_virtcol(),
+            curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
+            &curbuf.tabstops(),
+        )
+    };
+    crate::storage::change::insert_char(32);
+    loop {
+        padding -= 1;
+        if padding <= 0 {
+            break;
+        }
+        if reovim_base::live_state::mode_state() & 0x200 != 0 {
+            crate::storage::change::insert_char(32);
+        } else {
+            crate::storage::change::insert_text(b" ");
+            if reovim_base::live_state::mode_state() & 0x100 != 0 {
+                super::reovim_replace_push_nul();
+            }
+        }
+    }
+    if curbuf.read(reovim_state::typed_refs::buf::EXPANDTAB) == 0
+        && (!curbuf.soft_tabstops().is_empty()
+            || soft() > 0
+            || (reovim_base::option_values::SMARTTAB.get() && in_indent))
+    {
+        let window = crate::cursor::curwin();
+        // Virtual Replace mode edits a copy of the line, and moves this copy of the cursor in it.
+        let mut target = cursor();
+        let virtual_replace = reovim_base::live_state::mode_state() & 0x200 != 0;
+        let mut copy = if virtual_replace {
+            crate::cursor::with_buf_line_cstr(curbuf, target.line, <[u8]>::to_vec)
+        } else {
+            Vec::new()
+        };
+        let saved_list = window.read(reovim_state::typed_refs::win::LIST);
+        if !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
+            window
+                .to_mut()
+                .write(reovim_state::typed_refs::win::LIST, 0);
+        }
+        let mut first = target;
+        first.col = crate::cursor::with_buf_line(curbuf, target.line, |line| {
+            let before = &line[..(target.col as usize).min(line.len())];
+            let blanks = before
+                .iter()
+                .rev()
+                .take_while(|c| matches!(c, b' ' | b'\t'));
+            (before.len() - blanks.count()) as i32
+        });
+        let insert_start = reovim_base::editor_globals::INSSTART.get();
+        if reovim_base::live_state::mode_state() & 0x100 != 0
+            && first.line == insert_start.line
+            && first.col < insert_start.col
+        {
+            first.col = insert_start.col;
+        }
+        let mut vcol = 0;
+        let mut wanted = 0;
+        for (position, cells) in [(&mut first, &mut vcol), (&mut target, &mut wanted)] {
+            crate::input::edit::lifecycle::virtual_column(
+                window,
+                position,
+                Some(cells),
+                None,
+                None,
+            );
+        }
+        let mut run = TabRun::default();
+        let mut put = |text: &mut [u8]| {
+            run = put_tabs(window, text, first.col as usize, vcol, wanted);
+        };
+        if virtual_replace {
+            put(&mut copy);
+        } else {
+            crate::cursor::with_curbuf_line_cstr_mut(first.line, put);
+        }
+        if let Some(change_column) = run.changed_from {
+            let change_column = change_column as i32;
+            if first.line == insert_start.line && change_column < insert_start.col {
+                reovim_base::editor_globals::INSSTART.update(|p| p.col = change_column);
+            }
+            first.col = run.end as i32;
+            let removed = target.col - first.col;
+            if removed > 0 {
+                if virtual_replace {
+                    copy.drain(first.col as usize..target.col as usize);
+                } else {
+                    crate::storage::memline::replace_in_line(
+                        &mut crate::value::indent::current_buffer_mut(),
+                        first.line,
+                        first.col as usize..target.col as usize,
+                        b"",
+                    );
+                    crate::storage::change::inserted_bytes(
+                        first.line,
+                        change_column,
+                        target.col - change_column,
+                        first.col - change_column,
+                    );
+                    if reovim_base::live_state::mode_state() & 0x100 != 0 {
+                        for _ in 0..removed {
+                            super::reovim_replace_join(run.spaces);
+                        }
+                    }
+                }
+            }
+            target.col -= removed;
+            if virtual_replace {
+                super::lifecycle::reovim_backspace_until_column(change_column);
+                crate::storage::change::insert_bytes(
+                    &copy[change_column as usize..target.col as usize],
+                );
+            } else {
+                set_cursor_col(target.col);
+            }
+        }
+        crate::cursor::win_write(
+            crate::cursor::curwin(),
+            reovim_state::typed_refs::win::LIST,
+            saved_list,
+        );
+    }
+    false
 }

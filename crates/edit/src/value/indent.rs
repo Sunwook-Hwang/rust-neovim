@@ -5,13 +5,6 @@ use core::ffi::CStr;
 use reovim_base::columns::Columns;
 mod host {
     use super::*;
-    #[inline(always)]
-    pub(super) fn cmd_flags() -> *const i32 {
-        crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast()
-    }
     pub(super) use crate::cursor::plines::chartabsize;
     pub(super) use crate::cursor::viewport::col_off;
     pub(super) use crate::cursor::viewport::col_off2;
@@ -44,8 +37,6 @@ macro_rules! export {
     };
 }
 use crate::cursor::field;
-use crate::cursor::load;
-use crate::cursor::plines::retired::character_at;
 use crate::cursor::{
     cluster_len_in_cstr, curbuf, replace_curbuf_line, with_buf_line, with_line_walker,
 };
@@ -498,128 +489,117 @@ thread_local! {
 
 /// The cells that 'breakindent' puts before the wrapped part of `line_cstr` in `win`.
 pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 {
-    let w = win.as_ptr();
-    // SAFETY: `WindowRef` guarantees `w` and its buffer are live; `line_cstr` is NUL-terminated.
-    unsafe {
-        let b = win.read(reovim_state::typed_refs::win::BUFFER);
-        let effective = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - host::col_off(win)
-            + host::col_off2(win);
-        let column = win.read(reovim_state::typed_refs::win::BRIOPT_VCOL);
-        let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
-        let live_buf =
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr()).as_live();
-        let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
-        let display_width = crate::value::mbyte::display_width_key();
-        let vartabstop = live_buf.tabstops();
-        let key = BreakindentKey {
-            buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr())
-                .read(reovim_state::typed_refs::buf::NUMBER),
-            changedtick: retired::native_edit_tick(b.as_ptr()),
-            tabstop: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr())
-                .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-            vartabstop,
-            listopt,
-            no_tabstop: win.read(reovim_state::typed_refs::win::LIST) != 0
-                && win
-                    .read(reovim_state::typed_refs::win::LIST_CHAR_STATE)
-                    .tab1
-                    == 0,
-            display_width,
+    let effective = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - host::col_off(win)
+        + host::col_off2(win);
+    let column = win.read(reovim_state::typed_refs::win::BRIOPT_VCOL);
+    let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
+    let live_buf = win.buffer().expect("a window shows a buffer");
+    let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
+    let display_width = crate::value::mbyte::display_width_key();
+    let vartabstop = live_buf.tabstops();
+    let key = BreakindentKey {
+        buffer_number: live_buf.number(),
+        changedtick: live_buf.changedtick(),
+        tabstop: live_buf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
+        vartabstop,
+        listopt,
+        no_tabstop: win.read(reovim_state::typed_refs::win::LIST) != 0
+            && win
+                .read(reovim_state::typed_refs::win::LIST_CHAR_STATE)
+                .tab1
+                == 0,
+        display_width,
+    };
+    let line_bytes = line_cstr.to_bytes_with_nul();
+    let (indent, list) = BRI_CACHE.with(|slot| {
+        let mut cache = slot.borrow_mut();
+        // Match the upstream line cache. Regex options only affect compilation
+        // when the cached indent is recomputed, not when it is read.
+        let is_same_pattern = |cached: &[u8]| {
+            if has_local_flp {
+                live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FORMATLIST) == cached
+            } else {
+                reovim_base::option_values::FORMATLISTPAT.is(cached)
+            }
         };
-        let line_bytes = line_cstr.to_bytes_with_nul();
-        let (indent, list) = BRI_CACHE.with(|slot| {
-            let mut cache = slot.borrow_mut();
-            // Match the upstream line cache. Regex options only affect compilation
-            // when the cached indent is recomputed, not when it is read.
-            let is_same_pattern = |cached: &[u8]| {
-                if has_local_flp {
-                    live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FORMATLIST) == cached
-                } else {
-                    reovim_base::option_values::FORMATLISTPAT.is(cached)
-                }
+        if !cache.matches(&key, line_bytes, is_same_pattern) {
+            let global_flp = reovim_base::option_values::FORMATLISTPAT.read();
+            let flp = if has_local_flp {
+                live_buf
+                    .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
+                    .unwrap_or_default()
+            } else {
+                global_flp
             };
-            if !cache.matches(&key, line_bytes, is_same_pattern) {
-                let global_flp = reovim_base::option_values::FORMATLISTPAT.read();
-                let flp = if has_local_flp {
-                    live_buf
-                        .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
-                        .unwrap_or_default()
+            if column == 0 {
+                cache.indent = if key.no_tabstop {
+                    indent_size_no_ts(line_cstr.to_bytes())
                 } else {
-                    global_flp
+                    indent_size_ts_bytes(line_cstr.to_bytes(), key.tabstop, &key.vartabstop)
                 };
-                if column == 0 {
-                    cache.indent = if key.no_tabstop {
-                        indent_size_no_ts(line_cstr.to_bytes())
-                    } else {
-                        indent_size_ts_bytes(line_cstr.to_bytes(), key.tabstop, &key.vartabstop)
-                    };
-                }
-                cache.update(key, line_bytes, flp.to_bytes());
+            }
+            cache.update(key, line_bytes, flp.to_bytes());
 
-                if listopt != 0 && column == 0 {
-                    drop(cache);
-                    if let Some(prog) = breakindent_flp_prog(&flp) {
-                        let mut reg = crate::regex::Match::new(Some(prog.clone()), false);
-                        let matched = reg.is_match(line_cstr);
-                        if !reg.prog.as_ref().is_some_and(|now| now.is(&prog)) {
-                            // The engine fallback compiled another program. nvim starts from
-                            // the pattern on every use, so this one is not reused.
-                            BRI_FLP_PROG.with_borrow_mut(|c| {
-                                c.prog = reg.prog.take();
-                                c.embeds_state = true;
-                            });
-                        }
-                        if matched {
-                            if listopt > 0 {
-                                slot.borrow_mut().list = listopt;
-                            } else {
-                                let (start, end) = reg.range(0).unwrap_or_default();
-                                let text = line_cstr.to_bytes_with_nul();
-                                let arabic = crate::value::mbyte::arabic_shaping();
-                                let mut at = start;
-                                let mut width = 0;
-                                while at < end {
-                                    width += host::chartabsize(win, &text[at..], width);
-                                    at += cluster_len_in_cstr(text, at, arabic);
-                                }
-                                slot.borrow_mut().indent = width;
+            if listopt != 0 && column == 0 {
+                drop(cache);
+                if let Some(prog) = breakindent_flp_prog(&flp) {
+                    let mut reg = crate::regex::Match::new(Some(prog.clone()), false);
+                    let matched = reg.is_match(line_cstr);
+                    if !reg.prog.as_ref().is_some_and(|now| now.is(&prog)) {
+                        // The engine fallback compiled another program. nvim starts from
+                        // the pattern on every use, so this one is not reused.
+                        BRI_FLP_PROG.with_borrow_mut(|c| {
+                            c.prog = reg.prog.take();
+                            c.embeds_state = true;
+                        });
+                    }
+                    if matched {
+                        if listopt > 0 {
+                            slot.borrow_mut().list = listopt;
+                        } else {
+                            let (start, end) = reg.range(0).unwrap_or_default();
+                            let text = line_cstr.to_bytes_with_nul();
+                            let arabic = crate::value::mbyte::arabic_shaping();
+                            let mut at = start;
+                            let mut width = 0;
+                            while at < end {
+                                width += host::chartabsize(win, &text[at..], width);
+                                at += cluster_len_in_cstr(text, at, arabic);
                             }
+                            slot.borrow_mut().indent = width;
                         }
                     }
-                    cache = slot.borrow_mut();
                 }
+                cache = slot.borrow_mut();
             }
-            let indent = if column != 0 {
-                cache.list = 0;
-                column
-            } else {
-                cache
-                    .indent
-                    .wrapping_add(win.read(reovim_state::typed_refs::win::BRIOPT_SHIFT))
-            };
-            (indent, cache.list)
-        });
-        // The numbers of 'breakindentopt' can be any i32: like nvim, the sums wrap around.
-        let mut bri = indent.wrapping_add(host::col_off2(win));
-        if listopt > 0 {
-            bri = bri.wrapping_add(list);
         }
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::BRIOPT_SBR)
-        {
-            bri = bri.wrapping_sub(reovim_base::option_values::with_showbreak(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live(),
-                |text| crate::value::mbyte::screen_size(text.to_bytes()),
-            ));
-        }
-        let widest = effective.wrapping_sub(win.read(reovim_state::typed_refs::win::BRIOPT_MIN));
-        if bri < 0 {
-            0
-        } else if bri > widest {
-            widest.max(0)
+        let indent = if column != 0 {
+            cache.list = 0;
+            column
         } else {
-            bri
-        }
+            cache
+                .indent
+                .wrapping_add(win.read(reovim_state::typed_refs::win::BRIOPT_SHIFT))
+        };
+        (indent, cache.list)
+    });
+    // The numbers of 'breakindentopt' can be any i32: like nvim, the sums wrap around.
+    let mut bri = indent.wrapping_add(host::col_off2(win));
+    if listopt > 0 {
+        bri = bri.wrapping_add(list);
+    }
+    if win.read(reovim_state::typed_refs::win::BRIOPT_SBR) {
+        bri = bri.wrapping_sub(reovim_base::option_values::with_showbreak(win, |text| {
+            crate::value::mbyte::screen_size(text.to_bytes())
+        }));
+    }
+    let widest = effective.wrapping_sub(win.read(reovim_state::typed_refs::win::BRIOPT_MIN));
+    if bri < 0 {
+        0
+    } else if bri > widest {
+        widest.max(0)
+    } else {
+        bri
     }
 }
 export!(reovim_get_breakindent_win,(w:*mut c_void,line:*mut u8) -> i32 => get_breakindent_win(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live(), core::ffi::CStr::from_ptr(line.cast())));
@@ -694,64 +674,49 @@ pub fn f_lispindent(args: &[Value], ret: &mut Value) {
 }
 
 fn get_expr_indent() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and `indentexpr` eval state are live.
-    unsafe {
-        let sandbox = retired::native_edit_insecure();
-        let saved = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
-        let pos = cursor();
-        let want = crate::cursor::curwin().read(reovim_state::typed_refs::win::CURSWANT);
-        let setwant =
-            crate::cursor::curwin().read(reovim_state::typed_refs::win::SET_CURSWANT) != 0;
-        retired::native_edit_set_lnum(i64::from(cursor().line));
-        if sandbox {
-            reovim_base::editor_globals::adjust_sandbox(1);
-        }
-        let lock = reovim_base::live_state::TextLock::enter();
-        reovim_base::editor_globals::CURRENT_SCRIPT.set(load(
-            reovim_base::live_state::current_buffer_ptr(),
-            retired::B_P_SCRIPT_CTX_INDENTEXPR,
-        ));
-        let expr = crate::cursor::curbuf().text_ptr(reovim_state::typed_refs::buf::INDENTEXPR);
-        let expr_bytes = if expr.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(expr.cast()).to_bytes()
-        };
-        let copy = build_nul_prefix(expr_bytes, expr_bytes.len());
-        let mut indent = retired::eval_to_number(
-            core::ffi::CStr::from_bytes_until_nul(&copy).unwrap_or(c""),
-            true,
-        ) as i32;
-        if sandbox {
-            reovim_base::editor_globals::adjust_sandbox(-1);
-        }
-        drop(lock);
-        drop(saved);
-        let state = reovim_base::live_state::mode_state();
-        reovim_base::live_state::replace_mode_state(0x10);
-        set_cursor(pos);
-        crate::cursor::curwin()
-            .to_mut()
-            .write(reovim_state::typed_refs::win::CURSWANT, want);
-        crate::cursor::curwin().to_mut().write(
-            reovim_state::typed_refs::win::SET_CURSWANT,
-            i32::from(setwant),
-        );
-        crate::cursor::check_cursor_lnum(crate::cursor::curwin());
-        crate::cursor::check_cursor_col(crate::cursor::curwin());
-        reovim_base::live_state::replace_mode_state(state);
-        if reovim_base::editor_globals::did_throw() {
-            let has_t = reovim_base::option_values::DEBUG.has_flag(b't');
-            if !has_t || reovim_base::editor_globals::trylevel() == 0 {
-                retired::handle_did_throw();
-                reovim_base::editor_globals::set_did_throw(false);
-            }
-        }
-        if indent < 0 {
-            indent = retired::entry_get_indent_lnum(cursor().line);
-        }
-        indent
+    let sandbox = retired::native_edit_insecure();
+    let pos = cursor();
+    let want = crate::cursor::curwin().read(reovim_state::typed_refs::win::CURSWANT);
+    let setwant = crate::cursor::curwin().read(reovim_state::typed_refs::win::SET_CURSWANT) != 0;
+    retired::native_edit_set_lnum(i64::from(cursor().line));
+    if sandbox {
+        reovim_base::editor_globals::adjust_sandbox(1);
     }
+    let lock = reovim_base::live_state::TextLock::enter();
+    let script = reovim_base::editor_globals::CURRENT_SCRIPT
+        .enter(crate::cursor::curbuf().read(buf::INDENTEXPR_CONTEXT));
+    // Counted: the expression can set the option.
+    let expr = crate::cursor::curbuf().read_cstr(buf::INDENTEXPR);
+    let mut indent = retired::eval_to_number(expr.as_deref().unwrap_or(c""), true) as i32;
+    if sandbox {
+        reovim_base::editor_globals::adjust_sandbox(-1);
+    }
+    drop(lock);
+    drop(script);
+    let state = reovim_base::live_state::mode_state();
+    reovim_base::live_state::replace_mode_state(0x10);
+    set_cursor(pos);
+    crate::cursor::curwin()
+        .to_mut()
+        .write(reovim_state::typed_refs::win::CURSWANT, want);
+    crate::cursor::curwin().to_mut().write(
+        reovim_state::typed_refs::win::SET_CURSWANT,
+        i32::from(setwant),
+    );
+    crate::cursor::check_cursor_lnum(crate::cursor::curwin());
+    crate::cursor::check_cursor_col(crate::cursor::curwin());
+    reovim_base::live_state::replace_mode_state(state);
+    if reovim_base::editor_globals::did_throw() {
+        let has_t = reovim_base::option_values::DEBUG.has_flag(b't');
+        if !has_t || reovim_base::editor_globals::trylevel() == 0 {
+            retired::handle_did_throw();
+            reovim_base::editor_globals::set_did_throw(false);
+        }
+    }
+    if indent < 0 {
+        indent = retired::entry_get_indent_lnum(cursor().line);
+    }
+    indent
 }
 export!(safe reovim_get_expr_indent,get_expr_indent,() -> i32);
 /// Builds the leading indent bytes for `copy_indent` in a single Safe Rust pass.
@@ -1332,185 +1297,182 @@ pub(crate) fn change_indent(typ: i32, amount: i32, round: i32, changed: bool) {
         retired::native_edit_splice(cursor().line - 1, col, (-delta).max(0), delta.max(0));
     }
 }
-pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
-    // SAFETY: `ex` is a valid mutable `Exarg`; `curwin`/`curbuf` are live.
-    unsafe {
-        let mut got_tab = false;
-        let mut spaces = 0;
-        let mut start_col = 0;
-        let mut start_vcol = 0i64;
-        let mut new_line = ptr::without_provenance_mut::<u8>(1);
-        let mut first = 0;
-        let mut last = 0;
-        let mut indent_only = false;
-        let list = crate::cursor::curwin().read(reovim_state::typed_refs::win::LIST);
-        crate::cursor::curwin()
-            .to_mut()
-            .write(reovim_state::typed_refs::win::LIST, 0);
-        let mut tabstops = ex.argument();
-        if let Some(advance) = parse_retab_indentonly(tabstops.to_bytes()) {
-            indent_only = true;
-            tabstops = &tabstops[advance..];
-        }
-        let after_indentonly = tabstops.to_bytes();
-        let Some(given_vts) = crate::regex::parse_tabstops(tabstops) else {
-            return;
-        };
-        let ts_len = parse_retab_ts_len(after_indentonly);
-        let mut line = ex.line1;
-        while !reovim_base::editor_globals::got_int() && line <= ex.line2 {
-            let mut p =
-                retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), line);
-            let mut old_len =
-                retired::native_edit_len(reovim_base::live_state::current_buffer_ptr(), line);
-            let mut col = 0;
-            let mut vcol = 0i64;
-            let mut undo = false;
-            loop {
-                let cur_slice = core::slice::from_raw_parts(p, old_len.max(0) as usize);
-                if let Some(&ch @ (b' ' | b'\t')) = cur_slice.get(col as usize) {
-                    if !got_tab && spaces == 0 {
-                        start_vcol = vcol;
-                        start_col = col;
-                    }
-                    if ch == b' ' {
-                        spaces += 1;
-                    } else {
-                        got_tab = true;
-                    }
-                } else {
-                    if got_tab || ex.forceit != 0 && spaces > 1 {
-                        let virtual_len = (vcol - start_vcol) as i32;
-                        spaces = virtual_len;
-                        let mut tabs = 0;
-                        let et = crate::cursor::curbuf()
-                            .read(reovim_state::typed_refs::buf::EXPANDTAB)
-                            != 0;
-                        if !et {
-                            let buffer = crate::cursor::curbuf();
-                            (tabs, spaces) = crate::regex::tabs_and_spaces(
-                                start_vcol as i32,
-                                vcol as i32,
-                                buffer.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32,
-                                given_vts.as_deref().unwrap_or(&buffer.tabstops()),
-                            );
-                        }
-                        if et || got_tab || spaces + tabs < virtual_len {
-                            if !undo {
-                                undo = true;
-                                if retired::u_save(line - 1, line + 1) == 0 {
-                                    new_line = ptr::null_mut();
-                                    break;
-                                }
-                            }
-                            let len = spaces + tabs;
-                            let new_len = old_len
-                                .wrapping_sub(col)
-                                .wrapping_add(start_col)
-                                .wrapping_add(len)
-                                .wrapping_add(1);
-                            if new_len <= 0 || new_len == i32::MAX {
-                                retired::native_text_too_long();
-                                break;
-                            }
-                            let built = build_retab_line(
-                                cur_slice,
-                                start_col as usize,
-                                col as usize,
-                                tabs as usize,
-                                spaces as usize,
-                            );
-                            if !crate::storage::memline::replace_current_line(line, &built) {
-                                new_line = ptr::null_mut();
-                                break;
-                            }
-                            new_line = load(
-                                reovim_base::live_state::current_buffer_ptr(),
-                                retired::B_ML_LINE_PTR,
-                            );
-                            retired::native_edit_splice(line - 1, 0, old_len, new_len - 1);
-                            if first == 0 {
-                                first = line;
-                            }
-                            last = line;
-                            p = new_line;
-                            old_len = new_len - 1;
-                            col = start_col + len;
-                        }
-                    }
-                    got_tab = false;
-                    spaces = 0;
-                    if indent_only {
-                        break;
-                    }
-                }
-                let at = p.add(col as usize);
-                if *at == 0 {
-                    break;
-                }
-                vcol += i64::from(host::chartabsize(
-                    crate::cursor::curwin(),
-                    character_at(at),
-                    vcol as i32,
-                ));
-                if vcol >= i64::from(i32::MAX) {
-                    retired::native_text_too_long();
-                    break;
-                }
-                let ci = crate::render::char_info(at);
-                let arabic = crate::value::mbyte::arabic_shaping();
-                col += crate::render::reovim_utfc_next_direct(ci, arabic)
-                    .ptr
-                    .offset_from(at) as i32;
+/// What `:retab` does with every line.
+struct Retab<'a> {
+    /// The tab stops of its argument.
+    tabstops: Option<&'a [i32]>,
+    /// Runs of blanks without a tab count too.
+    all_blanks: bool,
+    /// Only the first run, the indent.
+    indent_only: bool,
+}
+
+/// A run of blanks: where it starts and what is in it.
+#[derive(Default)]
+struct BlankRun {
+    start_col: usize,
+    start_vcol: i64,
+    spaces: i32,
+    got_tab: bool,
+}
+
+/// `:retab` of the line `line`, whose text and NUL are in `text`. A line that is replaced extends
+/// `changed`. Returns false when the whole command has to stop.
+fn retab_line(
+    line: i32,
+    text: &mut Vec<u8>,
+    how: &Retab<'_>,
+    changed: &mut Option<(i32, i32)>,
+) -> bool {
+    let mut run = BlankRun::default();
+    let mut col = 0;
+    let mut vcol = 0i64;
+    let mut saved = false;
+    loop {
+        if let ch @ (b' ' | b'\t') = text[col] {
+            if !run.got_tab && run.spaces == 0 {
+                run.start_vcol = vcol;
+                run.start_col = col;
             }
-            if new_line.is_null() {
-                break;
-            }
-            retired::line_breakcheck();
-            line += 1;
-        }
-        if reovim_base::editor_globals::got_int() {
-            retired::native_edit_interrupted();
-        }
-        let old_vts = crate::cursor::curbuf().tabstops();
-        let new_vts = given_vts.as_deref().unwrap_or(&old_vts);
-        if !match (&*old_vts, new_vts) {
-            ([], [only]) => {
-                crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
-                    == i64::from(*only)
-            }
-            ([], _) => false,
-            _ => *old_vts == *new_vts,
-        } {
-            retired::native_edit_redraw_invalid();
-        }
-        if first != 0 {
-            retired::native_edit_changed_lines(first, last + 1);
-        }
-        crate::cursor::curwin()
-            .to_mut()
-            .write(reovim_state::typed_refs::win::LIST, list);
-        if let Some(new_vts) = &given_vts {
-            if !crate::cursor::curbuf().tabstops().is_empty() || new_vts.len() > 1 {
-                let ts_buf = build_nul_prefix(after_indentonly, ts_len);
-                retired::native_edit_vartabs(CStr::from_bytes_until_nul(&ts_buf).unwrap_or(c""));
-                drop(crate::cursor::curbuf().to_mut().replace(
-                    reovim_state::typed_refs::buf::TABSTOPS,
-                    reovim_base::columns::Columns::new(new_vts),
-                ));
+            if ch == b' ' {
+                run.spaces += 1;
             } else {
-                crate::cursor::curbuf().to_mut().write(
-                    reovim_state::typed_refs::buf::TABSTOP_VALUE,
-                    i64::from(new_vts[0]),
-                );
+                run.got_tab = true;
+            }
+        } else {
+            if run.got_tab || how.all_blanks && run.spaces > 1 {
+                let virtual_len = (vcol - run.start_vcol) as i32;
+                let buffer = curbuf();
+                let et = buffer.read(buf::EXPANDTAB) != 0;
+                let (tabs, spaces) = if et {
+                    (0, virtual_len)
+                } else {
+                    crate::regex::tabs_and_spaces(
+                        run.start_vcol as i32,
+                        vcol as i32,
+                        buffer.read(buf::TABSTOP_VALUE) as i32,
+                        how.tabstops.unwrap_or(&buffer.tabstops()),
+                    )
+                };
+                let len = spaces + tabs;
+                if et || run.got_tab || len < virtual_len {
+                    if !saved {
+                        saved = true;
+                        if retired::u_save(line - 1, line + 1) == 0 {
+                            return false;
+                        }
+                    }
+                    let old_len = text.len() - 1;
+                    let new_end = run.start_col + len as usize;
+                    let Some(new_len) = i32::try_from(old_len - col + new_end)
+                        .ok()
+                        .filter(|new_len| *new_len < i32::MAX - 1)
+                    else {
+                        retired::native_text_too_long();
+                        return true;
+                    };
+                    *text =
+                        build_retab_line(text, run.start_col, col, tabs as usize, spaces as usize);
+                    if !crate::storage::memline::replace_current_line(line, &text[..text.len() - 1])
+                    {
+                        return false;
+                    }
+                    retired::native_edit_splice(line - 1, 0, old_len as i32, new_len);
+                    changed.get_or_insert((line, line)).1 = line;
+                    col = new_end;
+                }
+            }
+            run.got_tab = false;
+            run.spaces = 0;
+            if how.indent_only {
+                return true;
             }
         }
-        let curwin = crate::cursor::curwin();
-        crate::cursor::reovim_coladvance(
-            curwin,
-            curwin.read(reovim_state::typed_refs::win::CURSWANT),
-        );
-        retired::native_edit_undo_clear(reovim_base::live_state::current_buffer_ptr());
+        if text[col] == 0 {
+            return true;
+        }
+        vcol += i64::from(host::chartabsize(
+            crate::cursor::curwin(),
+            &text[col..],
+            vcol as i32,
+        ));
+        if vcol >= i64::from(i32::MAX) {
+            retired::native_text_too_long();
+            return true;
+        }
+        col += cluster_len_in_cstr(text, col, crate::value::mbyte::arabic_shaping());
+    }
+}
+
+pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
+    let list = crate::cursor::curwin().read(win::LIST);
+    crate::cursor::curwin().to_mut().write(win::LIST, 0);
+    let mut tabstops = ex.argument();
+    let indent_only = parse_retab_indentonly(tabstops.to_bytes());
+    if let Some(advance) = indent_only {
+        tabstops = &tabstops[advance..];
+    }
+    let after_indentonly = tabstops.to_bytes();
+    let Some(given_vts) = crate::regex::parse_tabstops(tabstops) else {
+        return;
+    };
+    let ts_len = parse_retab_ts_len(after_indentonly);
+    let how = Retab {
+        tabstops: given_vts.as_deref(),
+        all_blanks: ex.forceit != 0,
+        indent_only: indent_only.is_some(),
+    };
+    let mut changed = None;
+    let mut text = Vec::new();
+    for line in ex.line1..=ex.line2 {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        with_buf_line(curbuf(), line, |old| {
+            text.clear();
+            text.extend_from_slice(old);
+            text.push(0);
+        });
+        if !retab_line(line, &mut text, &how, &mut changed) {
+            break;
+        }
+        retired::line_breakcheck();
+    }
+    if reovim_base::editor_globals::got_int() {
+        retired::native_edit_interrupted();
+    }
+    let old_vts = crate::cursor::curbuf().tabstops();
+    let new_vts = given_vts.as_deref().unwrap_or(&old_vts);
+    if !match (&*old_vts, new_vts) {
+        ([], [only]) => crate::cursor::curbuf().read(buf::TABSTOP_VALUE) == i64::from(*only),
+        ([], _) => false,
+        _ => *old_vts == *new_vts,
+    } {
+        retired::native_edit_redraw_invalid();
+    }
+    if let Some((first, last)) = changed {
+        retired::native_edit_changed_lines(first, last + 1);
+    }
+    crate::cursor::curwin().to_mut().write(win::LIST, list);
+    if let Some(new_vts) = &given_vts {
+        if !crate::cursor::curbuf().tabstops().is_empty() || new_vts.len() > 1 {
+            let ts_buf = build_nul_prefix(after_indentonly, ts_len);
+            retired::native_edit_vartabs(CStr::from_bytes_until_nul(&ts_buf).unwrap_or(c""));
+            drop(
+                crate::cursor::curbuf()
+                    .to_mut()
+                    .replace(buf::TABSTOPS, reovim_base::columns::Columns::new(new_vts)),
+            );
+        } else {
+            crate::cursor::curbuf()
+                .to_mut()
+                .write(buf::TABSTOP_VALUE, i64::from(new_vts[0]));
+        }
+    }
+    let curwin = crate::cursor::curwin();
+    crate::cursor::reovim_coladvance(curwin, curwin.read(win::CURSWANT));
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        crate::storage::undo::clear_line(&mut buffer);
     }
 }
 

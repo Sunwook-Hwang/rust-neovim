@@ -43,6 +43,16 @@ pub(super) fn adjust_cursor() {
 pub(super) fn cursor_text() -> *mut u8 {
     super::arrow::current_line().wrapping_add(cursor().col as usize)
 }
+/// The byte in front of the cursor, 0 at the start of the line.
+pub(super) fn byte_before_cursor() -> u8 {
+    let pos = cursor();
+    with_buf_line(curbuf(), pos.line, |line| {
+        (pos.col as usize)
+            .checked_sub(1)
+            .and_then(|at| line.get(at).copied())
+            .unwrap_or(0)
+    })
+}
 /// Bytes from the cursor to the end of its line.
 pub(super) fn text_length() -> i32 {
     let pos = cursor();

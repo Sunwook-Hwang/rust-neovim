@@ -990,28 +990,25 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     // can put it back there.
     set_cursor(oap.cursor_start);
 
-    // SAFETY: Single-threaded editor runtime; `curbuf`, `cmdmod`, and redraw queue are live.
-    unsafe {
-        if retired::u_save(oap.start.line - 1, oap.end.line + 1) == FAIL {
-            return;
-        }
-        set_cursor(oap.start);
+    if retired::u_save(oap.start.line - 1, oap.end.line + 1) == FAIL {
+        return;
+    }
+    set_cursor(oap.start);
 
-        if oap.visual {
-            // When there is no change: need to remove the Visual selection
-            retired::redraw_curbuf_later(retired::UPD_INVERTED);
-        }
+    if oap.visual {
+        // When there is no change: need to remove the Visual selection
+        retired::redraw_curbuf_later(retired::UPD_INVERTED);
+    }
 
-        if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
-            // Set '[ mark at the start of the formatted area
-            curbuf_live_mut().write(buf::OP_START, oap.start);
-        }
+    if reovim_base::live_state::command_modifiers() & CMOD_LOCKMARKS == 0 {
+        // Set '[ mark at the start of the formatted area
+        curbuf_live_mut().write(buf::OP_START, oap.start);
+    }
 
-        // For "gw" remember the cursor position and put it back below (adjusted
-        // for joined and split lines).
-        if keep_cursor {
-            reovim_base::editor_globals::SAVED_CURSOR.set(oap.cursor_start);
-        }
+    // For "gw" remember the cursor position and put it back below (adjusted
+    // for joined and split lines).
+    if keep_cursor {
+        reovim_base::editor_globals::SAVED_CURSOR.set(oap.cursor_start);
     }
 
     format_lines(oap.line_count, keep_cursor);
@@ -1026,20 +1023,17 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     old_line_count = curbuf_live().line_count() - old_line_count;
     crate::message::reovim_msgmore(old_line_count);
 
-    // SAFETY: Single-threaded editor runtime; `cmdmod` is live.
-    unsafe {
-        if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
-            // put '] mark on the end of the formatted area
-            curbuf_live_mut().write(buf::OP_END, cursor());
-        }
+    if reovim_base::live_state::command_modifiers() & CMOD_LOCKMARKS == 0 {
+        // put '] mark on the end of the formatted area
+        curbuf_live_mut().write(buf::OP_END, cursor());
+    }
 
-        if keep_cursor {
-            set_cursor(reovim_base::editor_globals::SAVED_CURSOR.get());
-            reovim_base::editor_globals::SAVED_CURSOR.update(|p| p.line = 0);
+    if keep_cursor {
+        set_cursor(reovim_base::editor_globals::SAVED_CURSOR.get());
+        reovim_base::editor_globals::SAVED_CURSOR.update(|p| p.line = 0);
 
-            // formatting may have made the cursor position invalid
-            crate::cursor::check_cursor(crate::cursor::curwin());
-        }
+        // formatting may have made the cursor position invalid
+        crate::cursor::check_cursor(crate::cursor::curwin());
     }
 
     if oap.visual {

@@ -54,14 +54,6 @@ pub(crate) use crate::message::filtered_cstr as filter;
 pub(crate) use crate::message::msg_puts_bytes as put_string;
 pub(crate) use crate::message::msg_puts_hl_bytes as put_highlight;
 pub(crate) use crate::message::reovim_msg_putchar as put_character;
-#[inline]
-pub(crate) fn alternate_name(name: &mut *mut u8) -> bool {
-    let found = crate::value::window::frame::buflist_name(0);
-    if let Some(found) = found {
-        *name = found;
-    }
-    found.is_some()
-}
 fn current_buffer() -> *mut u8 {
     crate::cursor::curbuf().as_ptr().cast::<u8>()
 }
@@ -336,116 +328,115 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
 pub fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
     let names = command.argument().to_bytes();
     let wanted = |name: u8| names.is_empty() || contains(names, name);
-    // SAFETY: The inserted text and the names of the buffers are NUL-terminated.
-    unsafe {
-        message_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-        title();
-        for index in 0..=Slot::COUNT {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            let slot = index.checked_sub(1).and_then(Slot::at);
-            let name = i32::from(super::name(slot));
-            if !wanted(name as u8) {
-                continue;
-            }
-            let kind = match super::register_type(name) {
-                Some((1, _)) => b'l',
-                Some((0, _)) => b'c',
-                _ => b'b',
-            };
-            let previous = registers::previous();
-            let mut shown = slot.or(previous).unwrap_or(Slot::YANKED);
-            if let Some((provided, _)) = super::super::clipboard::clipboard_get(name, true) {
-                shown = provided;
-            }
-            if name == value::mbyte::reovim_mb_tolower(reovim_base::editor_globals::redir_reg())
-                || (reovim_base::editor_globals::redir_reg() == 34 && Some(shown) == previous)
-            {
-                continue;
-            }
-            let register = registers::get(shown);
-            if register.is_set() {
-                let lines = register.lines();
-                let show = lines.is_empty() || lines.iter().any(|line| !filter(line.as_c_str()));
-                if show {
-                    put_character(10);
-                    put_string(b"  ");
-                    put_character(kind as i32);
-                    put_string(b"  \"");
-                    put_character(name);
-                    put_string(b"   ");
-                    let mut room = crate::value::window::host::columns_val() - 11;
-                    for (index, line) in lines.iter().enumerate() {
-                        if room <= 1 {
-                            break;
-                        }
-                        if index != 0 {
-                            put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
-                            room -= 2;
-                        }
-                        show_clusters(line.as_c_str().to_bytes(), &mut room);
-                    }
-                    if room > 1 && register.motion == 1 {
-                        put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
-                    }
-                }
-                super::super::os::reovim_os_breakcheck();
-            }
+    message_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    reovim_base::editor_globals::set_msg_ext_skip_flush(true);
+    title();
+    for index in 0..=Slot::COUNT {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
-        let insert = super::super::edit::reovim_get_last_insert();
-        let last_cmdline = reovim_base::editor_globals::LAST_CMDLINE.get();
-        let text_of = |text: *mut u8| (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
-        let file_name = reovim_base::live_state::current_buffer()
-            .and_then(|buffer| buffer.read_cstr(reovim_base::typed_refs::buf::FNAME));
-        for index in 0..3 {
-            let (name, text, skip, prefix) = match index {
-                0 => (b'.', text_of(insert.data), true, &b"\n  c  \".   "[..]),
-                1 => (b':', last_cmdline.as_deref(), false, &b"\n  c  \":   "[..]),
-                _ => (b'%', file_name.as_deref(), false, &b"\n  c  \"%   "[..]),
-            };
-            if let Some(text) = text
-                && wanted(name)
-                && !reovim_base::editor_globals::got_int()
-                && !filter(text)
-            {
-                put_string(prefix);
-                show_text(text, skip);
-            }
+        let slot = index.checked_sub(1).and_then(Slot::at);
+        let name = i32::from(super::name(slot));
+        if !wanted(name as u8) {
+            continue;
         }
-        // Preserve the Native '%' filter for the alternate-name row.
-        if wanted(b'%') && !reovim_base::editor_globals::got_int() {
-            let mut name = ptr::null_mut();
-            if alternate_name(&mut name)
-                && let Some(name) = text_of(name)
-                && !filter(name)
-            {
-                put_string(b"\n  c  \"#   ");
-                show_text(name, false);
-            }
+        let kind = match super::register_type(name) {
+            Some((1, _)) => b'l',
+            Some((0, _)) => b'c',
+            _ => b'b',
+        };
+        let previous = registers::previous();
+        let mut shown = slot.or(previous).unwrap_or(Slot::YANKED);
+        if let Some((provided, _)) = super::super::clipboard::clipboard_get(name, true) {
+            shown = provided;
         }
-        if let Some(search) = crate::search::patterns::state::last_used_pattern()
-            && let search = search.as_cstr()
-            && wanted(b'/')
-            && !reovim_base::editor_globals::got_int()
-            && !filter(search)
+        if name == value::mbyte::reovim_mb_tolower(reovim_base::editor_globals::redir_reg())
+            || (reovim_base::editor_globals::redir_reg() == 34 && Some(shown) == previous)
         {
-            put_string(b"\n  c  \"/   ");
-            show_text(search, false);
+            continue;
         }
-        super::with_expr_line_cstr(|expr| {
-            if let Some(expression) = expr
-                && wanted(b'=')
-                && !reovim_base::editor_globals::got_int()
-                && !filter(expression)
-            {
-                put_string(b"\n  c  \"=   ");
-                show_text(expression, false);
+        let register = registers::get(shown);
+        if register.is_set() {
+            let lines = register.lines();
+            let show = lines.is_empty() || lines.iter().any(|line| !filter(line.as_c_str()));
+            if show {
+                put_character(10);
+                put_string(b"  ");
+                put_character(kind as i32);
+                put_string(b"  \"");
+                put_character(name);
+                put_string(b"   ");
+                let mut room = crate::value::window::host::columns_val() - 11;
+                for (index, line) in lines.iter().enumerate() {
+                    if room <= 1 {
+                        break;
+                    }
+                    if index != 0 {
+                        put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
+                        room -= 2;
+                    }
+                    show_clusters(line.as_c_str().to_bytes(), &mut room);
+                }
+                if room > 1 && register.motion == 1 {
+                    put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
+                }
             }
-        });
-        reovim_base::editor_globals::set_msg_ext_skip_flush(false);
+            super::super::os::reovim_os_breakcheck();
+        }
     }
+    let insert = super::super::edit::last_insert_with_esc();
+    let last_cmdline = reovim_base::editor_globals::LAST_CMDLINE.get();
+    let file_name = reovim_base::live_state::current_buffer()
+        .and_then(|buffer| buffer.read_cstr(reovim_base::typed_refs::buf::FNAME));
+    for index in 0..3 {
+        let (name, text, skip, prefix) = match index {
+            0 => (
+                b'.',
+                insert.as_ref().map(RegisterLine::as_c_str),
+                true,
+                &b"\n  c  \".   "[..],
+            ),
+            1 => (b':', last_cmdline.as_deref(), false, &b"\n  c  \":   "[..]),
+            _ => (b'%', file_name.as_deref(), false, &b"\n  c  \"%   "[..]),
+        };
+        if let Some(text) = text
+            && wanted(name)
+            && !reovim_base::editor_globals::got_int()
+            && !filter(text)
+        {
+            put_string(prefix);
+            show_text(text, skip);
+        }
+    }
+    // As in nvim, a name that is asked for with "%" shows the alternate file too.
+    if wanted(b'%')
+        && !reovim_base::editor_globals::got_int()
+        && let Some(name) = crate::value::window::alternate_file_name(false)
+        && !filter(&name)
+    {
+        put_string(b"\n  c  \"#   ");
+        show_text(&name, false);
+    }
+    if let Some(search) = crate::search::patterns::state::last_used_pattern()
+        && let search = search.as_cstr()
+        && wanted(b'/')
+        && !reovim_base::editor_globals::got_int()
+        && !filter(search)
+    {
+        put_string(b"\n  c  \"/   ");
+        show_text(search, false);
+    }
+    super::with_expr_line_cstr(|expr| {
+        if let Some(expression) = expr
+            && wanted(b'=')
+            && !reovim_base::editor_globals::got_int()
+            && !filter(expression)
+        {
+            put_string(b"\n  c  \"=   ");
+            show_text(expression, false);
+        }
+    });
+    reovim_base::editor_globals::set_msg_ext_skip_flush(false);
 }
 
 pub(crate) use crate::cursor::viewport::scroll::update_topline as update_top;

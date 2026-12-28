@@ -115,6 +115,10 @@ pub fn default_scroll_live(window: reovim_base::typed_refs::LiveWindow<'_>) -> i
 pub fn curwin_default_scroll() -> i64 {
     super::host::curwin_live().map_or(1, default_scroll_live)
 }
+/// Goes to the window `window` (`win_enter()`), after the changes so far are one undo step.
+pub fn enter(window: reovim_base::typed_refs::LiveWindow<'_>) {
+    super::frame::win_enter_ext(Some(window), 1 | 8 | 16);
+}
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::win_enter_ext(reovim_base::typed_refs::LiveWindow::find(window),i32::from(sync)|8|16)});
 pub fn reovim_win_locked(window: *mut c_void) -> i32 {
     WindowRef::from_raw(window)

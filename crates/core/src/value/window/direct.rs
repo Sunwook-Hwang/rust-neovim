@@ -1153,21 +1153,6 @@ pub mod host_fns {
     pub(crate) fn edit_scratch(number: i32) -> i32 {
         do_ecmd_typed(number, None, 1, 0x01, None)
     }
-    #[inline]
-    pub(crate) fn clear_keymap(
-        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-        field: reovim_base::typed_refs::FieldOffset<
-            reovim_base::typed_refs::BufferTag,
-            crate::garray::GArray,
-        >,
-    ) {
-        // SAFETY: `buf` is a live writable `buf_T` whose `field` points to its keymap `garray_T`.
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(
-                buf.field_ptr(field).cast(),
-            );
-        }
-    }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;
     #[inline]
     pub(crate) fn clear_buffer_mappings(

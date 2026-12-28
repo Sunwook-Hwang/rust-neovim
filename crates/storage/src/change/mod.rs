@@ -224,6 +224,12 @@ fn cluster_len(text: &[u8]) -> usize {
     )
 }
 
+/// Whether the character behind the one at byte `at` of `line` composes with it.
+pub fn next_composes(line: &[u8], at: usize) -> bool {
+    let next = at + crate::utf8::decode_with_length_slice(line.get(at..).unwrap_or_default()).0;
+    next < line.len() && composes(line, at, next, &mut 0)
+}
+
 /// Whether the character at byte `next` of `line` composes with the one at byte `at`.
 fn composes(line: &[u8], at: usize, next: usize, state: &mut i32) -> bool {
     line[next] >= 128

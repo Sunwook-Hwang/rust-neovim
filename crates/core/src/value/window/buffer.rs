@@ -283,6 +283,18 @@ pub fn buflist_name(number: i32) -> Option<*mut u8> {
         .text_ptr(reovim_base::typed_refs::buf::FNAME);
     (!name.is_null()).then_some(name)
 }
+/// The name of the alternate file; `None`, with an error when `message`, when there is none.
+pub fn alternate_file_name(message: bool) -> Option<reovim_base::option_values::OptionTextRef> {
+    let name = buflist_findnr_live_mut(0).and_then(|buffer| {
+        buffer
+            .as_ref()
+            .read_cstr(reovim_base::typed_refs::buf::FNAME)
+    });
+    if name.is_none() && message {
+        super::host::window_command_error(0, 0);
+    }
+    name
+}
 fn getaltfname(message: bool) -> *mut u8 {
     match buflist_name(0) {
         None => {
@@ -1090,8 +1102,6 @@ fn free_buf_options_live(
     crate::option_callbacks::release_options(reovim_base::buffer_store::BufferNumber::of(
         live_buf.as_ref(),
     ));
-    // SAFETY: `live_buf` is a live writable `buf_T` on the editor main thread.
-    unsafe {
         if free_file {
             for &opt in FILE_STR_OPTS {
                 clear_buffer_string(live_buf, opt);
@@ -1106,8 +1116,7 @@ fn free_buf_options_live(
             drop(live_buf.replace(option, Columns::default()));
         }
         clear_buffer_string(live_buf, buf::KEYMAP);
-        super::host::clear_keymap(live_buf, buf::KEYMAP_ENTRIES);
-        crate::garray::reovim_ga_clear(live_buf.field_ptr(buf::KEYMAP_ENTRIES));
+        drop(live_buf.replace(buf::KEYMAP_ENTRIES, None));
         for &opt in BUF_STR_OPTS_SYN {
             clear_buffer_string(live_buf, opt);
         }
@@ -1144,7 +1153,6 @@ fn free_buf_options_live(
         for &opt in BUF_STR_OPTS_END {
             clear_buffer_string(live_buf, opt);
         }
-    }
 }
 pub fn free_buf_options(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, free_file: bool) {
     if let Some(mut live_buf) = live_buf {
