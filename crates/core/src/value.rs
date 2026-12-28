@@ -1887,7 +1887,9 @@ pub use blob::{
     validate_blob_range,
 };
 
+pub mod conditionals;
 pub mod ex_command;
+pub mod exception;
 
 pub mod expr_types;
 

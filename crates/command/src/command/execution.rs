@@ -7,7 +7,7 @@ use crate::command::ex_docmd_retired::dispatch_native;
 use crate::ex_eval::{
     cleanup::reovim_do_throw,
     conditionals::{ConditionalStack, flag},
-    lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
+    lifecycle::{errors_wait, reovim_do_errthrow, reovim_do_intthrow},
     pending::Return,
     reovim_aborting,
 };
@@ -17,7 +17,7 @@ use reovim_base::{
     line_source::{LineSource, SourceKind},
     window_cursor,
 };
-use reovim_features::ex_command::{ExCommand, InCommandLoop};
+use reovim_features::ex_command::ExCommand;
 use std::{borrow::Cow, ffi::CString};
 
 fn id(i: usize) -> i32 {
@@ -70,10 +70,11 @@ pub(super) fn reovim_do_one_cmd(
     );
     record.line1 = 1;
     record.line2 = 1;
+    let inactive = stack.top().is_some_and(|level| !level.is(flag::ACTIVE));
     let mut e = ExCommand::new(&mut record, source, Some(stack));
     let saved_mods = replace_modifiers(super::ex_docmd_retired::empty_native_modifiers());
     count_down_quit_more(source);
-    let error = match run_command(&mut e, flags, source) {
+    let error = match run_command(&mut e, flags, source, inactive) {
         Ok(error) | Err(error) => error,
     };
     let mut position = window_cursor::cursor();
@@ -91,11 +92,13 @@ pub(super) fn reovim_do_one_cmd(
         }
         crate::message::emsg_cstr(&error);
     }
-    let known = usize::try_from(e.cmdidx)
-        .ok()
-        .filter(|_| e.cmdidx != super::lookup::count());
-    let name = known.map(|at| super::lookup::commands()[at].name);
-    reovim_do_errthrow(Some(e.conditionals()), name);
+    if errors_wait() {
+        let known = usize::try_from(e.cmdidx)
+            .ok()
+            .filter(|_| e.cmdidx != super::lookup::count());
+        let name = known.map(|at| super::lookup::commands()[at].name);
+        reovim_do_errthrow(Some(e.conditionals()), name);
+    }
     if let Some(mut mods) = restore_modifiers(saved_mods) {
         reovim_undo_cmdmod(&mut mods);
     }
@@ -116,11 +119,12 @@ fn count_down_quit_more(source: Option<&dyn LineSource>) {
 }
 
 /// The steps of one command: modifiers, name, range, checks, argument, run. `Ok` has the error that
-/// the handler left.
+/// the handler left. An `inactive` command stands in a part of a conditional that does not run.
 fn run_command(
     e: &mut ExCommand<'_>,
     flags: i32,
     source: Option<&dyn LineSource>,
+    inactive: bool,
 ) -> Result<Refused, Refused> {
     if e.first_of_cmd() == b'#' && e.cmd().starts_with(b"#!") {
         return Err(None);
@@ -138,7 +142,7 @@ fn run_command(
     if !parsed.map_err(|text| text.map(Cow::Borrowed))? {
         return Err(None);
     }
-    find_command(e, flags, source)?;
+    find_command(e, flags, source, inactive)?;
     let runs = e.skip == 0;
     let ni = reovim_cmd_is_ni(e.cmdidx);
     take_bang(e);
@@ -182,13 +186,12 @@ fn find_command(
     e: &mut ExCommand<'_>,
     flags: i32,
     source: Option<&dyn LineSource>,
+    inactive: bool,
 ) -> Result<(), Refused> {
     let skip = reovim_base::editor_globals::did_emsg() != 0
         || reovim_base::editor_globals::got_int()
         || reovim_base::editor_globals::did_throw()
-        || e.conditionals()
-            .top()
-            .is_some_and(|level| !level.is(flag::ACTIVE));
+        || inactive;
     e.set_skip(i32::from(skip));
     let mut name_end = reovim_cmd_after_range(e);
     if let Some(end) = name_end {

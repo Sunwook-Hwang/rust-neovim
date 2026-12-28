@@ -5,7 +5,7 @@ use crate::value::{abi_types::Exarg, execution_stack};
 use core::ffi::CStr;
 use reovim_base::encoding;
 use reovim_base::line_source::{LineSource, SourceKind};
-use reovim_features::ex_command::{ExCommand, InCommandLoop as _};
+use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 

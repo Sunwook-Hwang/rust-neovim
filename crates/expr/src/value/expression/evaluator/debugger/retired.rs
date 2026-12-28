@@ -403,6 +403,11 @@ pub fn dbg_find_breakpoint(file: bool, name: &CStr, after: i32) -> i32 {
     reovim_debug_find_breakpoint(file, name, after)
 }
 
+/// Whether a breakpoint is set anywhere.
+pub fn has_breakpoints() -> bool {
+    !no_breakpoints()
+}
+
 pub fn entry_dbg_breakpoint(name: &CStr, lnum: i32) {
     reovim_debug_breakpoint(name, lnum);
 }

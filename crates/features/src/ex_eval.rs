@@ -240,7 +240,7 @@ pub mod pending;
 
 pub mod cleanup;
 pub mod commands;
-pub mod conditionals;
+pub use crate::value::conditionals;
 pub mod upcalls;
 
 pub mod try_commands;

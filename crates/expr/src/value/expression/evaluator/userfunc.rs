@@ -21,7 +21,6 @@ use core::mem::{offset_of, size_of};
 use reovim_base::line_source::{
     BodyKind, BodyState, LineSource, RunningBody, SourceKind, SourceLine,
 };
-use reovim_features::ex_command::InCommandLoop;
 use reovim_features::ex_eval::{
     cleanup::cleanup_conditionals,
     conditionals::{ConditionalStack, pending},
@@ -1867,7 +1866,10 @@ pub fn ex_return(command: &mut ExCommand<'_>) {
     if returning {
         command.set_next_in_arg(None);
     } else if !command.has_next() {
-        let next = offset_in_argument(command, next_command(command_argument(command)));
+        let next = offset_in_argument(
+            command_argument(command),
+            next_command(command_argument(command)),
+        );
         command.set_next_in_arg(next);
     }
 }
@@ -1888,7 +1890,7 @@ pub fn ex_delfunction(command: &mut ExCommand<'_>) {
         safe_tv::emit_string_error(c"E488: Trailing characters: %s", cursor.rest());
         return;
     }
-    let next = offset_in_argument(command, next_command(cursor.rest()));
+    let next = offset_in_argument(command_argument(command), next_command(cursor.rest()));
     // The messages show the argument without the command that follows.
     let shown = if next.is_some() {
         &argument.to_bytes()[..cursor.pos()]
@@ -2051,7 +2053,10 @@ fn call_or_defer(command: &Exarg, in_try: bool) -> Option<Option<usize>> {
         return None;
     }
     if super::eval_host::ends_command(i32::from(cursor.peek())) {
-        return Some(offset_in_argument(command, next_command(cursor.rest())));
+        return Some(offset_in_argument(
+            command_argument(command),
+            next_command(cursor.rest()),
+        ));
     }
     if !failed && !safe_tv::is_aborting() {
         reovim_base::editor_globals::set_emsg_severe(1);

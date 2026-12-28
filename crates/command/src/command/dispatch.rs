@@ -19,7 +19,7 @@ use core::{
     mem, ptr,
 };
 use reovim_base::text::skip_escaped_offset;
-use reovim_features::ex_command::{ExCommand, InCommandLoop};
+use reovim_features::ex_command::ExCommand;
 use std::borrow::Cow;
 #[repr(C)]
 pub struct NativeModifiers {

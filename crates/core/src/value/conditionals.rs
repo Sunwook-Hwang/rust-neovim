@@ -1,6 +1,5 @@
 //! The open `:if`, `:while`, `:for` and `:try` commands of one command loop.
-use super::lifecycle::Exception;
-use crate::value::Value;
+use super::{Value, exception::Exception};
 use reovim_base::line_source::LineText;
 use std::rc::Rc;
 
@@ -66,9 +65,9 @@ pub struct Conditional {
     pub returned: Option<Value>,
     /// For a loop: the line it starts at, -1 before the first round.
     pub line: i32,
-    pub(super) items: Option<Box<dyn LoopItems>>,
+    pub items: Option<Box<dyn LoopItems>>,
     /// The `:silent!` count that this `:try` set aside.
-    pub(super) silent: Option<i32>,
+    pub silent: Option<i32>,
 }
 
 impl Conditional {
@@ -153,7 +152,7 @@ impl ConditionalStack {
         self.levels.get_mut(at)
     }
 
-    pub(super) fn levels_mut(&mut self) -> &mut [Conditional] {
+    pub fn levels_mut(&mut self) -> &mut [Conditional] {
         &mut self.levels
     }
 
@@ -163,7 +162,7 @@ impl ConditionalStack {
     }
 
     /// The place of the innermost `:try`.
-    pub(super) fn innermost_try(&self) -> Option<usize> {
+    pub fn innermost_try(&self) -> Option<usize> {
         self.levels.iter().rposition(|level| level.is(flag::TRY))
     }
 

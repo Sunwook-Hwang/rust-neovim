@@ -17,7 +17,7 @@ use core::{
 };
 use native::id;
 use reovim_base::line_source::{LineSource, SourceKind};
-use reovim_features::ex_command::{ExCommand, InCommandLoop};
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{buf, win};
 use std::{ffi::CString, rc::Rc};
 

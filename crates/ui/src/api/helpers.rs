@@ -807,7 +807,9 @@ fn end_try(state: &mut TryState, err: &mut Error) {
 #[cold]
 fn report_caught(err: &mut Error) {
     use crate::ex_eval::{
-        current_exception, lifecycle::reovim_discard_current_exception, messages,
+        current_exception,
+        lifecycle::{self, reovim_discard_current_exception},
+        messages,
     };
     use reovim_base::editor_globals as globals;
     if globals::got_int() {
@@ -817,7 +819,7 @@ fn report_caught(err: &mut Error) {
         set_error(err, 0, b"Keyboard interrupt");
         globals::set_got_int(false);
     } else if let Some(errors) = messages::take() {
-        set_error(err, 0, errors.exception_text(None).to_bytes());
+        set_error(err, 0, lifecycle::exception_text(&errors, None).to_bytes());
     } else {
         if let Some(exception) = current_exception() {
             let (name, line) = exception.place();

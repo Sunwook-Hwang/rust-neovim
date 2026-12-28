@@ -632,10 +632,10 @@ fn eval0_of_command<'t>(
     let known = complete || next.is_some_and(|text| text.first() != b'|');
     (complete, known.then_some(next))
 }
-/// Where `rest`, a part of the argument of `command`, starts in it.
-fn offset_in_argument(command: &userfunc::Exarg, rest: Option<LineText<'_>>) -> Option<usize> {
-    let length = command_argument(command).to_bytes().len();
-    rest.map(|rest| length - rest.to_bytes().len())
+/// Where `rest`, the end of the `argument` of a command, starts in it.
+#[inline]
+fn offset_in_argument(argument: LineText<'_>, rest: Option<LineText<'_>>) -> Option<usize> {
+    rest.map(|rest| argument.to_bytes().len() - rest.to_bytes().len())
 }
 /// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
 /// is skipped, and notes where the next command starts.
@@ -657,10 +657,11 @@ fn read_argument(
     ret: &mut Value,
 ) -> bool {
     let mut context = EvalArg::for_command(skip);
-    let text = command_argument(command).after(start);
+    let argument = command_argument(command);
+    let text = argument.after(start);
     let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
     if let Some(next) = next {
-        let next = offset_in_argument(command, next);
+        let next = offset_in_argument(argument, next);
         command.set_next_in_arg(next);
     }
     complete

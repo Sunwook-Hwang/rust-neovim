@@ -1105,7 +1105,7 @@ pub(crate) mod editing_native {
 pub(crate) mod commandline_native {
     use super::*;
     pub(crate) use crate::value::expression::evaluator::debugger::retired::{
-        dbg_find_breakpoint as find_breakpoint, entry_dbg_breakpoint as breakpoint,
+        dbg_find_breakpoint as find_breakpoint, entry_dbg_breakpoint as breakpoint, has_breakpoints,
     };
     /// How many command loops run a command now.
     #[inline]

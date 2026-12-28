@@ -76,7 +76,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand<'_>) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    let next = offset_in_argument(command, next_command(cursor.rest()));
+    let next = offset_in_argument(command_argument(command), next_command(cursor.rest()));
     command.set_next_in_arg(next);
     hosts::msg_ext_set_append(false);
     if skip {
@@ -155,7 +155,7 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand<'_>) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    let next = offset_in_argument(command, next_command(cursor.rest()));
+    let next = offset_in_argument(command_argument(command), next_command(cursor.rest()));
     if parsed && let Some(mut out) = joined {
         out.push(0);
         if let Ok(text) = CStr::from_bytes_until_nul(&out) {

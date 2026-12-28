@@ -1,5 +1,6 @@
 //! One Ex command: the record that owns its line, and the borrow of it that a handler runs with.
-use core::{any::Any, ffi::CStr, ops::Deref, ops::Range};
+use super::conditionals::ConditionalStack;
+use core::{ffi::CStr, ops::Deref, ops::Range};
 use reovim_base::line_source::{LineSource, LineText, SourceKind};
 use std::borrow::Cow;
 
@@ -411,9 +412,12 @@ impl Exarg {
     /// `text` with its NUL.
     #[inline]
     fn line_text(&self, text: Text) -> LineText<'_> {
-        match self.place(text) {
-            Some(start) => LineText::new(&self.line[start..=start + self.bytes(text, 0).len()]),
-            None => c"".into(),
+        let Some(start) = self.place(text) else {
+            return c"".into();
+        };
+        match self.end_of(start) {
+            Some(end) => LineText::new(&self.line[start..=end]),
+            None => text_with_nul(self.line.get(start..).unwrap_or_default()).into(),
         }
     }
 
@@ -449,9 +453,6 @@ fn leading(text: &[u8], skips: impl Fn(u8) -> bool) -> usize {
         .unwrap_or_default()
 }
 
-/// The conditionals of a command loop, a type of the crate that runs it.
-pub type LoopStack = dyn Any;
-
 /// One Ex command being executed: its record, the source its lines come from, and the stack of
 /// conditionals of the command loop that runs it.
 ///
@@ -460,7 +461,7 @@ pub type LoopStack = dyn Any;
 pub struct ExCommand<'a> {
     raw: &'a mut Exarg,
     source: Option<&'a dyn LineSource>,
-    stack: Option<&'a mut LoopStack>,
+    stack: Option<&'a mut ConditionalStack>,
 }
 
 impl Deref for ExCommand<'_> {
@@ -476,7 +477,7 @@ impl<'a> ExCommand<'a> {
     pub fn new(
         raw: &'a mut Exarg,
         source: Option<&'a dyn LineSource>,
-        stack: Option<&'a mut LoopStack>,
+        stack: Option<&'a mut ConditionalStack>,
     ) -> Self {
         Self { raw, source, stack }
     }
@@ -501,7 +502,7 @@ impl<'a> ExCommand<'a> {
     }
 
     /// The same command in the command loop of `stack`.
-    pub fn in_loop<'b>(&'b mut self, stack: &'b mut LoopStack) -> ExCommand<'b> {
+    pub fn in_loop<'b>(&'b mut self, stack: &'b mut ConditionalStack) -> ExCommand<'b> {
         ExCommand {
             raw: self.raw,
             source: self.source,
@@ -510,8 +511,37 @@ impl<'a> ExCommand<'a> {
     }
 
     /// The stack of the command loop that runs the command.
-    pub fn stack(&mut self) -> Option<&mut LoopStack> {
+    #[inline]
+    pub fn stack(&mut self) -> Option<&mut ConditionalStack> {
         self.stack.as_deref_mut()
+    }
+
+    /// The open conditionals of the command loop that runs this command.
+    ///
+    /// # Panics
+    /// When no command loop runs it.
+    #[inline]
+    pub fn conditionals(&mut self) -> &mut ConditionalStack {
+        self.stack().expect("a command loop runs the command")
+    }
+
+    /// The argument text, up to its NUL, and the open conditionals.
+    ///
+    /// # Panics
+    /// When no command loop runs it.
+    #[inline]
+    pub fn argument_and_conditionals(&mut self) -> (LineText<'_>, &mut ConditionalStack) {
+        let stack = self.stack.as_deref_mut();
+        (
+            self.raw.argument_text(),
+            stack.expect("a command loop runs the command"),
+        )
+    }
+
+    /// Calls `run` with this command in a command loop of its own.
+    pub fn in_own_loop<R>(&mut self, run: impl FnOnce(&mut ExCommand<'_>) -> R) -> R {
+        let mut stack = ConditionalStack::default();
+        run(&mut self.in_loop(&mut stack))
     }
 
     /// Where the command reads the lines that belong to it; `None` when whatever needs more lines fails or

@@ -97,9 +97,14 @@ fn with_debugger_name<R>(body: &RunningBody, work: impl FnOnce(&CStr) -> R) -> R
 
 /// Looks up the breakpoint of `body` that comes after `line`.
 fn find_next_breakpoint(body: &RunningBody, line: i32) {
-    body.state.set_breakpoint(with_debugger_name(body, |name| {
-        commandline_native::find_breakpoint(body.is_script(), name, line)
-    }));
+    let next = if commandline_native::has_breakpoints() {
+        with_debugger_name(body, |name| {
+            commandline_native::find_breakpoint(body.is_script(), name, line)
+        })
+    } else {
+        0
+    };
+    body.state.set_breakpoint(next);
 }
 
 /// Runs the commands of `cmdline`, or of `source` when there is none, and those that `source` adds.

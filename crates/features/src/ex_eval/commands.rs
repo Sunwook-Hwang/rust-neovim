@@ -2,7 +2,7 @@
 use super::{
     RewindTarget,
     cleanup::{cleanup_conditionals, reovim_do_throw},
-    conditionals::{Conditional, ConditionalStack, LoopItems, flag, loop_flag, pending},
+    conditionals::{Conditional, ConditionalStack, flag, loop_flag, pending},
     lifecycle::{reovim_do_intthrow, throw_text},
     missing_end,
     pending::{Held, reovim_report_make_pending},
@@ -12,11 +12,9 @@ use super::{
         reovim_upcall_l4e_x_loop_items,
     },
 };
-use crate::{
-    ex_command::{ExCommand, InCommandLoop},
-    upcalls_l4_eval::reovim_upcall_l4e_e_eval_argument,
-};
+use crate::{ex_command::ExCommand, upcalls_l4_eval::reovim_upcall_l4e_e_eval_argument};
 use core::{ffi::c_void, ptr};
+use reovim_base::line_source::LineText;
 
 pub fn reovim_ex_eval(command: &mut ExCommand<'_>) {
     if let Some(mut value) = reovim_upcall_l4e_e_eval_argument(command) {
@@ -62,14 +60,16 @@ fn top_if(stack: &ConditionalStack) -> Option<i32> {
 
 pub fn reovim_ex_endif(command: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_did_endif(true);
-    let Some(flags) = top_if(command.conditionals()) else {
+    let mut stack = command.conditionals();
+    let Some(flags) = top_if(stack) else {
         command.set_error(c"E580: :endif without :if");
         return;
     };
     if flags & flag::TRUE == 0 {
         debug_skipped(command);
+        stack = command.conditionals();
     }
-    command.conditionals().pop();
+    stack.pop();
 }
 
 pub fn reovim_ex_else(command: &mut ExCommand<'_>) {
@@ -124,24 +124,22 @@ pub fn reovim_ex_else(command: &mut ExCommand<'_>) {
     }
 }
 
-/// Gives the loop variables of `command` the next of `items`, which are gone when there is none or
-/// that failed. `None` when the loop is skipped.
-fn next_items(
-    command: &mut ExCommand<'_>,
+/// Gives the loop variables of a `:for` the next item. `None` when the loop is skipped or has none to walk.
+fn next_item(
+    header: LineText<'_>,
     skip: bool,
-    items: &mut Option<Box<dyn LoopItems>>,
+    again: bool,
+    level: &mut Conditional,
 ) -> Option<bool> {
-    if skip {
-        return None;
+    let assigned = match level.items.as_mut() {
+        _ if skip => None,
+        Some(items) => Some(items.assign_next(header)),
+        None => again.then_some(false),
+    };
+    if assigned != Some(true) {
+        level.items = None;
     }
-    let header = command.argument_text();
-    let assigned = items
-        .as_mut()
-        .is_some_and(|items| items.assign_next(header));
-    if !assigned {
-        *items = None;
-    }
-    Some(assigned)
+    assigned
 }
 
 pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
@@ -159,24 +157,19 @@ pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
         stack.loop_level += 1;
     }
     let skip = stack.skips();
-    // The items are out of the stack while the assignment runs.
-    let mut items = None;
     if again && let Some(level) = stack.top_mut() {
         level.flags = kind;
-        items = level.items.take();
     }
-    let result = if is_while {
-        condition(command, skip)
-    } else if again {
-        next_items(command, skip, &mut items)
-    } else {
-        items = reovim_upcall_l4e_x_loop_items(command, skip);
-        items
-            .is_some()
-            .then(|| next_items(command, skip, &mut items))
-            .flatten()
-    };
-    let stack = command.conditionals();
+    let ran = is_while.then(|| condition(command, skip));
+    let new = (!is_while && !again).then(|| reovim_upcall_l4e_x_loop_items(command, skip));
+    let (header, stack) = command.argument_and_conditionals();
+    let result = ran.unwrap_or_else(|| {
+        let level = stack.top_mut()?;
+        if let Some(items) = new {
+            level.items = items;
+        }
+        next_item(header, skip, again, level)
+    });
     if result == Some(true) {
         stack.loop_flags ^= loop_flag::HAD_LOOP;
     } else {
@@ -188,7 +181,6 @@ pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
         } else {
             flag::TRUE
         };
-        level.items = items;
     }
 }
 

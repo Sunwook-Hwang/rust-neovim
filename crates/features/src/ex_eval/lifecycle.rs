@@ -7,6 +7,7 @@ use super::{
     messages::{self, ErrorMessages},
     replace_current_exception, set_current_exception,
 };
+pub use crate::value::exception::{Exception, ExceptionKind};
 use crate::value::owned::OwnedList;
 use core::{
     cell::{Cell, RefCell},
@@ -19,47 +20,6 @@ const VV_SLOT_EXCEPTION: i32 = 0;
 const VV_SLOT_THROWPOINT: i32 = 1;
 const TEXT_VIM_PREFIX_ERROR: i32 = 5;
 const VERBOSE_REPORT_THRESHOLD: i64 = 13;
-
-/// A thrown exception. Whoever may still end it or go on with it has a share: the state of now, the
-/// `:try` it reached, the ones that were caught, and those that set it aside.
-pub struct Exception {
-    kind: ExceptionKind,
-    text: Cow<'static, CStr>,
-    /// The errors that became this exception, until they are shown.
-    messages: Cell<ErrorMessages>,
-    throw_name: CString,
-    throw_line: i32,
-    stacktrace: OwnedList,
-}
-impl Exception {
-    pub fn kind(&self) -> ExceptionKind {
-        self.kind
-    }
-
-    /// The text of `v:exception`.
-    pub fn text(&self) -> &CStr {
-        &self.text
-    }
-
-    /// The errors that became this exception. They are given away once.
-    pub fn take_messages(&self) -> ErrorMessages {
-        self.messages.take()
-    }
-
-    /// Where it was thrown: the name, `""` for none, and the line.
-    pub fn place(&self) -> (&CStr, i32) {
-        (&self.throw_name, self.throw_line)
-    }
-}
-
-/// What an exception was made from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExceptionKind {
-    /// `:throw`
-    User,
-    Error,
-    Interrupt,
-}
 
 /// Diagnostic message selector passed to `exception_text`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +96,13 @@ pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8
     out
 }
 
+/// The text of the exception that `errors` of `command` become.
+pub fn exception_text(errors: &ErrorMessages, command: Option<&CStr>) -> CString {
+    let shown = errors.thrown_text().unwrap_or_default();
+    let command = command.map(CStr::to_bytes);
+    CString::new(format_exception_string_bytes(shown, command)).unwrap_or_default()
+}
+
 fn report(ex: &Exception, kind: ReportKind) {
     if reovim_base::option_values::VERBOSE.get() < VERBOSE_REPORT_THRESHOLD
         && reovim_base::editor_globals::debug_break_level() <= 0
@@ -174,18 +141,12 @@ fn report(ex: &Exception, kind: ReportKind) {
 }
 /// Makes the exception that is thrown now. `messages` are the errors it stands for.
 fn throw(kind: ExceptionKind, text: Cow<'static, CStr>, mut messages: ErrorMessages) {
-    let (throw_name, throw_line) = messages.take_source().unwrap_or_else(|| {
+    let place = messages.take_source().unwrap_or_else(|| {
         let (name, line) = super::retired::source_place();
         (name.unwrap_or_default(), line)
     });
-    let exception = Rc::new(Exception {
-        kind,
-        text,
-        messages: Cell::new(messages),
-        throw_name,
-        throw_line,
-        stacktrace: crate::runtime::retired::c_stacktrace_create(),
-    });
+    let stacktrace = crate::runtime::retired::c_stacktrace_create();
+    let exception = Rc::new(Exception::new(kind, text, messages, place, stacktrace));
     report(&exception, ReportKind::Thrown);
     set_current_exception(Some(exception));
 }
@@ -254,7 +215,7 @@ impl CaughtExceptions {
 fn show_caught(exception: Option<&Exception>) {
     let text = exception.map(|exception| exception.text().to_bytes());
     life::set_text(VV_SLOT_EXCEPTION, text);
-    super::retired::set_stacktrace(exception.map(|exception| &exception.stacktrace));
+    super::retired::set_stacktrace(exception.map(|exception| exception.stacktrace()));
     match exception.map(Exception::place) {
         Some((name, line)) if !name.is_empty() => {
             let mut text = [0u8; super::retired::IOSIZE];
@@ -284,6 +245,12 @@ pub(crate) fn finish_exception(exception: Option<Rc<Exception>>) {
     show_caught(around.as_deref());
     discard_exception(exception, true);
 }
+/// Whether [`reovim_do_errthrow`] has something to do.
+#[inline]
+pub fn errors_wait() -> bool {
+    exc::get_cause_abort() || messages::are_collected()
+}
+
 /// Turns the errors that were collected into an exception. `command` is the name of the command that
 /// gave them.
 pub fn reovim_do_errthrow(stack: Option<&mut ConditionalStack>, command: Option<&CStr>) {
@@ -294,7 +261,7 @@ pub fn reovim_do_errthrow(stack: Option<&mut ConditionalStack>, command: Option<
     let Some(errors) = messages::take() else {
         return;
     };
-    let text = errors.exception_text(command);
+    let text = exception_text(&errors, command);
     throw(ExceptionKind::Error, text.into(), *errors);
     if let Some(stack) = stack {
         reovim_do_throw(stack);
@@ -305,15 +272,18 @@ pub fn reovim_do_errthrow(stack: Option<&mut ConditionalStack>, command: Option<
     drop(messages::take());
 }
 /// Turns an interrupt inside `:try` into an exception; false when there is nothing to throw.
+#[inline]
 pub fn reovim_do_intthrow(stack: &mut ConditionalStack) -> bool {
+    reovim_base::editor_globals::got_int() && throw_interrupt(stack)
+}
+
+fn throw_interrupt(stack: &mut ConditionalStack) -> bool {
     let thrown = reovim_base::editor_globals::did_throw();
-    if !reovim_base::editor_globals::got_int()
-        || (reovim_base::editor_globals::trylevel() == 0 && !thrown)
-    {
+    if reovim_base::editor_globals::trylevel() == 0 && !thrown {
         return false;
     }
     if thrown {
-        if current_exception().is_some_and(|thrown| thrown.kind == ExceptionKind::Interrupt) {
+        if current_exception().is_some_and(|thrown| thrown.kind() == ExceptionKind::Interrupt) {
             return false;
         }
         reovim_discard_current_exception();

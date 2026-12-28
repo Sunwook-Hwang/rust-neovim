@@ -15,7 +15,7 @@ use super::{
     rewind_conditionals, set_current_exception,
     upcalls::reovim_upcall_l4e_x_do_return,
 };
-use crate::ex_command::{ExCommand, InCommandLoop};
+use crate::ex_command::ExCommand;
 use std::{ffi::CString, rc::Rc};
 
 /// The offset of the command after the next `|` or line break of `text`.

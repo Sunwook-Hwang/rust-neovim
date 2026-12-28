@@ -1,67 +1,8 @@
 //! The errors that the running command gave, until they become an exception.
-use super::lifecycle::Exception;
+pub use crate::value::exception::ErrorMessages;
+use crate::value::exception::{Exception, Message};
 use core::{cell::Cell, ffi::CStr, mem::ManuallyDrop};
 use std::{ffi::CString, rc::Rc};
-
-struct Message {
-    text: CString,
-    multiline: bool,
-    source: Option<CString>,
-    source_line: i32,
-}
-
-/// Errors in the order they came, and which of them the exception shows.
-#[derive(Default)]
-pub struct ErrorMessages {
-    messages: Vec<Message>,
-    /// The message that is thrown, and where its text starts there.
-    thrown: (usize, usize),
-}
-
-impl ErrorMessages {
-    /// Adds `text` to the last message; false when there is none.
-    fn extend_last(&mut self, text: &CStr) -> bool {
-        let Some(last) = self.messages.last_mut() else {
-            return false;
-        };
-        let mut joined = core::mem::take(&mut last.text).into_bytes();
-        joined.extend_from_slice(text.to_bytes());
-        // Neither part has a NUL.
-        last.text = CString::new(joined).unwrap_or_default();
-        if self.messages.len() == 1 {
-            self.thrown = (0, 0);
-        }
-        true
-    }
-
-    /// The text that the exception shows; `None` without a message.
-    fn thrown_text(&self) -> Option<&[u8]> {
-        let (at, start) = self.thrown;
-        self.messages.get(at)?.text.to_bytes().get(start..)
-    }
-
-    /// The text of the exception that these errors become.
-    pub fn exception_text(&self, command: Option<&CStr>) -> CString {
-        let shown = self.thrown_text().unwrap_or_default();
-        let command = command.map(CStr::to_bytes);
-        CString::new(super::lifecycle::format_exception_string_bytes(
-            shown, command,
-        ))
-        .unwrap_or_default()
-    }
-
-    /// Where the first error happened, when that has a name. It is given away once.
-    pub(super) fn take_source(&mut self) -> Option<(CString, i32)> {
-        let first = self.messages.first_mut()?;
-        Some((first.source.take()?, first.source_line))
-    }
-
-    /// The texts, each with whether it is one of several lines.
-    pub fn into_texts(self) -> impl Iterator<Item = (CString, bool)> {
-        let texts = self.messages.into_iter();
-        texts.map(|message| (message.text, message.multiline))
-    }
-}
 
 /// What the innermost command loop or API call collects. It is one of these for each call from Lua,
 /// so the errors are on the heap: there are none in most.
@@ -188,6 +129,17 @@ impl Drop for Collecting {
     }
 }
 
+/// Whether an error was collected.
+#[inline]
+pub(super) fn are_collected() -> bool {
+    IN_FLIGHT.with(|now| {
+        let errors = now.errors.take();
+        let any = matches!(errors, Collected::Errors(_));
+        now.errors.set(errors);
+        any
+    })
+}
+
 /// The errors that were collected, which are no longer; `None` for no error.
 #[inline]
 pub fn take() -> Option<Box<ErrorMessages>> {
@@ -216,18 +168,16 @@ pub(super) fn collect(
             Collected::Errors(errors) => errors,
         };
         if !(concat && errors.extend_last(text)) {
-            let at = errors.messages.len();
-            if at == 0 || severe {
-                let start = super::pending::strip_vim_error_prefix_offset(text.to_bytes());
-                errors.thrown = (at, start);
-            }
             let (source, source_line) = place();
-            errors.messages.push(Message {
+            let thrown_from = (errors.is_empty() || severe)
+                .then(|| super::pending::strip_vim_error_prefix_offset(text.to_bytes()));
+            let message = Message {
                 text: text.to_owned(),
                 multiline,
                 source,
                 source_line,
-            });
+            };
+            errors.push(message, thrown_from);
         }
         now.errors.set(Collected::Errors(errors));
     });

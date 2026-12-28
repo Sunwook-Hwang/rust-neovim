@@ -811,7 +811,8 @@ impl<'o> LetMode<'o> {
 
     /// Whether a target may end at the cursor, which is reported otherwise.
     pub(super) fn may_end_at(&self, cursor: &Cursor<'_>) -> bool {
-        let allowed = parser::is_allowed_let_endchar(self.endchars, cursor.peek_after_white());
+        let allowed = self.endchars.is_none()
+            || parser::is_allowed_let_endchar(self.endchars, cursor.peek_after_white());
         if !allowed {
             safe_tv::emit_error(c"E18: Unexpected characters in :let");
         }

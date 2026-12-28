@@ -16,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_features::ex_command::{ExCommand, InCommandLoop as _};
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 
 const IOSIZE: usize = 1025;
