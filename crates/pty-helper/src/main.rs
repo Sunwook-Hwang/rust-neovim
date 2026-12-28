@@ -8,10 +8,25 @@
 //! `<program>` via `execvp` (preserving `argv[0]`, `environ`, and relative `PATH` semantics
 //! identically to `forkpty` + `reovim_init_child`), and exits `122` on exec failure.
 
+/// Whether the other side of the terminal at descriptor 0 is closed.
+#[cfg(unix)]
+fn hung_up() -> bool {
+    /// `struct pollfd`: the descriptor, the events to wait for, and those that are there.
+    #[repr(C)]
+    struct PollFd(i32, i16, i16);
+    const POLLIN: i16 = 1;
+    const POLLHUP: i16 = 0x10;
+    // macOS says nothing of a terminal that no event is asked of.
+    let mut fd = PollFd(0, POLLIN, 0);
+    // SAFETY: One record is lent for the call, which does not wait.
+    let ready = unsafe { reovim_base::libc_ext::poll((&raw mut fd).cast(), 1, 0) };
+    ready > 0 && fd.2 & POLLHUP != 0
+}
+
 #[cfg(unix)]
 fn main() {
     use core::ffi::{c_int, c_ulong};
-    use reovim_base::libc_ext::{_exit, execvp, ioctl};
+    use reovim_base::libc_ext::{_exit, execvp, getpid, ioctl, kill};
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -19,6 +34,8 @@ fn main() {
     const TIOCSCTTY: c_ulong = 0x2000_7461;
     #[cfg(target_os = "linux")]
     const TIOCSCTTY: c_ulong = 0x540E;
+
+    const SIGHUP: i32 = 1;
 
     let mut raw_args = std::env::args_os();
     let _helper = raw_args.next();
@@ -49,6 +66,14 @@ fn main() {
     // a NULL-terminated array of valid C strings.
     unsafe {
         let _ = ioctl(0, TIOCSCTTY, 0 as c_int);
+    }
+    // The editor closes its side to end the process. When that was before the terminal belonged to this session,
+    // nobody got the SIGHUP, which the parent has set to its default action.
+    if hung_up() {
+        kill(getpid(), SIGHUP);
+    }
+    // SAFETY: as above.
+    unsafe {
         execvp(program.as_ptr().cast(), ptrs.as_mut_ptr());
         _exit(122);
     }
