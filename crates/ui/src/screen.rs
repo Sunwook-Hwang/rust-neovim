@@ -2897,7 +2897,7 @@ fn win_update_rows(
                 let drawn = (state.row - state.start_row) as u16;
                 state.lines.change(index, |entry| entry.rows = drawn);
             }
-            state.line = state.lines.get(index).last_line.max(state.line) + 1;
+            state.line = state.lines.get(index).last_line + 1;
             state.index += 1;
         } else {
             if (win.read(win::NUMBER) != 0
@@ -2932,7 +2932,7 @@ fn win_update_rows(
             if state.row > view_height {
                 break;
             }
-            state.line = entry.last_line.max(state.line) + 1;
+            state.line = entry.last_line + 1;
             state.did_update = 1;
             state.shared.spell.capital_line = 0;
         }
