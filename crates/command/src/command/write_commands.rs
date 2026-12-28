@@ -331,7 +331,7 @@ pub(crate) fn getfile(
     if set_mark {
         crate::command::ex_docmd_retired::setpcmark();
     }
-    let result = if !other {
+    if !other {
         if line != 0 {
             set_current_cursor_line(line);
         }
@@ -348,8 +348,7 @@ pub(crate) fn getfile(
         } else {
             id(7)
         }
-    };
-    result
+    }
 }
 
 #[cfg(test)]
