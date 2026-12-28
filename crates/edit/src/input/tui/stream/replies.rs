@@ -44,8 +44,8 @@ pub(super) fn reovim_tinput_term_response(input: &TermInput, key: &Key) {
     response(&bytes);
 }
 
-fn argument(param: &CsiParam) -> Option<i32> {
-    param.interpret(0).map(|(n, _)| n)
+fn argument(param: &CsiParam) -> i32 {
+    param.interpret(0).0
 }
 
 fn format_primary_da_response(params: &[CsiParam]) -> Option<Vec<u8>> {
@@ -54,7 +54,7 @@ fn format_primary_da_response(params: &[CsiParam]) -> Option<Vec<u8>> {
     }
     let mut bytes = Vec::from(&b"\x1b[?"[..]);
     for (i, param) in params.iter().enumerate() {
-        let n = argument(param)?;
+        let n = argument(param);
         if i != 0 {
             bytes.push(b';');
         }
@@ -74,7 +74,7 @@ pub(super) fn reovim_tinput_modereport(input: &TermInput, key: &Key) {
 /// What a control sequence that is no key tells.
 enum Reply {
     KeyEncoding,
-    /// The answer as text, `None` for one without parameters or with one that is no number.
+    /// The answer as text, `None` for one without parameters.
     PrimaryAttributes(Option<Vec<u8>>),
     Size {
         width: i32,
@@ -91,14 +91,12 @@ fn reply(params: &[CsiParam], command: u32) -> Option<Reply> {
         (b'c', _) if initial == b'?' => {
             Some(Reply::PrimaryAttributes(format_primary_da_response(params)))
         }
-        (b't', [id, height, width, _, _]) if argument(id) == Some(48) => Some(Reply::Size {
-            width: argument(width)?,
-            height: argument(height)?,
+        (b't', [id, height, width, _, _]) if argument(id) == 48 => Some(Reply::Size {
+            width: argument(width),
+            height: argument(height),
         }),
-        (b'n', [status]) => argument(status).map(Reply::Status),
-        (b'n', [id, theme]) if argument(id) == Some(997) && argument(theme).is_some() => {
-            Some(Reply::ColorScheme)
-        }
+        (b'n', [status]) => Some(Reply::Status(argument(status))),
+        (b'n', [id, _]) if argument(id) == 997 => Some(Reply::ColorScheme),
         _ => None,
     }
 }
