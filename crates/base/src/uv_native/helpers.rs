@@ -88,7 +88,7 @@ fn set_cloexec(fd: c_int) -> i32 {
     set_fd_flag(fd, F_GETFD, F_SETFD, FD_CLOEXEC)
 }
 
-fn set_nonblock(fd: c_int) -> i32 {
+pub fn set_nonblock(fd: c_int) -> i32 {
     set_fd_flag(fd, F_GETFL, F_SETFL, O_NONBLOCK)
 }
 

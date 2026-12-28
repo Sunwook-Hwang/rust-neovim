@@ -61,7 +61,7 @@ impl ApiReply {
 }
 /// Checks the arguments of a request, runs it and gives its result.
 pub type Dispatch = fn(u64, &Array, &mut Arena, &mut Error) -> ApiReply;
-pub type UiDispatch = unsafe extern "C" fn(Array);
+pub type UiDispatch = extern "C" fn(Array);
 
 /// The requests that the channel does not treat like every other one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -83,7 +83,7 @@ unsafe extern "system" {
     safe fn send_set_icon(window: Hwnd, message: WmSetIcon, kind: IconKind, icon: Hicon) -> isize;
 }
 
-use crate::ffi::libc_ext::{_close, _get_osfhandle, _open_osfhandle};
+use crate::ffi::libc_ext::{_get_osfhandle, _open_osfhandle};
 fn device(name: &CStr) -> Handle {
     // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
     let h = CreateFileA(CStrArg::new(name), 0xc0000000, 3, NULL_PTR, 3, 0, NULL_PTR);
@@ -99,21 +99,16 @@ pub extern "C" fn reovim_os_open_conin_fd() -> i32 {
     fd
 }
 pub(crate) extern "C" fn reovim_os_replace_stdin_to_conin() {
-    // SAFETY: plain CRT calls on descriptor 0, which belongs to the whole process.
-    unsafe {
-        _close(0);
-        let fd = reovim_os_open_conin_fd();
-        debug_assert_eq!(fd, 0);
-    }
+    let _ = crate::runtime_rs::uv::fs::close(0);
+    let fd = reovim_os_open_conin_fd();
+    debug_assert_eq!(fd, 0);
 }
 pub(crate) extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() {
-    unsafe {
-        let h = device(c"CONOUT$");
-        for target in [1, 2] {
-            _close(target);
-            let fd = _open_osfhandle(h as isize, 0);
-            debug_assert_eq!(fd, target);
-        }
+    let h = device(c"CONOUT$");
+    for target in [1, 2] {
+        let _ = crate::runtime_rs::uv::fs::close(target);
+        let fd = _open_osfhandle(h as isize, 0);
+        debug_assert_eq!(fd, target);
     }
 }
 pub(crate) extern "C" fn reovim_os_swap_to_hidden_console() {

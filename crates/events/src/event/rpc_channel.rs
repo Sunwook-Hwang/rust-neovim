@@ -474,8 +474,7 @@ fn handle(ch: &Rc<Channel>, message: unpacker::Message) -> bool {
                 && let Some(ApiValue::Array(args)) = ApiValue::decode(&args)
                 && let Some(callback) = event.function
             {
-                // SAFETY: `arena` holds the arguments of the event until it returns.
-                unsafe { callback(*args) };
+                callback(*args);
             }
             drop(arena);
         }

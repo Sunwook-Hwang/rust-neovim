@@ -53,10 +53,4 @@ pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
     wait_flags: 19,
     #[cfg(target_os = "linux")]
     wait_flags: 11,
-    getfl: 3,
-    setfl: 4,
-    #[cfg(target_os = "macos")]
-    nonblock: 4,
-    #[cfg(target_os = "linux")]
-    nonblock: 2048,
 };

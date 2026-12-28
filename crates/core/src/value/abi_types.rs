@@ -235,7 +235,7 @@ pub const PATH_FLAGS: u32 = reovim_base::paths::HOST_PATH_FLAGS;
 #[derive(Clone, Copy)]
 pub struct UiClientHandler {
     pub name: *const u8,
-    pub function: Option<unsafe extern "C" fn(crate::script::api_object::ApiArray)>,
+    pub function: Option<extern "C" fn(crate::script::api_object::ApiArray)>,
 }
 
 pub use reovim_base::marktree::decor::{NativeVec, VirtChunk};

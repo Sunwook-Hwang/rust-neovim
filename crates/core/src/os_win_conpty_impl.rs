@@ -76,6 +76,23 @@ impl StartupInfoExW {
 struct ProcessRef<'a>(NonNull<c_void>, PhantomData<&'a OwnedProcessHandle>);
 
 #[repr(transparent)]
+#[derive(Clone, Copy)]
+struct WinHandleRef<'a>(NonNull<c_void>, PhantomData<&'a OwnedWinHandle>);
+
+#[repr(transparent)]
+struct Hpcon(NonNull<c_void>);
+
+impl Hpcon {
+    const fn as_raw(&self) -> Handle {
+        self.0.as_ptr()
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct HpconRef<'a>(NonNull<c_void>, PhantomData<&'a ConPty>);
+
+#[repr(transparent)]
 struct OwnedWinHandle(NonNull<c_void>);
 
 impl OwnedWinHandle {
@@ -83,6 +100,10 @@ impl OwnedWinHandle {
         NonNull::new(raw)
             .filter(|ptr| ptr.as_ptr() != INVALID)
             .map(Self)
+    }
+
+    fn as_ref(&self) -> WinHandleRef<'_> {
+        WinHandleRef(self.0, PhantomData)
     }
 
     fn as_raw(&self) -> Handle {
@@ -134,12 +155,18 @@ impl OwnedProcessHandle {
     }
 }
 
-pub(crate) type Create = unsafe extern "system" fn(Coord, Handle, Handle, u32, *mut Handle) -> i32;
-pub(crate) type Resize = unsafe extern "system" fn(Handle, Coord) -> i32;
-pub(crate) type Close = unsafe extern "system" fn(Handle);
-const INVALID: Handle = usize::MAX as Handle;
+type CreateFn =
+    extern "system" fn(Coord, WinHandleRef<'_>, WinHandleRef<'_>, u32, &mut Option<Hpcon>) -> i32;
+type ResizeFn = extern "system" fn(HpconRef<'_>, Coord) -> i32;
+type CloseFn = unsafe extern "system" fn(Hpcon);
 
-use super::retired::{pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoConsole};
+struct ConPtyApi {
+    create: CreateFn,
+    resize: ResizeFn,
+    close: CloseFn,
+}
+
+const INVALID: Handle = usize::MAX as Handle;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -190,40 +217,35 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-pub extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
-    static INIT: OnceLock<bool> = OnceLock::new();
-    let ok = *INIT.get_or_init(|| {
+fn conpty_api() -> Option<&'static ConPtyApi> {
+    static API: OnceLock<Option<ConPtyApi>> = OnceLock::new();
+    API.get_or_init(|| {
         // SAFETY: `OnceLock` guarantees single-threaded one-time initialization; `kernel32.dll`
-        // is already loaded in every Windows process, and each slot has pointer layout.
+        // exports these three functions with the exact Win32 ConPTY `extern "system"` ABI.
         unsafe {
-            let Ok(library) = DynamicLibrary::open(c"kernel32.dll") else {
-                return false;
-            };
-            for (name, dest) in [
-                (
-                    c"CreatePseudoConsole",
-                    pCreatePseudoConsole.get().cast::<c_void>(),
-                ),
-                (
-                    c"ResizePseudoConsole",
-                    pResizePseudoConsole.get().cast::<c_void>(),
-                ),
-                (
-                    c"ClosePseudoConsole",
-                    pClosePseudoConsole.get().cast::<c_void>(),
-                ),
-            ] {
-                let Ok(address) = library.symbol(name) else {
-                    return false;
-                };
-                dest.cast::<*mut c_void>().write(address);
-            }
+            let library = DynamicLibrary::open(c"kernel32.dll").ok()?;
+            let create = mem::transmute::<*mut c_void, CreateFn>(
+                library.symbol(c"CreatePseudoConsole").ok()?,
+            );
+            let resize = mem::transmute::<*mut c_void, ResizeFn>(
+                library.symbol(c"ResizePseudoConsole").ok()?,
+            );
+            let close =
+                mem::transmute::<*mut c_void, CloseFn>(library.symbol(c"ClosePseudoConsole").ok()?);
             // Keep the loaded module alive for the process lifetime.
             library.keep_loaded();
-            true
+            Some(ConPtyApi {
+                create,
+                resize,
+                close,
+            })
         }
-    });
-    i32::from(ok)
+    })
+    .as_ref()
+}
+
+pub extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
+    i32::from(conpty_api().is_some())
 }
 
 pub extern "C" fn reovim_os_has_conpty_working() -> bool {
@@ -251,7 +273,7 @@ fn pipe(direction: &str, count: u32) -> (CString, Option<OwnedWinHandle>) {
 
 /// Owned Windows ConPTY handle together with its `STARTUPINFOEXW` and attribute list backing buffer.
 pub struct ConPty {
-    pty: Handle,
+    pty: Option<Hpcon>,
     startup: StartupInfoExW,
     _attr_storage: Vec<usize>,
 }
@@ -263,13 +285,15 @@ unsafe impl Send for ConPty {}
 impl Drop for ConPty {
     fn drop(&mut self) {
         // SAFETY: `self.startup.attribute_list` was initialized by `InitializeProcThreadAttributeList`
-        // when non-null, and `self.pty` was created by `CreatePseudoConsole` when non-null.
+        // when non-null, and `self.pty` was created by `CreatePseudoConsole` when `Some`.
         unsafe {
             if !self.startup.attribute_list.is_null() {
                 DeleteProcThreadAttributeList(self.startup.attribute_list);
             }
-            if !self.pty.is_null() {
-                (*pClosePseudoConsole.get()).unwrap()(self.pty);
+            if let Some(pty) = self.pty.take()
+                && let Some(api) = conpty_api()
+            {
+                (api.close)(pty);
             }
         }
     }
@@ -277,6 +301,7 @@ impl Drop for ConPty {
 
 impl ConPty {
     fn init_attributes(&mut self) -> Result<(), (&'static CStr, u32)> {
+        let pty_raw = self.pty.as_ref().expect("conpty initialized").as_raw();
         let mut size = 0usize;
         // SAFETY: First call queries the required byte size into `size`; second call initializes
         // our pointer-aligned `self._attr_storage` buffer; third binds `self.pty` into it.
@@ -292,7 +317,7 @@ impl ConPty {
                 list,
                 0,
                 0x20016,
-                self.pty,
+                pty_raw,
                 size_of::<Handle>(),
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -308,7 +333,7 @@ impl ConPty {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.load(Ordering::Relaxed);
         let mut conpty = Self {
-            pty: ptr::null_mut(),
+            pty: None,
             startup: StartupInfoExW::new(),
             _attr_storage: Vec::new(),
         };
@@ -318,22 +343,19 @@ impl ConPty {
         } else {
             (CString::default(), None)
         };
-        let result = match (&from, &to) {
-            (None, _) => Err((c"create input pipe failed", GetLastError())),
-            (_, None) => Err((c"create output pipe failed", GetLastError())),
-            (Some(from), Some(to)) => {
-                // SAFETY: `pCreatePseudoConsole` is initialized before `ConPty::new`, `from` and
-                // `to` are valid open pipe handles, and `&mut conpty.pty` receives the owned HPCON.
-                let hr = unsafe {
-                    (*pCreatePseudoConsole.get()).unwrap()(
-                        coord(width, height),
-                        from.as_raw(),
-                        to.as_raw(),
-                        0,
-                        &mut conpty.pty,
-                    )
-                };
-                if hr < 0 {
+        let result = match (&from, &to, conpty_api()) {
+            (None, _, _) => Err((c"create input pipe failed", GetLastError())),
+            (_, None, _) => Err((c"create output pipe failed", GetLastError())),
+            (_, _, None) => Err((c"conpty api not initialized", GetLastError())),
+            (Some(from), Some(to), Some(api)) => {
+                let hr = (api.create)(
+                    coord(width, height),
+                    from.as_ref(),
+                    to.as_ref(),
+                    0,
+                    &mut conpty.pty,
+                );
+                if hr < 0 || conpty.pty.is_none() {
                     Err((c"create pseudo console failed", GetLastError()))
                 } else {
                     conpty.init_attributes()
@@ -397,8 +419,10 @@ impl ConPty {
     }
 
     pub fn set_size(&self, width: u16, height: u16) {
-        // SAFETY: `self.pty` is a live HPCON and `pResizePseudoConsole` is initialized.
-        let rc = unsafe { (*pResizePseudoConsole.get()).unwrap()(self.pty, coord(width, height)) };
+        let (Some(pty), Some(api)) = (self.pty.as_ref(), conpty_api()) else {
+            return;
+        };
+        let rc = (api.resize)(HpconRef(pty.0, PhantomData), coord(width, height));
         if rc != 0 {
             crate::logging::log_line(
                 4,

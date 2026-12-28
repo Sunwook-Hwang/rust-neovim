@@ -7,8 +7,8 @@ use crate::ffi::libc_ext::_NSGetEnviron;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{
-    _exit, SignalAction, TermiosBuf, cfsetispeed, cfsetospeed, execvp, fcntl, forkpty, kill,
-    setsid, signal, waitpid,
+    _exit, SignalAction, TermiosBuf, cfsetispeed, cfsetospeed, execvp, forkpty, kill, setsid,
+    signal, waitpid,
 };
 use crate::runtime_rs::uv::{
     error::UvError,
@@ -36,9 +36,6 @@ pub struct Config {
     pub(super) disabled: i32,
     pub(super) reset_signals: [i32; 6],
     pub(super) wait_flags: i32,
-    pub(super) getfl: i32,
-    pub(super) setfl: i32,
-    pub(super) nonblock: i32,
 }
 
 #[inline]
@@ -273,26 +270,19 @@ fn duplicate_descriptor_to_pipe(fd: BorrowedFd<'_>, pipe: StreamId) -> Result<()
     Err(code)
 }
 
-fn set_nonblocking(fd: BorrowedFd<'_>) -> Result<(), &'static str> {
-    let h = &reovim_unix_pty_spawn;
-    let fd = fd.as_raw_fd();
-    // SAFETY: The descriptor is open, and this request has no argument.
-    let flags = unsafe { fcntl(fd, h.getfl) };
-    if flags < 0 {
-        return Err("Failed to get master descriptor status flags");
-    }
-    // SAFETY: The descriptor is open, and this request takes flags.
-    if unsafe { fcntl(fd, h.setfl, flags | h.nonblock) } < 0 {
-        return Err("Failed to make master descriptor non-blocking");
-    }
-    Ok(())
+fn set_nonblocking(fd: BorrowedFd<'_>) -> Result<(), i32> {
+    let rc = reovim_base::uv_native::helpers::set_nonblock(fd.as_raw_fd());
+    if rc < 0 { Err(rc) } else { Ok(()) }
 }
 
 fn attach_master(start: &PtyStart<'_>, master: BorrowedFd<'_>) -> Result<(), i32> {
-    if let Err(prefix) = set_nonblocking(master) {
-        let err = last_errno();
-        error!(c"pty_proc_spawn", "{prefix}: {}", text_of(err));
-        return Err(-err);
+    if let Err(err) = set_nonblocking(master) {
+        error!(
+            c"pty_proc_spawn",
+            "Failed to make master descriptor non-blocking: {}",
+            text_of(-err)
+        );
+        return Err(err);
     }
     if os_set_cloexec(master.as_raw_fd()) == -1 {
         let err = last_errno();

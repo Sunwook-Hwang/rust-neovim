@@ -379,9 +379,7 @@ pub fn reovim_ui_client_event_raw_line(line: &GridEvent) {
         tui.raw_line(row, start, clear as i32, line.attr, line.wrap, cells)
     });
 }
-/// # Safety
-/// `args` is a valid `ApiArray` from the UI event unpacker on the main thread.
-pub unsafe extern "C" fn reovim_ui_client_event_connect(args: ApiArray) {
+pub extern "C" fn reovim_ui_client_event_connect(args: ApiArray) {
     let Some(text) = leading_text(&args) else {
         retired::reovim_ui_client_log(6, Some("connect"), None, 0);
         return;
