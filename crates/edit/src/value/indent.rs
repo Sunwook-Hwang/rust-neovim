@@ -21,19 +21,10 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller passes valid editor pointers per the indent contract.
-            unsafe { $body }
-        }
-    };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
-    };
     ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
+        pub fn $symbol($($arg:$ty),*) -> $ret {
+            $body
+        }
     };
 }
 use crate::cursor::field;
@@ -43,6 +34,7 @@ use crate::cursor::{
 use crate::search::patterns::find_match_limit;
 use crate::storage::memline::splice_line;
 use crate::value::operators::XmallocLineBuf;
+use reovim_base::cstr_arg::CStrArg;
 use reovim_base::live_state::{command_modifiers, mode_state, replace_mode_state};
 use reovim_base::window_cursor::{
     self, cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
@@ -251,7 +243,7 @@ fn indent_size_no_ts(bytes: &[u8]) -> i32 {
     let tab_cells = crate::unicode::CHARTAB.cells(b'\t');
     indent_size_no_ts_bytes(bytes, tab_cells)
 }
-export!(reovim_indent_size_no_ts,(s:*const u8) -> i32 => indent_size_no_ts(core::ffi::CStr::from_ptr(s.cast()).to_bytes()));
+export!(reovim_indent_size_no_ts,(s:CStrArg<'_>) -> i32 => indent_size_no_ts(s.text().to_bytes()));
 pub(crate) use reovim_base::render::indent_size_ts_bytes;
 fn get_number_indent(line: i32) -> i32 {
     let buffer = crate::cursor::curbuf();
@@ -602,7 +594,7 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
         bri
     }
 }
-export!(reovim_get_breakindent_win,(w:*mut c_void,line:*mut u8) -> i32 => get_breakindent_win(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live(), core::ffi::CStr::from_ptr(line.cast())));
+export!(reovim_get_breakindent_win,(w:LiveWindow<'_>,line:CStrArg<'_>) -> i32 => get_breakindent_win(w, line.text()));
 fn inindent(extra: i32) -> bool {
     let pos = cursor();
     with_buf_line(curbuf(), pos.line, |line| {
@@ -621,7 +613,7 @@ fn lisp_match(line: &[u8]) -> bool {
         lisp_words_match(line, &local)
     }
 }
-export!(reovim_lisp_match,(p:*mut u8) -> i32 => i32::from(lisp_match(core::ffi::CStr::from_ptr(p.cast()).to_bytes())));
+export!(reovim_lisp_match,(p:CStrArg<'_>) -> i32 => i32::from(lisp_match(p.text().to_bytes())));
 pub(super) fn fixthisline(get: impl FnOnce() -> i32) {
     let amount = get();
     if amount < 0 {
@@ -632,7 +624,6 @@ pub(super) fn fixthisline(get: impl FnOnce() -> i32) {
         reovim_base::editor_globals::set_did_ai(true);
     }
 }
-export!(reovim_fixthisline,(get:unsafe extern "C" fn() -> i32) -> () => fixthisline(|| get()));
 fn fix_indent() {
     if reovim_base::option_values::PASTE.get() {
         return;

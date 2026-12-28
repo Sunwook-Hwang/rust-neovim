@@ -183,8 +183,6 @@ unsafe extern "C-unwind" {
         use_sandbox: bool,
         use_curwin: bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_l5e_i_native_message(msg: *const u8);
-    pub fn reovim_upcall_l5e_i_native_message_arg(msg: *const u8, arg: *const u8);
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> i32;
     // L3 regex engine upcalls.
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;

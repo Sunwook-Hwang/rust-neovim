@@ -58,8 +58,7 @@ pub(super) fn open_lisp_indent() {
     extern "C" fn lisp_indent_cb() -> i32 {
         get_lisp_indent()
     }
-    // SAFETY: Passes C-ABI callback into L5 fixthisline link-time downcall.
-    unsafe { fixthisline(lisp_indent_cb) }
+    fixthisline(lisp_indent_cb);
 }
 
 // C entry points of the retired `change.c`, calling the Rust kernels directly.

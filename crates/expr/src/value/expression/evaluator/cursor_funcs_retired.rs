@@ -5,15 +5,12 @@ use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `setmark_pos(name, position.cast(), number, NULL.cast())`.
-pub(crate) fn set_mark(name: i32, position: &mut Position, number: i32) -> i32 {
-    // SAFETY: `position` is a valid mutable `Position` and `setmark_pos` accepts a null `view` override.
-    unsafe {
-        setmark_pos(
-            name,
-            ptr::from_mut(position).cast(),
-            number,
-            ptr::null_mut(),
-        )
-    }
+/// `setmark_pos()` without a view.
+pub(crate) fn set_mark(name: i32, position: &Position, number: i32) -> i32 {
+    let place = crate::value::mbyte::Position {
+        line: position.line,
+        col: position.column,
+        extra: position.added,
+    };
+    setmark_pos(name, &place, number)
 }

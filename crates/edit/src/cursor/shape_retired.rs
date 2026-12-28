@@ -22,12 +22,6 @@ macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
         entry!(@emit [] $c, $name, ($($arg: $ty),*) -> $ret, $body);
     };
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        entry!(@emit [unsafe] $c, $name, ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller upholds the C entry-point contract of the retired `cursor_shape.c`.
-            unsafe { $body }
-        });
-    };
     (@emit [$($uns:tt)*] $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point of the retired `cursor_shape.c`; same contract as the C function.
@@ -52,8 +46,8 @@ entry!(
 entry!(
     "cursor_mode_str2int",
     entry_cursor_mode_str2int,
-    (mode: *const u8) -> i32,
-    reovim_cursor_mode_str2int(core::ffi::CStr::from_ptr(mode.cast()))
+    (mode: reovim_base::cstr_arg::CStrArg<'_>) -> i32,
+    safe reovim_cursor_mode_str2int(mode.text())
 );
 entry!(
     "cursor_mode_uses_syn_id",

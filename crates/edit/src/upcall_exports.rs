@@ -22,20 +22,6 @@ macro_rules! e {
             $b
         }
     };
-    ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
-            // SAFETY: Caller obeys target L5 normal_mode/state ABI contract; static host is a singleton.
-            unsafe { $b }
-        }
-    };
-    ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
-            // SAFETY: Caller obeys target L5 marks/tui ABI contract; static host is a singleton.
-            unsafe { $b }
-        }
-    };
 }
 e!(safe reovim_upcall_l5i_nm_op_pending, () -> B, nmr::entry_op_pending());
 e!(
@@ -44,8 +30,8 @@ e!(
     crate::foundations::state_retired::entry_virtual_active(a)
 );
 e!(
-    reovim_upcall_l5i_st_get_mode,
-    (a: *mut u8),
+    safe reovim_upcall_l5i_st_get_mode,
+    (a: &mut [u8; 4]),
     crate::foundations::state_retired::entry_get_mode(a)
 );
 e!(safe

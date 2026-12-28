@@ -300,14 +300,10 @@ pub fn current_mode_bytes() -> ([u8; 4], usize) {
     (out, len)
 }
 
-/// # Safety
-/// `buffer` must point to at least 4 writable bytes for the NUL-terminated mode string.
-pub unsafe fn reovim_get_mode(buffer: *mut u8) {
+/// `get_mode()`: the text of the mode goes to `buffer`, with a NUL behind it.
+pub fn reovim_get_mode(buffer: &mut [u8; 4]) {
     let (out, len) = current_mode_bytes();
-    // SAFETY: Caller guarantees `buffer` has space for `len + 1 <= 4` bytes.
-    unsafe {
-        ptr::copy_nonoverlapping(out.as_ptr(), buffer, len + 1);
-    }
+    buffer[..=len].copy_from_slice(&out[..=len]);
 }
 
 fn build_modechanged_pattern(previous: &[u8], current: &[u8]) -> [u8; 8] {

@@ -106,7 +106,7 @@ pub(crate) fn reovim_spell_wordlist_reload(buffer: i32) {
         return;
     };
     let mode = buffer.read(buf::ORIG_MODE);
-    buf_reload(buffer.as_ptr(), mode, false);
+    buf_reload(buffer, mode, false);
 }
 
 pub(crate) fn reovim_spell_wordlist_set(name: &CStr) {

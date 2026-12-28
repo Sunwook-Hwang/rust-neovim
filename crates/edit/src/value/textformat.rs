@@ -39,19 +39,10 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        pub(super) unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller passes valid editor pointers per the textformat contract.
-            unsafe { $body }
-        }
-    };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
-    };
     ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
+        pub(super) fn $symbol($($arg:$ty),*) -> $ret {
+            $body
+        }
     };
 }
 
@@ -1037,7 +1028,7 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
         adjust_visual_windows_after_format(old_line_count);
     }
 }
-export!(reovim_op_format,(oap:*mut c_void,keep_cursor:bool) -> () => op_format(&mut *oap.cast(),keep_cursor));
+export!(reovim_op_format,(oap:&mut crate::input::buffer::OperatorArguments,keep_cursor:bool) -> () => op_format(oap,keep_cursor));
 
 /// Implementation of the format operator 'gq' for when using 'formatexpr'.
 fn op_formatexpr(oap: &mut crate::input::buffer::OperatorArguments) {
@@ -1052,7 +1043,7 @@ fn op_formatexpr(oap: &mut crate::input::buffer::OperatorArguments) {
         op_format(oap, false);
     }
 }
-export!(reovim_op_formatexpr,(oap:*mut c_void) -> () => op_formatexpr(&mut *oap.cast()));
+export!(reovim_op_formatexpr,(oap:&mut crate::input::buffer::OperatorArguments) -> () => op_formatexpr(oap));
 
 /// Evaluate 'formatexpr' for "count" lines from "lnum"; "c" is the character
 /// to be inserted (can be NUL).

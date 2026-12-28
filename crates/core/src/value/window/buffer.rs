@@ -2902,31 +2902,43 @@ pub fn close_buffer(
     {
         return false;
     }
-    // SAFETY: `live_buf` and optional `live_win_arg` are live pointers on the editor main thread.
-    unsafe {
-        let original_window = reovim_base::live_state::current_window_ptr();
-        let original_tab = reovim_base::live_state::current_tab();
-        crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_check_current();
-        if let Some(live_win) = live_win_arg
-            && win_valid_any_tab(live_win.as_ptr())
-        {
-            if live_buf.read(buf::WINDOWS) == 1 {
-                super::host::buffer_set_last_cursor(live_win);
-            }
-            let cursor = live_win.read(win::CURSOR);
-            buflist_setfpos_live(
-                &mut live_buf,
-                Some(live_win),
-                if cursor.line == 1 { 0 } else { cursor.line },
-                cursor.col,
-                true,
-            );
-        }
-        let reference = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
+    let original_window = reovim_base::live_state::current_window_ptr();
+    let original_tab = reovim_base::live_state::current_tab();
+    crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_check_current();
+    if let Some(live_win) = live_win_arg
+        && win_valid_any_tab(live_win.as_ptr())
+    {
         if live_buf.read(buf::WINDOWS) == 1 {
+            super::host::buffer_set_last_cursor(live_win);
+        }
+        let cursor = live_win.read(win::CURSOR);
+        buflist_setfpos_live(
+            &mut live_buf,
+            Some(live_win),
+            if cursor.line == 1 { 0 } else { cursor.line },
+            cursor.col,
+            true,
+        );
+    }
+    let reference = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
+    if live_buf.read(buf::WINDOWS) == 1 {
+        live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) + 1);
+        live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) + 1);
+        if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFWINLEAVE, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName)) && !reference.is_live()
+        {
+            super::host::buffer_autocommand_abort();
+            return false;
+        }
+        live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) - 1);
+        live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) - 1);
+        if abort_if_last && live_win_arg.is_some_and(|w| one_window(w, None)) {
+            super::host::buffer_autocommand_abort();
+            return false;
+        }
+        if !unload {
             live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) + 1);
             live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) + 1);
-            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFWINLEAVE, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName)) && !reference.is_live()
+            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFHIDDEN, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName)) && !reference.is_live()
             {
                 super::host::buffer_autocommand_abort();
                 return false;
@@ -2937,122 +2949,107 @@ pub fn close_buffer(
                 super::host::buffer_autocommand_abort();
                 return false;
             }
-            if !unload {
-                live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) + 1);
-                live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) + 1);
-                if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFHIDDEN, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName)) && !reference.is_live()
-                {
-                    super::host::buffer_autocommand_abort();
-                    return false;
-                }
-                live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) - 1);
-                live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) - 1);
-                if abort_if_last && live_win_arg.is_some_and(|w| one_window(w, None)) {
-                    super::host::buffer_autocommand_abort();
-                    return false;
-                }
-            }
-            if !ignore_abort && super::host::script_aborting() {
-                return false;
-            }
         }
-        if was_current_window
-            && super::host::curwin_live().is_none_or(|cw| cw.as_ptr() != original_window)
-            && win_valid_any_tab(original_window)
-        {
-            crate::value::window::eval_retired::reovim_window_block(true);
-            if let Some((tab, window)) = original_tab.zip(WindowRef::from_raw(original_window)) {
-                goto_tabpage_win(tab, window);
-            }
-            crate::value::window::eval_retired::reovim_window_block(false);
-        }
-        let original_windows = live_buf.read(buf::WINDOWS);
-        if original_windows > 0 {
-            live_buf.write(buf::WINDOWS, original_windows - 1);
-        }
-        if eval_retired::diffopt_hiddenoff() && !unload && live_buf.read(buf::WINDOWS) == 0 {
-            super::host::delete_buffer_diff(live_buf.as_ref());
-        }
-        if live_buf.read(buf::WINDOWS) > 0 || !unload {
-            return true;
-        }
-        if live_buf.text_ptr(buf::FULL_NAME).is_null() {
-            delete = true;
-        }
-        let was_current_buffer =
-            super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr());
-        if was_current_buffer
-            && reovim_base::editor_globals::visual_active()
-        {
-            crate::value::window::eval_retired::end_visual_mode();
-        }
-        live_buf.write(buf::WINDOWS, original_windows);
-        buf_freeall_live(
-            &mut live_buf,
-            i32::from(delete) + 2 * i32::from(wipe) + 8 * i32::from(ignore_abort),
-        );
-        if !reference.is_live() || (!ignore_abort && super::host::script_aborting()) {
+        if !ignore_abort && super::host::script_aborting() {
             return false;
         }
-        if super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr())
-            && !was_current_buffer
-        {
-            return false;
-        }
-        let clear_window_buffer = live_win_arg.is_some_and(|w| {
-            win_valid_any_tab(w.as_ptr()) && w.read(win::BUFFER) == live_buf.as_ptr()
-        });
-        let cur_windows = live_buf.read(buf::WINDOWS);
-        if original_windows > 0 && cur_windows > 0 {
-            live_buf.write(buf::WINDOWS, cur_windows - 1);
-        }
-        if wipe
-            && live_buf.read(buf::WINDOWS) <= 0
-            && (!live_buf.read(buf::PREV).is_null() || !live_buf.read(buf::NEXT).is_null())
-        {
-            if clear_window_buffer && let Some(mut w) = LiveWindowMut::find(window) {
-                w.set_buffer(None);
-            }
-            let buf_nr = live_buf.read(buf::NUMBER);
-            for live_tab in TabpageId::all() {
-                for ow in live_tab.windows() {
-                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(ow.as_ptr(), buf_nr);
-                }
-            }
-            drop(live_buf.take_names());
-            let previous = live_buf.read(buf::PREV);
-            let next = live_buf.read(buf::NEXT);
-            if let Some(mut prev_buf) = LiveBufferMut::find(previous.as_ptr()) {
-                prev_buf.write(buf::NEXT, next);
-            } else {
-                reovim_base::live_state::set_first_buffer(reovim_base::typed_refs::LiveBuffer::find(next.as_ptr()));
-            }
-            if let Some(mut next_buf) = LiveBufferMut::find(next.as_ptr()) {
-                next_buf.write(buf::PREV, previous);
-            } else {
-                reovim_base::live_state::set_last_buffer(reovim_base::typed_refs::LiveBuffer::find(previous.as_ptr()));
-            }
-            free_buffer(Some(live_buf));
-        } else {
-            if delete {
-                free_buffer_stuff_live(&mut live_buf, 3);
-                live_buf.write(
-                    buf::FLAGS,
-                    crate::value::window::BUFFER_CHECK_READONLY_FLAG
-                        | super::BUFFER_NEVERLOADED_FLAG,
-                );
-                live_buf.write(buf::OPTIONS_INITIALIZED, false);
-            }
-            buf_clear_file_live(&mut live_buf);
-            if clear_window_buffer && let Some(mut w) = LiveWindowMut::find(window) {
-                w.set_buffer(None);
-            }
-            if delete {
-                live_buf.write(buf::LISTED, 0);
-            }
-        }
-        true
     }
+    if was_current_window
+        && super::host::curwin_live().is_none_or(|cw| cw.as_ptr() != original_window)
+        && win_valid_any_tab(original_window)
+    {
+        crate::value::window::eval_retired::reovim_window_block(true);
+        if let Some((tab, window)) = original_tab.zip(WindowRef::from_raw(original_window)) {
+            goto_tabpage_win(tab, window);
+        }
+        crate::value::window::eval_retired::reovim_window_block(false);
+    }
+    let original_windows = live_buf.read(buf::WINDOWS);
+    if original_windows > 0 {
+        live_buf.write(buf::WINDOWS, original_windows - 1);
+    }
+    if eval_retired::diffopt_hiddenoff() && !unload && live_buf.read(buf::WINDOWS) == 0 {
+        super::host::delete_buffer_diff(live_buf.as_ref());
+    }
+    if live_buf.read(buf::WINDOWS) > 0 || !unload {
+        return true;
+    }
+    if live_buf.text_ptr(buf::FULL_NAME).is_null() {
+        delete = true;
+    }
+    let was_current_buffer =
+        super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr());
+    if was_current_buffer
+        && reovim_base::editor_globals::visual_active()
+    {
+        crate::value::window::eval_retired::end_visual_mode();
+    }
+    live_buf.write(buf::WINDOWS, original_windows);
+    buf_freeall_live(
+        &mut live_buf,
+        i32::from(delete) + 2 * i32::from(wipe) + 8 * i32::from(ignore_abort),
+    );
+    if !reference.is_live() || (!ignore_abort && super::host::script_aborting()) {
+        return false;
+    }
+    if super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr())
+        && !was_current_buffer
+    {
+        return false;
+    }
+    let clear_window_buffer = live_win_arg.is_some_and(|w| {
+        win_valid_any_tab(w.as_ptr()) && w.read(win::BUFFER) == live_buf.as_ptr()
+    });
+    let cur_windows = live_buf.read(buf::WINDOWS);
+    if original_windows > 0 && cur_windows > 0 {
+        live_buf.write(buf::WINDOWS, cur_windows - 1);
+    }
+    if wipe
+        && live_buf.read(buf::WINDOWS) <= 0
+        && (!live_buf.read(buf::PREV).is_null() || !live_buf.read(buf::NEXT).is_null())
+    {
+        if clear_window_buffer && let Some(mut w) = LiveWindowMut::find(window) {
+            w.set_buffer(None);
+        }
+        let buf_nr = live_buf.read(buf::NUMBER);
+        for live_tab in TabpageId::all() {
+            for ow in live_tab.windows() {
+                crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(ow, buf_nr);
+            }
+        }
+        drop(live_buf.take_names());
+        let previous = live_buf.read(buf::PREV);
+        let next = live_buf.read(buf::NEXT);
+        if let Some(mut prev_buf) = LiveBufferMut::find(previous.as_ptr()) {
+            prev_buf.write(buf::NEXT, next);
+        } else {
+            reovim_base::live_state::set_first_buffer(reovim_base::typed_refs::LiveBuffer::find(next.as_ptr()));
+        }
+        if let Some(mut next_buf) = LiveBufferMut::find(next.as_ptr()) {
+            next_buf.write(buf::PREV, previous);
+        } else {
+            reovim_base::live_state::set_last_buffer(reovim_base::typed_refs::LiveBuffer::find(previous.as_ptr()));
+        }
+        free_buffer(Some(live_buf));
+    } else {
+        if delete {
+            free_buffer_stuff_live(&mut live_buf, 3);
+            live_buf.write(
+                buf::FLAGS,
+                crate::value::window::BUFFER_CHECK_READONLY_FLAG
+                    | super::BUFFER_NEVERLOADED_FLAG,
+            );
+            live_buf.write(buf::OPTIONS_INITIALIZED, false);
+        }
+        buf_clear_file_live(&mut live_buf);
+        if clear_window_buffer && let Some(mut w) = LiveWindowMut::find(window) {
+            w.set_buffer(None);
+        }
+        if delete {
+            live_buf.write(buf::LISTED, 0);
+        }
+    }
+    true
 }
 pub fn maketitle() {
     if !super::host::title_redrawing() {

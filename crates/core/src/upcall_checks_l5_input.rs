@@ -32,7 +32,7 @@ c!(reovim_upcall_l5i_nm_check_scrollbind, (N, N));
 c!(reovim_upcall_l5i_nm_find_decl, rust (&[u8], B, B, N) -> B);
 c!(reovim_upcall_l5i_nm_get_visual_text, rust () -> Option<(Vec<u8>, usize)>);
 c!(reovim_upcall_l5i_nm_may_start_select, (N));
-c!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (V) -> B);
+c!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (&mut reovim_base::Position) -> B);
 c!(reovim_upcall_l5i_nm_set_cursor_for_append, ());
 c!(reovim_upcall_l5i_nm_normal_cmd, (&mut OperatorArguments, B));
 c!(reovim_upcall_l5i_nm_clear_showcmd, ());
@@ -191,7 +191,7 @@ mod b6 {
     use reovim_edit::upcall_exports as defs;
     c!(reovim_upcall_l5i_nm_op_pending, () -> B);
     c!(reovim_upcall_l5i_st_virtual_active, (V) -> B);
-    c!(reovim_upcall_l5i_st_get_mode, (*mut u8));
+    c!(reovim_upcall_l5i_st_get_mode, (&mut [u8; 4]));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);
     c!(reovim_upcall_l5i_h_add, rust (N, &core::ffi::CStr, usize, B, u8) -> ());

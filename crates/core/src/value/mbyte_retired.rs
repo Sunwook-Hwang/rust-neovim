@@ -292,11 +292,9 @@ pub extern "C" fn mb_adjust_cursor() {
     ) else {
         return;
     };
-    let cursor = win_ref.field_ptr(win::CURSOR).cast::<Position>();
-    // SAFETY: `curwin` and `curbuf` are initialized on the main thread.
-    unsafe {
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos(buf_ref.as_ptr(), cursor);
-    }
+    let mut place = win_ref.read(win::CURSOR);
+    mark_mb_adjustpos(buf_ref, &mut place);
+    win_ref.to_mut().write(win::CURSOR, place);
 }
 
 pub use super::{

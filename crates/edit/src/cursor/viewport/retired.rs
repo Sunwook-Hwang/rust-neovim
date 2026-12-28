@@ -49,12 +49,6 @@ macro_rules! entry {
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         entry!(@emit [] $c,$name,($($arg:$ty),*)->$ret,$body);
     };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [unsafe] $c,$name,($($arg:$ty),*)->$ret,{
-            // SAFETY: Caller upholds the C entry-point contract of the retired `move.c`.
-            unsafe{$body}
-        });
-    };
     (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `move.c`; same contract as the C function.
@@ -63,57 +57,54 @@ macro_rules! entry {
 }
 type Window = *mut c_void;
 /// The live window a C entry point is called with.
-///
-/// # Safety
-/// `w` points at a live window.
 #[inline]
-unsafe fn window<'a>(w: Window) -> LiveWindow<'a> {
+fn window<'a>(w: Window) -> LiveWindow<'a> {
     LiveWindow::from_raw(w).expect("live window pointer")
 }
 use super::*;
 use crate::value::{EvalArgs, Value, ValueMut};
-entry!("plines_correct_topline",entry_plines_correct_topline,(w:Window,n:i32,next:*mut i32,limit:bool,folded:*mut bool)->i32,
-    correct_topline(window(w),n,next.as_mut(),limit,folded.as_mut()));
-entry!("set_valid_virtcol",entry_set_valid_virtcol,(w:Window,col:i32)->(),set_valid_virtcol(window(w),col));
-entry!("sms_marker_overlap",entry_sms_marker_overlap,(w:Window,extra:i32)->i32,sms_marker_overlap(window(w),extra));
-entry!("update_topline",entry_update_topline,(w:Window)->(),scroll::update_topline(window(w)));
+entry!(safe "plines_correct_topline",entry_plines_correct_topline,(w:Window,n:i32,next:Option<&mut i32>,limit:bool,folded:Option<&mut bool>)->i32,
+    correct_topline(window(w),n,next,limit,folded));
+entry!(safe "set_valid_virtcol",entry_set_valid_virtcol,(w:Window,col:i32)->(),set_valid_virtcol(window(w),col));
+entry!(safe "sms_marker_overlap",entry_sms_marker_overlap,(w:Window,extra:i32)->i32,sms_marker_overlap(window(w),extra));
+entry!(safe "update_topline",entry_update_topline,(w:Window)->(),scroll::update_topline(window(w)));
 entry!(safe "update_curswant_force",entry_update_curswant_force,()->(),reovim_update_curswant_force());
 entry!(safe "update_curswant",entry_update_curswant,()->(),reovim_update_curswant());
-entry!("check_cursor_moved",entry_check_cursor_moved,(w:Window)->(),check_moved(window(w)));
-entry!("changed_window_setting",entry_changed_window_setting,(w:Window)->(),changed_window_setting(window(w)));
+entry!(safe "check_cursor_moved",entry_check_cursor_moved,(w:Window)->(),check_moved(window(w)));
+entry!(safe "changed_window_setting",entry_changed_window_setting,(w:Window)->(),changed_window_setting(window(w)));
 entry!(safe "changed_window_setting_all",entry_changed_window_setting_all,()->(),reovim_changed_window_setting_all());
-entry!("set_topline",entry_set_topline,(w:Window,n:i32)->(),set_topline(window(w),n));
-entry!("changed_cline_bef_curs",entry_changed_cline_bef_curs,(w:Window)->(),changed_cline_bef_curs(window(w)));
+entry!(safe "set_topline",entry_set_topline,(w:Window,n:i32)->(),set_topline(window(w),n));
+entry!(safe "changed_cline_bef_curs",entry_changed_cline_bef_curs,(w:Window)->(),changed_cline_bef_curs(window(w)));
 entry!(safe "changed_line_abv_curs",entry_changed_line_abv_curs,()->(),reovim_changed_line_abv_curs());
-entry!("changed_line_abv_curs_win",entry_changed_line_abv_curs_win,(w:Window)->(),changed_line_abv_curs_win(window(w)));
-entry!("validate_botline_win",entry_validate_botline_win,(w:Window)->(),validate_botline_win(window(w)));
-entry!("invalidate_botline_win",entry_invalidate_botline_win,(w:Window)->(),invalidate_botline_win(window(w)));
-entry!("approximate_botline_win",entry_approximate_botline_win,(w:Window)->(),approximate_botline_win(window(w)));
-entry!("cursor_valid",entry_cursor_valid,(w:Window)->i32,i32::from(cursor_valid(window(w))));
-entry!("validate_cursor",entry_validate_cursor,(w:Window)->(),validate_cursor_win(window(w)));
-entry!("validate_virtcol",entry_validate_virtcol,(w:Window)->(),validate_vcol(window(w)));
-entry!("validate_cheight",entry_validate_cheight,(w:Window)->(),validate_height(window(w)));
-entry!("validate_cursor_col",entry_validate_cursor_col,(w:Window)->(),validate_cursor_col(window(w)));
-entry!("win_col_off",entry_win_col_off,(w:Window)->i32,col_off(window(w)));
-entry!("win_col_off2",entry_win_col_off2,(w:Window)->i32,col_off2(window(w)));
-entry!("curs_columns",entry_curs_columns,(w:Window,may_scroll:i32)->(),scroll::curs_columns(window(w),may_scroll!=0));
-entry!("textpos2screenpos",entry_textpos2screenpos,(w:Window,pos:*mut Position,row:*mut i32,scol:*mut i32,ccol:*mut i32,ecol:*mut i32,local:bool)->(),{
-    let screen=scroll::screen_position(window(w),&*pos,local);
+entry!(safe "changed_line_abv_curs_win",entry_changed_line_abv_curs_win,(w:Window)->(),changed_line_abv_curs_win(window(w)));
+entry!(safe "validate_botline_win",entry_validate_botline_win,(w:Window)->(),validate_botline_win(window(w)));
+entry!(safe "invalidate_botline_win",entry_invalidate_botline_win,(w:Window)->(),invalidate_botline_win(window(w)));
+entry!(safe "approximate_botline_win",entry_approximate_botline_win,(w:Window)->(),approximate_botline_win(window(w)));
+entry!(safe "cursor_valid",entry_cursor_valid,(w:Window)->i32,i32::from(cursor_valid(window(w))));
+entry!(safe "validate_cursor",entry_validate_cursor,(w:Window)->(),validate_cursor_win(window(w)));
+entry!(safe "validate_virtcol",entry_validate_virtcol,(w:Window)->(),validate_vcol(window(w)));
+entry!(safe "validate_cheight",entry_validate_cheight,(w:Window)->(),validate_height(window(w)));
+entry!(safe "validate_cursor_col",entry_validate_cursor_col,(w:Window)->(),validate_cursor_col(window(w)));
+entry!(safe "win_col_off",entry_win_col_off,(w:Window)->i32,col_off(window(w)));
+entry!(safe "win_col_off2",entry_win_col_off2,(w:Window)->i32,col_off2(window(w)));
+entry!(safe "curs_columns",entry_curs_columns,(w:Window,may_scroll:i32)->(),scroll::curs_columns(window(w),may_scroll!=0));
+entry!(safe "textpos2screenpos",entry_textpos2screenpos,(w:Window,pos:&Position,row:&mut i32,scol:&mut i32,ccol:&mut i32,ecol:&mut i32,local:bool)->(),{
+    let screen=scroll::screen_position(window(w),pos,local);
     (*row,*scol,*ccol,*ecol)=(screen.row,screen.scol,screen.ccol,screen.ecol);
 });
 entry!(safe "scroll_redraw",entry_scroll_redraw,(up:i32,count:i32)->(),scroll::reovim_scroll_redraw(up,count));
-entry!("scrolldown",entry_scrolldown,(w:Window,count:i32,byfold:i32)->bool,scroll::scroll_down(window(w),count,byfold!=0));
-entry!("scrollup",entry_scrollup,(w:Window,count:i32,byfold:bool)->bool,scroll::scroll_up(window(w),count,byfold));
+entry!(safe "scrolldown",entry_scrolldown,(w:Window,count:i32,byfold:i32)->bool,scroll::scroll_down(window(w),count,byfold!=0));
+entry!(safe "scrollup",entry_scrollup,(w:Window,count:i32,byfold:bool)->bool,scroll::scroll_up(window(w),count,byfold));
 entry!(safe "adjust_skipcol",entry_adjust_skipcol,()->(),reovim_adjust_skipcol());
-entry!("check_topfill",entry_check_topfill,(w:Window,down:bool)->(),check_topfill(window(w),down));
+entry!(safe "check_topfill",entry_check_topfill,(w:Window,down:bool)->(),check_topfill(window(w),down));
 entry!(safe "scrolldown_clamp",entry_scrolldown_clamp,()->(),scroll::reovim_scrolldown_clamp());
 entry!(safe "scrollup_clamp",entry_scrollup_clamp,()->(),scroll::reovim_scrollup_clamp());
-entry!("scroll_cursor_top",entry_scroll_cursor_top,(w:Window,min_scroll:i32,always:i32)->(),scroll::scroll_cursor_top(window(w),min_scroll,always!=0));
-entry!("set_empty_rows",entry_set_empty_rows,(w:Window,used:i32)->(),empty_rows(window(w),used));
-entry!("scroll_cursor_bot",entry_scroll_cursor_bot,(w:Window,min_scroll:i32,set_topbot:bool)->(),scroll::scroll_cursor_bot(window(w),min_scroll,set_topbot));
-entry!("scroll_cursor_halfway",entry_scroll_cursor_halfway,(w:Window,atend:bool,prefer_above:bool)->(),
+entry!(safe "scroll_cursor_top",entry_scroll_cursor_top,(w:Window,min_scroll:i32,always:i32)->(),scroll::scroll_cursor_top(window(w),min_scroll,always!=0));
+entry!(safe "set_empty_rows",entry_set_empty_rows,(w:Window,used:i32)->(),empty_rows(window(w),used));
+entry!(safe "scroll_cursor_bot",entry_scroll_cursor_bot,(w:Window,min_scroll:i32,set_topbot:bool)->(),scroll::scroll_cursor_bot(window(w),min_scroll,set_topbot));
+entry!(safe "scroll_cursor_halfway",entry_scroll_cursor_halfway,(w:Window,atend:bool,prefer_above:bool)->(),
     scroll::scroll_cursor_halfway(window(w),atend,prefer_above));
-entry!("cursor_correct",entry_cursor_correct,(w:Window)->(),scroll::cursor_correct(window(w)));
+entry!(safe "cursor_correct",entry_cursor_correct,(w:Window)->(),scroll::cursor_correct(window(w)));
 entry!(safe "pagescroll",entry_pagescroll,(dir:i32,count:i32,half:bool)->i32,scroll::pagescroll(dir,count,half));
 entry!(safe "do_check_cursorbind",entry_do_check_cursorbind,()->(),scroll::reovim_do_check_cursorbind());
 

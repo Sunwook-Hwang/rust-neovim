@@ -22,7 +22,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_do_check_scrollbind(a: B);
     pub safe fn reovim_upcall_l5i_nm_check_scrollbind(a: N, b: N);
     pub safe fn reovim_upcall_l5i_nm_may_start_select(a: N);
-    pub fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: V) -> B;
+    pub safe fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: &mut reovim_base::Position) -> B;
     pub safe fn reovim_upcall_l5i_nm_set_cursor_for_append();
     pub safe fn reovim_upcall_l5i_nm_normal_cmd(operator: &mut OperatorArguments, b: B);
     pub safe fn reovim_upcall_l5i_nm_clear_showcmd();
@@ -122,7 +122,7 @@ unsafe extern "C-unwind" {
     // B6: last L1-L4 -> L5 input/normal_mode/state refs (defined in `reovim_edit::upcall_exports`).
     pub safe fn reovim_upcall_l5i_nm_op_pending() -> B;
     pub fn reovim_upcall_l5i_st_virtual_active(a: V) -> B;
-    pub fn reovim_upcall_l5i_st_get_mode(a: *mut u8);
+    pub safe fn reovim_upcall_l5i_st_get_mode(a: &mut [u8; 4]);
     pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
 }
 
@@ -445,7 +445,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_reset_visual();
         reovim_upcall_l5i_nm_reset_visual_and_resel();
         reovim_upcall_l5i_nm_set_cursor_for_append();
-        reovim_upcall_l5i_nm_unadjust_for_sel_inner(V) -> B;
+        reovim_upcall_l5i_nm_unadjust_for_sel_inner(&mut reovim_base::Position) -> B;
         reovim_upcall_l5i_os_breakcheck();
         reovim_upcall_l5i_os_char_avail() -> B;
         reovim_upcall_l5i_os_fast_breakcheck();
@@ -471,7 +471,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_valid_yank(N, B) -> B;
         reovim_upcall_l5i_reg_write_contents_ex(N, U, isize, B, N, N);
         reovim_upcall_l5i_reg_write_contents_lst(N, *mut *mut u8, B, N, N);
-        reovim_upcall_l5i_st_get_mode(*mut u8);
+        reovim_upcall_l5i_st_get_mode(&mut [u8; 4]);
         reovim_upcall_l5i_st_get_real_state() -> N;
         reovim_upcall_l5i_st_get_was_safe_state() -> B;
         reovim_upcall_l5i_st_handle_k_event();

@@ -91,21 +91,6 @@ pub(crate) fn curwin() -> *mut c_void {
 // `NGETTEXT()` do not translate in this build (`ENABLE_LIBINTL=OFF`).
 
 // reovim_indent_host
-pub(crate) unsafe extern "C" fn native_message(msg: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated error message string on the main thread.
-    unsafe {
-        emsg_cstr(core::ffi::CStr::from_ptr(msg.cast()));
-    }
-}
-pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
-    // SAFETY: Caller passes valid NUL-terminated format and argument strings on the main thread.
-    unsafe {
-        crate::message::semsg_fmt(
-            core::ffi::CStr::from_ptr(msg.cast()),
-            &[crate::message::FormatArg::from_ptr(arg)],
-        );
-    }
-}
 pub(crate) extern "C" fn native_tabstop() -> i32 {
     crate::value::window::host::curbuf_live().map_or(0, |b| {
         b.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32
@@ -216,15 +201,6 @@ macro_rules! entry {
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         entry!(@emit [],extern "C",$c,$name,($($arg:$ty),*)->$ret,$body);
     };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(extern "C",$c,$name,($($arg:$ty),*)->$ret,$body);
-    };
-    (extern $abi:literal,$c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [unsafe],extern $abi,$c,$name,($($arg:$ty),*)->$ret,{
-            // SAFETY: Caller upholds the C entry-point contract of the retired `indent.c`.
-            unsafe{$body}
-        });
-    };
     (@emit [$($uns:tt)*],extern $abi:literal,$c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
@@ -233,21 +209,22 @@ macro_rules! entry {
 }
 type Buffer = *mut c_void;
 type Window = *mut c_void;
-type Getter = unsafe extern "C" fn() -> i32;
-entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
-    options::get_sw_value_indent(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),left));
+use reovim_base::cstr_arg::CStrArg;
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow};
+type Getter = extern "C" fn() -> i32;
+entry!(safe "get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
+    options::get_sw_value_indent(LiveBuffer::from_raw(b).expect("a buffer"),left));
 entry!(safe "get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value());
 entry!(safe "get_indent",entry_get_indent,()->i32,options::get_indent());
 entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
-entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reovim_indent_size_no_ts(p));
+entry!(safe "indent_size_no_ts",entry_indent_size_no_ts,(p:CStrArg<'_>)->i32,super::reovim_indent_size_no_ts(p));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
 entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
-entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::briopt_check((!briopt.is_null()).then(||core::ffi::CStr::from_ptr(briopt.cast()).to_bytes()),reovim_state::typed_refs::LiveWindowMut::from_raw(w).as_mut()));
-entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->i32,
-    super::reovim_get_breakindent_win(w,line));
+entry!(safe "briopt_check",entry_briopt_check,(briopt:Option<CStrArg<'_>>,w:Window)->bool,super::briopt_check(briopt.map(|text| text.text().to_bytes()),reovim_state::typed_refs::LiveWindowMut::from_raw(w).as_mut()));
+entry!(safe "get_breakindent_win",entry_get_breakindent_win,(w:Window,line:CStrArg<'_>)->i32,
+    super::reovim_get_breakindent_win(LiveWindow::from_raw(w).expect("a window"),line));
 entry!(safe "inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
-entry!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),{
-    let op = &*op.cast::<crate::value::abi_types::OperatorArguments>();
+entry!(safe "op_reindent",entry_op_reindent,(op:&crate::value::abi_types::OperatorArguments,how:Getter)->(),{
     if core::ptr::fn_addr_eq(how, entry_get_lisp_indent as Getter) {
         super::op_reindent(op, super::Reindent::<fn() -> i32>::Lisp);
     } else {
@@ -261,7 +238,7 @@ entry!(safe "change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,c
     super::change_indent(kind,amount,round,changed));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 entry!(safe "get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent());
-entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthisline(get));
+entry!(safe "fixthisline",entry_fixthisline,(get:Getter)->(),super::fixthisline(|| get()));
 entry!(safe "use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
     options::use_indentexpr_for_lisp());
 entry!(safe "fix_indent",entry_fix_indent,()->(),super::fix_indent());

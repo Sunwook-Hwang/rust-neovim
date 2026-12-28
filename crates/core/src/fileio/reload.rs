@@ -13,16 +13,14 @@ use crate::{
     value::abi_types::Exarg,
     value::{abi_types::AutoCommandSave, window},
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::buffer_store::BufferNumber;
+use core::ptr;
+use reovim_base::{buffer_store::BufferNumber, typed_refs::LiveBuffer};
 
-pub(crate) fn reload(buf: *mut c_void, mode: i32, options: bool) {
-    use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf as bf, win as wf};
-    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
+pub(crate) fn reload(live_buf: LiveBuffer<'_>, mode: i32, options: bool) {
+    use reovim_base::typed_refs::{BufferRef, LiveWindow, buf as bf, win as wf};
+    // SAFETY: the pointers come from live buffers and windows on the editor main thread.
     unsafe {
-        let Some(live_buf) = LiveBuffer::find(buf) else {
-            return;
-        };
+        let buf = live_buf.as_ptr();
         // Reading the file runs autocommands, which can wipe the buffer out.
         let target = BufferNumber::of(live_buf);
         let old_ro = live_buf.read(bf::READONLY);

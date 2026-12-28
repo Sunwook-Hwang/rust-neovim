@@ -286,9 +286,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         match kind {
             RegionKind::Charwise => {
                 if exclusive && !equal(first, last) {
-                    inclusive = !funcs_retired::native::unadjust_for_sel_inner(
-                        ptr::from_mut(&mut last).cast(),
-                    );
+                    inclusive = !funcs_retired::native::unadjust_for_sel_inner(&mut last);
                 }
                 if inclusive
                     && !reovim_base::editor_globals::virtual_op().is_on()

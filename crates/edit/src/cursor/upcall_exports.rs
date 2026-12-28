@@ -27,22 +27,6 @@ macro_rules! e {
             $b
         }
     };
-    ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
-            // SAFETY: Caller obeys target L5 cursor ABI contract; static host is a singleton.
-            unsafe { $b }
-        }
-    };
-    ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
-            // SAFETY: Caller obeys target L5 cursor ABI contract; static host is a singleton.
-            unsafe { $b }
-        }
-    };
 }
 e!(safe reovim_upcall_l5c_check_cursor, (a: W<'_>), c::check_cursor(a));
 e!(safe reovim_upcall_l5c_check_cursor_col, (a: W<'_>), c::check_cursor_col(a));
@@ -75,7 +59,12 @@ pub extern "Rust" fn reovim_upcall_l5c_win_chartabsize(window: W<'_>, text: &[u8
 e!(safe reovim_upcall_l5c_plines_win, (a: W<'_>, b: N, c: B) -> N, pl::plines_win(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_col, (a: W<'_>, b: N, c: isize) -> N, pl::plines_col(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofill, (a: W<'_>, b: N, c: B) -> N, pl::nofill(a, b, c));
-e!(reovim_upcall_l5c_win_text_height, (a: V, b: N, c: I, d: *mut N, e: *mut I, f: *mut I, g: I) -> I, pr::entry_win_text_height(a, b, c, d, e, f, g));
+
+e!(safe reovim_upcall_l5c_win_text_height, (a: W<'_>, b: N, c: I, d: &mut N, e: &mut I, f: I) -> I, {
+    let measured = pl::text_height(a, b, c, *d, *e, f);
+    (*d, *e) = (measured.last_line, measured.last_col);
+    measured.height
+});
 e!(safe reovim_upcall_l5c_win_get_fill, (a: W<'_>, b: N) -> N, pl::fill(a, b));
 e!(safe reovim_upcall_l5c_validate_cursor, (a: W<'_>), vp::validate_cursor_win(a));
 e!(safe reovim_upcall_l5c_validate_botline_win, (a: W<'_>), vp::validate_botline_win(a));
@@ -138,7 +127,7 @@ e!(
     (),
     ms::reovim_reset_dragwin()
 );
-e!(reovim_upcall_l5c_mouse_find_win_inner, (a: *mut N, b: *mut N, c: *mut N) -> V, ms::inner(&mut *a, &mut *b, &mut *c).map_or(core::ptr::null_mut(), |w| w.as_ptr()));
+e!(safe reovim_upcall_l5c_mouse_find_win_inner, (a: &mut N, b: &mut N, c: &mut N) -> V, ms::inner(a, b, c).map_or(core::ptr::null_mut(), |w| w.as_ptr()));
 /// The first and the last cell of the character at `pos` in the line, with `virtualedit`. `pos` can
 /// be moved to the start of the character, as `getvcol()` does it.
 #[unsafe(no_mangle)]

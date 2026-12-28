@@ -60,7 +60,7 @@ c!(
 c!(reovim_upcall_l5c_plines_win, (W<'_>, N, B) -> N);
 c!(reovim_upcall_l5c_plines_win_col, (W<'_>, N, isize) -> N);
 c!(reovim_upcall_l5c_plines_win_nofill, (W<'_>, N, B) -> N);
-c!(reovim_upcall_l5c_win_text_height, (V, N, I, *mut N, *mut I, *mut I, I) -> I);
+c!(reovim_upcall_l5c_win_text_height, (reovim_base::typed_refs::LiveWindow<'_>, N, I, &mut N, &mut I, I) -> I);
 c!(reovim_upcall_l5c_win_get_fill, (W<'_>, N) -> N);
 c!(reovim_upcall_l5c_validate_cursor, (W<'_>));
 c!(reovim_upcall_l5c_validate_botline_win, (W<'_>));
@@ -95,7 +95,7 @@ c!(
 );
 c!(reovim_upcall_l5c_setmouse, ());
 c!(reovim_upcall_l5c_reset_dragwin, ());
-c!(reovim_upcall_l5c_mouse_find_win_inner, (*mut N, *mut N, *mut N) -> V);
+c!(reovim_upcall_l5c_mouse_find_win_inner, (&mut N, &mut N, &mut N) -> V);
 c!(
     reovim_upcall_l5c_jump_to_mouse,
     rust(N, Option<&mut B>, N) -> N

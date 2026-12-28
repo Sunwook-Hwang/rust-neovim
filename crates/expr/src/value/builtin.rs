@@ -213,10 +213,7 @@ fn mode_bytes(raw: &[u8; 4], full: bool) -> &[u8] {
 
 pub fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0u8; 4];
-    // SAFETY: `buffer` is a 4-byte writable buffer for `get_mode`.
-    unsafe {
-        crate::value::expression::evaluator::funcs_retired::native::get_mode(buffer.as_mut_ptr());
-    }
+    crate::value::expression::evaluator::funcs_retired::native::get_mode(&mut buffer);
     let full = args.first().is_some_and(safe_tv::is_non_zero);
     safe_tv::set_string_bytes(ret, mode_bytes(&buffer, full));
 }
@@ -385,7 +382,7 @@ pub fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
         let Some(win_ref) = LiveWindow::from_raw(window) else {
             return;
         };
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_cleanup_jumplist(win_ref.as_ptr(), true);
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_cleanup_jumplist(win_ref, true);
         Some(win_ref)
     }) else {
         return;

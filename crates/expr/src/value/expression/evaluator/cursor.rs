@@ -326,7 +326,7 @@ fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
             safe_tv::set_number(ret, 0);
         }
         Some(PositionTarget::Mark(mark)) => {
-            if cursor_funcs_retired::set_mark(i32::from(mark), &mut pos, number) == 1 {
+            if cursor_funcs_retired::set_mark(i32::from(mark), &pos, number) == 1 {
                 safe_tv::set_number(ret, 0);
             }
         }

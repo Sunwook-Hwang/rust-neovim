@@ -79,7 +79,7 @@ pub fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)> {
     crate::value::normal_mode::visual_commands::visual_text(None)
 }
 e!(safe reovim_upcall_l5i_nm_may_start_select, (a: N), nmr::entry_may_start_select(a));
-e!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (a: V) -> B, nmr::entry_unadjust_for_sel_inner(a.cast()));
+e!(safe reovim_upcall_l5i_nm_unadjust_for_sel_inner, (a: &mut reovim_base::Position) -> B, nmr::entry_unadjust_for_sel_inner(a));
 e!(
     safe reovim_upcall_l5i_nm_set_cursor_for_append,
     (),

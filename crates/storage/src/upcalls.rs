@@ -276,7 +276,7 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub safe fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
     pub safe fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
-    pub fn reovim_upcall_l5e_i_fixthisline(a: unsafe extern "C" fn() -> i32);
+    pub safe fn reovim_upcall_l5e_i_fixthisline(a: extern "C" fn() -> i32);
     pub safe fn reovim_upcall_l5e_i_may_do_si() -> bool;
     pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();

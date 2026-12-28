@@ -4678,18 +4678,14 @@ fn ui_ext_win_viewport_live(live_win: &mut LiveWindowMut<'_>) {
     let mut delta = plan.base_delta;
     if let Some(span) = plan.height_span {
         let (mut end, mut col) = (span.end_line, span.end_col);
-        // SAFETY: `live_win` is a live `win_T` on the editor main thread.
-        let measured = unsafe {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_win_text_height(
-                live_win.as_ptr(),
-                span.start_line,
-                span.start_col,
-                &mut end,
-                &mut col,
-                ptr::null_mut(),
-                i64::MAX,
-            )
-        };
+        let measured = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_text_height(
+            live_win.as_ref(),
+            span.start_line,
+            span.start_col,
+            &mut end,
+            &mut col,
+            i64::MAX,
+        );
         delta += span.sign * measured;
     }
     let event_bottom =

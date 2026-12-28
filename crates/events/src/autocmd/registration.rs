@@ -360,7 +360,7 @@ fn register_bytes(
                 }));
                 if event == EVENTS[0] && !registry::has_commands(EVENTS[0]) {
                     let mut mode = [0u8; 4];
-                    super::retired::get_mode(mode.as_mut_ptr());
+                    super::retired::get_mode(&mut mode);
                     let len = mode.iter().position(|&b| b == 0).unwrap_or(3);
                     reovim_base::editor_globals::set_last_mode(&mode[..len]);
                 }

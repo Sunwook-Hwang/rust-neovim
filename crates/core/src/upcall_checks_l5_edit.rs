@@ -4,14 +4,12 @@ use crate::value::abi_types::{BlockSpan, Mark, MarkView, OperatorArguments};
 use crate::value::marks::upcall_exports as defs;
 use crate::value::mbyte::Position;
 use crate::value::{DictMut, ListMut};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::allocation::HeapText;
 use reovim_base::typed_refs::{BufferRef, LiveBuffer, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
-type V = *mut c_void;
-type U = *const u8;
 macro_rules! c {
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
         const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
@@ -47,7 +45,7 @@ c!(reovim_upcall_l5e_m_col_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_setpcmark, ());
 c!(reovim_upcall_l5e_m_checkpcmark, ());
 c!(reovim_upcall_l5e_m_setmark, (N) -> N);
-c!(reovim_upcall_l5e_m_setmark_pos, (N, *mut Position, N, *mut MarkView) -> N);
+c!(reovim_upcall_l5e_m_setmark_pos, (N, &Position, N) -> N);
 c!(
     reovim_upcall_l5e_m_set_last_cursor,
     (reovim_base::typed_refs::LiveWindow<'_>)
@@ -56,15 +54,24 @@ c!(
     reovim_upcall_l5e_m_clrallmarks,
     (reovim_base::typed_refs::LiveBuffer<'_>, u64)
 );
-c!(reovim_upcall_l5e_m_cleanup_jumplist, (V, B));
+c!(
+    reovim_upcall_l5e_m_cleanup_jumplist,
+    (reovim_base::typed_refs::LiveWindow<'_>, B)
+);
 c!(
     reovim_upcall_l5e_m_fmarks_check_names,
     (reovim_base::typed_refs::LiveBuffer<'_>)
 );
 c!(reovim_upcall_l5e_m_view_restore, (Option<&Mark>));
 c!(reovim_upcall_l5e_m_view_make, (reovim_base::typed_refs::LiveWindow<'_>, Position) -> MarkView);
-c!(reovim_upcall_l5e_m_mb_adjustpos, (V, *mut Position));
-c!(reovim_upcall_l5e_m_forget_file, (V, N));
+c!(
+    reovim_upcall_l5e_m_mb_adjustpos,
+    (LiveBuffer<'_>, &mut Position)
+);
+c!(
+    reovim_upcall_l5e_m_forget_file,
+    (reovim_base::typed_refs::LiveWindow<'_>, N)
+);
 c!(reovim_upcall_l5e_i_set_indent, (N, N) -> B);
 r!(reovim_upcall_l5e_i_copy_indent, (N, &[u8]) -> B);
 c!(reovim_upcall_l5e_i_get_indent, () -> N);
@@ -73,18 +80,13 @@ r!(reovim_upcall_l5e_i_get_indent_buf, (LiveBuffer<'_>, N) -> N);
 r!(reovim_upcall_l5e_i_get_sw_value, (LiveBuffer<'_>) -> N);
 r!(reovim_upcall_l5e_i_get_sw_value_col, (LiveBuffer<'_>, N, B) -> N);
 c!(reovim_upcall_l5e_i_get_lisp_indent, () -> N);
-c!(
-    reovim_upcall_l5e_i_fixthisline,
-    (unsafe extern "C" fn() -> N)
-);
+c!(reovim_upcall_l5e_i_fixthisline, (extern "C" fn() -> N));
 c!(reovim_upcall_l5e_i_may_do_si, () -> B);
 c!(reovim_upcall_l5e_i_use_indentexpr_for_lisp, () -> B);
 c!(reovim_upcall_l5e_i_dump_breakindent_stats, ());
 c!(reovim_upcall_l5e_ci_dump_cinkeys_stats, ());
 r!(reovim_upcall_l5e_i_briopt_check, (Option<&[u8]>, Option<&mut reovim_base::typed_refs::LiveWindowMut<'_>>) -> B);
 c!(reovim_upcall_l5e_i_inindent, (N) -> B);
-c!(reovim_upcall_l5e_i_native_message, (U));
-c!(reovim_upcall_l5e_i_native_message_arg, (U, U));
 c!(reovim_upcall_l5e_i_native_tabstop, () -> N);
 c!(
     reovim_upcall_l5e_ci_parse_cino,

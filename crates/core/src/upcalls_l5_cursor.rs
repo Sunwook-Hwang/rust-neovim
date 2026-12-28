@@ -38,14 +38,15 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_plines_win(a: W<'_>, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_col(a: W<'_>, b: N, c: isize) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofill(a: W<'_>, b: N, c: B) -> N;
-    pub fn reovim_upcall_l5c_win_text_height(
-        a: V,
-        b: N,
-        c: I,
-        d: *mut N,
-        e: *mut I,
-        f: *mut I,
-        g: I,
+    /// The rows of the lines from `line` to `last`, at most `limit`. `last` and `last_col` become the
+    /// place where it stopped.
+    pub safe fn reovim_upcall_l5c_win_text_height(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        line: N,
+        col: I,
+        last: &mut N,
+        last_col: &mut I,
+        limit: I,
     ) -> I;
     pub safe fn reovim_upcall_l5c_win_get_fill(a: W<'_>, b: N) -> N;
     pub safe fn reovim_upcall_l5c_validate_cursor(a: W<'_>);
@@ -78,7 +79,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_textpos2screenpos(a: W<'_>, b: &Position, c: &mut N, d: &mut N);
     pub safe fn reovim_upcall_l5c_setmouse();
     pub safe fn reovim_upcall_l5c_reset_dragwin();
-    pub fn reovim_upcall_l5c_mouse_find_win_inner(a: *mut N, b: *mut N, c: *mut N) -> V;
+    pub safe fn reovim_upcall_l5c_mouse_find_win_inner(a: &mut N, b: &mut N, c: &mut N) -> V;
     pub safe fn reovim_upcall_l5c_cursor_mode_uses_syn_id(a: N) -> B;
     pub safe fn reovim_upcall_l5c_parse_shape_opt(a: N) -> U;
 }
@@ -150,7 +151,7 @@ mod link_test_stubs {
         reovim_upcall_l5c_invalidate_botline_win(W<'_>);
         reovim_upcall_l5c_linetabsize_col(N, *mut u8) -> N;
         reovim_upcall_l5c_linetabsize_eol(W<'_>, N) -> N;
-        reovim_upcall_l5c_mouse_find_win_inner(*mut N, *mut N, *mut N) -> V;
+        reovim_upcall_l5c_mouse_find_win_inner(&mut N, &mut N, &mut N) -> V;
         reovim_upcall_l5c_parse_shape_opt(N) -> U;
         reovim_upcall_l5c_plines_m_win_fill(W<'_>, N, N) -> N;
         reovim_upcall_l5c_plines_win(W<'_>, N, B) -> N;

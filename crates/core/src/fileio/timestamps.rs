@@ -347,7 +347,7 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         }
         // The user or the autocommands may have wiped the buffer out meanwhile.
         if reload_kind != Reload::None && saved.is_live() {
-            reload::reload(b, old_mode, reload_kind == Reload::Detect);
+            reload::reload(live_b.as_ref(), old_mode, reload_kind == Reload::Detect);
             if saved.is_live()
                 && live_b.read(buf::UNDOFILE) != 0
                 && !live_b.text_ptr(buf::FULL_NAME).is_null()

@@ -164,12 +164,9 @@ fn mouse_find_win_live<'a>(
     row: &mut i32,
     col: &mut i32,
 ) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    // SAFETY: `grid`, `row`, and `col` are valid writable scalars and the upcall returns null or a live `win_T*`.
-    unsafe {
-        reovim_base::typed_refs::LiveWindow::find(
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(grid, row, col),
-        )
-    }
+    reovim_base::typed_refs::LiveWindow::find(
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(grid, row, col),
+    )
 }
 
 #[inline]

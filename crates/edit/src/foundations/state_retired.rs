@@ -19,31 +19,23 @@ pub extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
 /// The mode of a C caller: `VimState` of `state_defs.h`.
 #[repr(C)]
 pub struct VimState {
-    check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
-    execute: unsafe extern "C" fn(*mut VimState, i32) -> i32,
+    check: Option<extern "C" fn(&mut VimState) -> i32>,
+    execute: extern "C" fn(&mut VimState, i32) -> i32,
 }
 
 impl InputMode for VimState {
     fn check(&mut self) -> i32 {
-        // SAFETY: the caller of `state_enter` gave the callback for this record.
-        self.check.map_or(1, |check| unsafe { check(self) })
+        self.check.map_or(1, |check| check(self))
     }
 
     fn execute(&mut self, key: i32) -> i32 {
-        // SAFETY: as for `check`.
-        unsafe { (self.execute)(self, key) }
+        (self.execute)(self, key)
     }
 }
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
         entry!(@emit [] $c, $name, ($($arg: $ty),*) -> $ret, $body);
-    };
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        entry!(@emit [unsafe] $c, $name, ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller upholds the C entry-point contract of the retired `state.c`.
-            unsafe { $body }
-        });
     };
     (@emit [$($uns:tt)*] $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
@@ -54,12 +46,12 @@ macro_rules! entry {
         }
     };
 }
-entry!("state_enter", entry_state_enter, (s: *mut VimState) -> (), reovim_state_enter(&mut *s));
+entry!("state_enter", entry_state_enter, (s: &mut VimState) -> (), safe reovim_state_enter(s));
 entry!("state_handle_k_event", entry_state_handle_k_event, () -> (), safe reovim_state_handle_k_event());
 entry!("virtual_active", entry_virtual_active, (wp: *mut c_void) -> bool, safe reovim_state::typed_refs::LiveWindow::find(wp).is_some_and(reovim_virtual_active));
 entry!("get_real_state", entry_get_real_state, () -> i32, safe reovim_get_real_state());
-entry!("get_mode", entry_get_mode, (buf: *mut u8) -> (), reovim_get_mode(buf));
+entry!("get_mode", entry_get_mode, (buf: &mut [u8; 4]) -> (), safe reovim_get_mode(buf));
 entry!("may_trigger_modechanged", entry_may_trigger_modechanged, () -> (), safe reovim_may_trigger_modechanged());
 entry!("may_trigger_safestate", entry_may_trigger_safestate, (safe: bool) -> (), safe reovim_may_trigger_safestate(safe));
-entry!("state_no_longer_safe", entry_state_no_longer_safe, (reason: *const u8) -> (), reovim_state_no_longer_safe(if reason.is_null() { None } else { Some(core::ffi::CStr::from_ptr(reason.cast())) }));
+entry!("state_no_longer_safe", entry_state_no_longer_safe, (reason: Option<reovim_base::cstr_arg::CStrArg<'_>>) -> (), safe reovim_state_no_longer_safe(reason.map(|text| text.text())));
 entry!("get_was_safe_state", entry_get_was_safe_state, () -> bool, safe reovim_get_was_safe_state());

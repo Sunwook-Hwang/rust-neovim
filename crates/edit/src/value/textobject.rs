@@ -15,19 +15,10 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        pub(crate) unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller passes valid editor pointers per the textobject contract.
-            unsafe { $body }
-        }
-    };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
-    };
     ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
+        pub(crate) fn $symbol($($arg:$ty),*) -> $ret {
+            $body
+        }
     };
 }
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
@@ -449,7 +440,7 @@ pub(crate) fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, bot
     }
     true
 }
-export!(reovim_findpar,(pincl:*mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool => findpar(&mut *pincl,dir,count,what,both));
+export!(reovim_findpar,(pincl:&mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool => findpar(pincl,dir,count,what,both));
 export!(safe find_paragraph,findpar,(pincl:&mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool);
 
 /// Pure Safe Rust nroff macro matcher for `'sections'` / `'paragraphs'` option pairs.
@@ -982,7 +973,7 @@ pub(crate) fn current_word(
 
     OK
 }
-export!(reovim_current_word,(oap:*mut c_void,count:i32,include:bool,bigword:bool) -> i32 => current_word(&mut *oap.cast(),count,include,bigword));
+export!(reovim_current_word,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool,bigword:bool) -> i32 => current_word(oap,count,include,bigword));
 
 /// Find sentence(s) under the cursor, cursor at end.
 /// When Visual active, extend it by one or more sentences.
@@ -1157,7 +1148,7 @@ pub(crate) fn current_sent(
         return OK;
     }
 }
-export!(reovim_current_sent,(oap:*mut c_void,count:i32,include:bool) -> i32 => current_sent(&mut *oap.cast(),count,include));
+export!(reovim_current_sent,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool) -> i32 => current_sent(oap,count,include));
 
 /// Go to the "count"th enclosing block ("what" opens it, "other" closes it).
 /// "include" selects the delimiters as well.
@@ -1334,7 +1325,7 @@ pub(crate) fn current_block(
 
     OK
 }
-export!(reovim_current_block,(oap:*mut c_void,count:i32,include:bool,what:i32,other:i32) -> i32 => current_block(&mut *oap.cast(),count,include,what,other));
+export!(reovim_current_block,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool,what:i32,other:i32) -> i32 => current_block(oap,count,include,what,other));
 
 /// Whether the cursor is on a "<aaa>" tag (or "</aaa>" with "end_tag").
 /// Ignores "<aaa/>".
@@ -1600,7 +1591,7 @@ pub(crate) fn current_tagblock(
     reovim_base::option_values::WRAPSCAN.set(save_p_ws);
     retval
 }
-export!(reovim_current_tagblock,(oap:*mut c_void,count_arg:i32,include:bool) -> i32 => current_tagblock(&mut *oap.cast(),count_arg,include));
+export!(reovim_current_tagblock,(oap:&mut crate::input::buffer::OperatorArguments,count_arg:i32,include:bool) -> i32 => current_tagblock(oap,count_arg,include));
 
 const MT_LINE_WISE: i32 = 1;
 
@@ -1797,7 +1788,7 @@ pub(crate) fn current_par(
         return OK;
     }
 }
-export!(reovim_current_par,(oap:*mut c_void,count:i32,include:bool,kind:i32) -> i32 => current_par(&mut *oap.cast(),count,include,kind));
+export!(reovim_current_par,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool,kind:i32) -> i32 => current_par(oap,count,include,kind));
 
 /// Returns whether `escape` (a `'quoteescape'` UTF-8 option string) contains `byte`,
 /// matching `vim_strchr(escape, byte as i32)` semantics without C pointer scans.
@@ -2145,7 +2136,7 @@ pub(crate) fn current_quote(
 
     true
 }
-export!(reovim_current_quote,(oap:*mut c_void,count:i32,include:bool,quotechar:i32) -> bool => current_quote(&mut *oap.cast(),count,include,quotechar));
+export!(reovim_current_quote,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool,quotechar:i32) -> bool => current_quote(oap,count,include,quotechar));
 
 #[cfg(test)]
 mod inmacro_safe_tests {

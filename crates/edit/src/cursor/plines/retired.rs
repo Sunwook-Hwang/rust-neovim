@@ -5,6 +5,7 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 use core::ffi::c_void;
+use reovim_base::cstr_arg::CStrArg;
 
 pub(super) use reovim_display::diff::retired::{
     diff_check_fill, diff_fill_between, diffopt_filler,
@@ -25,42 +26,28 @@ pub static reovim_plines_native_callbacks: [Callback; 1] =
 
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `plines.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
-     // SAFETY: Caller upholds the C entry-point contract of the retired `plines.c`.
-     unsafe{$body}
+ #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{
+     $body
  }
 }}
 type Window = *mut c_void;
-/// The first character of a text and the one behind it, for which twelve bytes are enough.
-///
-/// # Safety
-/// `p` points into a NUL-terminated text that does not change for `'a`.
-pub(crate) unsafe fn character_at<'a>(p: *const u8) -> &'a [u8] {
-    // SAFETY: the slice ends at the NUL of the text or before it.
-    unsafe { core::slice::from_raw_parts(p, crate::ffi::libc_ext::strnlen(p.cast(), 12)) }
-}
 /// The live window a C entry point is called with.
-///
-/// # Safety
-/// `w` points at a live window.
 #[inline]
-unsafe fn window<'a>(w: Window) -> LiveWindow<'a> {
+fn window<'a>(w: Window) -> LiveWindow<'a> {
     LiveWindow::from_raw(w).expect("live window pointer")
 }
-entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32,chartabsize(window(w),character_at(p),col));
+entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:CStrArg<'_>,col:i32)->i32,chartabsize(window(w),p.text().to_bytes(),col));
 entry!("linetabsize",entry_linetabsize,(w:Window,n:i32)->i32,linetabsize(window(w),n));
 entry!("linetabsize_eol",entry_linetabsize_eol,(w:Window,n:i32)->i32,linetabsize_eol(window(w),n));
-entry!("charsize_nowrap",entry_charsize_nowrap,(b:*mut c_void,cur:*const u8,use_tab:bool,col:i32,ch:i32)->i32,
-    charsize_nowrap(LiveBuffer::from_raw(b).expect("live buffer pointer"),character_at(cur),use_tab,col,ch));
-entry!("getvcol",entry_getvcol,(w:Window,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),
-    vcol(window(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut()));
-entry!("getvcol_nolist",entry_getvcol_nolist,(pos:*mut Position)->i32,getvcol_nolist(&mut *pos));
-entry!("getvvcol",entry_getvvcol,(w:Window,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),
-    vvcol(window(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut()));
-entry!("getvcols",entry_getvcols,(w:Window,p1:*mut Position,p2:*mut Position,left:*mut i32,right:*mut i32)->(),{
-    (*left,*right)=vcols(window(w),&mut *p1,&mut *p2);
+entry!("charsize_nowrap",entry_charsize_nowrap,(b:*mut c_void,cur:CStrArg<'_>,use_tab:bool,col:i32,ch:i32)->i32,
+    charsize_nowrap(LiveBuffer::from_raw(b).expect("live buffer pointer"),cur.text().to_bytes(),use_tab,col,ch));
+entry!("getvcol",entry_getvcol,(w:Window,pos:&mut Position,start:Option<&mut i32>,cursor:Option<&mut i32>,end:Option<&mut i32>)->(),
+    vcol(window(w),pos,start,cursor,end));
+entry!("getvcol_nolist",entry_getvcol_nolist,(pos:&mut Position)->i32,getvcol_nolist(pos));
+entry!("getvvcol",entry_getvvcol,(w:Window,pos:&mut Position,start:Option<&mut i32>,cursor:Option<&mut i32>,end:Option<&mut i32>)->(),
+    vvcol(window(w),pos,start,cursor,end));
+entry!("getvcols",entry_getvcols,(w:Window,p1:&mut Position,p2:&mut Position,left:&mut i32,right:&mut i32)->(),{
+    (*left,*right)=vcols(window(w),p1,p2);
 });
 entry!("win_may_fill",entry_win_may_fill,(w:Window)->bool,may_fill(window(w)));
 entry!("win_get_fill",entry_win_get_fill,(w:Window,n:i32)->i32,fill(window(w),n));
@@ -68,14 +55,14 @@ entry!("plines_win",entry_plines_win,(w:Window,n:i32,limit:bool)->i32,plines_win
 entry!("plines_win_nofill",entry_plines_win_nofill,(w:Window,n:i32,limit:bool)->i32,nofill(window(w),n,limit));
 entry!("plines_win_nofold",entry_plines_win_nofold,(w:Window,n:i32)->i32,nofold_limited(window(w),n,None));
 entry!("plines_win_col",entry_plines_win_col,(w:Window,n:i32,column:isize)->i32,plines_col(window(w),n,column));
-entry!("plines_win_full",entry_plines_win_full,(w:Window,n:i32,next:*mut i32,folded:*mut bool,cache:bool,limit:bool)->i32,
-    full(window(w),n,next.as_mut(),folded.as_mut(),cache,limit));
+entry!("plines_win_full",entry_plines_win_full,(w:Window,n:i32,next:Option<&mut i32>,folded:Option<&mut bool>,cache:bool,limit:bool)->i32,
+    full(window(w),n,next,folded,cache,limit));
 entry!("plines_m_win",entry_plines_m_win,(w:Window,first:i32,last:i32,max:i32)->i32,plines_range(window(w),first,last,max));
 entry!("plines_m_win_fill",entry_plines_m_win_fill,(w:Window,first:i32,last:i32)->i32,plines_range_fill(window(w),first,last));
-entry!("win_text_height",entry_win_text_height,(w:Window,start:i32,start_col:i64,end:*mut i32,end_col:*mut i64,fill:*mut i64,max:i64)->i64,{
+entry!("win_text_height",entry_win_text_height,(w:Window,start:i32,start_col:i64,end:&mut i32,end_col:&mut i64,fill:Option<&mut i64>,max:i64)->i64,{
     let measured=text_height(window(w),start,start_col,*end,*end_col,max);
     *end=measured.last_line;
     *end_col=measured.last_col;
-    if let Some(fill)=fill.as_mut() {*fill=measured.fill;}
+    if let Some(fill)=fill {*fill=measured.fill;}
     measured.height
 });

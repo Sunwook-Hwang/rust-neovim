@@ -8,19 +8,10 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Caller satisfies the corresponding `indent_c.c` editor-state contract.
-        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller satisfies the corresponding `indent_c.c` editor-state contract.
-            unsafe { $body }
-        }
-    };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
-    };
     ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
+        pub fn $symbol($($arg:$ty),*) -> $ret {
+            $body
+        }
     };
 }
 use crate::value::mbyte::Position;

@@ -4682,17 +4682,17 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
 
                 OP_FORMAT => {
                     if !curbuf_live().read_cstr_bytes(buf::FORMATEXPR).is_empty() {
-                        ops_hf::op_formatexpr(core::ptr::from_mut(oap).cast::<c_void>()); // use expression
+                        ops_hf::op_formatexpr(oap); // use expression
                     } else if !formatprg_is_empty()
                         || !curbuf_live().read_cstr_bytes(buf::FORMATPRG).is_empty()
                     {
                         op_colon(oap); // use external command
                     } else {
-                        ops_hf::op_format(core::ptr::from_mut(oap).cast::<c_void>(), false); // use internal function
+                        ops_hf::op_format(oap, false); // use internal function
                     }
                 }
 
-                OP_FORMAT2 => ops_hf::op_format(core::ptr::from_mut(oap).cast::<c_void>(), true), // use internal function
+                OP_FORMAT2 => ops_hf::op_format(oap, true), // use internal function
 
                 OP_FUNCTION => {
                     let _save_redo_visual = RedoVisualGuard::save();

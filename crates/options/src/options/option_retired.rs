@@ -29,8 +29,6 @@ pub(crate) mod table {
             did_set_runtimepackpath(&mut OptionSet<'_>) -> *const u8;
             did_set_tagfunc(&mut OptionSet<'_>) -> *const u8;
             did_set_thesaurusfunc(&mut OptionSet<'_>) -> *const u8;
-            reovim_upcall_l5e_i_native_message(*const u8);
-            reovim_upcall_l5e_i_native_message_arg(*const u8, *const u8);
         }
     }
 }

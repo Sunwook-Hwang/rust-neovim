@@ -60,13 +60,6 @@ macro_rules! entry {
         entry!(@emit [] $name => $kernel($($arg: $ty),*) -> $ret, kernel::$kernel($($arg),*));
         entry!($($rest)*);
     };
-    ($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty; $($rest:tt)*) => {
-        entry!(@emit [unsafe] $name => $kernel($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller upholds the C entry-point contract of the retired `textobject.c`.
-            unsafe { kernel::$kernel($($arg),*) }
-        });
-        entry!($($rest)*);
-    };
     () => {};
     (@emit [$($uns:tt)*] $name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
@@ -79,16 +72,16 @@ macro_rules! entry {
 }
 entry! {
     safe findsent => reovim_findsent(dir: i32, count: i32) -> i32;
-    findpar => reovim_findpar(pincl: *mut bool, dir: i32, count: i32, what: i32, both: bool) -> bool;
+    safe findpar => reovim_findpar(pincl: &mut bool, dir: i32, count: i32, what: i32, both: bool) -> bool;
     safe startPS => reovim_start_ps(lnum: i32, para: i32, both: bool) -> bool;
     safe fwd_word => reovim_fwd_word(count: i32, bigword: bool, eol: bool) -> i32;
     safe bck_word => reovim_bck_word(count: i32, bigword: bool, stop: bool) -> i32;
     safe end_word => reovim_end_word(count: i32, bigword: bool, stop: bool, empty: bool) -> i32;
     safe bckend_word => reovim_bckend_word(count: i32, bigword: bool, eol: bool) -> i32;
-    current_word => reovim_current_word(oap: *mut c_void, count: i32, include: bool, bigword: bool) -> i32;
-    current_sent => reovim_current_sent(oap: *mut c_void, count: i32, include: bool) -> i32;
-    current_block => reovim_current_block(oap: *mut c_void, count: i32, include: bool, what: i32, other: i32) -> i32;
-    current_tagblock => reovim_current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i32;
-    current_par => reovim_current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) -> i32;
-    current_quote => reovim_current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: i32) -> bool;
+    safe current_word => reovim_current_word(oap: &mut crate::input::buffer::OperatorArguments, count: i32, include: bool, bigword: bool) -> i32;
+    safe current_sent => reovim_current_sent(oap: &mut crate::input::buffer::OperatorArguments, count: i32, include: bool) -> i32;
+    safe current_block => reovim_current_block(oap: &mut crate::input::buffer::OperatorArguments, count: i32, include: bool, what: i32, other: i32) -> i32;
+    safe current_tagblock => reovim_current_tagblock(oap: &mut crate::input::buffer::OperatorArguments, count_arg: i32, include: bool) -> i32;
+    safe current_par => reovim_current_par(oap: &mut crate::input::buffer::OperatorArguments, count: i32, include: bool, kind: i32) -> i32;
+    safe current_quote => reovim_current_quote(oap: &mut crate::input::buffer::OperatorArguments, count: i32, include: bool, quotechar: i32) -> bool;
 }
