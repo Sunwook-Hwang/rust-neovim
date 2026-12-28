@@ -83,12 +83,12 @@ impl<'a> WideCStr<'a> {
 unsafe extern "system" {
     safe fn CoInitialize(reserved: NullPtr) -> i32;
     fn CoUninitialize();
-    fn CoCreateInstance(
-        rclsid: *const Guid,
-        outer: *mut c_void,
+    safe fn CoCreateInstance(
+        rclsid: &'static Guid,
+        outer: NullPtr,
         clsctx: u32,
-        riid: *const Guid,
-        ppv: *mut *mut c_void,
+        riid: &'static Guid,
+        ppv: &mut Option<ComPtr>,
     ) -> i32;
     safe fn GetFileAttributesW(name: WideCStr<'_>) -> u32;
 }
@@ -113,6 +113,7 @@ impl Drop for ComGuard {
 }
 
 /// Owned COM interface pointer released via `IUnknown::Release` on drop.
+#[repr(transparent)]
 struct ComPtr(NonNull<c_void>);
 
 impl Drop for ComPtr {
@@ -132,22 +133,9 @@ struct ShellLink(ComPtr);
 
 impl ShellLink {
     fn create() -> Option<Self> {
-        let mut raw = ptr::null_mut();
-        // SAFETY: `CLSID_SHELL_LINK` and `IID_ISHELL_LINK_W` are valid static GUIDs;
-        // `CoCreateInstance` writes an owned `IShellLinkW` pointer into `raw` on `S_OK` (0).
-        let hr = unsafe {
-            CoCreateInstance(
-                &CLSID_SHELL_LINK,
-                ptr::null_mut(),
-                1,
-                &IID_ISHELL_LINK_W,
-                &mut raw,
-            )
-        };
-        if hr != 0 {
-            return None;
-        }
-        NonNull::new(raw).map(|ptr| Self(ComPtr(ptr)))
+        let mut raw = None;
+        let hr = CoCreateInstance(&CLSID_SHELL_LINK, NULL_PTR, 1, &IID_ISHELL_LINK_W, &mut raw);
+        (hr == 0).then_some(raw).flatten().map(Self)
     }
 
     fn query_persist(&self) -> Option<PersistFile> {

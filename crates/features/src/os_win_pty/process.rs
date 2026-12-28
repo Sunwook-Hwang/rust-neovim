@@ -14,17 +14,37 @@ use crate::{
 use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_void},
-    ptr,
+    ptr::{self, NonNull},
 };
 use std::{collections::BTreeMap, ffi::CString, rc::Rc};
 
 pub(super) type Handle = *mut c_void;
 const UNAVAILABLE: i32 = -4054;
 
+#[repr(transparent)]
+struct NullPtr(*mut c_void);
+
+const NULL_PTR: NullPtr = NullPtr(ptr::null_mut());
+
+/// Linear Win32 thread-pool wait handle registered by `RegisterWaitForSingleObject`.
+#[repr(transparent)]
+struct RawRegisteredWait(NonNull<c_void>);
+
+/// RAII owner for a registered Win32 process wait; unregisters before `Console.process` drops.
+struct RegisteredWait(Option<RawRegisteredWait>);
+
+impl Drop for RegisteredWait {
+    fn drop(&mut self) {
+        if let Some(wait) = self.0.take() {
+            let _ = UnregisterWaitEx(wait, NULL_PTR);
+        }
+    }
+}
+
 /// The pseudo console of a process, and the system handles of both.
 struct Console {
     conpty: RefCell<Option<ConPty>>,
-    finish_wait: Cell<Handle>,
+    finish_wait: Cell<Option<RegisteredWait>>,
     process: RefCell<Option<OwnedProcessHandle>>,
 }
 
@@ -41,14 +61,14 @@ struct WinPty {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn RegisterWaitForSingleObject(
-        wait: *mut Handle,
+        wait: &mut Option<RawRegisteredWait>,
         object: Handle,
         cb: unsafe extern "system" fn(Handle, u8),
         context: Handle,
         time: u32,
         flags: u32,
     ) -> i32;
-    fn UnregisterWaitEx(wait: Handle, event: Handle) -> i32;
+    safe fn UnregisterWaitEx(wait: RawRegisteredWait, event: NullPtr) -> i32;
 }
 
 unsafe extern "system" fn notify(id: Handle, _unused: u8) {
@@ -140,7 +160,7 @@ fn drain_connects(s: &Startup) {
 fn start_child(
     start: &PtyStart<'_>,
     s: &mut Startup,
-) -> Result<Handle, (Option<&'static CStr>, i32)> {
+) -> Result<RegisteredWait, (Option<&'static CStr>, i32)> {
     if !reovim_os_has_conpty_working() {
         return Err((None, UNAVAILABLE));
     }
@@ -159,17 +179,18 @@ fn start_child(
         .expect("conpty initialized")
         .spawn(&mut cmd, cwd.as_deref(), env.as_deref_mut())
         .map_err(|code| (Some(c"os_conpty_spawn failed"), code as i32))?;
-    let mut wait = ptr::null_mut();
+    let mut wait: Option<RawRegisteredWait> = None;
     let id = ptr::without_provenance_mut(start.id.to_bits() as usize);
     // SAFETY: `process.as_raw()` is an open process handle whose lifetime extends until
-    // `UnregisterWaitEx` in `WinPty::close`; `notify` decodes the `ProcId` bits in `id`.
+    // `RegisteredWait` drops in `WinPty::close` (before `process` drops); `notify` decodes the
+    // `ProcId` bits in `id`.
     if unsafe { RegisterWaitForSingleObject(&mut wait, process.as_raw(), notify, id, u32::MAX, 8) }
         == 0
     {
         std::process::abort();
     }
     s.process = Some(process);
-    Ok(wait)
+    Ok(RegisteredWait(wait))
 }
 
 pub(crate) fn spawn_pty(start: &PtyStart<'_>) -> Result<StartedPty, i32> {
@@ -183,7 +204,7 @@ pub(crate) fn spawn_pty(start: &PtyStart<'_>) -> Result<StartedPty, i32> {
             let pid = process.pid() as i32;
             let console = Rc::new(Console {
                 conpty: RefCell::new(startup.conpty.take()),
-                finish_wait: Cell::new(wait),
+                finish_wait: Cell::new(Some(wait)),
                 process: RefCell::new(Some(process)),
             });
             let id = start.id;
@@ -230,13 +251,7 @@ impl Pty for WinPty {
     }
     fn close(&self, closed: Box<dyn FnOnce()>) {
         CONSOLES.with_borrow_mut(|consoles| consoles.remove(&self.id));
-        let wait = self.console.finish_wait.replace(ptr::null_mut());
-        if !wait.is_null() {
-            // SAFETY: `wait` was registered by `RegisterWaitForSingleObject` and is unregistered once.
-            unsafe {
-                UnregisterWaitEx(wait, ptr::null_mut());
-            }
-        }
+        drop(self.console.finish_wait.take());
         drop(self.console.process.borrow_mut().take());
         closed();
     }

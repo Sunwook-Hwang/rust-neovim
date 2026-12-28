@@ -93,7 +93,7 @@ impl Hpcon {
 struct HpconRef<'a>(NonNull<c_void>, PhantomData<&'a ConPty>);
 
 #[repr(transparent)]
-struct OwnedWinHandle(NonNull<c_void>);
+pub struct OwnedWinHandle(NonNull<c_void>);
 
 impl OwnedWinHandle {
     fn from_raw(raw: Handle) -> Option<Self> {
@@ -102,11 +102,20 @@ impl OwnedWinHandle {
             .map(Self)
     }
 
+    /// Opens a Win32 Toolhelp32 snapshot handle closed via `CloseHandle` on drop.
+    pub fn toolhelp_snapshot(flags: u32, pid: u32) -> Option<Self> {
+        Self::from_raw(CreateToolhelp32Snapshot(flags, pid))
+    }
+
     fn as_ref(&self) -> WinHandleRef<'_> {
         WinHandleRef(self.0, PhantomData)
     }
 
-    fn as_raw(&self) -> Handle {
+    pub fn as_non_null(&self) -> NonNull<c_void> {
+        self.0
+    }
+
+    pub fn as_raw(&self) -> Handle {
         self.0.as_ptr()
     }
 }
@@ -142,8 +151,8 @@ impl OwnedProcessHandle {
         code
     }
 
-    pub fn terminate(&self, status: u32) {
-        TerminateProcess(self.as_ref(), status);
+    pub fn terminate(&self, status: u32) -> bool {
+        TerminateProcess(self.as_ref(), status) != 0
     }
 
     pub fn debug_break(&self) -> bool {
@@ -173,6 +182,7 @@ unsafe extern "system" {
     fn CloseHandle(h: Handle) -> i32;
     safe fn GetLastError() -> u32;
     safe fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Option<OwnedWinHandle>;
+    safe fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
     safe fn DebugBreakProcess(handle: ProcessRef<'_>) -> i32;
     safe fn GetProcessId(handle: ProcessRef<'_>) -> u32;
     safe fn GetExitCodeProcess(handle: ProcessRef<'_>, exit: &mut u32) -> i32;

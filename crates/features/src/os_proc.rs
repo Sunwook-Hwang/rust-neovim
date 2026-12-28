@@ -350,13 +350,12 @@ mod win {
     use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
 
     use super::*;
-    use crate::{allocation::Arena, decoration::ApiDict, script::api_object as vim};
-
-    type Handle = *mut c_void;
-
-    #[repr(transparent)]
-    #[derive(Clone, Copy)]
-    struct ProcessRef<'a>(NonNull<c_void>, PhantomData<&'a ProcessHandle>);
+    use crate::{
+        allocation::Arena,
+        decoration::ApiDict,
+        os_win_conpty::{OwnedProcessHandle, OwnedWinHandle},
+        script::api_object as vim,
+    };
 
     #[repr(transparent)]
     #[derive(Clone, Copy)]
@@ -402,52 +401,22 @@ mod win {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        safe fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
         safe fn Process32First(h: SnapshotRef<'_>, entry: &mut Process) -> i32;
         safe fn Process32Next(h: SnapshotRef<'_>, entry: &mut Process) -> i32;
-        safe fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-        safe fn TerminateProcess(h: ProcessRef<'_>, status: u32) -> i32;
-        fn CloseHandle(h: Handle) -> i32;
     }
 
     const PROCESS_ALL_ACCESS: u32 = 0x001F_0FFF;
     const TH32CS_SNAPPROCESS: u32 = 2;
 
-    struct OwnedHandle(NonNull<c_void>);
-
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` is an open Win32 handle owned by `Self`.
-            unsafe {
-                CloseHandle(self.0.as_ptr());
-            }
-        }
-    }
-
-    struct ProcessHandle(OwnedHandle);
-
-    impl ProcessHandle {
-        fn open(pid: u32) -> Option<Self> {
-            NonNull::new(OpenProcess(PROCESS_ALL_ACCESS, 0, pid)).map(|ptr| Self(OwnedHandle(ptr)))
-        }
-
-        fn terminate(&self, exit_code: u32) -> bool {
-            TerminateProcess(ProcessRef(self.0.0, PhantomData), exit_code) != 0
-        }
-    }
-
-    struct Snapshot(OwnedHandle);
+    struct Snapshot(OwnedWinHandle);
 
     impl Snapshot {
         fn new() -> Option<Self> {
-            let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            NonNull::new(h)
-                .filter(|ptr| ptr.addr().get() != usize::MAX)
-                .map(|ptr| Self(OwnedHandle(ptr)))
+            OwnedWinHandle::toolhelp_snapshot(TH32CS_SNAPPROCESS, 0).map(Self)
         }
 
         fn as_ref(&self) -> SnapshotRef<'_> {
-            SnapshotRef(self.0.0, PhantomData)
+            SnapshotRef(self.0.as_non_null(), PhantomData)
         }
 
         fn iter(&self) -> SnapshotIter<'_> {
@@ -480,7 +449,7 @@ mod win {
     }
 
     pub(super) fn kill_tree(pid: u32, sig: i32) -> bool {
-        let Some(proc) = ProcessHandle::open(pid) else {
+        let Some(proc) = OwnedProcessHandle::open(PROCESS_ALL_ACCESS, pid) else {
             return false;
         };
         if pid != 0
