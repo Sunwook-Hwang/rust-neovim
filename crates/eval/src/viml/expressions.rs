@@ -345,8 +345,16 @@ pub(crate) fn node_level(kind: i32) -> i32 {
     NODE_PROPERTIES[kind as usize].0
 }
 
-pub(crate) fn assignment_parse(kind: i32) -> bool {
-    matches!(kind, 2 | 3)
+/// The operand at `slot`. A wrong closing bracket, as in ",}", leaves an operator without one: it gets a
+/// `Missing` node in front of `operator`.
+fn operand(tree: &mut Tree, slot: Link, operator: NodeId) -> NodeId {
+    if let Some(node) = tree.get(slot) {
+        return node;
+    }
+    let node = tree.new_node(0);
+    tree.node_mut(node).start = tree.node(operator).start;
+    tree.set(slot, Some(node));
+    node
 }
 
 pub(crate) fn binary_operator<'a>(
@@ -393,8 +401,8 @@ pub(crate) fn binary_operator<'a>(
         stack.push(top_link);
         stack.push(Link::Next(top));
     } else {
-        let first_child = tree.node(top).children.expect("binary op first child");
-        let second_child = tree.node(first_child).next.expect("binary op second child");
+        let first_child = operand(tree, Link::Children(top), operator);
+        let second_child = operand(tree, Link::Next(first_child), operator);
         tree.node_mut(operator).children = Some(second_child);
         tree.node_mut(first_child).next = Some(operator);
         stack.push(top_link);

@@ -1,6 +1,22 @@
 //! Safe VimL expression parser building an owned [`Tree`] via explicit stacks.
 use super::{lexer::next_token, *};
 
+/// What the next tokens are read as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Expression,
+    /// The names behind this opening brace, until it is known whether it starts a lambda.
+    LambdaArguments(NodeId),
+    Assignment,
+    ListAssignment,
+}
+
+impl Mode {
+    fn assigns(self) -> bool {
+        matches!(self, Self::Assignment | Self::ListAssignment)
+    }
+}
+
 fn stack_last<T: Copy>(stack: &[T]) -> T {
     stack[stack.len() - 1]
 }
@@ -22,10 +38,10 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
     let mut error: Option<ParseError<'a>> = None;
     let mut stack: Vec<Link> = Vec::with_capacity(16);
     stack.push(Link::Root);
-    let mut types: Vec<i32> = Vec::with_capacity(4);
-    types.push(0);
+    let mut types: Vec<Mode> = Vec::with_capacity(4);
+    types.push(Mode::Expression);
     if flags & 4 != 0 {
-        types.push(2);
+        types.push(Mode::Assignment);
     }
     let mut wanted = 1;
     let mut previous = Token {
@@ -35,7 +51,6 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
         data: TokenData::None,
     };
     let mut highlighted_spacing = false;
-    let mut lambda: Option<NodeId> = None;
     let mut assignment_level = 0;
 
     'parse: loop {
@@ -149,17 +164,16 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                 tree.node_at_mut(stack_back(&stack, 1)).kind = 22;
             }
 
-            let single_assignment = stack_last(&types) == 3;
+            let single_assignment = stack_last(&types) == Mode::ListAssignment;
             match stack_last(&types) {
-                0 => {}
-                1 => {
+                Mode::Expression => {}
+                Mode::LambdaArguments(lambda_id) => {
                     let (ident_scope, ident_autoload) = token.identifier();
                     if (wanted == 0 && !matches!(token_kind, 24 | 25))
                         || (wanted == 1
                             && !(token.kind == 20 && ident_scope == 0 && !ident_autoload)
                             && token_kind != 25)
                     {
-                        let lambda_id = lambda.expect("active lambda node");
                         tree.node_mut(lambda_id).figure_mut().lambda = false;
                         if tree
                             .node(lambda_id)
@@ -168,12 +182,11 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                         {
                             error!(c"E15: Expected lambda arguments list or arrow: %.*s");
                         } else {
-                            lambda = None;
                             types.pop();
                         }
                     }
                 }
-                2 | 3 => {
+                Mode::Assignment | Mode::ListAssignment => {
                     if wanted == 1
                         && !matches!(token_kind, 21 | 20)
                         && (token_kind != 22 || token.is_closed())
@@ -198,7 +211,6 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                         types.pop();
                     }
                 }
-                _ => unreachable!(),
             }
 
             let parse_type = stack_last(&types);
@@ -414,8 +426,7 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                         tree.set(top, Some(node));
                         wanted = 0;
                     }
-                    if parse_type == 1 {
-                        let lambda_id = lambda.expect("active lambda node");
+                    if let Mode::LambdaArguments(lambda_id) = parse_type {
                         select_figure!(lambda_id, 15, "Lambda");
                     }
                     let mut valid = false;
@@ -538,7 +549,7 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                             }
                             match tree.node_at(new_top).kind {
                                 6 => {
-                                    if assignment_parse(parse_type)
+                                    if parse_type.assigns()
                                         && tree.node_at(new_top).children.is_none()
                                     {
                                         error!(c"E475: Unable to assign to empty list: %.*s");
@@ -557,23 +568,23 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                         wanted = 0;
                         if stack.len() <= assignment_level {
                             assignment_level = 0;
-                            if parse_type == 0
+                            if parse_type == Mode::Expression
                                 && types.len() > 1
-                                && assignment_parse(stack_back(&types, 1))
+                                && stack_back(&types, 1).assigns()
                             {
                                 types.pop();
                             }
                         }
-                        if parse_type == 3 && stack.len() == 1 {
+                        if parse_type == Mode::ListAssignment && stack.len() == 1 {
                             types.pop();
                         }
                     } else if wanted == 1 {
                         let node = new!(6);
                         tree.set(top, Some(node));
                         stack.push(Link::Children(node));
-                        if parse_type == 2 {
-                            types.push(3);
-                        } else if parse_type == 3 {
+                        if parse_type == Mode::Assignment {
+                            types.push(Mode::ListAssignment);
+                        } else if parse_type == Mode::ListAssignment {
                             error!(c"E475: Nested lists not allowed when assigning: %.*s");
                         }
                         mark!("List");
@@ -584,9 +595,9 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                         let node = new!(5);
                         add_operator!(node);
                         mark!("SubscriptBracket");
-                        if assignment_parse(parse_type) {
+                        if parse_type.assigns() {
                             assignment_level = stack.len() - 1;
-                            types.push(0);
+                            types.push(Mode::Expression);
                         }
                     }
                 }
@@ -662,9 +673,9 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                         stack.push(new_top);
                         wanted = 0;
                         if stack.len() <= assignment_level
-                            && parse_type == 0
+                            && parse_type == Mode::Expression
                             && types.len() > 1
-                            && assignment_parse(stack_back(&types, 1))
+                            && stack_back(&types, 1).assigns()
                         {
                             types.pop();
                             assignment_level = 0;
@@ -672,7 +683,7 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                     } else {
                         if wanted == 1 {
                             mark!("FigureBrace");
-                            let assignment = assignment_parse(parse_type);
+                            let assignment = parse_type.assigns();
                             let node = new!(if assignment { 17 } else { 14 });
                             let highlight = state.colors.as_ref().map_or(0, |c| c.len() - 1);
                             tree.node_mut(node).data = Data::Figure(Figure {
@@ -682,12 +693,11 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                                 highlight,
                             });
                             if assignment {
-                                types.push(0);
+                                types.push(Mode::Expression);
                             }
                             tree.set(top, Some(node));
                             stack.push(Link::Children(node));
-                            types.push(1);
-                            lambda = Some(node);
+                            types.push(Mode::LambdaArguments(node));
                         } else {
                             let link = ident_link!();
                             let node = new!(17);
@@ -699,36 +709,34 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                                 highlight,
                             });
                             stack.push(Link::Children(node));
-                            if assignment_parse(parse_type) {
-                                types.push(0);
+                            if parse_type.assigns() {
+                                types.push(Mode::Expression);
                             }
                             wanted = 1;
                             tree.set(link, Some(node));
                             mark!("Curly");
                         }
-                        if assignment_parse(parse_type) && !assignment_parse(stack_last(&types)) {
+                        if parse_type.assigns() && !stack_last(&types).assigns() {
                             assignment_level = stack.len() - 1;
                         }
                     }
                 }
                 25 => {
-                    // Assignment braces represent a curly identifier, not a lambda.
-                    // Leave argument mode before arrow recovery: searching for a
-                    // Lambda/UnknownFigure ancestor would exhaust this stack.
-                    if parse_type == 1 && lambda.is_some_and(|id| tree.node(id).kind == 17) {
-                        types.pop();
-                        lambda = None;
-                    }
-                    if parse_type == 1
-                        && let Some(lambda_id) = lambda
-                    {
-                        types.pop();
-                        if wanted == 1 {
-                            stack.pop();
+                    // The arguments end here. What follows belongs to the innermost brace that is still open
+                    // and can be a lambda; none is for {name->, a curly name on the left of an assignment.
+                    let open = stack.len() - usize::from(wanted == 1);
+                    let brace = match parse_type {
+                        Mode::LambdaArguments(lambda_id) => {
+                            types.pop();
+                            stack[..open]
+                                .iter()
+                                .rposition(|&link| matches!(tree.node_at(link).kind, 14 | 15))
+                                .map(|depth| (lambda_id, depth))
                         }
-                        while !matches!(tree.node_at(stack_last(&stack)).kind, 15 | 14) {
-                            stack.pop();
-                        }
+                        _ => None,
+                    };
+                    if let Some((lambda_id, depth)) = brace {
+                        stack.truncate(depth + 1);
                         select_figure!(lambda_id, 15, "Lambda");
                         let node = new!(20);
                         if let Some(first_child) = tree.node(lambda_id).children {
@@ -739,7 +747,6 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                             stack.push(Link::Children(lambda_id));
                         }
                         stack.push(Link::Children(node));
-                        lambda = None;
                     } else {
                         missing_value!(c"E15: Unexpected arrow: %.*s");
                         error!(c"E15: Arrow outside of lambda: %.*s");
@@ -840,7 +847,7 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                     missing_value!(c"E15: Unexpected dot: %.*s");
                     let node;
                     if previous.kind == 2 {
-                        if parse_type == 2 {
+                        if parse_type == Mode::Assignment {
                             error!(c"E15: Cannot concatenate in assignments: %.*s");
                         }
                         node = new!(22);
@@ -955,9 +962,9 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                     wanted = 0;
                 }
                 26 => {
-                    if parse_type == 2 {
+                    if parse_type == Mode::Assignment {
                         types.pop();
-                    } else if parse_type == 3 {
+                    } else if parse_type == Mode::ListAssignment {
                         types.truncate(types.len() - 2);
                         error!(
                             c"E475: Expected closing bracket to end list assignment lvalue: %.*s"
@@ -988,7 +995,7 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
         state.advance(adv_len, token.length);
     }
 
-    if wanted == 1 && stack_last(&types) != 1 {
+    if wanted == 1 && !matches!(stack_last(&types), Mode::LambdaArguments(_)) {
         let pos = state.position;
         set_error(
             state.line_bytes(pos.line),
@@ -1006,9 +1013,8 @@ pub(crate) fn parse_expression<'a>(source: &'a [u8], flags: i32, highlight: bool
                 9 => Some(c"E110: Missing closing parenthesis for nested expression: %.*s"),
                 6 => Some(c"E697: Missing end of List ']': %.*s"),
                 16 => Some(c"E723: Missing end of Dictionary '}': %.*s"),
-                14 => Some(c"E15: Missing closing figure brace: %.*s"),
+                14 | 17 => Some(c"E15: Missing closing figure brace: %.*s"),
                 15 => Some(c"E15: Missing closing figure brace for lambda: %.*s"),
-                17 | 24..=27 | 36 | 37 | 4 | 11 | 12 => std::process::abort(),
                 3 if !node.has_colon() => Some(c"E109: Missing ':' after '?': %.*s"),
                 _ => None,
             };
