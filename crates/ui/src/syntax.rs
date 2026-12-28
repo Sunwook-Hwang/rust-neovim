@@ -4401,7 +4401,7 @@ fn syn_cmd_list(line: CmdArg<'_>, syncing: i32) {
         return;
     }
     if syncing != 0 {
-        let sync = with_window_block(|block| SyncSettings::of(block));
+        let sync = with_window_block(SyncSettings::of);
         if sync.flags & 1 != 0 {
             syn_hf::puts(c"syncing on C-style comments");
             syn_print_sync_info(sync, true);
