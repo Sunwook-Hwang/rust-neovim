@@ -463,22 +463,12 @@ const _: () = {
     ) -> Option<reovim_base::Position>;
     let _: MarkPosition = reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
     let _: MarkPosition = crate::upcall_exports_l3::reovim_upcall_l3_regex_mark_position;
-    let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
-        reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_alloc;
-    let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_tv_list_alloc;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, isize) =
-        reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_append_string;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, isize) =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_tv_list_append_string;
+    let _: fn(&core::ffi::CStr, bool, bool) -> Option<std::ffi::CString> =
+        reovim_text::upcalls::reovim_upcall_l4e_e_eval_to_string;
     let _: fn(reovim_base::typed_refs::LiveWindow<'_>, i32, &[u8], i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l5c_text_cells;
     let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &mut reovim_base::Position) -> (i32, i32) =
         reovim_text::upcalls::reovim_upcall_l5c_vvcols;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> *mut u8 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_sub_eval_expr;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> *mut u8 =
-        reovim_expr::upcall_exports::reovim_upcall_l3_regex_sub_eval_expr;
     // PR A3r (`spell_output`)
     let _: fn(i32, &core::ffi::CStr) -> bool =
         reovim_text::upcalls::reovim_upcall_l2s_ml_append_current;

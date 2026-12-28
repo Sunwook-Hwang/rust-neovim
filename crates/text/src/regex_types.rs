@@ -9,8 +9,6 @@ pub struct Match {
     pub prog: Option<Program>,
     pub(crate) start: [Pos; 10],
     pub(crate) end: [Pos; 10],
-    /// The text of the last search, for `submatch()`, which has only the match.
-    pub(crate) text: *const u8,
     pub col: i32,
     pub ic: bool,
 }
@@ -21,7 +19,6 @@ impl Match {
             prog,
             start: [Pos::UNSET; 10],
             end: [Pos::UNSET; 10],
-            text: core::ptr::null(),
             col: 0,
             ic,
         }

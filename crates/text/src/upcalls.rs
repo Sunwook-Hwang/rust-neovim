@@ -17,6 +17,12 @@ pub enum VisualWord {
 unsafe extern "Rust" {
     /// `name` with `~` and environment variables expanded.
     pub safe fn reovim_upcall_l3_expand_env(name: &core::ffi::CStr) -> Vec<u8>;
+    /// The text that `expression` evaluates to, `None` when it fails.
+    pub safe fn reovim_upcall_l4e_e_eval_to_string(
+        expression: &core::ffi::CStr,
+        join: bool,
+        simple: bool,
+    ) -> Option<std::ffi::CString>;
     /// Lends line `lnum` of `buf`, without its NUL, to `read`, which does not read another line.
     pub safe fn reovim_upcall_l2s_ml_with_line(
         buf: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -179,25 +185,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool;
     // Track C already-exported L4/L5 upcalls reused directly by `regex_engine`.
     pub safe fn reovim_upcall_l4e_profile_passed_limit(limit: u64) -> bool;
-    pub fn reovim_upcall_l4e_setting_eval(
-        s: *mut u8,
-        use_sandbox: bool,
-        use_curwin: bool,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> i32;
     // L3 regex engine upcalls.
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub safe fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
-    pub safe fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
-    pub fn reovim_upcall_l3_regex_tv_list_append_string(
-        list: *mut c_void,
-        s: *const u8,
-        len: isize,
-    );
-    pub fn reovim_upcall_l3_regex_sub_eval_expr(expr: *mut c_void, found: *const c_void)
-    -> *mut u8;
     // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.
     pub safe fn reovim_upcall_l5i_os_line_breakcheck();
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;

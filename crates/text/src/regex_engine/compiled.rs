@@ -104,7 +104,12 @@ impl Match {
 
     /// Vim's `do_string_sub()`: `text` with the first match, or every match when `all`, replaced by
     /// `new`. `None` when nothing matches or a replacement gives an error.
-    pub fn substitute(&mut self, text: &CStr, new: Replacement<'_>, all: bool) -> Option<Vec<u8>> {
+    pub fn substitute(
+        &mut self,
+        text: &CStr,
+        mut new: Replacement<'_>,
+        all: bool,
+    ) -> Option<Vec<u8>> {
         let bytes = text.to_bytes_with_nul();
         let mut out = Vec::new();
         let mut tail = 0;
@@ -132,7 +137,7 @@ impl Match {
                 magic: true,
                 escape: false,
             };
-            if !append_replacement(Matched::Text(self, text), new, options, &mut out) {
+            if !append_replacement(Matched::Text(self, text), new.reborrow(), options, &mut out) {
                 return None;
             }
             found = true;

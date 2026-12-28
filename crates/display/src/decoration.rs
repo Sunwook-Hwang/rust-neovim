@@ -2181,8 +2181,8 @@ fn array_object(value: ApiArray) -> ApiObject {
         data: ApiData { array: value },
     }
 }
-fn put(dict: &mut ApiDict, key: &'static core::ffi::CStr, value: ApiObject) {
-    crate::decoration_retired::put_dict(dict, key, value);
+fn put(pairs: &mut Vec<ApiPair>, key: &'static core::ffi::CStr, value: ApiObject) {
+    pairs.push(crate::script::api_build::pair(key, value));
 }
 
 #[inline]
@@ -2245,10 +2245,9 @@ const VIRT_TEXT_POS_CSTRS: [&core::ffi::CStr; 6] = [
     c"win_col",
 ];
 
-/// Populates `dict` with legacy decoration fields for `decor`.
-/// Panics if `dict` lacks capacity for the populated entries.
+/// Appends legacy decoration fields for `decor` onto `pairs`.
 pub fn decor_to_dict_legacy(
-    dict: &mut ApiDict,
+    dict: &mut Vec<ApiPair>,
     decor: InlineDecoration,
     highlight_name: bool,
     mut arena: Option<&mut reovim_base::allocation::Arena>,

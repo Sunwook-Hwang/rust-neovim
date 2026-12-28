@@ -451,9 +451,9 @@ fn mark_to_array(
         if start.flags & marktree::INVALID != 0 {
             pairs.push(helpers::pair(c"invalid", boolean(true)));
         }
-        let mut dict = helpers::arena_dict_of(arena.as_deref_mut(), 36usize, &pairs);
         let decor = start.decor;
-        decoration::decor_to_dict_legacy(&mut dict, decor, hl_name, arena.as_deref_mut());
+        decoration::decor_to_dict_legacy(&mut pairs, decor, hl_name, arena.as_deref_mut());
+        let dict = helpers::arena_dict_of(arena.as_deref_mut(), pairs.len(), &pairs);
         out[3] = dictionary(dict);
     }
     helpers::arena_array_of(arena, &out[usize::from(!id)..3 + usize::from(details)])

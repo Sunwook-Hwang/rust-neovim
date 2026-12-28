@@ -2773,10 +2773,61 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
         0
     };
     if list == 0 {
-        ValueMut::from_value(ret).set_owned_string(eval_host::submatch_string(index));
+        let owned = crate::regex::reg_submatch(index);
+        ValueMut::from_value(ret)
+            .set_owned_string(reovim_base::heap_text::HeapText::raw_or_null(owned));
     } else {
-        ret.set_payload(TypedPayload::List(eval_host::submatch_list(index)));
+        let out = crate::regex::collect_submatch_lines(
+            index,
+            |cap| crate::value::owned::OwnedList::with_capacity(cap as isize),
+            |list, line| list.append_bytes(line),
+        );
+        ret.set_payload(TypedPayload::List(
+            out.map_or(ptr::null_mut(), crate::value::owned::OwnedList::into_raw),
+        ));
     }
+}
+
+/// Evaluates a `substitute()` funcref/partial `expr` while the active `SubMatch` is installed,
+/// returning the replacement bytes (or `None` when the callback yields an unknown/unconvertible
+/// value).
+fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
+    /// Populates the 10-entry capture list for user functions that accept the match argument.
+    fn fill_groups(argument: &mut Value) {
+        if let Some(list) = argument.as_list_mut() {
+            crate::regex::with_submatch_groups(|group| match group {
+                Some(bytes) => list.append_bytes(bytes),
+                None => list.append_text(None),
+            });
+        }
+    }
+
+    let mut matched = crate::value::owned::OwnedList::share(List::alloc_new(10));
+    matched.lock = 2;
+    let mut ret = Value::new(TypedPayload::Text(ptr::null_mut()));
+    let mut args = [matched.as_value(), Value::new(TypedPayload::Unknown)];
+    let name = expr.as_partial().map_or_else(
+        || reovim_features::safe_facade::TypvalRef::from_ref(expr).as_func_name(),
+        |partial| Some(partial.name()),
+    );
+    if let Some(name) = name {
+        let mut call = FuncExec {
+            last_argument: Some(fill_groups),
+            partial: expr.share_partial(),
+            ..FuncExec::evaluated()
+        };
+        let name = name.to_bytes();
+        userfunc::call_func(name, &mut args, 1, &mut ret, &mut call);
+    }
+    drop(matched);
+    let out = if ret.kind == 0 {
+        None
+    } else {
+        let mut buf = [0u8; 65];
+        ret.text(&mut buf).map(|text| text.to_bytes().to_vec())
+    };
+    ret.clear();
+    out
 }
 
 pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
@@ -2795,13 +2846,15 @@ pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
     let flags = flag_slice
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut flagbuf));
-    let new = sub_slice.first_mut().and_then(|v| match v.kind {
-        FUNC | PARTIAL => Some(crate::regex::Replacement::Callback(
-            // SAFETY: the argument lives as long as the call.
-            unsafe { crate::regex::Callback::new(ptr::from_mut(v).cast()) },
-        )),
-        _ => safe_tv::get_string_buf(v, &mut subbuf).map(crate::regex::Replacement::Source),
-    });
+    let mut callback_eval;
+    let new = match sub_slice.first() {
+        Some(v) if matches!(v.kind, FUNC | PARTIAL) => {
+            callback_eval = || eval_substitute_callback(v);
+            Some(crate::regex::Replacement::Callback(&mut callback_eval))
+        }
+        Some(v) => safe_tv::get_string_buf(v, &mut subbuf).map(crate::regex::Replacement::Source),
+        None => None,
+    };
     let mut out = ValueMut::from_value(ret);
     if let (Some(text), Some(pat), Some(new), Some(flags)) = (text, pat, new, flags) {
         let all = flags.to_bytes().first() == Some(&b'g');
@@ -4268,9 +4321,6 @@ pub mod eval_host {
     pub(crate) use crate::allocation::reovim_free_block as free_block;
     pub(crate) use crate::autocmd::context::{
         reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
-    };
-    pub(crate) use crate::regex::{
-        reovim_reg_submatch as submatch_string, reovim_reg_submatch_list as submatch_list,
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;

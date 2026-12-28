@@ -13,22 +13,6 @@ macro_rules! upcall_export {
             $body
         }
     };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys the target L3 ABI contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: Caller obeys the target L3 ABI contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
 }
 
 // --- regex ---

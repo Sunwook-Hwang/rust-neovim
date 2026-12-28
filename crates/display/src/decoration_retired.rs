@@ -3,7 +3,7 @@
 //! callbacks those tables named now live here. Every scalar is the value of the original
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/deco_retired_decoration_verify.py`).
-use crate::decoration::{self, ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+use crate::decoration::{self, ApiData};
 use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
 use core::{
@@ -40,22 +40,6 @@ pub fn is_namespace_visible(namespace: u32, window: LiveWindow<'_>) -> bool {
 }
 pub(crate) fn has_folding(window: LiveWindow<'_>, line: i32) -> bool {
     crate::fold::closed_fold(window, line).is_some()
-}
-/// `PUT_C(*dict, key, value)`.
-pub(crate) fn put_dict(dict: &mut ApiDict, key: &core::ffi::CStr, value: ApiObject) {
-    assert!(dict.size < dict.capacity, "API dict is full");
-    // SAFETY: `items` holds `capacity` slots, and the one at `size` is within them.
-    unsafe {
-        let slot = dict.items.add(dict.size);
-        dict.size += 1;
-        slot.write(ApiPair {
-            key: ApiString {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.count_bytes(),
-            },
-            value,
-        });
-    }
 }
 
 // C entry points of the retired `decoration.c`.

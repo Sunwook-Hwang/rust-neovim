@@ -299,33 +299,26 @@ fn append_template(
     Ok(())
 }
 
-/// Appends what `evaluate` returns: an allocated text that is freed here, or null for nothing.
+/// Appends what `evaluate` returns: owned bytes, or `None` for nothing.
 /// `submatch()` reads the match of `submatch` meanwhile.
 fn append_evaluated(
     submatch: super::SubMatch,
-    evaluate: impl FnOnce() -> *mut u8,
+    evaluate: impl FnOnce() -> Option<Vec<u8>>,
     escape: bool,
     out: &mut Vec<u8>,
 ) {
-    let _submatch_guard = super::SubMatchGuard::enter();
-    let linebreak = submatch.linebreak != 0;
-    super::rsm_set(submatch);
-    let raw = {
+    let linebreak = submatch.preserve_linebreak();
+    let _submatch_guard = super::SubMatchGuard::enter(submatch);
+    let Some(mut text) = ({
         let _nesting_guard = super::SubNestingGuard::enter();
         evaluate()
-    };
-    if raw.is_null() {
+    }) else {
         return;
-    }
-    // SAFETY: `raw` is a NUL-terminated text that only this call owns.
-    unsafe {
-        let text = core::slice::from_raw_parts_mut(raw, garray::string_len(raw));
-        if normalize_eval_sub_bytes(text, linebreak) && escape {
-            out.extend(super::escape_backslash_bytes(text, arabic_enabled()));
-        } else {
-            out.extend_from_slice(text);
-        }
-        super::free(raw.cast());
+    };
+    if normalize_eval_sub_bytes(&mut text, linebreak) && escape {
+        out.extend(super::escape_backslash_bytes(&text, arabic_enabled()));
+    } else {
+        out.extend_from_slice(&text);
     }
 }
 
@@ -350,25 +343,23 @@ pub enum Matched<'m> {
     },
 }
 
-/// A callback value of the evaluator.
-#[derive(Clone, Copy)]
-pub struct Callback<'a>(*mut c_void, core::marker::PhantomData<&'a ()>);
-
-impl Callback<'_> {
-    /// # Safety
-    /// `value` is a live value while this is used.
-    pub const unsafe fn new(value: *mut c_void) -> Self {
-        Self(value, core::marker::PhantomData)
-    }
-}
-
 /// What goes in place of a match.
-#[derive(Clone, Copy)]
 pub enum Replacement<'a> {
     /// A template, or an expression after `\=`.
     Source(&'a CStr),
-    /// A callback value of the evaluator, for `substitute()`.
-    Callback(Callback<'a>),
+    /// A callback evaluator for `substitute()`, invoked while the match's `SubMatch` is active.
+    Callback(&'a mut dyn FnMut() -> Option<Vec<u8>>),
+}
+
+impl Replacement<'_> {
+    /// Reborrows this replacement so it can be applied to successive matches in a loop.
+    #[inline]
+    pub(crate) fn reborrow(&mut self) -> Replacement<'_> {
+        match self {
+            Self::Source(source) => Replacement::Source(source),
+            Self::Callback(callback) => Replacement::Callback(*callback),
+        }
+    }
 }
 
 /// Appends the replacement for `matched`, which holds its last match, to `out`. `false` after an
@@ -386,7 +377,7 @@ pub fn append_replacement(
         Matched::Text(..) => None,
         Matched::Lines { first, .. } => Some(*first),
     });
-    let (submatch, quoted) = match matched {
+    let quoted = match matched {
         Matched::Text(found, text) => {
             let length = text.count_bytes();
             let inside = |n| {
@@ -397,67 +388,57 @@ pub fn append_replacement(
             if !(0..10).all(inside) {
                 return false;
             }
-            let submatch = super::SubMatch {
-                single: found,
-                linebreak: 1,
-                ..Default::default()
-            };
-            (submatch, Quoted::Text(TextMatch { found, text }))
+            Quoted::Text(TextMatch { found, text })
         }
         Matched::Lines {
             found,
             first,
             count,
-        } => {
-            let submatch = super::SubMatch {
-                multi: found,
-                first,
-                maxline: count - first,
-                ..Default::default()
-            };
-            let lines = Quoted::Lines {
-                found,
-                first,
-                count,
-            };
-            (submatch, lines)
-        }
+        } => Quoted::Lines {
+            found,
+            first,
+            count,
+        },
     };
     if !may_substitute() {
         return false;
     }
+    let build_submatch = || match &quoted {
+        Quoted::Text(TextMatch { found, text }) => super::SubMatch::from_text(found, text),
+        Quoted::Lines {
+            found,
+            first,
+            count,
+        } => super::SubMatch::from_lines(found, *first, count - first),
+    };
     match replacement {
-        Replacement::Source(source) if source.to_bytes().starts_with(b"\\=") => append_evaluated(
-            submatch,
-            // SAFETY: The expression after `\=` is NUL-terminated and only read.
-            || unsafe {
-                crate::upcalls::reovim_upcall_l4e_setting_eval(
-                    source.as_ptr().add(2).cast_mut().cast(),
-                    true,
-                    false,
-                )
-            },
-            options.escape,
-            out,
-        ),
+        Replacement::Source(source) if source.to_bytes().starts_with(b"\\=") => {
+            let expr = CStr::from_bytes_with_nul(&source.to_bytes_with_nul()[2..])
+                .expect("expression after `\\=` ends with NUL");
+            append_evaluated(
+                build_submatch(),
+                || {
+                    crate::upcalls::reovim_upcall_l4e_e_eval_to_string(expr, true, false)
+                        .map(CString::into_bytes)
+                },
+                options.escape,
+                out,
+            );
+        }
         Replacement::Source(source) => {
             if append_template(source.to_bytes(), options, &quoted, out).is_err() {
                 super::siemsg_str("E43: Damaged match string");
             }
         }
-        Replacement::Callback(Callback(value, _)) => append_evaluated(
-            submatch,
-            || {
-                let found = match &quoted {
-                    Quoted::Text(found) => ptr::from_ref(found).cast(),
-                    Quoted::Lines { .. } => return ptr::null_mut(),
-                };
-                // SAFETY: the callback is live, and `found` is a `TextMatch`.
-                unsafe { crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(value, found) }
-            },
-            options.escape,
-            out,
-        ),
+        Replacement::Callback(callback) => {
+            let is_text = matches!(&quoted, Quoted::Text(_));
+            append_evaluated(
+                build_submatch(),
+                || if is_text { callback() } else { None },
+                options.escape,
+                out,
+            );
+        }
     }
     true
 }

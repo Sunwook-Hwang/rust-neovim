@@ -5,8 +5,6 @@ use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
     arabic_shaping as regex_arabic_shaping, reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
-    reovim_upcall_l3_regex_tv_list_alloc as regex_tv_list_alloc,
-    reovim_upcall_l3_regex_tv_list_append_string as regex_tv_list_append_string,
     reovim_upcall_l3_sugcmd_msg_puts as msg_puts, reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
 };
@@ -20,7 +18,7 @@ mod nfa;
 pub(crate) mod program;
 mod substitute;
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     mem::size_of,
     ptr,
@@ -28,7 +26,8 @@ use core::{
 };
 use reovim_base::{
     allocation::{self, int_length},
-    garray, grapheme,
+    grapheme,
+    heap_text::HeapText,
     text::stored_text,
     text_scan::LiteralScan,
     text_unicode,
@@ -47,7 +46,7 @@ pub fn dump_regcomp_stats_if_requested() {
         let _ = std::fs::write(path, count.to_string());
     }
 }
-pub use substitute::{Callback, Matched, Replacement, SubOptions, TextMatch, append_replacement};
+pub use substitute::{Matched, Replacement, SubOptions, TextMatch, append_replacement};
 
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
@@ -537,30 +536,111 @@ impl<'a> Rex<'a> {
         }
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SubMatch {
-    pub single: *mut Match,
-    pub multi: *mut MultiMatch,
-    pub first: i32,
-    pub maxline: i32,
-    pub linebreak: i32,
+/// Snapshot of the match exposed to `submatch()` while an evaluated replacement runs.
+///
+/// Nested `:s` / `substitute()` evaluations stack via [`SubMatchGuard`].
+#[derive(Clone)]
+pub(crate) enum SubMatch {
+    /// Match in a single string (`substitute()` or `:s` on a string). Only the bounding span of
+    /// active capture groups (or to end of string when a look-around group has `end < start`) is
+    /// copied into `text`, with `start`/`end` columns shifted by the slice base.
+    Text {
+        start: [Pos; 10],
+        end: [Pos; 10],
+        text: Rc<[u8]>,
+    },
+    /// Match in lines of a buffer (`:s`).
+    Lines {
+        start: [Pos; 10],
+        end: [Pos; 10],
+        first: i32,
+        maxline: i32,
+    },
 }
+
 impl SubMatch {
-    const fn zeroed() -> Self {
-        Self {
-            single: ptr::null_mut(),
-            multi: ptr::null_mut(),
-            first: 0,
-            maxline: 0,
-            linebreak: 0,
+    pub(crate) fn from_text(found: &Match, text: &CStr) -> Self {
+        let bytes = text.to_bytes();
+        let mut min_col = usize::MAX;
+        let mut max_col = 0usize;
+        let mut extends_to_end = false;
+        for n in 0..10 {
+            if let Some((start, end)) = found.range(n) {
+                min_col = min_col.min(start).min(end);
+                if end < start {
+                    extends_to_end = true;
+                } else {
+                    max_col = max_col.max(end);
+                }
+            }
+        }
+        if min_col == usize::MAX {
+            return Self::Text {
+                start: found.start,
+                end: found.end,
+                text: Rc::from(&[][..]),
+            };
+        }
+        let end_col = if extends_to_end {
+            bytes.len()
+        } else {
+            max_col.min(bytes.len())
+        };
+        let slice = bytes.get(min_col..end_col).unwrap_or_default();
+        let shift = min_col as i32;
+        let mut start = found.start;
+        let mut end = found.end;
+        for n in 0..10 {
+            if start[n].line >= 0 && end[n].line >= 0 {
+                start[n].col -= shift;
+                end[n].col -= shift;
+            }
+        }
+        Self::Text {
+            start,
+            end,
+            text: Rc::from(slice),
         }
     }
-}
-impl Default for SubMatch {
-    fn default() -> Self {
-        Self::zeroed()
+
+    pub(crate) const fn from_lines(found: &MultiMatch, first: i32, maxline: i32) -> Self {
+        Self::Lines {
+            start: found.start,
+            end: found.end,
+            first,
+            maxline,
+        }
     }
+
+    pub(crate) const fn preserve_linebreak(&self) -> bool {
+        matches!(self, Self::Text { .. })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SubMatchLines {
+    first: i32,
+    maxline: i32,
+}
+
+enum SubMatchSlot {
+    Text(Pos, Pos, Rc<[u8]>),
+    Lines {
+        start: Pos,
+        end: Pos,
+        first: i32,
+        maxline: i32,
+    },
+}
+
+fn text_group(start: Pos, end: Pos, text: &[u8]) -> Option<&[u8]> {
+    if start.line < 0 || end.line < 0 {
+        return None;
+    }
+    let from = usize::try_from(start.col).ok()?;
+    let to = usize::try_from(end.col).ok()?;
+    let tail = text.get(from..)?;
+    tail.get(..group_len(from, to, || tail.len()))
 }
 mod states;
 pub(crate) use states::{State, StateId, StateRef, States};
@@ -1293,14 +1373,6 @@ pub(crate) fn rex_set_backref() {
 pub(crate) fn rex_set_zend() {
     PATTERN_ZEND.store(1, Ordering::Relaxed);
 }
-#[inline(always)]
-pub(crate) fn rsm_get() -> SubMatch {
-    RSM.with(core::cell::Cell::get)
-}
-#[inline(always)]
-pub(crate) fn rsm_set(v: SubMatch) {
-    RSM.with(|c| c.set(v));
-}
 /// Backtracking stack of one match. An item says where to go on; the items for `*`, `\{}` and
 /// look-behind also own the entry on top of the matching payload stack, so an item without a
 /// payload stays small.
@@ -1646,13 +1718,10 @@ pub(crate) fn extmatch_flags_get() -> i32 {
 pub fn extmatch_flags_set(v: i32) {
     REG_DO_EXTMATCH.with(|c| c.set(v));
 }
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn can_submatch_get() -> bool {
-    CAN_F_SUBMATCH.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn can_submatch_set(v: bool) {
-    CAN_F_SUBMATCH.store(v, Ordering::Relaxed);
+    RSM.with(|c| c.borrow().is_some())
 }
 #[inline(always)]
 pub(crate) fn nfa_flags_get() -> i32 {
@@ -1751,28 +1820,22 @@ impl Drop for Replacing {
 pub(crate) fn submatch_in_current_buffer() {
     SUBMATCH_BUFFER.set(reovim_base::live_state::current_buffer().map(LiveBuffer::raw));
 }
-/// RAII guard that snapshots the active `SubMatch` state on nested substitute
-/// evaluation entry and restores both `CAN_F_SUBMATCH` and `RSM` on drop.
+/// RAII guard that installs a new active [`SubMatch`] for nested substitute
+/// evaluation and restores the previous snapshot on drop.
 pub(crate) struct SubMatchGuard {
     saved: Option<SubMatch>,
 }
 impl SubMatchGuard {
     #[inline]
-    pub(crate) fn enter() -> Self {
-        let saved = can_submatch_get().then(rsm_get);
-        can_submatch_set(true);
+    pub(crate) fn enter(submatch: SubMatch) -> Self {
+        let saved = RSM.with(|cell| cell.replace(Some(submatch)));
         Self { saved }
     }
 }
 impl Drop for SubMatchGuard {
     #[inline]
     fn drop(&mut self) {
-        if let Some(prev) = self.saved {
-            rsm_set(prev);
-            can_submatch_set(true);
-        } else {
-            can_submatch_set(false);
-        }
+        RSM.with(|cell| cell.replace(self.saved.take()));
     }
 }
 #[derive(Clone, Copy)]
@@ -2028,17 +2091,6 @@ fn char_bytes(c: i32) -> usize {
         5
     } else {
         6
-    }
-}
-#[inline]
-fn duplicate(s: &[u8]) -> *mut u8 {
-    let n = s.len();
-    // SAFETY: `alloc(n + 1)` returns a live allocation for `n + 1` bytes; `s` is valid for `n` bytes.
-    unsafe {
-        let p = alloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(s.as_ptr(), p, n);
-        *p.add(n) = 0;
-        p
     }
 }
 /// Pure Safe Rust C `strncmp(a, b, n)` on NUL-trimmed byte slices (`-1` / `0` / `1`).
@@ -4084,7 +4136,6 @@ mod layout_tests {
         assert_eq!(offset_of!(Saved, pos), 0);
         assert_eq!(offset_of!(RegItem, state), 0);
         assert_eq!(offset_of!(Behind, after), 0);
-        assert_eq!(offset_of!(SubMatch, single), 0);
         assert_eq!(offset_of!(Capture, start), 0);
         assert_eq!(offset_of!(Sub, used), 0);
         assert_eq!(offset_of!(Subs, normal), 0);
@@ -4896,7 +4947,6 @@ fn vim_regexec_string(
         recursive_error();
         return false;
     }
-    m.text = line.as_ptr().cast();
     let mut result = execute(Rex::in_string(compiled, m, line, nl), compiled, col).lines;
     compiled.in_use.set(false);
     if let Some(pattern) = pattern_to_retry(compiled, result) {
@@ -4989,11 +5039,15 @@ fn with_buffer_line<R: Default>(
 }
 /// Runs `read` on line `n` of the match that `submatch()` asks for, which is empty when there is no
 /// such line now. A callback can leave another buffer there than that of the match, as in nvim.
-fn with_submatch_line<R: Default>(rsm: &SubMatch, n: i32, mut read: impl FnMut(&[u8]) -> R) -> R {
+fn with_submatch_line<R: Default>(
+    lines: SubMatchLines,
+    n: i32,
+    mut read: impl FnMut(&[u8]) -> R,
+) -> R {
     let buf = SUBMATCH_BUFFER.get().and_then(BufferRef::live);
     match buf {
-        Some(buf) if rsm.first + n >= 1 && n <= rsm.maxline => {
-            with_buffer_line(buf, rsm.first + n, |line| read(stored_text(line)))
+        Some(buf) if lines.first + n >= 1 && n <= lines.maxline => {
+            with_buffer_line(buf, lines.first + n, |line| read(stored_text(line)))
         }
         _ => read(b""),
     }
@@ -5009,16 +5063,16 @@ fn part_of_line(line: &[u8], start: i32, end: i32) -> &[u8] {
 /// shorter line, the start can lie past its end. nvim then reads on in the block of the file, where
 /// line `n - 1` is stored behind line `n`.
 fn with_group_in_line<R: Default>(
-    rsm: &SubMatch,
+    lines: SubMatchLines,
     start: Pos,
     end: i32,
     mut read: impl FnMut(&[u8]) -> R,
 ) -> R {
     let Pos { mut line, mut col } = start;
     let mut end = end;
-    while rsm.first + line >= 1 {
+    while lines.first + line >= 1 {
         let mut stored = 0;
-        let result = with_submatch_line(rsm, line, |text| {
+        let result = with_submatch_line(lines, line, |text| {
             stored = text.len() as i32 + 1;
             (col < stored).then(|| read(part_of_line(text, col, end)))
         });
@@ -5031,43 +5085,64 @@ fn with_group_in_line<R: Default>(
     }
     read(b"")
 }
-fn reg_submatch(no: i32) -> *mut u8 {
-    if !can_submatch_get() || no < 0 {
-        return ptr::null_mut();
+
+fn snapshot_submatch_slot(no: i32) -> Option<SubMatchSlot> {
+    let n = usize::try_from(no).ok().filter(|&n| n < 10)?;
+    RSM.with(|cell| {
+        let borrowed = cell.borrow();
+        match borrowed.as_ref()? {
+            SubMatch::Text { start, end, text } => {
+                Some(SubMatchSlot::Text(start[n], end[n], Rc::clone(text)))
+            }
+            SubMatch::Lines {
+                start,
+                end,
+                first,
+                maxline,
+            } => Some(SubMatchSlot::Lines {
+                start: start[n],
+                end: end[n],
+                first: *first,
+                maxline: *maxline,
+            }),
+        }
+    })
+}
+
+/// `reg_submatch()`: an owned copy of submatch `no`, or `None`.
+pub fn reg_submatch(no: i32) -> Option<HeapText> {
+    match snapshot_submatch_slot(no)? {
+        SubMatchSlot::Text(start, end, text) => {
+            text_group(start, end, &text).map(HeapText::copy_of)
+        }
+        SubMatchSlot::Lines {
+            start,
+            end,
+            first,
+            maxline,
+        } => {
+            if start.line < 0 || end.line < 0 || first + start.line < 1 {
+                return None;
+            }
+            let lines = SubMatchLines { first, maxline };
+            if start.line != end.line {
+                return Some(HeapText::copy_of(&submatch_lines(lines, start, end)));
+            }
+            let mut copy = None;
+            with_group_in_line(lines, start, end.col, |text| {
+                copy = Some(HeapText::copy_of(text));
+            });
+            copy
+        }
     }
-    let n = no as usize;
-    let rsm = rsm_get();
-    if !rsm.single.is_null() {
-        // SAFETY: the match and its text are kept while the replacement is evaluated, and the
-        // groups are in the text.
-        return unsafe {
-            let m = &*rsm.single;
-            m.range(n).map_or(ptr::null_mut(), |(start, end)| {
-                let s = m.text.add(start);
-                let len = group_len(start, end, || garray::string_len(s));
-                duplicate(core::slice::from_raw_parts(s, len))
-            })
-        };
-    }
-    // SAFETY: the match is kept while the replacement is evaluated.
-    let (start, end) = unsafe { ((*rsm.multi).start[n], (*rsm.multi).end[n]) };
-    if start.line < 0 || end.line < 0 || rsm.first + start.line < 1 {
-        return ptr::null_mut();
-    }
-    if start.line != end.line {
-        return duplicate(&submatch_lines(&rsm, start, end));
-    }
-    let mut copy = ptr::null_mut();
-    with_group_in_line(&rsm, start, end.col, |text| copy = duplicate(text));
-    copy
 }
 /// Text between match positions in two different lines, joined by NL. A group that ends in an
 /// earlier line takes the line after its start as the last one, as in nvim.
-fn submatch_lines(rsm: &SubMatch, start: Pos, end: Pos) -> Vec<u8> {
+fn submatch_lines(lines: SubMatchLines, start: Pos, end: Pos) -> Vec<u8> {
     let last = end.line.max(start.line + 1);
     let mut text = Vec::new();
     for number in start.line..=last {
-        with_submatch_line(rsm, number, |line| {
+        with_submatch_line(lines, number, |line| {
             let from = if number == start.line {
                 start.col as usize
             } else {
@@ -5086,55 +5161,67 @@ fn submatch_lines(rsm: &SubMatch, start: Pos, end: Pos) -> Vec<u8> {
     }
     text
 }
-fn reg_submatch_list(no: i32) -> *mut c_void {
-    if !can_submatch_get() || no < 0 {
-        return ptr::null_mut();
-    }
-    let n = no as usize;
-    let rsm = rsm_get();
-    // SAFETY: the match is kept while the replacement is evaluated.
-    let (start, end) = unsafe {
-        if rsm.single.is_null() {
-            ((*rsm.multi).start[n], (*rsm.multi).end[n])
-        } else {
-            ((*rsm.single).start[n], (*rsm.single).end[n])
-        }
-    };
-    if start.line < 0 || end.line < 0 {
-        return ptr::null_mut();
-    }
-    // SAFETY: the list is new, and each text is valid for its length.
-    unsafe {
-        let list = regex_tv_list_alloc(i64::from(end.line - start.line + 1));
-        let append = |text: &[u8]| {
-            regex_tv_list_append_string(list, text.as_ptr(), text.len() as isize);
-        };
-        if !rsm.single.is_null() {
-            let s = (*rsm.single).text.add(start.col as usize);
-            regex_tv_list_append_string(list, s, (end.col - start.col) as isize);
-        } else if start.line == end.line {
-            with_group_in_line(&rsm, start, end.col, append);
-        } else {
-            with_submatch_line(&rsm, start.line, |line| {
-                append(line.get(start.col as usize..).unwrap_or_default());
-            });
-            for number in start.line + 1..end.line {
-                with_submatch_line(&rsm, number, append);
+
+/// `reg_submatch_list()`: builds a container via `init(expected_lines)` and feeds each line of
+/// submatch `no` to `append`. Returns `None` when no submatch is active or group `no` did not match.
+pub fn collect_submatch_lines<T>(
+    no: i32,
+    init: impl FnOnce(i64) -> T,
+    mut append: impl FnMut(&mut T, &[u8]),
+) -> Option<T> {
+    match snapshot_submatch_slot(no)? {
+        SubMatchSlot::Text(start, end, text) => {
+            if start.line < 0 || end.line < 0 {
+                return None;
             }
-            with_submatch_line(&rsm, end.line, |line| {
-                append(&line[..line.len().min(end.col as usize)]);
-            });
+            let mut out = init(i64::from(end.line - start.line + 1));
+            if let Some(group) = text_group(start, end, &text) {
+                append(&mut out, group);
+            }
+            Some(out)
         }
-        list
+        SubMatchSlot::Lines {
+            start,
+            end,
+            first,
+            maxline,
+        } => {
+            if start.line < 0 || end.line < 0 {
+                return None;
+            }
+            let mut out = init(i64::from(end.line - start.line + 1));
+            let lines = SubMatchLines { first, maxline };
+            if start.line == end.line {
+                with_group_in_line(lines, start, end.col, |line| append(&mut out, line));
+            } else {
+                with_submatch_line(lines, start.line, |line| {
+                    append(&mut out, line.get(start.col as usize..).unwrap_or_default());
+                });
+                for number in start.line + 1..end.line {
+                    with_submatch_line(lines, number, |line| append(&mut out, line));
+                }
+                with_submatch_line(lines, end.line, |line| {
+                    append(&mut out, &line[..line.len().min(end.col as usize)]);
+                });
+            }
+            Some(out)
+        }
     }
 }
-/// `reg_submatch()`: an owned copy of submatch `no`, or null.
-pub extern "C" fn reovim_reg_submatch(no: i32) -> *mut u8 {
-    reg_submatch(no)
-}
-/// `reg_submatch_list()`: a new list with the lines of submatch `no`, or null.
-pub extern "C" fn reovim_reg_submatch_list_raw(no: i32) -> *mut c_void {
-    reg_submatch_list(no)
+
+/// Feeds the 10 capture groups of the active single-string submatch to `append`, for
+/// `substitute()` callback argument lists. Drops the `RSM` borrow before invoking `append`.
+pub fn with_submatch_groups(mut append: impl FnMut(Option<&[u8]>)) {
+    let snapshot = RSM.with(|cell| match cell.borrow().as_ref() {
+        Some(SubMatch::Text { start, end, text }) => Some((*start, *end, Rc::clone(text))),
+        _ => None,
+    });
+    let Some((start, end, text)) = snapshot else {
+        return;
+    };
+    for n in 0..10 {
+        append(text_group(start[n], end[n], &text));
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 struct RegtildeTooLong;
@@ -5354,7 +5441,6 @@ static CLASS_TAB: [i16; 256] = build_class_tab();
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
 static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
 static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
-static CAN_F_SUBMATCH: AtomicBool = AtomicBool::new(false);
 static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
 static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
 static ONE_EXACTLY: AtomicI32 = AtomicI32::new(0);
@@ -5366,7 +5452,7 @@ thread_local! {
     static RC_DID_EMSG: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     /// The buffer whose lines `submatch()` gives.
     static SUBMATCH_BUFFER: Cell<Option<BufferRef>> = const { Cell::new(None) };
-    static RSM: core::cell::Cell<SubMatch> = const { core::cell::Cell::new(SubMatch::zeroed()) };
+    static RSM: RefCell<Option<SubMatch>> = const { RefCell::new(None) };
     static RE_EXTMATCH_IN: core::cell::RefCell<Option<Rc<ExtMatch>>> =
         const { core::cell::RefCell::new(None) };
     static RE_EXTMATCH_OUT: core::cell::RefCell<Option<Rc<ExtMatch>>> =
@@ -6124,20 +6210,40 @@ mod posix_char_class_tests {
         assert!(sl.threads.is_empty());
         assert_eq!((sl.len, sl.id, sl.has_pim), (0, 0, 0));
 
-        let sm_def = super::SubMatch::default();
-        assert!(sm_def.single.is_null());
-        assert_eq!((sm_def.first, sm_def.maxline, sm_def.linebreak), (0, 0, 0));
+        // Nested SubMatchGuards restore the active snapshot on drop, and SubMatch::from_text
+        // trims the copied slice to active capture groups while preserving look-around `end < start`.
+        let mut outer_m = super::Match::default();
+        outer_m.start[0] = super::Pos { line: 0, col: 2 };
+        outer_m.end[0] = super::Pos { line: 0, col: 5 };
+        outer_m.start[1] = super::Pos { line: 0, col: 4 };
+        outer_m.end[1] = super::Pos { line: 0, col: 3 };
+        let outer_sm = super::SubMatch::from_text(&outer_m, c"abcdef");
 
-        // Nested SubMatchGuards restore the in-use flag on drop.
+        let mut inner_m = super::Match::default();
+        inner_m.start[0] = super::Pos { line: 0, col: 1 };
+        inner_m.end[0] = super::Pos { line: 0, col: 4 };
+        let inner_sm = super::SubMatch::from_text(&inner_m, c"wxyz");
+
         assert!(!super::can_submatch_get());
         {
-            let _outer = super::SubMatchGuard::enter();
+            let _outer = super::SubMatchGuard::enter(outer_sm);
             assert!(super::can_submatch_get());
+            let mut groups = Vec::new();
+            super::with_submatch_groups(|g| groups.push(g.map(|b| b.to_vec())));
+            assert_eq!(groups[0].as_deref(), Some(b"cde".as_slice()));
+            assert_eq!(groups[1].as_deref(), Some(b"ef".as_slice()));
+            assert_eq!(groups[2], None);
             {
-                let _inner = super::SubMatchGuard::enter();
+                let _inner = super::SubMatchGuard::enter(inner_sm);
                 assert!(super::can_submatch_get());
+                let mut inner_groups = Vec::new();
+                super::with_submatch_groups(|g| inner_groups.push(g.map(|b| b.to_vec())));
+                assert_eq!(inner_groups[0].as_deref(), Some(b"xyz".as_slice()));
             }
             assert!(super::can_submatch_get());
+            let mut restored = Vec::new();
+            super::with_submatch_groups(|g| restored.push(g.map(|b| b.to_vec())));
+            assert_eq!(restored[0].as_deref(), Some(b"cde".as_slice()));
         }
         assert!(!super::can_submatch_get());
 

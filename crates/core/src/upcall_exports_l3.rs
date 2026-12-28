@@ -1,7 +1,7 @@
 //! Link-time upcall targets exported for L3 `reovim-text` (`R1b`).
 
 use crate::options::GivenValue;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 use reovim_text::upcalls::VisualWord;
 use std::ffi::CString;
@@ -336,33 +336,6 @@ pub fn reovim_upcall_l3_regex_mark_position(
     name: i32,
 ) -> Option<reovim_base::Position> {
     crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(buf, win, 0, name).map(|mark| mark.position)
-}
-
-/// Allocates a list with one reference for `reovim-text::regex_engine`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_alloc")]
-pub extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {
-    crate::value::owned::OwnedList::with_capacity(len as isize)
-        .into_raw()
-        .cast()
-}
-
-/// # Safety
-/// Appends `len` bytes at `s`, or all of the text there for -1, for `reovim-text::regex_engine`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_append_string")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
-    list: *mut c_void,
-    s: *const u8,
-    len: isize,
-) {
-    // SAFETY: caller guarantees `list` came from the function above and `s` is null or valid.
-    unsafe {
-        let list = &mut *list.cast::<crate::value::List>();
-        if s.is_null() || len < 0 {
-            list.append_text((!s.is_null()).then(|| core::ffi::CStr::from_ptr(s.cast())));
-        } else {
-            list.append_bytes(core::slice::from_raw_parts(s, len as usize));
-        }
-    }
 }
 
 /// Searches forward for `pattern`, for `:spellrepall`.
