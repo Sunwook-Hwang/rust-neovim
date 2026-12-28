@@ -2299,11 +2299,10 @@ pub fn set_curbuf(
                 check_colorcolumn(None, super::host::curwin_live_mut().as_mut());
             }
         }
-        if let Some(prev_buf) = previous_ref.get() {
-            if let Some(terminal) = prev_buf.read(buf::TERMINAL) {
+        if let Some(prev_buf) = previous_ref.get()
+            && let Some(terminal) = prev_buf.read(buf::TERMINAL) {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
             }
-        }
 }
 pub fn handle_swap_exists(old_buffer: BufferNumber) {
     use reovim_base::typed_refs::buf;

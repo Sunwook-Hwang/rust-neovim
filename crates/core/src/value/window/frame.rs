@@ -5001,11 +5001,10 @@ pub fn win_close_othertab(
             Some(&mut direction),
             Some(live_tab),
         );
-        if let Some(ref_buf) = reference.get() {
-            if let Some(terminal) = ref_buf.read(buf::TERMINAL) {
+        if let Some(ref_buf) = reference.get()
+            && let Some(terminal) = ref_buf.read(buf::TERMINAL) {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
             }
-        }
         if freed_index > 0 {
             free_tabpage(live_tab);
             if crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_TABCLOSED) {
@@ -5307,11 +5306,10 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
     {
         reovim_base::editor_globals::set_redraw_cmdline(true);
     }
-    if let Some(ref_buf) = reference.get() {
-        if let Some(terminal) = ref_buf.read(buf::TERMINAL) {
+    if let Some(ref_buf) = reference.get()
+        && let Some(terminal) = ref_buf.read(buf::TERMINAL) {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
-    }
     if close_current {
         win_enter_ext(
             LiveWindow::find(alternate),
