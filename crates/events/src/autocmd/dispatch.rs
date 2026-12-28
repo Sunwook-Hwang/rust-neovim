@@ -1,8 +1,8 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
 use super::{groups, parse_event, white};
-use crate::script::api_object::{ApiObject, ApiString};
+use crate::script::api_object::ApiObject;
 use crate::value::abi_types::Exarg;
-use core::{ffi::CStr, ptr, sync::atomic::Ordering};
+use core::{ffi::CStr, sync::atomic::Ordering};
 use reovim_base::autocmd_event::AutoEvent;
 use std::ffi::CString;
 
@@ -115,12 +115,7 @@ pub fn reovim_autocmd_unblock() {
         && has_event(EVENTS[2])
     {
         let text = super::retired::reovim_autocmd_response();
-        let mut text = text.into_bytes_with_nul();
-        let sequence = ApiString {
-            data: text.as_mut_ptr(),
-            size: text.len() - 1,
-        };
-        super::execution::reovim_autocmd_termresponse(sequence, ptr::null());
+        super::execution::termresponse(text.to_bytes());
     }
 }
 /// Adds `events`, that start with a comma, to 'eventignore' and gives its old value.

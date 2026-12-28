@@ -2,13 +2,12 @@
 //! (`autocmd`, `event`). Compile-time signature checks live in `upcall_checks_events.rs`.
 
 use crate::allocation::Arena;
-use crate::script::api_object::{
-    ApiArray as Array, ApiDict, ApiError as Error, ApiObject, ApiString,
-};
+use crate::script::api_object::{ApiArray as Array, ApiDict, ApiError as Error, ApiObject};
 use crate::value::{
     Callback,
     abi_types::{
-        AutoCommandSave, CallbackReader as Reader, ChannelFacts, Commands, Exarg, JobRequest,
+        AutoCommandSave, AutocmdFilter, AutocmdRequest, AutocmdRow, CallbackReader as Reader,
+        ChannelFacts, Exarg, JobRequest,
     },
     owned::OwnedDict,
 };
@@ -77,7 +76,50 @@ unsafe extern "Rust" {
         request: AutoEvent<'_>,
         command: Option<&Exarg>,
     ) -> bool;
-    pub safe fn reovim_upcall_ev_ac_au_get_autocmds_for_event(event: i32) -> *mut Commands;
+    /// The autocommands of `event` that `filter` lets through, in the order in which they run.
+    pub safe fn reovim_upcall_ev_ac_rows(
+        event: i32,
+        filter: AutocmdFilter<'_>,
+        arena: Option<&mut Arena>,
+    ) -> Vec<AutocmdRow>;
+    /// Runs the autocommands of `event` in all groups, with `data` as `v:event`, when the editor
+    /// is back in its main loop and the buffer is still there.
+    pub safe fn reovim_upcall_ev_ac_aucmd_defer(
+        event: i32,
+        name: &core::ffi::CStr,
+        buffer: BufferNumber,
+        data: crate::script::api_own::OwnedObject,
+    );
+    /// Whether each autocommand of `event` calls a Lua function.
+    pub safe fn reovim_upcall_ev_ac_all_call_lua(event: i32) -> bool;
+    /// The number of the group `name`, which is made when it is not there.
+    pub safe fn reovim_upcall_ev_ac_augroup_add(name: &[u8]) -> i32;
+    pub safe fn reovim_upcall_ev_ac_augroup_del(
+        name: Option<&core::ffi::CStr>,
+        stupid_legacy_mode: bool,
+    );
+    pub safe fn reovim_upcall_ev_ac_augroup_find(name: &[u8]) -> i32;
+    pub safe fn reovim_upcall_ev_ac_augroup_name(group: i32) -> Option<std::ffi::CString>;
+    /// The number of the event `name`, or the count of all events.
+    pub safe fn reovim_upcall_ev_ac_event_name2nr_str(name: &[u8]) -> i32;
+    pub safe fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> &'static core::ffi::CStr;
+    pub safe fn reovim_upcall_ev_ac_event_ignored(event: i32, ei: &core::ffi::CStr) -> bool;
+    /// Whether `ei` is a value for 'eventignore', or for 'eventignorewin' when it is not the text
+    /// of the first one.
+    pub safe fn reovim_upcall_ev_ac_check_ei(ei: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_ev_ac_autocmd_register(request: AutocmdRequest<'_>) -> bool;
+    pub safe fn reovim_upcall_ev_ac_autocmd_delete_event(
+        group: i32,
+        event: i32,
+        pattern: &[u8],
+    ) -> bool;
+    pub safe fn reovim_upcall_ev_ac_autocmd_supported(event: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_ev_ac_au_exists(query: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_ev_ac_do_filetype_autocmd(
+        buffer: LiveBuffer<'_>,
+        force: bool,
+    ) -> bool;
+    pub safe fn reovim_upcall_ev_ac_do_termresponse_autocmd(sequence: &[u8]);
     pub safe fn reovim_autocmd_fire_status(request: AutoEvent<'_>, status: &mut i32) -> bool;
     pub safe fn reovim_autocmd_fire_group(
         request: AutoEvent<'_>,
@@ -92,80 +134,21 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_autocmd_free_all_mem();
     pub safe fn reovim_upcall_ev_ac_aucmd_del_for_event_and_group(event: i32, group: i32);
     pub safe fn reovim_upcall_ev_ac_aubuflocal_remove(buffer: BufferNumber);
-    pub fn reovim_upcall_ev_ac_augroup_add(name: *const u8) -> i32;
-    pub fn reovim_upcall_ev_ac_augroup_del(name: *const u8, stupid_legacy_mode: bool);
-    pub fn reovim_upcall_ev_ac_augroup_find(name: *const u8) -> i32;
-    pub safe fn reovim_upcall_ev_ac_augroup_name(group: i32) -> *mut u8;
     pub safe fn reovim_upcall_ev_ac_free_all_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
-    pub fn reovim_upcall_ev_ac_event_name2nr(start: *const u8, end: *mut *mut u8) -> i32;
-    pub fn reovim_upcall_ev_ac_event_name2nr_str(str: ApiString) -> i32;
-    pub safe fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8;
-    pub fn reovim_upcall_ev_ac_event_ignored(event: i32, ei: *mut u8) -> bool;
-    pub fn reovim_upcall_ev_ac_check_ei(ei: *mut u8) -> i32;
-    pub fn reovim_upcall_ev_ac_do_all_autocmd_events(
-        pat: *const u8,
-        once: bool,
-        nested: i32,
-        cmd: *const u8,
-        del: bool,
-        group: i32,
-    );
-    pub fn reovim_upcall_ev_ac_do_autocmd_event(
-        event: i32,
-        pat: *const u8,
-        once: bool,
-        nested: i32,
-        cmd: *const u8,
-        del: bool,
-        group: i32,
-    ) -> i32;
-    pub fn reovim_upcall_ev_ac_autocmd_register(
-        id: i64,
-        event: i32,
-        pat: *const u8,
-        patlen: i32,
-        group: i32,
-        once: bool,
-        nested: bool,
-        desc: *const u8,
-        handler_cmd: *const u8,
-        handler_fn: *mut Callback,
-    ) -> i32;
     /// Makes `buf` the current buffer, in a window that shows it or in a temporary one.
     pub safe fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: &mut AutoCommandSave, buf: LiveBuffer<'_>);
     /// Goes back to what [`reovim_upcall_ev_ac_aucmd_prepbuf`] left.
     pub safe fn reovim_upcall_ev_ac_aucmd_restbuf(aco: &mut AutoCommandSave);
-    pub fn reovim_upcall_ev_ac_aucmd_defer(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        group: i32,
-        buf: *mut c_void,
-        eap: *mut c_void,
-        data: *mut ApiObject,
-    );
     pub safe fn reovim_upcall_ev_ac_has_event(event: i32) -> bool;
     pub safe fn reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
     pub safe fn reovim_upcall_ev_ac_block_autocmds();
     pub safe fn reovim_upcall_ev_ac_unblock_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
-    pub fn reovim_upcall_ev_ac_autocmd_supported(event: *const u8) -> bool;
-    pub fn reovim_upcall_ev_ac_au_exists(arg: *const u8) -> bool;
-    pub fn reovim_upcall_ev_ac_aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32;
-    pub fn reovim_upcall_ev_ac_aupat_normalize_buflocal_pat(
-        dest: *mut u8,
-        pat: *const u8,
-        patlen: i32,
-        buflocal_nr: i32,
-    );
-    pub fn reovim_upcall_ev_ac_autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32;
     pub safe fn reovim_upcall_ev_ac_autocmd_delete_id(id: i64) -> bool;
     pub safe fn reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(suspend: bool);
     pub safe fn reovim_upcall_ev_ac_do_autocmd_uienter(chanid: u64, attached: bool);
     pub safe fn reovim_upcall_ev_ac_do_autocmd_focusgained(gained: bool);
-    pub fn reovim_upcall_ev_ac_do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool;
-    pub fn reovim_upcall_ev_ac_do_termresponse_autocmd(sequence: ApiString);
     pub safe fn reovim_upcall_ev_ac_dump_fire_stats();
 
     // --- F4: event/{channel,rpc_channel} ---
@@ -384,9 +367,93 @@ mod test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_ev_ac_au_get_autocmds_for_event(_: i32) -> *mut Commands {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_ev_ac_rows(
+        _: i32,
+        _: AutocmdFilter<'_>,
+        _: Option<&mut Arena>,
+    ) -> Vec<AutocmdRow> {
+        Vec::new()
     }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_aucmd_defer(
+        _: i32,
+        _: &core::ffi::CStr,
+        _: BufferNumber,
+        _: crate::script::api_own::OwnedObject,
+    ) {
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_all_call_lua(_: i32) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_augroup_add(_: &[u8]) -> i32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_augroup_del(_: Option<&core::ffi::CStr>, _: bool) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_augroup_find(_: &[u8]) -> i32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_augroup_name(_: i32) -> Option<std::ffi::CString> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_event_name2nr_str(_: &[u8]) -> i32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_event_nr2name(_: i32) -> &'static core::ffi::CStr {
+        c""
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_event_ignored(_: i32, _: &core::ffi::CStr) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_check_ei(_: &core::ffi::CStr) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_autocmd_register(_: AutocmdRequest<'_>) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_autocmd_delete_event(_: i32, _: i32, _: &[u8]) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_autocmd_supported(_: &core::ffi::CStr) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_exists(_: &core::ffi::CStr) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_filetype_autocmd(_: LiveBuffer<'_>, _: bool) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_termresponse_autocmd(_: &[u8]) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_get_event_name_no_group(
@@ -431,28 +498,10 @@ mod test_stubs {
         reovim_upcall_ev_ac_autocmd_init();
         reovim_upcall_ev_ac_autocmd_free_all_mem();
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group(i32, i32);
-        reovim_upcall_ev_ac_augroup_add(*const u8) -> i32;
-        reovim_upcall_ev_ac_augroup_del(*const u8, bool);
-        reovim_upcall_ev_ac_augroup_find(*const u8) -> i32;
-        reovim_upcall_ev_ac_event_name2nr(*const u8, *mut *mut u8) -> i32;
-        reovim_upcall_ev_ac_event_name2nr_str(ApiString) -> i32;
-        reovim_upcall_ev_ac_event_ignored(i32, *mut u8) -> bool;
-        reovim_upcall_ev_ac_check_ei(*mut u8) -> i32;
-        reovim_upcall_ev_ac_do_all_autocmd_events(*const u8, bool, i32, *const u8, bool, i32);
-        reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
-        reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;
-        reovim_upcall_ev_ac_aucmd_defer(i32, *mut u8, *mut u8, i32, *mut c_void, *mut c_void, *mut ApiObject);
-        reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
-        reovim_upcall_ev_ac_au_exists(*const u8) -> bool;
-        reovim_upcall_ev_ac_aupat_get_buflocal_nr(*const u8, i32) -> i32;
-        reovim_upcall_ev_ac_aupat_normalize_buflocal_pat(*mut u8, *const u8, i32, i32);
-        reovim_upcall_ev_ac_autocmd_delete_event(i32, i32, *const u8) -> i32;
         reovim_upcall_ev_ac_autocmd_delete_id(i64) -> bool;
         reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(bool);
         reovim_upcall_ev_ac_do_autocmd_uienter(u64, bool);
         reovim_upcall_ev_ac_do_autocmd_focusgained(bool);
-        reovim_upcall_ev_ac_do_filetype_autocmd(*mut c_void, bool) -> bool;
-        reovim_upcall_ev_ac_do_termresponse_autocmd(ApiString);
         reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
         reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
@@ -486,12 +535,10 @@ mod test_stubs {
         reovim_upcall_ev_ch_init();
         reovim_upcall_ev_ch_teardown();
         reovim_upcall_ev_ch_job_running_native(u64) -> bool;
-        reovim_upcall_ev_ac_augroup_name(i32) -> *mut u8;
         reovim_upcall_ev_ac_free_all_autocmds();
         reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
         reovim_upcall_ev_ac_block_autocmds();
         reovim_upcall_ev_ac_unblock_autocmds();
-        reovim_upcall_ev_ac_event_nr2name(i32) -> *const u8;
         reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
         reovim_upcall_ev_ac_dump_fire_stats();
     }

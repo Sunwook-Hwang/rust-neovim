@@ -244,7 +244,7 @@ fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
             },
         },
     ];
-    let mut obj = ApiObject {
+    let obj = ApiObject {
         kind: 6,
         data: ApiData {
             dict: ApiDict {
@@ -254,18 +254,12 @@ fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
             },
         },
     };
-    // SAFETY: `name` and `obj` live for the synchronous `reovim_autocmd_defer` call and `b` is a live buffer.
-    unsafe {
-        crate::autocmd::context::reovim_autocmd_defer(
-            EVENT_MARKSET,
-            name.as_mut_ptr(),
-            ptr::null_mut(),
-            -3,
-            b.as_ptr(),
-            ptr::null_mut(),
-            ptr::from_mut(&mut obj).cast(),
-        );
-    }
+    crate::autocmd::context::defer(
+        EVENT_MARKSET,
+        CStr::from_bytes_until_nul(&name).unwrap_or_default(),
+        reovim_base::buffer_store::BufferNumber::of(b.as_live()),
+        crate::script::api_own::OwnedObject::copy_of(&obj),
+    );
 }
 fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, view: View) -> i32 {
     let Ok(key) = u8::try_from(c) else {

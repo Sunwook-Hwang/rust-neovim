@@ -29,15 +29,12 @@ pub extern "C-unwind" fn nvim_ui_term_event(
     if helpers::text_bytes(&event) != b"termresponse" {
         return;
     }
-    // SAFETY: Caller supplies a live `error` pointer and runs on the main thread.
-    unsafe {
-        let Some(&response) = helpers::expect_string(&value, c"termresponse", error) else {
-            return;
-        };
-        crate::value::expression::evaluator::vars::set_vim_string(
-            VV_TERMRESPONSE,
-            helpers::text_or_null(&response),
-        );
-        do_termresponse_autocmd(response);
-    }
+    let Some(response) = helpers::expect_string(&value, c"termresponse", error) else {
+        return;
+    };
+    crate::value::expression::evaluator::vars::set_vim_string(
+        VV_TERMRESPONSE,
+        helpers::text_or_null(response),
+    );
+    do_termresponse_autocmd(helpers::string_bytes(response));
 }

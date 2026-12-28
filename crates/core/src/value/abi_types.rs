@@ -309,6 +309,55 @@ pub struct Commands {
     pub capacity: usize,
     pub items: *mut Command,
 }
+
+/// What `nvim_create_autocmd()` defines for one event and one pattern.
+pub struct AutocmdRequest<'a> {
+    pub id: i64,
+    pub event: i32,
+    pub pattern: &'a [u8],
+    pub group: i32,
+    pub once: bool,
+    pub nested: bool,
+    pub desc: Option<&'a [u8]>,
+    pub action: AutocmdAction<'a>,
+}
+
+/// What a new autocommand does. The callback is copied, the caller keeps its own.
+#[derive(Clone, Copy)]
+pub enum AutocmdAction<'a> {
+    Command(&'a [u8]),
+    Callback(&'a Callback),
+}
+
+/// Which autocommands of an event a list shows. `None` and no pattern at all ask for every one.
+#[derive(Clone, Copy)]
+pub struct AutocmdFilter<'a> {
+    pub group: Option<i32>,
+    pub id: Option<i64>,
+    pub patterns: &'a [&'a [u8]],
+}
+
+/// One autocommand in a list. The texts are copies in the arena of the caller.
+pub struct AutocmdRow {
+    pub id: i64,
+    pub group: i32,
+    /// `None` outside of a group.
+    pub group_name: Option<crate::script::api_object::ApiString>,
+    pub desc: Option<crate::script::api_object::ApiString>,
+    pub action: AutocmdRowAction,
+    pub pattern: crate::script::api_object::ApiString,
+    pub once: bool,
+    /// The buffer of a buffer-local autocommand.
+    pub buffer: Option<i32>,
+}
+
+/// What a listed autocommand does. The number of a script reference stays with the autocommand.
+pub enum AutocmdRowAction {
+    Command(crate::script::api_object::ApiString),
+    /// The name of a Vimscript function or partial.
+    Function(crate::script::api_object::ApiString),
+    Script(crate::script::ScriptEngine, i32),
+}
 pub const B_P_AI: usize = reovim_base::typed_refs::buf::AUTOINDENT.offset();
 pub const B_P_LISP: usize = reovim_base::typed_refs::buf::LISP.offset();
 pub const B_P_PI: usize = reovim_base::typed_refs::buf::PRESERVEINDENT.offset();

@@ -9,11 +9,7 @@ use crate::{
     value::abi_types::{Command, Pattern},
     value::{Callback, Value},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ops::ControlFlow,
-    ptr,
-};
+use core::{ffi::CStr, ops::ControlFlow, ptr};
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::{
@@ -219,18 +215,6 @@ pub(super) fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
         ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
         *p.add(bytes.len()) = 0;
         p
-    }
-}
-pub(super) fn duplicate(text: Option<&CStr>) -> *mut u8 {
-    duplicate_with_size(text).0
-}
-pub(super) fn duplicate_with_size(text: Option<&CStr>) -> (*mut u8, usize) {
-    match text {
-        None => (ptr::null_mut(), 0),
-        Some(s) => {
-            let bytes = s.to_bytes();
-            (duplicate_bytes(bytes), bytes.len() + 1)
-        }
     }
 }
 #[inline]
@@ -584,7 +568,8 @@ pub fn has_match(event: i32, short: &CStr, buffer: Option<LiveBuffer<'_>>) -> bo
     )
     .is_some()
 }
-pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
+/// Runs the autocommands of `TermResponse` for `sequence`, what the terminal has sent.
+pub(crate) fn termresponse(sequence: &[u8]) {
     let mut pair = ApiPair {
         key: ApiString {
             data: c"sequence".as_ptr().cast_mut().cast(),
@@ -592,7 +577,12 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
         },
         value: ApiObject {
             kind: 4,
-            data: ApiData { string: sequence },
+            data: ApiData {
+                string: ApiString {
+                    data: sequence.as_ptr().cast_mut(),
+                    size: sequence.len(),
+                },
+            },
         },
     };
     let data = ApiObject {

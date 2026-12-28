@@ -57,8 +57,7 @@ pub mod context {
 
     pub use ue::reovim_upcall_ev_ac_is_aucmd_win as reovim_autocmd_is_window;
 
-    pub use ue::reovim_upcall_ev_ac_aucmd_defer as reovim_autocmd_defer;
-
+    pub use ue::reovim_upcall_ev_ac_aucmd_defer as defer;
     pub use ue::reovim_upcall_ev_ac_aucmd_prepbuf as aucmd_prepbuf;
 
     pub use ue::reovim_upcall_ev_ac_aucmd_restbuf as aucmd_restbuf;
@@ -93,10 +92,9 @@ pub mod retired {
     #[cfg(windows)]
     pub use crate::startup::globals_retired::p_ssl;
     pub use crate::upcalls_events::{
+        reovim_upcall_ev_ac_all_call_lua as all_autocmds_call_lua,
         reovim_upcall_ev_ac_au_exists as au_exists,
-        reovim_upcall_ev_ac_au_get_autocmds_for_event as au_get_autocmds_for_event,
         reovim_upcall_ev_ac_aubuflocal_remove as aubuflocal_remove,
-        reovim_upcall_ev_ac_aucmd_defer as aucmd_defer,
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group as aucmd_del_for_event_and_group,
         reovim_upcall_ev_ac_aucmd_prepbuf as aucmd_prepbuf,
         reovim_upcall_ev_ac_aucmd_restbuf as aucmd_restbuf,
@@ -105,8 +103,6 @@ pub mod retired {
         reovim_upcall_ev_ac_augroup_exists as augroup_exists,
         reovim_upcall_ev_ac_augroup_find as augroup_find,
         reovim_upcall_ev_ac_augroup_name as augroup_name,
-        reovim_upcall_ev_ac_aupat_get_buflocal_nr as aupat_get_buflocal_nr,
-        reovim_upcall_ev_ac_aupat_normalize_buflocal_pat as aupat_normalize_buflocal_pat,
         reovim_upcall_ev_ac_autocmd_delete_event as autocmd_delete_event,
         reovim_upcall_ev_ac_autocmd_delete_id as autocmd_delete_id,
         reovim_upcall_ev_ac_autocmd_free_all_mem as autocmd_free_all_mem,
@@ -114,17 +110,14 @@ pub mod retired {
         reovim_upcall_ev_ac_autocmd_register as autocmd_register,
         reovim_upcall_ev_ac_autocmd_supported as autocmd_supported,
         reovim_upcall_ev_ac_block_autocmds as block_autocmds,
-        reovim_upcall_ev_ac_check_ei as check_ei,
-        reovim_upcall_ev_ac_do_all_autocmd_events as do_all_autocmd_events,
-        reovim_upcall_ev_ac_do_augroup as do_augroup, reovim_upcall_ev_ac_do_autocmd as do_autocmd,
-        reovim_upcall_ev_ac_do_autocmd_event as do_autocmd_event,
+        reovim_upcall_ev_ac_check_ei as check_ei, reovim_upcall_ev_ac_do_augroup as do_augroup,
+        reovim_upcall_ev_ac_do_autocmd as do_autocmd,
         reovim_upcall_ev_ac_do_autocmd_focusgained as do_autocmd_focusgained,
         reovim_upcall_ev_ac_do_autocmd_uienter as do_autocmd_uienter,
         reovim_upcall_ev_ac_do_doautocmd as do_doautocmd,
         reovim_upcall_ev_ac_do_filetype_autocmd as do_filetype_autocmd,
         reovim_upcall_ev_ac_do_termresponse_autocmd as do_termresponse_autocmd,
         reovim_upcall_ev_ac_event_ignored as event_ignored,
-        reovim_upcall_ev_ac_event_name2nr as event_name2nr,
         reovim_upcall_ev_ac_event_name2nr_str as event_name2nr_str,
         reovim_upcall_ev_ac_event_nr2name as event_nr2name,
         reovim_upcall_ev_ac_expand_get_augroup_name as expand_get_augroup_name,
@@ -135,6 +128,7 @@ pub mod retired {
         reovim_upcall_ev_ac_is_aucmd_win as is_aucmd_win,
         reovim_upcall_ev_ac_is_autocmd_blocked as is_autocmd_blocked,
         reovim_upcall_ev_ac_may_trigger_vim_suspend_resume as may_trigger_vim_suspend_resume,
+        reovim_upcall_ev_ac_rows as autocmd_rows,
         reovim_upcall_ev_ac_set_context_in_autocmd as set_context_in_autocmd,
         reovim_upcall_ev_ac_trigger_cursorhold as trigger_cursorhold,
         reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,

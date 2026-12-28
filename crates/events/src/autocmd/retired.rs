@@ -12,15 +12,21 @@ use super::{
 };
 use crate::{
     message::{emsg_cstr, msg_putchar},
-    script::api_object::{ApiObject, ApiString},
+    script::{
+        api_object::{ApiObject, ApiString},
+        api_own::OwnedObject,
+        api_value::string_bytes,
+    },
     value::Callback,
-    value::abi_types::Commands,
+    value::abi_types::{AutocmdAction, AutocmdRequest, Commands},
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::SyncCell;
+use reovim_base::{
+    SyncCell, buffer_store::BufferNumber, cstr_arg::CStrArg, typed_refs::LiveBuffer,
+};
 pub use reovim_state::autocmd_facade::retired::{
     aucmd_span_pattern, aupat_is_buflocal, check_nomodeline,
 };
@@ -52,7 +58,6 @@ pub(super) use crate::upcalls_l4_eval::{
 };
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_handle as find_buffer_by_handle;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
 pub(super) use crate::value::window::retired::check_lnums;
@@ -518,18 +523,9 @@ macro_rules! entry_fn {
     };
 }
 
-macro_rules! entries {
-    ($($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty = $kernel:path [$($host:ident)?];)*) => {$(
-        entry_fn!($c ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller obeys the Neovim `autocmd` C ABI.
-            unsafe { $kernel($($arg,)* $($host)?) }
-        });
-    )*};
-}
-
 entry_fn!(
     safe event_nr2name(event: i32) -> *const u8,
-    super::reovim_autocmd_event_name(event, NO_HOST)
+    super::event_name(event).as_ptr().cast()
 );
 entry_fn!(
     safe augroup_name(group: i32) -> *mut u8,
@@ -590,106 +586,165 @@ entry_fn!(
     registry::reovim_autocmd_delete_id(id, NO_HOST)
 );
 entry_fn!(
-    do_all_autocmd_events(
-        pat: *const u8,
+    safe do_all_autocmd_events(
+        pat: Option<CStrArg<'_>>,
         once: bool,
         nested: i32,
-        cmd: *const u8,
+        cmd: Option<CStrArg<'_>>,
         del: bool,
         group: i32,
     ) -> (),
-    registration::reovim_autocmd_all_events(pat, once, nested, cmd, del, group)
+    registration::all_events_bytes(
+        CStrArg::text_or_empty(pat).to_bytes(),
+        once,
+        nested,
+        CStrArg::text_or_empty(cmd).to_bytes(),
+        del,
+        group,
+    )
 );
 entry_fn!(
-    do_autocmd_event(
+    safe do_autocmd_event(
         event: i32,
-        pat: *const u8,
+        pat: Option<CStrArg<'_>>,
         once: bool,
         nested: i32,
-        cmd: *const u8,
+        cmd: Option<CStrArg<'_>>,
         del: bool,
         group: i32,
     ) -> i32,
-    registration::reovim_autocmd_event_modify(event, pat, once, nested, cmd, del, group)
+    registration::event_modify_bytes(
+        event,
+        CStrArg::text_or_empty(pat).to_bytes(),
+        once,
+        nested,
+        CStrArg::text_or_empty(cmd).to_bytes(),
+        del,
+        group,
+    )
 );
 entry_fn!(
-    autocmd_register(
+    safe autocmd_register(
         id: i64,
         event: i32,
-        pat: *const u8,
+        pat: Option<CStrArg<'_>>,
         patlen: i32,
         group: i32,
         once: bool,
         nested: bool,
-        desc: *const u8,
-        handler_cmd: *const u8,
-        handler_fn: *mut Callback,
+        desc: Option<CStrArg<'_>>,
+        handler_cmd: Option<CStrArg<'_>>,
+        handler_fn: Option<&mut Callback>,
     ) -> i32,
-    registration::reovim_autocmd_register(registration::RegisterArgs {
-        id,
+    {
+        let action = match (handler_cmd, handler_fn) {
+            (Some(command), _) => AutocmdAction::Command(command.text().to_bytes()),
+            (None, Some(callback)) => AutocmdAction::Callback(callback),
+            (None, None) => AutocmdAction::Callback(&Callback::None),
+        };
+        CStrArg::text_or_empty(pat)
+            .to_bytes()
+            .get(..usize::try_from(patlen).unwrap_or(usize::MAX))
+            .is_some_and(|pattern| {
+                registration::register(&AutocmdRequest {
+                    id,
+                    event,
+                    pattern,
+                    group,
+                    once,
+                    nested,
+                    desc: desc.map(|text| text.text().to_bytes()),
+                    action,
+                })
+            })
+            .into()
+    }
+);
+// The command `eap` is not kept: no caller has one, and it would be gone when the event runs.
+entry_fn!(
+    safe aucmd_defer(
+        event: i32,
+        fname: Option<CStrArg<'_>>,
+        fname_io: Option<CStrArg<'_>>,
+        group: i32,
+        buf: *mut c_void,
+        _eap: *mut c_void,
+        data: Option<&ApiObject>,
+    ) -> (),
+    context::defer(context::Deferred {
         event,
-        text: pat,
-        length: patlen,
+        name: fname.map(|text| text.text().to_owned()),
+        file: fname_io.map(|text| text.text().to_owned()),
         group,
-        once,
-        nested,
-        desc,
-        command: handler_cmd,
-        callback: handler_fn,
+        buffer: BufferNumber::of_opt(LiveBuffer::from_raw(buf)),
+        data: data.map(OwnedObject::copy_of),
     })
 );
 entry_fn!(
-    aucmd_defer(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        group: i32,
-        buf: *mut c_void,
-        eap: *mut c_void,
-        data: *mut ApiObject,
-    ) -> (),
-    context::reovim_autocmd_defer(event, fname, fname_io, group, buf, eap, data)
+    safe autocmd_delete_event(group: i32, event: i32, pat: Option<CStrArg<'_>>) -> i32,
+    registration::delete_event(group, event, CStrArg::text_or_empty(pat).to_bytes()).into()
 );
 entry_fn!(
-    autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32,
-    registration::reovim_autocmd_delete_event(group, event, pat)
+    safe augroup_add(name: Option<CStrArg<'_>>) -> i32,
+    groups::add_bytes(CStrArg::text_or_empty(name).to_bytes())
 );
 entry_fn!(
-    augroup_add(name: *const u8) -> i32,
-    groups::reovim_autocmd_group_add(name, NO_HOST)
+    safe augroup_del(name: Option<CStrArg<'_>>, stupid_legacy_mode: bool) -> (),
+    groups::delete_group(name.map(CStrArg::text), stupid_legacy_mode)
 );
 entry_fn!(
-    augroup_del(name: *const u8, stupid_legacy_mode: bool) -> (),
-    groups::reovim_autocmd_group_delete(name, stupid_legacy_mode, NO_HOST)
+    safe augroup_find(name: Option<CStrArg<'_>>) -> i32,
+    groups::find_bytes(CStrArg::text_or_empty(name).to_bytes())
 );
 entry_fn!(
-    augroup_find(name: *const u8) -> i32,
-    groups::reovim_autocmd_group_find(name, NO_HOST)
-);
-entry_fn!(
-    au_exists(arg: *const u8) -> bool,
-    groups::reovim_autocmd_exists(arg, NO_HOST)
+    safe au_exists(arg: Option<CStrArg<'_>>) -> bool,
+    groups::exists(CStrArg::text_or_empty(arg))
 );
 
-entries! {
-    event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
-    event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
-    event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
-    check_ei(ei: *mut u8) -> i32 = super::reovim_autocmd_check_ignored[NO_HOST];
-    autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
-    aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
-    aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
-        super::reovim_autocmd_normalize[NO_HOST];
-    do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[];
+/// The first `size` bytes of the text in `pat`.
+fn pattern_bytes(pat: Option<CStrArg<'_>>, size: i32) -> &[u8] {
+    let bytes = CStrArg::text_or_empty(pat).to_bytes();
+    &bytes[..usize::try_from(size).unwrap_or(0).min(bytes.len())]
 }
+entry_fn!(
+    safe event_name2nr(start: CStrArg<'_>, end: &mut *const u8) -> i32,
+    {
+        let (event, next) = super::parse_event(start.text().to_bytes());
+        *end = start.as_ptr().cast::<u8>().wrapping_add(next);
+        event
+    }
+);
+entry_fn!(
+    safe event_name2nr_str(str: ApiString) -> i32,
+    super::lookup_event(string_bytes(&str))
+);
+entry_fn!(
+    safe event_ignored(event: i32, ei: CStrArg<'_>) -> bool,
+    super::event_ignored(event, ei.text())
+);
+entry_fn!(safe check_ei(ei: CStrArg<'_>) -> i32, super::check_ei(ei.text()).into());
+entry_fn!(safe autocmd_supported(event: CStrArg<'_>) -> bool, super::supported(event.text()));
+entry_fn!(
+    safe aupat_get_buflocal_nr(pat: Option<CStrArg<'_>>, patlen: i32) -> i32,
+    super::local_number(pattern_bytes(pat, patlen))
+);
+entry_fn!(
+    safe aupat_normalize_buflocal_pat(
+        dest: &mut [u8; 25],
+        pat: Option<CStrArg<'_>>,
+        patlen: i32,
+        buflocal_nr: i32,
+    ) -> (),
+    super::normalize(dest, pattern_bytes(pat, patlen), buflocal_nr)
+);
+entry_fn!(
+    safe do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool,
+    LiveBuffer::from_raw(buf).is_some_and(|buffer| triggers::filetype(buffer, force))
+);
 
-/// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it
-/// directly.
-///
-/// # Safety
-/// Retains the C entry point contract of the retired `autocmd.c`.
-pub unsafe extern "C-unwind" fn do_termresponse_autocmd(sequence: ApiString) {
-    execution::reovim_autocmd_termresponse(sequence, NO_HOST)
+/// `void do_termresponse_autocmd(const String sequence)`.
+pub extern "C-unwind" fn do_termresponse_autocmd(sequence: ApiString) {
+    execution::termresponse(string_bytes(&sequence));
 }
 
 #[cfg(test)]

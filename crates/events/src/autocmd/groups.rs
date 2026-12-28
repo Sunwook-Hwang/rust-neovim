@@ -12,7 +12,7 @@ use std::sync::{LazyLock, Mutex};
 const ERROR: i32 = -2;
 const ALL: i32 = -3;
 const DELETED: i32 = -4;
-const AUGROUP_DEFAULT: i32 = -1;
+pub(super) const AUGROUP_DEFAULT: i32 = -1;
 
 /// Owned, insertion-ordered augroup name/id registry replacing the C `Map(String, int)` and
 /// `Map(int, String)` tables.
@@ -308,14 +308,14 @@ pub(super) fn name(group: i32) -> *mut u8 {
         .name_ptr(group, current)
 }
 
-pub(super) fn find_bytes(name: &[u8]) -> i32 {
+pub(crate) fn find_bytes(name: &[u8]) -> i32 {
     REGISTRY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .find(name)
 }
 
-pub(super) fn add_bytes(name: &[u8]) -> i32 {
+pub(crate) fn add_bytes(name: &[u8]) -> i32 {
     REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).add(name)
 }
 
@@ -335,12 +335,10 @@ pub(crate) fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
     }
 }
 
-pub(super) fn reovim_autocmd_group_add(text: *const u8, _h: *const c_void) -> i32 {
-    add_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes))
-}
-
-pub(super) fn reovim_autocmd_group_find(text: *const u8, _h: *const c_void) -> i32 {
-    find_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes))
+/// The name that a list shows for `group`: `--Deleted--` for one that is gone, `None` for a number
+/// that no group had.
+pub(crate) fn shown_name(group: i32) -> Option<std::ffi::CString> {
+    opt_cstr(name(group)).map(CStr::to_owned)
 }
 
 pub fn reovim_autocmd_group_name(group: i32, _h: *const c_void) -> *mut u8 {
@@ -351,7 +349,7 @@ pub fn group_exists(name: &CStr) -> bool {
     find_bytes(name.to_bytes()) > 0
 }
 
-pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
+pub(crate) fn delete_group(name: Option<&CStr>, legacy: bool) {
     let bytes = name.map_or(&[][..], CStr::to_bytes);
     let group = find_bytes(bytes);
     if group == ERROR {
@@ -390,10 +388,6 @@ pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
     registry::cleanup();
 }
 
-pub(super) fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *const c_void) {
-    delete_group(opt_cstr(text), legacy);
-}
-
 /// Parses an optional leading augroup name from `input`.
 /// Returns `(group_id, bytes_consumed)` where `group_id` is `ALL` (`-3`) if no valid group matched.
 pub(super) fn parse_argument_group(input: &[u8]) -> (i32, usize) {
@@ -427,8 +421,9 @@ pub(super) fn skip_event_list(input: &CStr, have_group: bool) -> Option<usize> {
     }
 }
 
-pub(super) fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool {
-    let bytes = opt_cstr(text).map_or(&[][..], CStr::to_bytes);
+/// Whether there is an autocommand for `query`, the argument of `exists('#...')`.
+pub(crate) fn exists(query: &CStr) -> bool {
+    let bytes = query.to_bytes();
     let (group, event, pattern, is_buffer_local) = match parse_exists_query(bytes, find_bytes) {
         ExistsQuery::GroupOnlyExists => return true,
         ExistsQuery::UnknownEvent => return false,

@@ -119,9 +119,9 @@ pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) 
     }
 }
 pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool) -> bool {
-    let eiw = live_win.text_ptr(win::P_EIW);
-    // SAFETY: `live_win` is a live `win_T` whose `w_p_eiw` field is a valid NUL-terminated C string.
-    unsafe { event_ignored(window_resize_event_id(resize), eiw) }
+    live_win
+        .read_cstr(win::P_EIW)
+        .is_some_and(|ignored| event_ignored(window_resize_event_id(resize), &ignored))
 }
 pub use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as reovim_window_terminal_size;
 pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {

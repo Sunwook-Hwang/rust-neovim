@@ -423,9 +423,13 @@ pub extern "C" fn reovim_did_set_display(args: &mut OptionSet<'_>) -> *const u8 
     crate::message::reovim_msg_grid_validate();
     ptr::null()
 }
-option_cb!(reovim_did_set_eventignore, (args:&mut OptionSet<'_>) -> *const u8, {
-    if crate::options::retired::check_ei(args.text().read().as_ptr().cast_mut().cast()) == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
-});
+pub extern "C" fn reovim_did_set_eventignore(args: &mut OptionSet<'_>) -> *const u8 {
+    if crate::options::retired::check_ei(&args.text().read()) {
+        ptr::null()
+    } else {
+        crate::options::host::invalid_argument()
+    }
+}
 pub extern "C" fn reovim_did_set_filetype_or_syntax(args: &mut OptionSet<'_>) -> *const u8 {
     let value = args.text().read();
     if !parse::is_valid_option_name(value.to_bytes(), b".-_") {
@@ -3309,7 +3313,7 @@ export!(reovim_did_set_option, (index:i32, slot:OptionSlot, old:OptionValue, new
     if index == ids::K_OPT_SYNTAX && is_local_slot(index,slot) {
         reovim_do_syntax_autocmd(reovim_base::live_state::current_buffer_ptr(),changed);
     } else if index == ids::K_OPT_FILETYPE && is_local_slot(index,slot) {
-        if flags & 4 == 0 || changed { crate::options::retired::do_filetype_autocmd(reovim_base::live_state::current_buffer_ptr(),changed); }
+        if (flags & 4 == 0 || changed) && let Some(buffer) = reovim_base::live_state::current_buffer() { crate::options::retired::do_filetype_autocmd(buffer,changed); }
     } else if index == ids::K_OPT_SPELLLANG && is_local_slot(index,slot) {
         reovim_do_spelllang_source(reovim_base::live_state::current_window_ptr());
     }

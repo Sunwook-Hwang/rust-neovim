@@ -1,5 +1,4 @@
 //! Autocommand metadata and bounded argument parsing retain Native event identities.
-use crate::script::api_object::ApiString;
 use core::{
     ffi::{CStr, c_void},
     fmt::Write,
@@ -213,61 +212,29 @@ pub(crate) fn consume_flag(value: &mut bool, command: &mut &[u8], pattern: &CStr
     false
 }
 
-macro_rules! metadata {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Native metadata, option storage and arguments obey their original bounded/NUL contracts.
-        pub unsafe fn $name($($arg:$ty,)* _h: *const core::ffi::c_void) -> $ret {
-            // SAFETY: Caller obeys the Neovim `autocmd` metadata C ABI.
-            unsafe { $body }
-        }
-    };
-}
-metadata!(reovim_autocmd_event_parse, (source: *const u8, end: *mut *mut u8) -> i32, {
-    let bytes = CStr::from_ptr(source.cast()).to_bytes();
-    let (event, next) = parse_event(bytes);
-    end.write(source.add(next).cast_mut());
-    event
-});
-metadata!(reovim_autocmd_event_string, (s: ApiString) -> i32, {
-    let slice = if s.size == 0 { &[] } else { core::slice::from_raw_parts(s.data, s.size) };
-    lookup_event(slice)
-});
-pub fn reovim_autocmd_event_name(event: i32, _h: *const core::ffi::c_void) -> *const u8 {
+pub(crate) fn event_name(event: i32) -> &'static CStr {
     if (0..COUNT).contains(&event) {
-        retired::EVENT_NAMES[event as usize].name
+        retired::EVENT_NAME_TEXT[event as usize]
     } else {
-        c"Unknown".as_ptr().cast()
+        c"Unknown"
     }
 }
-metadata!(reovim_autocmd_event_ignored, (event: i32, input: *mut u8) -> bool, {
-    let bytes = CStr::from_ptr(input.cast()).to_bytes();
-    is_event_ignored(event, bytes, core::ptr::eq(input, reovim_base::option_values::EVENTIGNORE.read().as_ptr().cast()))
-});
-metadata!(reovim_autocmd_check_ignored, (input: *mut u8) -> i32, {
-    let bytes = CStr::from_ptr(input.cast()).to_bytes();
-    i32::from(check_eventignore(bytes, !core::ptr::eq(input, reovim_base::option_values::EVENTIGNORE.read().as_ptr().cast())))
-});
-metadata!(reovim_autocmd_local_number, (pattern: *const u8, size: i32) -> i32, {
-    let slice = if size > 0 {
-        core::slice::from_raw_parts(pattern, size as usize)
-    } else {
-        &[]
-    };
-    local_number(slice)
-});
-metadata!(reovim_autocmd_normalize, (dest: *mut u8, pattern: *const u8, size: i32, number: i32) -> (), {
-    let slice = if size > 0 {
-        core::slice::from_raw_parts(pattern, size as usize)
-    } else {
-        &[]
-    };
-    normalize(&mut *dest.cast::<[u8; 25]>(), slice, number)
-});
-metadata!(reovim_autocmd_supported, (event: *const u8) -> bool, {
-    let bytes = CStr::from_ptr(event.cast()).to_bytes();
-    parse_event(bytes).0 != COUNT
-});
+/// Whether `text` is the text that 'eventignore' has, not only one like it.
+fn is_of_eventignore(text: &CStr) -> bool {
+    core::ptr::eq(
+        text.as_ptr(),
+        reovim_base::option_values::EVENTIGNORE.read().as_ptr(),
+    )
+}
+pub(crate) fn event_ignored(event: i32, ignored: &CStr) -> bool {
+    is_event_ignored(event, ignored.to_bytes(), is_of_eventignore(ignored))
+}
+pub(crate) fn check_ei(ignored: &CStr) -> bool {
+    check_eventignore(ignored.to_bytes(), !is_of_eventignore(ignored))
+}
+pub(crate) fn supported(event: &CStr) -> bool {
+    parse_event(event.to_bytes()).0 != COUNT
+}
 crate::foundations::layout!(
     reovim_autocmd_metadata_layout,
     EventName {

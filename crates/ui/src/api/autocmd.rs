@@ -4,7 +4,7 @@ use super::{
     helpers,
     keydict_masks::{clear_autocmds, create_augroup, create_autocmd, exec_autocmds, get_autocmds},
 };
-pub use crate::value::abi_types::{Command, Commands, Pattern};
+use crate::value::abi_types::{AutocmdAction, AutocmdFilter, AutocmdRequest, AutocmdRowAction};
 use crate::{
     allocation::Arena,
     decoration::{
@@ -21,6 +21,7 @@ pub use reovim_state::script::keyset::KeyDict_create_augroup as GroupOptions;
 pub use reovim_state::script::keyset::KeyDict_create_autocmd as CreateOptions;
 pub use reovim_state::script::keyset::KeyDict_exec_autocmds as ExecOptions;
 pub use reovim_state::script::keyset::KeyDict_get_autocmds as GetOptions;
+use std::ffi::CString;
 const NUM_EVENTS: i32 = 145;
 const NUM_EVENTS_USIZE: usize = NUM_EVENTS as usize;
 const AUGROUP_DEFAULT: i32 = -1;
@@ -91,17 +92,6 @@ fn obj_nil() -> Object {
         kind: 0,
         data: ApiData { integer: 0 },
     }
-}
-
-fn empty_callback() -> Callback {
-    Callback::None
-}
-
-fn cstr_vec(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 1);
-    out.extend_from_slice(bytes);
-    out.push(0);
-    out
 }
 
 fn obj_string(s: String) -> Object {
@@ -241,19 +231,6 @@ fn split_autocmd_patterns(bytes: &[u8]) -> AutocmdPatternIter<'_> {
     AutocmdPatternIter(helpers::truncate_at_nul(bytes))
 }
 
-fn autocmds_for_event(ev: i32) -> &'static [Command] {
-    // SAFETY: `au_get_autocmds_for_event` returns a valid `Commands` descriptor for `ev` on the main thread.
-    unsafe {
-        let cmds = au_get_autocmds_for_event(ev);
-        let cmds = &*cmds;
-        if cmds.items.is_null() || cmds.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(cmds.items, cmds.size)
-        }
-    }
-}
-
 fn unpack<'a>(v: &'a Object, k: &CStr, required_value: bool, e: &mut Error) -> Vec<&'a String> {
     match ApiValue::decode(v) {
         Some(ApiValue::String(s)) => vec![s],
@@ -283,8 +260,7 @@ fn resolve_group(v: &Object, nil_group: i32, reject_negative: bool, e: &mut Erro
     match ApiValue::decode(v) {
         Some(ApiValue::Nil) => nil_group,
         Some(ApiValue::String(s)) => {
-            // SAFETY: Main-thread augroup lookup with valid `ApiString` `s`.
-            let id = unsafe { augroup_find(s.data) };
+            let id = augroup_find(helpers::text_bytes(s));
             let invalid_id = if reject_negative {
                 id < 0
             } else {
@@ -299,15 +275,7 @@ fn resolve_group(v: &Object, nil_group: i32, reject_negative: bool, e: &mut Erro
         }
         Some(ApiValue::Integer(n)) => {
             let id = n as i32;
-            // SAFETY: Main-thread augroup name lookup and existence check.
-            let exists = unsafe {
-                let name = if id == 0 {
-                    ptr::null_mut()
-                } else {
-                    augroup_name(id)
-                };
-                !name.is_null() && augroup_exists(CStr::from_ptr(name.cast()))
-            };
+            let exists = id != 0 && augroup_name(id).is_some_and(|name| augroup_exists(&name));
             if !exists {
                 let display_n = if reject_negative { n } else { id as i64 };
                 helpers::invalid_cstr(e, c"group", None, display_n, true);
@@ -323,13 +291,8 @@ fn resolve_group(v: &Object, nil_group: i32, reject_negative: bool, e: &mut Erro
     }
 }
 
-fn lookup_event_id(s: String) -> i32 {
-    // SAFETY: Main-thread event lookup with valid `ApiString` `s`.
-    unsafe { event_name2nr_str(s) }
-}
-
 fn event(s: &String, e: &mut Error) -> i32 {
-    let id = lookup_event_id(*s);
+    let id = event_name2nr_str(helpers::string_bytes(s));
     if id >= NUM_EVENTS {
         helpers::invalid_cstr(e, c"event", Some(helpers::text_bytes(s)), 0, true);
     }
@@ -392,10 +355,7 @@ fn patterns(
 }
 
 fn clear_event_pattern(event: i32, pat: String, group: i32, e: &mut Error) -> bool {
-    // SAFETY: `pat.data` is NUL-terminated (from `arena_copy_bytes` or static `c""`) and `e` is live.
-    let ok = unsafe {
-        do_autocmd_event(event, pat.data, false, 0, c"".as_ptr().cast(), true, group) != 0
-    };
+    let ok = autocmd_delete_event(group, event, helpers::text_bytes(&pat));
     if !ok {
         fail(e, b"Failed to clear autocmd");
     }
@@ -414,42 +374,32 @@ fn del(id: i64, e: &mut Error) {
 
 fn group_del_name(name: String, e: &mut Error) {
     let saved = helpers::try_enter();
-    // SAFETY: Main-thread augroup deletion with valid NUL-terminated `ApiString` `name`.
-    unsafe { augroup_del(name.data, false) };
+    let name = helpers::text_or_null(&name).map(|name| CString::new(name).unwrap_or_default());
+    augroup_del(name.as_deref(), false);
     helpers::try_leave(saved, e);
 }
 
 fn group_del_id(id: i64, e: &mut Error) {
     let saved = helpers::try_enter();
-    // SAFETY: Main-thread augroup name lookup and deletion.
-    unsafe {
-        let name = if id == 0 {
-            ptr::null_mut()
-        } else {
-            augroup_name(id as i32)
-        };
-        augroup_del(name, false);
-    }
+    let id = id as i32;
+    let name = if id == 0 { None } else { augroup_name(id) };
+    augroup_del(name.as_deref(), false);
     helpers::try_leave(saved, e);
 }
 
 fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> i64 {
     let clear = !o.has(create_augroup::BIT_CLEAR) || o.clear;
     let old = helpers::sctx(channel);
-    // SAFETY: Main-thread augroup creation with valid NUL-terminated `ApiString` `name`;
-    // restores the prior script context when `augroup_add` succeeds.
-    unsafe {
-        let id = augroup_add(name.data);
-        if id == AUGROUP_ERROR {
-            fail(e, b"Failed to set augroup");
-            return -1;
-        } // Original early return bypasses WITH_SCRIPT_CONTEXT restoration.
-        if clear {
-            aucmd_del_for_event_and_group(-1, id);
-        }
-        reovim_base::editor_globals::CURRENT_SCRIPT.set(old);
-        id as i64
+    let id = augroup_add(helpers::text_bytes(&name));
+    if id == AUGROUP_ERROR {
+        fail(e, b"Failed to set augroup");
+        return -1;
+    } // Original early return bypasses WITH_SCRIPT_CONTEXT restoration.
+    if clear {
+        aucmd_del_for_event_and_group(-1, id);
     }
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(old);
+    id as i64
 }
 
 fn lua_ref_is_function(reference: i32) -> bool {
@@ -457,15 +407,12 @@ fn lua_ref_is_function(reference: i32) -> bool {
 }
 
 struct OwnedCreateResources {
-    command: Option<Vec<u8>>,
     callback: Callback,
 }
 
 impl Drop for OwnedCreateResources {
     fn drop(&mut self) {
-        if self.command.is_none() {
-            expression::callback_release(&mut self.callback);
-        }
+        expression::callback_release(&mut self.callback);
     }
 }
 
@@ -487,8 +434,7 @@ fn create(
         return -1;
     }
     let mut res = OwnedCreateResources {
-        command: None,
-        callback: empty_callback(),
+        callback: Callback::None,
     };
     if has_callback {
         match ApiValue::decode(&o.callback) {
@@ -532,9 +478,7 @@ fn create(
                 return -1;
             }
         }
-    } else if has_command {
-        res.command = Some(cstr_vec(helpers::string_bytes(&o.command)));
-    } else {
+    } else if !has_command {
         required(e, c"'command' or 'callback'");
         return -1;
     }
@@ -556,43 +500,39 @@ fn create(
     if has_error(e) {
         return -1;
     }
-    let desc = if o.has(create_autocmd::BIT_DESC) {
-        o.desc.data
+    let desc = o
+        .has(create_autocmd::BIT_DESC)
+        .then(|| helpers::text_or_null(&o.desc))
+        .flatten();
+    let action = if has_callback {
+        AutocmdAction::Callback(&res.callback)
     } else {
-        ptr::null_mut()
+        AutocmdAction::Command(helpers::text_bytes(&o.command))
     };
     if events.is_empty() {
         required(e, c"event");
         return -1;
     }
-    let command_ptr = res.command.as_ref().map_or(ptr::null(), Vec::as_ptr);
     let id = NEXT_AUTOCMD_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     'register: for ev_s in events {
         let ev_nr = event(ev_s, e);
         if has_error(e) {
             break 'register;
         }
-        for &pat in &pats {
+        for pat in &pats {
             let old = helpers::sctx(channel);
-            // SAFETY: Main-thread autocmd registration with valid NUL-terminated pattern/desc/command
-            // and initialized `res.callback`; `old` restores the prior script context.
-            let result = unsafe {
-                let r = autocmd_register(
-                    id,
-                    ev_nr,
-                    pat.data,
-                    pat.size as i32,
-                    group,
-                    o.once,
-                    o.nested,
-                    desc,
-                    command_ptr,
-                    &mut res.callback,
-                );
-                reovim_base::editor_globals::CURRENT_SCRIPT.set(old);
-                r
-            };
-            if result == 0 {
+            let done = autocmd_register(AutocmdRequest {
+                id,
+                event: ev_nr,
+                pattern: helpers::text_bytes(pat),
+                group,
+                once: o.once,
+                nested: o.nested,
+                desc,
+                action,
+            });
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(old);
+            if !done {
                 fail(e, b"Failed to set autocmd");
                 break 'register;
             }
@@ -856,106 +796,74 @@ fn collect_autocmds(
         e,
     )?;
     let filters = decode_pattern_filters(o, buf_opt, e)?;
+    let texts: Vec<&[u8]> = filters.iter().map(PatternFilter::as_bytes).collect();
+    let filter = AutocmdFilter {
+        group: (group != 0).then_some(group),
+        id: (id != -1).then_some(i64::from(id)),
+        patterns: &texts,
+    };
     let mut output = Vec::new();
     for ev in event_filter.range() {
         if !event_filter.matches(ev) {
             continue;
         }
-        for ac in autocmds_for_event(ev) {
-            if ac.pattern.is_null() {
-                continue;
+        for row in autocmd_rows(ev, filter, a.as_deref_mut()) {
+            let mut info = Vec::with_capacity(12);
+            let mut put = |key: &'static CStr, value: Object| {
+                info.push(helpers::pair(key, value));
+            };
+            if row.group != AUGROUP_DEFAULT {
+                put(c"group", integer(row.group as i64));
+                put(
+                    c"group_name",
+                    obj_string(row.group_name.unwrap_or_else(helpers::empty_string)),
+                );
             }
-            if id != -1 && ac.id != id as i64 {
-                continue;
+            if row.id > 0 {
+                put(c"id", integer(row.id));
             }
-            // SAFETY: `ac.pattern` is a valid non-null `Pattern`; `a` is null or a live `Arena`;
-            // all C string and callback pointers on `ac`/`ap` are valid for the main thread.
-            let info = unsafe {
-                let ap = &*ac.pattern;
-                if group != 0 && ap.group != group {
-                    continue;
-                }
-                if !filters.is_empty() {
-                    let ap_pat = CStr::from_ptr(ap.pattern.cast()).to_bytes();
-                    if !filters.iter().any(|f| f.as_bytes() == ap_pat) {
-                        continue;
-                    }
-                }
-                let mut info = Vec::with_capacity(12);
-                let put = |info: &mut Vec<Pair>, key: &'static CStr, value: Object| {
-                    info.push(helpers::pair(key, value));
-                };
-                if ap.group != AUGROUP_DEFAULT {
-                    put(&mut info, c"group", integer(ap.group as i64));
-                    put(
-                        &mut info,
-                        c"group_name",
-                        obj_string(borrowed(augroup_name(ap.group))),
-                    );
-                }
-                if ac.id > 0 {
-                    put(&mut info, c"id", integer(ac.id));
-                }
-                if !ac.desc.is_null() {
-                    put(&mut info, c"desc", obj_string(borrowed(ac.desc)));
-                }
-                if !ac.command.is_null() {
-                    put(&mut info, c"command", obj_string(borrowed(ac.command)));
-                } else {
-                    put(&mut info, c"command", obj_string(helpers::empty_string()));
-                    match &ac.callback {
-                        Callback::Lua(id) => {
-                            if lua_ref_is_function(*id) {
+            if let Some(desc) = row.desc {
+                put(c"desc", obj_string(desc));
+            }
+            match row.action {
+                AutocmdRowAction::Command(command) => put(c"command", obj_string(command)),
+                action => {
+                    put(c"command", obj_string(helpers::empty_string()));
+                    match action {
+                        AutocmdRowAction::Script(crate::script::ScriptEngine::Lua, id) => {
+                            if lua_ref_is_function(id) {
+                                let lua_ref =
+                                    crate::script::copy_ref(crate::script::ScriptEngine::Lua, id);
                                 put(
-                                    &mut info,
                                     c"callback",
                                     Object {
                                         kind: 7,
-                                        data: ApiData {
-                                            lua_ref: crate::script::copy_ref(
-                                                crate::script::ScriptEngine::Lua,
-                                                *id,
-                                            ),
-                                        },
+                                        data: ApiData { lua_ref },
                                     },
                                 );
                             }
                         }
-                        Callback::Func(_) | Callback::Partial(_) => {
-                            let text = expression::callback_text(&ac.callback);
-                            put(
-                                &mut info,
-                                c"callback",
-                                obj_string(helpers::arena_string(
-                                    a.as_deref_mut(),
-                                    borrowed(text.as_ptr().cast()),
-                                )),
-                            );
-                        }
-                        Callback::None => std::process::abort(),
-                        Callback::Native(id) => {
-                            let engine = crate::script::ScriptEngine::Native;
-                            put(
-                                &mut info,
-                                c"callback",
-                                crate::script::api_object::script_ref_object(
-                                    engine,
-                                    crate::script::copy_ref(engine, *id),
-                                ),
-                            );
+                        AutocmdRowAction::Script(engine, id) => put(
+                            c"callback",
+                            crate::script::api_object::script_ref_object(
+                                engine,
+                                crate::script::copy_ref(engine, id),
+                            ),
+                        ),
+                        AutocmdRowAction::Function(name) | AutocmdRowAction::Command(name) => {
+                            put(c"callback", obj_string(name));
                         }
                     }
                 }
-                put(&mut info, c"pattern", obj_string(borrowed(ap.pattern)));
-                put(&mut info, c"event", obj_string(borrowed(event_nr2name(ev))));
-                put(&mut info, c"once", boolean(ac.once));
-                put(&mut info, c"buflocal", boolean(ap.scope.buffer().is_some()));
-                if let Some(number) = ap.scope.buffer() {
-                    put(&mut info, c"buf", integer(i64::from(number)));
-                    put(&mut info, c"buffer", integer(i64::from(number)));
-                }
-                info
-            };
+            }
+            put(c"pattern", obj_string(row.pattern));
+            put(c"event", obj_string(cstr_to_api_string(event_nr2name(ev))));
+            put(c"once", boolean(row.once));
+            put(c"buflocal", boolean(row.buffer.is_some()));
+            if let Some(number) = row.buffer {
+                put(c"buf", integer(i64::from(number)));
+                put(c"buffer", integer(i64::from(number)));
+            }
             let info = helpers::arena_dict_of(a.as_deref_mut(), 12, &info);
             output.push(Object {
                 kind: 6,
@@ -974,9 +882,9 @@ fn get(o: &GetOptions, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
 // and API entry points live here.
 static NEXT_AUTOCMD_ID: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(1);
 use crate::autocmd::retired::{
-    au_get_autocmds_for_event, aucmd_del_for_event_and_group, augroup_add, augroup_del,
-    augroup_exists, augroup_find, augroup_name, autocmd_delete_id, autocmd_register,
-    do_autocmd_event, event_name2nr_str, event_nr2name,
+    all_autocmds_call_lua, aucmd_del_for_event_and_group, augroup_add, augroup_del, augroup_exists,
+    augroup_find, augroup_name, autocmd_delete_event, autocmd_delete_id, autocmd_register,
+    autocmd_rows, event_name2nr_str, event_nr2name,
 };
 macro_rules! entry {
     ($symbol:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr) => {
@@ -1014,18 +922,13 @@ entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,safe,(ev:Object,o:&mut Exec
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
-    let diag_ev = lookup_event_id(cstr_to_api_string(c"DiagnosticChanged"));
+    let diag_ev = event_name2nr_str(b"DiagnosticChanged");
     if !(0..NUM_EVENTS).contains(&diag_ev) {
         return false;
     }
-    for ac in autocmds_for_event(diag_ev) {
-        if ac.pattern.is_null() {
-            continue;
-        }
-        // Fall back to standard C-Object marshaling if ANY non-Lua autocmd is present.
-        if !ac.command.is_null() || !matches!(ac.callback, Callback::Lua(_)) {
-            return false;
-        }
+    // Fall back to standard C-Object marshaling if ANY non-Lua autocmd is present.
+    if !all_autocmds_call_lua(diag_ev) {
+        return false;
     }
     let mut err = no_error();
     let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
@@ -1184,7 +1087,7 @@ pub(crate) fn del_augroup_by_name(name: &str) -> Result<(), std::string::String>
 #[cfg(test)]
 mod autocmd_safe_tests {
     use super::{
-        EventFilter, NUM_EVENTS, PatternFilter, check_buf_or_pattern, cstr_to_api_string, cstr_vec,
+        EventFilter, NUM_EVENTS, PatternFilter, check_buf_or_pattern, cstr_to_api_string,
         format_buflocal_pattern, resolve_buflocal_nr, split_autocmd_patterns,
     };
 
@@ -1240,12 +1143,6 @@ mod autocmd_safe_tests {
         let s = cstr_to_api_string(c"DiagnosticChanged");
         assert_eq!(s.size, "DiagnosticChanged".len());
         assert!(!s.data.is_null());
-    }
-
-    #[test]
-    fn cstr_vec_appends_nul_terminator() {
-        assert_eq!(cstr_vec(b""), vec![0]);
-        assert_eq!(cstr_vec(b"echo 1"), b"echo 1\0");
     }
 
     #[test]

@@ -1,18 +1,13 @@
 //! Temporary window and deferred-event controllers preserve handle and borrowed-buffer lifetimes.
-use super::{dispatch, engine, execution, field, groups};
+use super::{dispatch, engine};
 use crate::{
-    script::api_object::{ApiError, ApiObject},
-    value::{
-        TypedPayload, Value,
-        abi_types::{AutoCommandSave, Exarg},
-        event::EventScope,
+    script::{
+        api_own::OwnedObject,
+        api_value::{ApiValue, dict_pairs, string_bytes},
     },
+    value::{TypedPayload, Value, abi_types::AutoCommandSave, event::EventScope},
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem::size_of,
-    ptr,
-};
+use core::ffi::c_void;
 use reovim_base::aucmd_windows::AucmdSlot;
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
@@ -23,15 +18,14 @@ use reovim_base::{
     typed_refs::{BufferTypeKind, LiveBuffer, LiveBufferMut, LiveWindow, buf, win},
 };
 use std::{cell::RefCell, ffi::CString};
-#[repr(C)]
-pub struct Deferred {
-    pub event: i32,
-    pub filename: *mut u8,
-    pub io: *mut u8,
-    pub buffer: i64,
-    pub group: i32,
-    pub command: *mut c_void,
-    pub data: *mut ApiObject,
+/// An event that waits in the queue. It owns what it was given.
+pub(crate) struct Deferred {
+    pub(crate) event: i32,
+    pub(crate) name: Option<CString>,
+    pub(crate) file: Option<CString>,
+    pub(crate) group: i32,
+    pub(crate) buffer: BufferNumber,
+    pub(crate) data: Option<OwnedObject>,
 }
 /// Directories taken while an autocommand window runs, so that its commands see neither the
 /// `:cd` nor the `:tcd` directory.
@@ -334,121 +328,39 @@ fn all(command: &crate::value::abi_types::Exarg) {
         }
     }
 }
-#[allow(clippy::too_many_arguments)]
-fn defer(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
-) {
-    // SAFETY: Main thread; `buf` is a live `buf_T` and optional string/data pointers follow C ABI.
-    unsafe {
-        let ev = reovim_base::array_host::alloc(size_of::<Deferred>()).cast::<Deferred>();
-        let fname_cstr = (!fname.is_null()).then(|| CStr::from_ptr(fname.cast()));
-        let (filename, filename_size) = execution::duplicate_with_size(fname_cstr);
-        let io_copy = if !fname.is_null() && fname == io {
-            // The first owned copy already contains the same terminated bytes.
-            let size = filename_size;
-            let copied = reovim_base::array_host::alloc(size).cast::<u8>();
-            ptr::copy_nonoverlapping(filename, copied, size);
-            copied
-        } else {
-            let io_cstr = (!io.is_null()).then(|| CStr::from_ptr(io.cast()));
-            execution::duplicate(io_cstr)
-        };
-        ev.write(Deferred {
-            event,
-            filename,
-            io: io_copy,
-            buffer: *field::<i32>(buf, BUFFER[4]) as i64,
-            group,
-            command: eap,
-            data: ptr::null_mut(),
-        });
-        if !data.is_null() {
-            let copied = reovim_base::array_host::alloc(size_of::<ApiObject>()).cast::<ApiObject>();
-            copied.write(if matches!((*data).kind, 0..=3) {
-                *data
-            } else {
-                crate::script::api_own::copy_value(&*data, None)
-            });
-            (*ev).data = copied;
-        }
-        if let Some(events) = crate::autocmd::commands::deferred_events() {
-            events.put(move || deferred(ev));
-        }
+/// Runs the autocommands of an event when the queue is worked off, if its buffer is still there.
+pub(crate) fn defer(event: Deferred) {
+    if let Some(events) = crate::autocmd::commands::deferred_events() {
+        events.put(move || run_deferred(&event));
     }
 }
-/// # Safety
-/// `ev` was made by `defer` and did not run yet.
-unsafe fn deferred(ev: *mut Deferred) {
-    // SAFETY: As above.
-    unsafe {
-        let mut error = ApiError {
-            kind: 0,
-            message: ptr::null_mut(),
-        };
-        let buf = super::retired::find_buffer_by_handle((*ev).buffer as i32, &mut error);
-        if !buf.is_null() {
-            let mut event = EventScope::enter();
-            let data = (*ev).data;
-            if !data.is_null() && (*data).kind == 6 && (*data).data.dict.size > 0 {
-                let items =
-                    core::slice::from_raw_parts((*data).data.dict.items, (*data).data.dict.size);
-                for &item in items {
-                    let mut tv = Value::new(TypedPayload::Unknown);
-                    super::retired::object_to_vim(item.value, &mut tv);
-                    let key = match item.key.data.is_null() {
-                        true => &[],
-                        false => core::slice::from_raw_parts(item.key.data.cast(), item.key.size),
-                    };
-                    event.insert(key, tv);
-                }
-            }
-            event.set_keys_readonly();
-            let mut save = AutoCommandSave::default();
-            let buffer = LiveBuffer::from_raw(buf).expect("a live buffer");
-            let target = BufferNumber::of(buffer);
-            prepare(&mut save, buffer);
-            let request = AutoEvent::new((*ev).event, target)
-                .named(groups::opt_cstr((*ev).filename))
-                .file(groups::opt_cstr((*ev).io));
-            engine::apply(
-                request,
-                (*ev).group,
-                (*ev).command.cast::<Exarg>().as_ref(),
-                (*ev).data.as_ref(),
-            );
-            restore(&mut save);
+fn run_deferred(deferred: &Deferred) {
+    let Some(buffer) = deferred.buffer.get() else {
+        return;
+    };
+    let mut event = EventScope::enter();
+    let data = deferred.data.as_ref().map(OwnedObject::get);
+    if let Some(ApiValue::Dict(dict)) = data.and_then(ApiValue::decode) {
+        for item in dict_pairs(dict) {
+            let mut tv = Value::new(TypedPayload::Unknown);
+            super::retired::object_to_vim(item.value, &mut tv);
+            event.insert(string_bytes(&item.key), tv);
         }
-        reovim_base::array_host::free((*ev).filename.cast());
-        reovim_base::array_host::free((*ev).io.cast());
-        if !(*ev).data.is_null() {
-            drop(crate::script::api_own::OwnedObject::from_raw(*(*ev).data));
-            reovim_base::array_host::free((*ev).data.cast());
-        }
-        reovim_base::array_host::free(ev.cast());
     }
+    event.set_keys_readonly();
+    let mut save = AutoCommandSave::default();
+    prepare(&mut save, buffer);
+    let request = AutoEvent::new(deferred.event, deferred.buffer)
+        .named(deferred.name.as_deref())
+        .file(deferred.file.as_deref());
+    engine::apply(request, deferred.group, None, data);
+    restore(&mut save);
 }
 pub fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
     LiveWindow::from_raw(win).is_some_and(reovim_base::aucmd_windows::is_used)
 }
 pub fn reovim_autocmd_all_buffers(command: &crate::value::abi_types::Exarg) {
     all(command);
-}
-pub fn reovim_autocmd_defer(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
-) {
-    defer(event, fname, io, group, buf, eap, data);
 }
 crate::foundations::layout!(
     reovim_autocmd_saved_context_layout,
@@ -461,18 +373,6 @@ crate::foundations::layout!(
         directories,
         visual,
         prompt
-    }
-);
-crate::foundations::layout!(
-    reovim_autocmd_context_windows_layout,
-    Deferred {
-        event,
-        filename,
-        io,
-        buffer,
-        group,
-        command,
-        data
     }
 );
 
@@ -488,16 +388,6 @@ pub fn is_aucmd_win(win: *mut c_void) -> bool {
     reovim_autocmd_is_window(win)
 }
 
-// Compile-time values that replaced `ContextHost` fields (batch 21 h2). Each doc comment is the
-// C initializer expression of the removed field in the retired `autocmd.c`.
-/// `{offsetof(buf_T, b_prompt_insert), offsetof(buf_T, b_s), offsetof(buf_T, b_ml.ml_mfp), offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)}`
-pub(crate) const BUFFER: [usize; 5] = [
-    reovim_base::typed_refs::buf::PROMPT_INSERT.offset(),
-    11264,
-    reovim_base::typed_refs::buf::MEMFILE.offset(),
-    reovim_base::typed_refs::buf::LINES.offset(),
-    reovim_base::typed_refs::buf::NUMBER.offset(),
-];
 /// `offsetof(tabpage_T, tp_localdir)`
 /// `OPT_NOWIN`
 pub(crate) const MODELINE_NO_WINDOW: i32 = 16;

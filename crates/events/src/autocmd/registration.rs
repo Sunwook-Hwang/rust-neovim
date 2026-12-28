@@ -3,7 +3,9 @@ use super::{field, local_number, normalize, registry};
 use crate::regex::SharedRegex;
 use crate::{
     script::api_object::ApiObject,
-    value::abi_types::{Command, Pattern, PatternRegex, PatternScope},
+    value::abi_types::{
+        AutocmdAction, AutocmdRequest, Command, Pattern, PatternRegex, PatternScope,
+    },
     value::{Callback, mbyte::Position},
 };
 use core::{
@@ -294,7 +296,7 @@ fn register_bytes(
     nested: bool,
     desc: Option<&[u8]>,
     command: Option<&[u8]>,
-    callback: Option<*mut Callback>,
+    callback: Option<&Callback>,
 ) -> i32 {
     debug_assert!(group != 0);
     let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
@@ -413,7 +415,7 @@ fn register_bytes(
                 ac.callback = Callback::None;
             } else if let Some(cb) = callback {
                 ac.command = ptr::null_mut();
-                ac.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&*cb);
+                ac.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(cb);
             }
             ac.script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             ac.script.line += crate::value::execution_stack::line();
@@ -504,84 +506,27 @@ pub(super) fn all_events_bytes(
         }
     }
 }
-pub(super) struct RegisterArgs {
-    pub(super) id: i64,
-    pub(super) event: i32,
-    pub(super) text: *const u8,
-    pub(super) length: i32,
-    pub(super) group: i32,
-    pub(super) once: bool,
-    pub(super) nested: bool,
-    pub(super) desc: *const u8,
-    pub(super) command: *const u8,
-    pub(super) callback: *mut Callback,
-}
-
-pub(super) fn reovim_autocmd_register(args: RegisterArgs) -> i32 {
-    let text_bytes = super::groups::opt_cstr(args.text).map_or(&[][..], CStr::to_bytes);
-    if args.length < 0 || (args.length as usize) > text_bytes.len() {
-        return 0;
-    }
-    let desc_bytes = super::groups::opt_cstr(args.desc).map(CStr::to_bytes);
-    let command_bytes = super::groups::opt_cstr(args.command).map(CStr::to_bytes);
+pub(crate) fn register(request: &AutocmdRequest<'_>) -> bool {
+    let (command, callback) = match request.action {
+        AutocmdAction::Command(command) => (Some(command), None),
+        AutocmdAction::Callback(callback) => (None, Some(callback)),
+    };
     register_bytes(
-        args.id,
-        args.event,
-        &text_bytes[..args.length as usize],
-        args.group,
-        args.once,
-        args.nested,
-        desc_bytes,
-        command_bytes,
-        (!args.callback.is_null()).then_some(args.callback),
-    )
+        request.id,
+        request.event,
+        request.pattern,
+        request.group,
+        request.once,
+        request.nested,
+        request.desc,
+        command,
+        callback,
+    ) != 0
 }
-pub(super) fn reovim_autocmd_event_modify(
-    event_number: i32,
-    text: *const u8,
-    once: bool,
-    nested: i32,
-    command: *const u8,
-    del: bool,
-    group: i32,
-) -> i32 {
-    event_modify_bytes(
-        event_number,
-        super::groups::opt_cstr(text).map_or(&[][..], CStr::to_bytes),
-        once,
-        nested,
-        super::groups::opt_cstr(command).map_or(&[][..], CStr::to_bytes),
-        del,
-        group,
-    )
-}
-pub(super) fn reovim_autocmd_all_events(
-    text: *const u8,
-    once: bool,
-    nested: i32,
-    command: *const u8,
-    del: bool,
-    group: i32,
-) {
-    all_events_bytes(
-        super::groups::opt_cstr(text).map_or(&[][..], CStr::to_bytes),
-        once,
-        nested,
-        super::groups::opt_cstr(command).map_or(&[][..], CStr::to_bytes),
-        del,
-        group,
-    );
-}
-pub(super) fn reovim_autocmd_delete_event(group: i32, event_number: i32, text: *const u8) -> i32 {
-    event_modify_bytes(
-        event_number,
-        super::groups::opt_cstr(text).map_or(&[][..], CStr::to_bytes),
-        false,
-        0,
-        &[],
-        true,
-        group,
-    )
+/// Deletes the autocommands of `event` in `group` that have one of the patterns in `text`, all of
+/// them when it is empty.
+pub(crate) fn delete_event(group: i32, event: i32, text: &[u8]) -> bool {
+    event_modify_bytes(event, text, false, 0, &[], true, group) != 0
 }
 /// Removes the autocommands of `buffer`, which may be gone by now: only its number is used.
 pub fn reovim_autocmd_remove_buffer(buffer: BufferNumber) {

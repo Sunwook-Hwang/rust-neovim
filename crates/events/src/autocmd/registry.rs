@@ -1,5 +1,10 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
-use crate::value::abi_types::{Command, Commands, Pattern};
+use crate::allocation::Arena;
+use crate::script::api_build::arena_bytes;
+use crate::value::Callback;
+use crate::value::abi_types::{
+    AutocmdFilter, AutocmdRow, AutocmdRowAction, Command, Commands, Pattern,
+};
 use core::{ffi::CStr, ops::ControlFlow, ptr};
 use std::ffi::CString;
 /// Drops one reference to `pat` and frees it with its text and cached name
@@ -99,6 +104,7 @@ pub(super) fn commands_slice_mut(commands: &mut Commands) -> &mut [Command] {
 }
 
 pub(super) fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -> R {
+    assert!((0..COUNT).contains(&event));
     // SAFETY: Main-thread editor call; `COMMANDS` holds `COUNT` initialized `Commands` entries.
     unsafe { f(&mut *COMMANDS.add(event as usize)) }
 }
@@ -183,6 +189,71 @@ pub(super) fn visit_matching_commands_mut(
 
 pub(super) fn any_live_pattern(event: i32, matches: impl FnMut(&Pattern, &[u8]) -> bool) -> bool {
     visit_matching_commands_mut(event, matches, |_| ControlFlow::Break(()))
+}
+
+/// The autocommands of `event` that `filter` lets through. Nothing of the table is lent: the texts
+/// are copies in `arena`, so that a caller may define and delete autocommands while it has them.
+pub(crate) fn rows(
+    event: i32,
+    filter: AutocmdFilter<'_>,
+    mut arena: Option<&mut Arena>,
+) -> Vec<AutocmdRow> {
+    let mut rows = Vec::new();
+    let wanted = core::cell::Cell::new(None);
+    visit_live_commands_mut(
+        event,
+        0,
+        None,
+        |_, _, pat, text| {
+            let shown = filter.group.is_none_or(|group| group == pat.group)
+                && (filter.patterns.is_empty() || filter.patterns.contains(&text));
+            if shown {
+                wanted.set(Some((pat.group, pat.scope.buffer(), pat.pattern)));
+            }
+            ControlFlow::<(), bool>::Continue(shown)
+        },
+        |ac| {
+            let Some((group, buffer, pattern)) = wanted.take() else {
+                return ControlFlow::Continue(());
+            };
+            if filter.id.is_some_and(|id| id != ac.id) {
+                return ControlFlow::Continue(());
+            }
+            let mut copy = |text: &CStr| arena_bytes(arena.as_deref_mut(), text.to_bytes());
+            let action = if let Some(command) = super::opt_cstr(ac.command) {
+                AutocmdRowAction::Command(copy(command))
+            } else if let Some((engine, id)) = ac.callback.script() {
+                AutocmdRowAction::Script(engine, id)
+            } else {
+                AutocmdRowAction::Function(copy(&handler_text(ac)))
+            };
+            rows.push(AutocmdRow {
+                id: ac.id,
+                group,
+                group_name: (group != super::groups::AUGROUP_DEFAULT)
+                    .then(|| super::groups::shown_name(group))
+                    .flatten()
+                    .map(|name| copy(name.as_c_str())),
+                desc: super::opt_cstr(ac.desc).map(&mut copy),
+                action,
+                pattern: copy(super::opt_cstr(pattern).unwrap_or_default()),
+                once: ac.once,
+                buffer,
+            });
+            ControlFlow::Continue(())
+        },
+    );
+    rows
+}
+
+/// Whether each autocommand of `event` calls a Lua function.
+pub(crate) fn all_call_lua(event: i32) -> bool {
+    with_event_commands_mut(event, |commands| {
+        commands
+            .iter()
+            .filter(|ac| !ac.pattern.is_null())
+            .all(|ac| ac.command.is_null() && matches!(ac.callback, Callback::Lua(_)))
+    })
 }
 
 /// The command of `ac`, or what stands for its callback.

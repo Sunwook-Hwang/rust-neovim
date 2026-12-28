@@ -2864,37 +2864,30 @@ pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
         .unwrap_or(c"");
     let target = classify_exists_target(cstr);
     let frame = EvaluatorFrame::new();
-    // SAFETY: `target` holds valid NUL-terminated `&CStr` slices derived from `cstr`.
-    let n = unsafe {
-        match target {
-            ExistsTarget::Env { full, name } => {
-                if crate::environment::access::env_exists(name, false) {
-                    1
-                } else {
-                    let expanded = crate::environment::expand::expand_env_owned(full);
-                    i32::from(expanded.first() != Some(&b'$'))
-                }
+    let n = match target {
+        ExistsTarget::Env { full, name } => {
+            if crate::environment::access::env_exists(name, false) {
+                1
+            } else {
+                let expanded = crate::environment::expand::expand_env_owned(full);
+                i32::from(expanded.first() != Some(&b'$'))
             }
-            ExistsTarget::Option(opt) => {
-                let mut cursor = Cursor::new(opt);
-                let known = parser::eval_option(&mut cursor, None, true);
-                i32::from(known && cursor.peek_after_white() == 0)
-            }
-            ExistsTarget::LuaFunc(name) => i32::from(crate::upcalls::reovim_lua_func_exists(name)),
-            ExistsTarget::Func(name) => i32::from(userfunc::function_exists(name)),
-            ExistsTarget::Command(cmd) => {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(
-                    cmd.to_bytes(),
-                )
-            }
-            ExistsTarget::AutocmdEvent(ev) => i32::from(
-                crate::autocmd::retired::autocmd_supported(ev.as_ptr().cast()),
-            ),
-            ExistsTarget::Autocmd(pat) => {
-                i32::from(crate::autocmd::retired::au_exists(pat.as_ptr().cast()))
-            }
-            ExistsTarget::Var(var) => i32::from(parser::var_exists(&frame, var)),
         }
+        ExistsTarget::Option(opt) => {
+            let mut cursor = Cursor::new(opt);
+            let known = parser::eval_option(&mut cursor, None, true);
+            i32::from(known && cursor.peek_after_white() == 0)
+        }
+        ExistsTarget::LuaFunc(name) => i32::from(crate::upcalls::reovim_lua_func_exists(name)),
+        ExistsTarget::Func(name) => i32::from(userfunc::function_exists(name)),
+        ExistsTarget::Command(cmd) => {
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(
+                cmd.to_bytes(),
+            )
+        }
+        ExistsTarget::AutocmdEvent(ev) => i32::from(crate::autocmd::retired::autocmd_supported(ev)),
+        ExistsTarget::Autocmd(pat) => i32::from(crate::autocmd::retired::au_exists(pat)),
+        ExistsTarget::Var(var) => i32::from(parser::var_exists(&frame, var)),
     };
     ValueMut::from_value(ret).set_number(i64::from(n));
 }

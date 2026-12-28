@@ -1,10 +1,7 @@
 //! Terminal/UI/filetype triggers retain their independent reentrancy and saved-state rules.
-use super::{dispatch, field, retired};
+use super::{dispatch, retired};
 use crate::value::event::EventScope;
-use core::{
-    ffi::c_void,
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
-};
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::autocmd_event::{AutoEvent, AutoText};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, buf};
@@ -117,24 +114,16 @@ pub fn reovim_autocmd_focus(gained: bool) {
         retired::reovim_autocmd_focus_last_time.store(super::retired::os_now(), Ordering::Relaxed);
     }
 }
-/// # Safety
-/// `buffer` is a live buffer.
-pub unsafe fn reovim_autocmd_filetype(buffer: *mut c_void, force: bool) -> bool {
+pub(crate) fn filetype(buffer: LiveBuffer<'_>, force: bool) -> bool {
     if retired::reovim_autocmd_filetype_recursive.load(Ordering::Relaxed) > 0 && !force {
         return false;
     }
     let saved = reovim_base::editor_globals::secure();
     reovim_base::editor_globals::set_secure(0);
     let guard = DepthGuard::enter(&retired::reovim_autocmd_filetype_recursive);
-    // SAFETY: As above.
-    let target = unsafe {
-        *field::<bool>(buffer, crate::autocmd::engine::BUFFER[1]) = true;
-        LiveBuffer::from_raw(buffer)
-    };
-    let filetype = target
-        .and_then(|b| b.read_cstr(buf::FILETYPE))
-        .map(|text| text.to_owned());
-    let mut request = AutoEvent::new(EVENTS[6], BufferNumber::of_opt(target))
+    buffer.raw().write(buf::DID_FILETYPE, true);
+    let filetype = buffer.read_cstr(buf::FILETYPE).map(|text| text.to_owned());
+    let mut request = AutoEvent::new(EVENTS[6], BufferNumber::of(buffer))
         .named(filetype.as_deref())
         .file(AutoText::BufferName);
     request.force = force || guard.depth() == 1;

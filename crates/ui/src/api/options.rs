@@ -181,7 +181,7 @@ fn ft_buffer(
             return Some(b);
         }
         let saved = helpers::try_enter();
-        let did = do_filetype_autocmd(raw_b, true);
+        let did = do_filetype_autocmd(b.as_live(), true);
         helpers::try_leave(saved, e);
         if !id.is_live() {
             if e.kind == -1 {
