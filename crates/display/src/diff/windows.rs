@@ -1,21 +1,17 @@
 //! Save and restore window-local settings when entering or leaving diff mode.
 use super::{
     reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear,
-    retired::{diff_update_host, diff_window_host},
+    retired::{DIFF_OPTION, SPLIT_COMMAND, diff_update_host},
     update_current_diff,
 };
 use crate::value::ex_command::ExCommand;
 use crate::{
-    allocation::xstrdup as copy_text,
     fold,
-    options::{self, GivenValue, field, load, strings::reovim_free_string_option as release},
+    options::{self, GivenValue},
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
 };
-use crate::{storage::buffer, value::abi_types::Exarg, value::window, value::window::host};
-use core::{
-    ffi::{CStr, c_char, c_void},
-    mem::MaybeUninit,
-};
+use crate::{value::window, value::window::host};
+use core::ffi::{CStr, c_void};
 use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::diff_options::{
@@ -23,21 +19,8 @@ use reovim_base::diff_options::{
     restored_fold_enabled, should_restore_wrap,
 };
 use reovim_base::live_state::DrawnExpression;
-use reovim_base::option_text::OptionText;
-use reovim_base::typed_refs::{BufferRef, LiveWindow, buf, win};
-
-pub(super) struct SavedOptions {
-    pub(super) saved: usize,
-    pub(super) scroll: usize,
-    pub(super) cursor: usize,
-    pub(super) wrap: usize,
-    pub(super) method: usize,
-    pub(super) enabled: usize,
-    pub(super) level: usize,
-    pub(super) column: usize,
-    pub(super) diff_option: i32,
-    pub(super) split_command: i32,
-}
+use reovim_base::option_text::{OptionText, StringOption};
+use reovim_base::typed_refs::{FieldOffset, LiveWindow, LiveWindowMut, WindowTag, buf, win};
 
 fn horizontal_scroll(enable: bool) {
     let sbo = reovim_base::option_values::SCROLLOPT.read();
@@ -72,126 +55,114 @@ fn set_diff_option(window: LiveWindow<'_>, enable: bool) {
     let buffer = BufferNumber::of_opt(window.buffer());
     host::set_current_win_and_buf(window);
     lock_buffer(buffer, 1);
-    options::set_value_or_report(
-        diff_window_host().diff_option,
-        GivenValue::Boolean(enable),
-        2,
-    );
+    options::set_value_or_report(DIFF_OPTION, GivenValue::Boolean(enable), 2);
     lock_buffer(buffer, -1);
     if let Some(old) = open_window(old) {
         host::set_current_win_and_buf(old);
     }
 }
 
-fn remember_text(win: *mut c_void, current: usize, saved: usize) {
-    // SAFETY: `win` is a live `win_T` with verified option offsets `current` and `saved`.
-    unsafe {
-        let dest = field::<*mut u8>(win, saved);
-        if load::<i32>(win, diff_window_host().saved) != 0 {
-            release(*dest);
-        }
-        *dest = copy_text(load(win, current));
-    }
+fn remember_text(
+    window: &mut LiveWindowMut<'_>,
+    current: FieldOffset<WindowTag, StringOption>,
+    saved: FieldOffset<WindowTag, StringOption>,
+) {
+    let copy = OptionText::copy_of(&window.read_cstr_bytes(current));
+    window.set_text(saved, Some(copy));
 }
 
-fn restore_text(win: *mut c_void, current: usize, saved: usize, default: &CStr) {
-    // SAFETY: `win` is a live `win_T` with verified option offsets `current` and `saved`.
-    unsafe {
-        let dest = field::<*mut u8>(win, current);
-        release(*dest);
-        let saved = load::<*const u8>(win, saved);
-        *dest = copy_text(if *saved == 0 {
-            default.as_ptr().cast()
-        } else {
-            saved
-        });
-    }
+fn restore_text(
+    window: &mut LiveWindowMut<'_>,
+    current: FieldOffset<WindowTag, StringOption>,
+    saved: FieldOffset<WindowTag, StringOption>,
+    default: &[u8],
+) {
+    let copy = {
+        let text = window.read_cstr_bytes(saved);
+        OptionText::copy_of(if text.is_empty() { default } else { &text })
+    };
+    window.set_text(current, Some(copy));
 }
 
 /// Sets the options of `window` for diff mode, and adds its buffer when `add_buffer` is set.
 pub fn diff_win_options(window: LiveWindow<'_>, add_buffer: bool) {
-    let win = window.as_ptr();
-    // SAFETY: `win` is a live window, of which the fields are read and written one at a time.
-    unsafe {
-        let h = diff_window_host();
-        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
-        // Updating the folds can run the function in 'diffexpr'.
-        let kept = DrawnExpression::enter(LiveWindow::from_raw(win));
-        let old = reovim_base::live_state::current_window_ptr();
-        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
-            win,
-        ));
-        fold::reovim_fold_new_level();
-        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
-            old,
-        ));
+    // Updating the folds can run the function in 'diffexpr'.
+    let kept = DrawnExpression::enter(Some(window));
+    let old = reovim_base::live_state::current_window();
+    reovim_base::live_state::set_current_window(Some(window));
+    fold::reovim_fold_new_level();
+    reovim_base::live_state::set_current_window(old);
 
-        for (current, saved) in [
-            (crate::value::window::WIN_SCROLLBIND, h.scroll),
-            (crate::value::window::WIN_CURSORBIND, h.cursor),
-        ] {
-            if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
-                *field::<i32>(win, saved) = load(win, current);
-            }
-            *field::<i32>(win, current) = 1;
+    let mut win = window.to_mut();
+    for (current, saved) in [
+        (win::SCROLLBIND, win::saved::SCROLLBIND),
+        (win::CURSORBIND, win::saved::CURSORBIND),
+    ] {
+        if win.read(win::DIFF) == 0 {
+            let value = win.read(current);
+            win.write(saved, value);
         }
-        if reovim_base::diff_state::diff_flags() & FOLLOW_WRAP == 0 {
-            if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
-                *field::<i32>(win, h.wrap) = win_ref.read(reovim_state::typed_refs::win::WRAP);
-            }
-            *win_ref.field(reovim_state::typed_refs::win::WRAP) = 0;
-            *win_ref.field(reovim_state::typed_refs::win::SKIPCOL) = 0;
-        }
-        if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
-            remember_text(win, crate::fold::host::method(), h.method);
-        }
-        options::set_direct_in_window(
-            win_ref.as_live(),
-            crate::options::FOLDMETHOD_INDEX,
-            GivenValue::Text(c"diff"),
-            2,
-            0,
-        );
-
-        if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
-            *field::<i32>(win, h.enabled) = load(win, crate::fold::host::enabled());
-            *field::<i64>(win, h.level) = win_ref.read(reovim_state::typed_refs::win::FOLDLEVEL);
-            remember_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column);
-        }
-        let diff_foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
-        win_ref.as_live_mut().set_text(
-            reovim_state::typed_refs::win::FOLDCOLUMN,
-            Some(OptionText::copy_of(
-                CStr::from_ptr(format_diff_foldcolumn(diff_foldcolumn).as_ptr().cast()).to_bytes(),
-            )),
-        );
-        *field::<i32>(win, crate::fold::host::enabled()) = 1;
-        *win_ref.field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
-        fold::update_all(&mut win_ref.as_live_mut());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win_ref.as_live());
-        drop(kept);
-        // Both of these run the OptionSet autocommands, which can close the window.
-        let id = win_ref.as_live().id();
-        horizontal_scroll(true);
-        let Some(window) = open_window(id) else {
-            return;
-        };
-        *field::<i32>(win, h.saved) = 1;
-        set_diff_option(window, true);
-        if open_window(id).is_none() {
-            return;
-        }
-        if add_buffer
-            && let Some(buffer) = win_ref
-                .as_live()
-                .buffer()
-                .map(reovim_base::typed_refs::LiveBuffer::raw)
-            && !reovim_diff_buf_add(buffer)
-        {
-            (diff_update_host().files.error)(4);
-        }
-        reovim_upcall_l6s_redraw_later(win_ref.as_live(), 40);
+        win.write(current, 1);
     }
+    if reovim_base::diff_state::diff_flags() & FOLLOW_WRAP == 0 {
+        if win.read(win::DIFF) == 0 {
+            let wrap = win.read(win::WRAP);
+            win.write(win::saved::WRAP, wrap);
+        }
+        win.write(win::WRAP, 0);
+        win.write(win::SKIPCOL, 0);
+    }
+    if win.read(win::DIFF) == 0 {
+        remember_text(&mut win, win::FOLDMETHOD, win::saved::FOLDMETHOD);
+    }
+    options::set_direct_in_window(
+        win.as_ref(),
+        crate::options::FOLDMETHOD_INDEX,
+        GivenValue::Text(c"diff"),
+        2,
+        0,
+    );
+
+    if win.read(win::DIFF) == 0 {
+        let enabled = win.read(win::FOLDENABLE);
+        win.write(win::saved::FOLDENABLE, enabled);
+        let level = win.read(win::FOLDLEVEL);
+        win.write(win::saved::FOLDLEVEL, level);
+        remember_text(&mut win, win::FOLDCOLUMN, win::saved::FOLDCOLUMN);
+    }
+    let diff_foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
+    win.set_text(
+        win::FOLDCOLUMN,
+        Some(OptionText::copy_of(
+            &format_diff_foldcolumn(diff_foldcolumn)[..1],
+        )),
+    );
+    win.write(win::FOLDENABLE, 1);
+    win.write(win::FOLDLEVEL, 0);
+    fold::update_all(&mut win);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win.as_ref());
+    drop(kept);
+    // Both of these run the OptionSet autocommands, which can close the window.
+    let id = win.as_ref().id();
+    drop(win);
+    horizontal_scroll(true);
+    let Some(window) = open_window(id) else {
+        return;
+    };
+    window.to_mut().write(win::OPTION_DIFF_SAVED, 1);
+    set_diff_option(window, true);
+    let Some(window) = open_window(id) else {
+        return;
+    };
+    if add_buffer
+        && let Some(buffer) = window
+            .buffer()
+            .map(reovim_base::typed_refs::LiveBuffer::raw)
+        && !reovim_diff_buf_add(buffer)
+    {
+        (diff_update_host().files.error)(4);
+    }
+    reovim_upcall_l6s_redraw_later(window, 40);
 }
 
 pub fn reovim_ex_diffthis() {
@@ -200,50 +171,39 @@ pub fn reovim_ex_diffthis() {
     }
 }
 
-fn restore_options(win: *mut c_void) {
-    // SAFETY: Caller passes a live window pointer `win` whose saved diff option fields are initialized.
-    unsafe {
-        let h = diff_window_host();
-        for (current, saved) in [
-            (crate::value::window::WIN_SCROLLBIND, h.scroll),
-            (crate::value::window::WIN_CURSORBIND, h.cursor),
-        ] {
-            if load::<i32>(win, current) != 0 {
-                *field::<i32>(win, current) = load(win, saved);
-            }
+fn restore_options(window: &mut LiveWindowMut<'_>) {
+    for (current, saved) in [
+        (win::SCROLLBIND, win::saved::SCROLLBIND),
+        (win::CURSORBIND, win::saved::CURSORBIND),
+    ] {
+        if window.read(current) != 0 {
+            let value = window.read(saved);
+            window.write(current, value);
         }
-        let current_wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::WRAP);
-        if should_restore_wrap(
-            reovim_base::diff_state::diff_flags(),
-            current_wrap,
-            load::<i32>(win, h.wrap),
-        ) {
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .field(reovim_state::typed_refs::win::WRAP) = 1;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .field(reovim_state::typed_refs::win::LEFTCOL) = 0;
-        }
-        restore_text(win, crate::fold::host::method(), h.method, c"manual");
-        restore_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column, c"0");
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::FOLDLEVEL)
-            == 0
-        {
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .field(reovim_state::typed_refs::win::FOLDLEVEL) = load(win, h.level);
-        }
-        if let Some(enabled) = restored_fold_enabled(
-            load::<i32>(win, crate::fold::host::enabled()),
-            fold::reovim_fold_method_manual(win),
-            load(win, h.enabled),
-        ) {
-            *field::<i32>(win, crate::fold::host::enabled()) = enabled;
-        }
-        fold::update_all(
-            &mut reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live_mut(),
-        );
     }
+    let current_wrap = window.read(win::WRAP);
+    if should_restore_wrap(
+        reovim_base::diff_state::diff_flags(),
+        current_wrap,
+        window.read(win::saved::WRAP),
+    ) {
+        window.write(win::WRAP, 1);
+        window.write(win::LEFTCOL, 0);
+    }
+    restore_text(window, win::FOLDMETHOD, win::saved::FOLDMETHOD, b"manual");
+    restore_text(window, win::FOLDCOLUMN, win::saved::FOLDCOLUMN, b"0");
+    if window.read(win::FOLDLEVEL) == 0 {
+        let level = window.read(win::saved::FOLDLEVEL);
+        window.write(win::FOLDLEVEL, level);
+    }
+    if let Some(enabled) = restored_fold_enabled(
+        window.read(win::FOLDENABLE),
+        fold::reovim_fold_method_manual(window.as_ptr()),
+        window.read(win::saved::FOLDENABLE),
+    ) {
+        window.write(win::FOLDENABLE, enabled);
+    }
+    fold::update_all(window);
 }
 
 /// Ends diff mode in `window`, and tells whether it is still open: the OptionSet autocommands can
@@ -254,11 +214,8 @@ fn end_diff(window: LiveWindow<'_>) -> bool {
     let Some(window) = open_window(id) else {
         return false;
     };
-    // SAFETY: `window` is open, so its saved diff options can be read and set.
-    unsafe {
-        if load::<i32>(window.as_ptr(), diff_window_host().saved) != 0 {
-            restore_options(window.as_ptr());
-        }
+    if window.read(win::OPTION_DIFF_SAVED) != 0 {
+        restore_options(&mut window.to_mut());
     }
     if let Some(mut window) = id.and_then(WindowId::live_mut) {
         window.write(win::TOPFILL, 0);
@@ -308,53 +265,50 @@ fn split_window() -> bool {
 }
 
 pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
-    // SAFETY: The current window is live on the main editor thread.
-    unsafe {
-        let old = reovim_base::live_state::current_window_ptr();
-        let old_window = host::curwin_live().and_then(LiveWindow::id);
-        let old_buffer = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
-            crate::value::window::host::curwin(),
-        );
-        window::set_fraction_opt(crate::value::window::host::curwin_live_mut());
-        if !split_window() {
-            return;
-        }
-        e.set_cmdidx(diff_window_host().split_command);
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            reovim_base::live_state::current_window_ptr(),
-        )
-        .field(reovim_state::typed_refs::win::DIFF) = 1;
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
-        if reovim_base::live_state::current_window_ptr() == old {
-            return;
-        }
-        if let Some(window) = reovim_base::live_state::current_window() {
-            diff_win_options(window, true);
-        }
-        if let Some(window) = open_window(old_window).filter(|_| in_this_tab(old_window)) {
-            diff_win_options(window, true);
-            if let Some(old_buffer) = old_buffer.get()
-                && in_this_tab(old_window)
-            {
-                let line = load::<i32>(old, crate::value::window::host::win_cursor());
-                let mapped = super::reovim_diff_get_corresponding_line(old_buffer.raw(), line);
-                *field::<i32>(
-                    reovim_base::live_state::current_window_ptr(),
-                    crate::value::window::host::win_cursor(),
-                ) = mapped;
+    let old = reovim_base::live_state::current_window_ptr();
+    let old_window = host::curwin_live().and_then(LiveWindow::id);
+    let old_buffer = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
+        crate::value::window::host::curwin(),
+    );
+    window::set_fraction_opt(crate::value::window::host::curwin_live_mut());
+    if !split_window() {
+        return;
+    }
+    e.set_cmdidx(SPLIT_COMMAND);
+    if let Some(mut current) = host::curwin_live_mut() {
+        current.write(win::DIFF, 1);
+    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
+    if reovim_base::live_state::current_window_ptr() == old {
+        return;
+    }
+    if let Some(window) = reovim_base::live_state::current_window() {
+        diff_win_options(window, true);
+    }
+    if let Some(window) = open_window(old_window).filter(|_| in_this_tab(old_window)) {
+        diff_win_options(window, true);
+        if let Some(old_buffer) = old_buffer.get()
+            && let Some(old_win) = open_window(old_window).filter(|_| in_this_tab(old_window))
+        {
+            let line = old_win.read(win::CURSOR).line;
+            let mapped = super::reovim_diff_get_corresponding_line(old_buffer.raw(), line);
+            if let Some(mut current) = host::curwin_live_mut() {
+                let mut cursor = current.read(win::CURSOR);
+                cursor.line = mapped;
+                current.write(win::CURSOR, cursor);
             }
         }
-        let height = host::curwin().read(reovim_state::typed_refs::win::HEIGHT);
-        window::scroll_to_fraction(host::curwin_live_mut(), height);
     }
+    let height = host::curwin().read(win::HEIGHT);
+    window::scroll_to_fraction(host::curwin_live_mut(), height);
 }
 
 pub(super) fn open_patch(e: &mut ExCommand<'_>, old: *mut c_void, path: &CStr) -> bool {
     if !split_window() {
         return false;
     }
-    e.set_cmdidx(diff_window_host().split_command);
+    e.set_cmdidx(SPLIT_COMMAND);
     e.with_arg(path.to_bytes(), |e| {
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
     });

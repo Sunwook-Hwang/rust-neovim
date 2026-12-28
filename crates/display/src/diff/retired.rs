@@ -8,14 +8,11 @@ use super::{
     functions::{self, Highlights},
     inline, options, patch, status,
     update::{self, Update},
-    windows::{self, SavedOptions},
+    windows,
 };
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{storage::memfile, value::Value, value::abi_types::Exarg};
-use core::{
-    ffi::{CStr, c_void},
-    mem::size_of,
-};
+use core::ffi::{CStr, c_void};
 use reovim_base::arena::TabpageId;
 use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow};
 use std::sync::OnceLock;
@@ -23,7 +20,8 @@ use std::sync::OnceLock;
 const DIFF_INTERNAL: i32 = 0x200;
 const EVENT_DIFFUPDATED: i32 = 43;
 use crate::options::ids::K_OPT_DIFF;
-const CMD_SPLIT: i32 = 420;
+pub(super) const DIFF_OPTION: i32 = K_OPT_DIFF;
+pub(super) const SPLIT_COMMAND: i32 = 420;
 const CMD_DIFFGET: i32 = 119;
 const CMD_DIFFPUT: i32 = 122;
 const K_OPT_BO_FLAG_OPERATOR: u32 = 0x4000;
@@ -129,7 +127,6 @@ fn diff_command_error(code: i32, arg: &[u8]) {
 static FILES: OnceLock<Files> = OnceLock::new();
 static ANCHORS: OnceLock<Anchors> = OnceLock::new();
 static UPDATE: OnceLock<Update> = OnceLock::new();
-static WINDOW: OnceLock<SavedOptions> = OnceLock::new();
 static COMMANDS: Commands = Commands {
     get: CMD_DIFFGET,
     put: CMD_DIFFPUT,
@@ -170,34 +167,6 @@ pub(super) fn diff_update_host() -> &'static Update {
         anchors: diff_anchors(),
         memfile: crate::storage::memfile::BUFFER_MEMFILE,
         updated_event: EVENT_DIFFUPDATED,
-    })
-}
-
-pub(super) fn diff_window_host() -> &'static SavedOptions {
-    WINDOW.get_or_init(|| {
-        let ptr_sz = size_of::<*mut c_void>();
-        let int_sz = size_of::<i32>();
-        let opt_int_sz = size_of::<i64>();
-        let saved = crate::value::window::WIN_SCROLLBIND + int_sz;
-        let scroll = crate::value::window::WIN_SCROLLBIND + 2 * int_sz;
-        let cursor = crate::value::window::WIN_CURSORBIND + int_sz;
-        let wrap = crate::value::window::WIN_WRAP + int_sz;
-        let column = crate::value::window::WIN_FOLDCOLUMN + 2 * ptr_sz;
-        let enabled = crate::value::window::WIN_FOLDCOLUMN + 3 * ptr_sz + int_sz;
-        let level = crate::value::window::WINDOW_FOLDLEVEL + opt_int_sz;
-        let method = crate::value::window::WINDOW_FOLDLEVEL + 2 * opt_int_sz + ptr_sz;
-        SavedOptions {
-            saved,
-            scroll,
-            cursor,
-            wrap,
-            method,
-            enabled,
-            level,
-            column,
-            diff_option: K_OPT_DIFF,
-            split_command: CMD_SPLIT,
-        }
     })
 }
 
