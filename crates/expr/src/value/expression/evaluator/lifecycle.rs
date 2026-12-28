@@ -9,6 +9,12 @@ pub(crate) fn eval_init() {
     vars::init();
 }
 
+/// Evaluates `source` and returns its value as a text, `None` on failure.
+pub fn eval_to_text(source: &CStr, join: bool, simple: bool) -> Option<std::ffi::CString> {
+    let text = super::userfunc::OwnedXString::from_raw(eval_to_string(source, join, simple));
+    text.as_cstr().map(CStr::to_owned)
+}
+
 /// Evaluates `source` and returns its value as an owned string, NULL on failure.
 pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
     super::eval_to_owned_string(&super::EvaluatorFrame::new(), source, join, simple)

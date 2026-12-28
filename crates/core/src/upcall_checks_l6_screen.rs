@@ -6,6 +6,9 @@ use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 macro_rules! check_upcall_l6s {
+    ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
+        const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
+    };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
@@ -56,7 +59,10 @@ check_upcall_l6s!(reovim_upcall_l6s_redrawing, () -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_screen_resize, (i32, i32));
 check_upcall_l6s!(reovim_upcall_l6s_update_screen, () -> i32);
 check_upcall_l6s!(reovim_upcall_l6s_setcursor, ());
-check_upcall_l6s!(reovim_upcall_l6s_setcursor_mayforce, (*mut c_void, bool));
+check_upcall_l6s!(
+    reovim_upcall_l6s_setcursor_mayforce,
+    rust(reovim_base::typed_refs::LiveWindow<'_>, bool) -> ()
+);
 check_upcall_l6s!(reovim_upcall_l6s_show_cursor_info_later, (bool));
 check_upcall_l6s!(reovim_upcall_l6s_skip_showmode, () -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_showmode, () -> i32);

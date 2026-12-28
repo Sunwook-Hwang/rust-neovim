@@ -39,47 +39,35 @@ fn shell_error(kind: i32, text: crate::message::FormatArg<'_>) {
     }
 }
 use native::id;
-/// # Safety
-/// Shell callbacks retain command borrowing and live message/autocommand state.
 pub(crate) fn reovim_do_shell(cmd: &CStr, flags: i32) {
-    unsafe {
-        if reovim_write_secure() {
-            crate::message::reovim_msg_end();
-            return;
-        }
-        crate::message::msg_putchar(13);
-        crate::message::msg_putchar(10);
-        if reovim_base::option_values::WARN.get()
-            && reovim_base::editor_globals::autocmd_busy() == 0
-            && reovim_base::editor_globals::msg_silent() == 0
-        {
-            let mut buffer = reovim_base::live_state::first_buffer_ptr();
-            while !buffer.is_null() {
-                if super::ex_cmds_retired::bufIsChanged(buffer) {
-                    crate::message::msg_puts_bytes(b"[No write since last change]\n");
-                    break;
-                }
-                buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                    .read(reovim_state::typed_refs::buf::NEXT)
-                    .as_ptr();
-            }
-        }
-        super::ex_cmds_retired::ui_cursor_goto(
-            reovim_base::editor_globals::msg_row(),
-            reovim_base::editor_globals::msg_col(),
-        );
-        crate::os_shell::reovim_call_shell(cmd.as_ptr().cast_mut().cast(), flags, ptr::null_mut());
-        if reovim_base::editor_globals::msg_silent() == 0 {
-            reovim_base::editor_globals::set_msg_didout(true);
-        }
-        reovim_base::editor_globals::set_did_check_timestamps(false);
-        reovim_base::editor_globals::set_need_check_timestamps(true);
-        reovim_base::editor_globals::set_msg_row(
-            super::ex_cmds_retired::printing_native::rows() - 1,
-        );
-        reovim_base::editor_globals::set_msg_col(0);
-        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(0)));
+    if reovim_write_secure() {
+        crate::message::reovim_msg_end();
+        return;
     }
+    crate::message::msg_putchar(13);
+    crate::message::msg_putchar(10);
+    if reovim_base::option_values::WARN.get()
+        && reovim_base::editor_globals::autocmd_busy() == 0
+        && reovim_base::editor_globals::msg_silent() == 0
+    {
+        use crate::value::window::host;
+        if host::buffers_live_iter().any(host::is_buffer_changed) {
+            crate::message::msg_puts_bytes(b"[No write since last change]\n");
+        }
+    }
+    super::ex_cmds_retired::ui_cursor_goto(
+        reovim_base::editor_globals::msg_row(),
+        reovim_base::editor_globals::msg_col(),
+    );
+    crate::os_shell::reovim_call_shell(Some(cmd), flags, None);
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        reovim_base::editor_globals::set_msg_didout(true);
+    }
+    reovim_base::editor_globals::set_did_check_timestamps(false);
+    reovim_base::editor_globals::set_need_check_timestamps(true);
+    reovim_base::editor_globals::set_msg_row(super::ex_cmds_retired::printing_native::rows() - 1);
+    reovim_base::editor_globals::set_msg_col(0);
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(0)));
 }
 /// Expand `!` (previous bang command) and unescape `\!` in `:!` / filter arguments.
 /// Returns `None` when a previous command is required (`force` or unescaped `!`)
@@ -318,22 +306,25 @@ fn reovim_do_filter(
             if !output {
                 crate::message::msg_putchar(10);
             }
-            let command = reovim_filter_command(cmd.as_ptr().cast_mut().cast(), itmp, otmp, input);
+            let command = reovim_filter_command(
+                cmd,
+                (!itmp.is_null()).then(|| CStr::from_ptr(itmp.cast())),
+                (!otmp.is_null()).then(|| CStr::from_ptr(otmp.cast())),
+                input,
+            );
             super::ex_cmds_retired::ui_cursor_goto(
                 super::ex_cmds_retired::printing_native::rows() - 1,
                 0,
             );
             if output {
                 if crate::storage::undo::reovim_undo_save_current(last, last + 1) == 0 {
-                    reovim_xfree(command.cast());
                     restore_cursor = true;
                     break 'filter;
                 }
                 crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later(id(6));
             }
             let mut read_count = lines();
-            crate::os_shell::reovim_call_shell(command, id(7) | shell_flags, ptr::null_mut());
-            reovim_xfree(command.cast());
+            crate::os_shell::reovim_call_shell(Some(&command), id(7) | shell_flags, None);
             reovim_base::editor_globals::set_did_check_timestamps(false);
             reovim_base::editor_globals::set_need_check_timestamps(true);
             crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();

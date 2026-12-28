@@ -1,6 +1,6 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
 use super::ranges::Exarg;
-use crate::{allocation::reovim_xstrdup, os_shell::utfc_ptr2len, text::reovim_text_skipwhite};
+use crate::{os_shell::utfc_ptr2len, text::reovim_text_skipwhite};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -400,8 +400,7 @@ pub fn reovim_cmd_getargcmd(e: &mut ExCommand<'_>) {
         e.set_plus_cmd_constant(None);
         return;
     }
-    // SAFETY: The rest of an argument ends in its NUL.
-    let char_len = |s: &[u8]| unsafe { utfc_ptr2len(s.as_ptr()) } as usize;
+    let char_len = reovim_base::mbyte::cluster_len;
     let back = e.edit_arg(|text| match parse_argcmd_with(text, char_len) {
         Some((ArgCmdTarget::Slice(start), next)) => (Some(next - start), next),
         Some((ArgCmdTarget::Dollar, next)) => (None, next),
@@ -432,13 +431,7 @@ pub(crate) fn reovim_cmd_parse_register(e: &mut ExCommand<'_>) {
     if let Some(expr_offset) = parsed.expr_offset
         && e.skip == 0
     {
-        // SAFETY: The offset is inside the NUL-terminated argument, and the register takes over
-        // the allocated copy.
-        unsafe {
-            super::ex_docmd_retired::set_expr_line(reovim_xstrdup(
-                e.arg_cstr()[expr_offset..].as_ptr().cast(),
-            ));
-        }
+        super::ex_docmd_retired::set_expr_line(Some(&e.arg()[expr_offset..]));
     }
     e.advance_arg(parsed.advance);
 }

@@ -79,13 +79,6 @@ fn cursorhold() -> bool {
     let real_state = super::retired::get_real_state();
     has_event(cursorhold_event_for_state(real_state))
 }
-macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Host points to actual editor state; input pointers follow the Native lifetime contract.
-pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
- };
-}
 pub fn reovim_autocmd_has_event(event: i32) -> bool {
     has_event(event)
 }
@@ -141,30 +134,47 @@ pub fn disable_events(events: &CStr) -> CString {
 pub fn restore_events(old: &CStr) {
     super::retired::reovim_autocmd_set_ignore(Some(old));
 }
-export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
- let mut arg=start;let mut nothing=true;
- if !did.is_null(){*did=false;}
- let (group, consumed) = groups::parse_argument_group(CStr::from_ptr(arg.cast()).to_bytes());
- arg = arg.add(consumed);
- if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,None);return 0;}
- let arg_cstr = CStr::from_ptr(arg.cast());
- let Some(event_end) = groups::skip_event_list(arg_cstr, group != -3) else { return 0; };
- let fname_ptr = arg.add(event_end);
- let fname_bytes = &arg_cstr.to_bytes()[event_end..];
- let fname_skip=fname_bytes.iter().position(|&b|!white(b)).unwrap_or(fname_bytes.len());
- // The handlers can change the line this comes from.
- let fname_text=CStr::from_ptr(fname_ptr.add(fname_skip).cast()).to_bytes_with_nul().to_vec();
- let mut rest = arg_cstr.to_bytes();
- while let Some(&b)=rest.first()&&!reovim_base::text::ends_excmd_byte(b as i8 as i32)&&!white(b){
-  let (event,next)=parse_event(rest);
-  rest=&rest[next..];
-  let request=AutoEvent::current(event).named(CStr::from_bytes_with_nul(&fname_text).ok()).forced();
-  if fire_group(request,group,None){nothing=false;}
- }
- if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,groups::opt_cstr(start));}
- if !did.is_null(){*did = !nothing;}
- if crate::upcalls_features::reovim_upcall_feat_ex_aborting(){0}else{1}
-});
+/// `:doautocmd` with the argument `start`: fires the events it names; 0 when that is refused or a
+/// command was aborted. `did` tells whether there was a handler.
+pub fn reovim_autocmd_do(start: &CStr, message: bool, did: Option<&mut bool>) -> i32 {
+    let mut unused = false;
+    let did = did.unwrap_or(&mut unused);
+    *did = false;
+    let (group, consumed) = groups::parse_argument_group(start.to_bytes());
+    let arg = &start[consumed..];
+    if arg.to_bytes().starts_with(b"*") {
+        super::retired::reovim_autocmd_dispatch_message(0, None);
+        return 0;
+    }
+    let Some(event_end) = groups::skip_event_list(arg, group != -3) else {
+        return 0;
+    };
+    let name = &arg.to_bytes()[event_end..];
+    let skip = name.iter().position(|&b| !white(b)).unwrap_or(name.len());
+    // The handlers can change the line this comes from.
+    let name = arg[event_end + skip..].to_owned();
+    let mut nothing = true;
+    let mut rest = arg.to_bytes();
+    while let Some(&b) = rest.first()
+        && !reovim_base::text::ends_excmd_byte(b as i8 as i32)
+        && !white(b)
+    {
+        let (event, next) = parse_event(rest);
+        rest = &rest[next..];
+        let request = AutoEvent::current(event)
+            .named(Some(name.as_c_str()))
+            .forced();
+        if fire_group(request, group, None) {
+            nothing = false;
+        }
+    }
+    let aborting = crate::upcalls_features::reovim_upcall_feat_ex_aborting;
+    if nothing && message && !aborting() {
+        super::retired::reovim_autocmd_dispatch_message(1, Some(start));
+    }
+    *did = !nothing;
+    i32::from(!aborting())
+}
 
 pub fn is_autocmd_blocked() -> bool {
     reovim_autocmd_is_blocked()

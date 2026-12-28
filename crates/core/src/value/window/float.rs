@@ -285,7 +285,8 @@ pub fn win_config_float(
     }
 }
 
-fn win_float_remove(bang: bool, mut count: i32) {
+/// `:fclose`: closes the topmost float, `count` of them, or all with `bang`.
+pub fn win_float_remove(bang: bool, mut count: i32) {
     let mut windows = Vec::<(WindowRef, i32)>::new();
     let mut cur = super::host::lastwin_live();
     while let Some(win) = cur {

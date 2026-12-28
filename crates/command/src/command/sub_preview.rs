@@ -132,15 +132,9 @@ fn put_line(buffer: LiveBuffer<'_>, after: i32, text: &CStr) {
 
 /// The loaded buffer of the preview window.
 fn preview_buffer<'a>(number: i32) -> LiveBuffer<'a> {
-    let buffer = buflist_findnr(number);
-    // SAFETY: A buffer from the buffer list is null or live; nothing deletes it during the preview.
-    let live = unsafe {
-        super::ex_cmds_retired::buf_ensure_loaded(reovim_base::typed_refs::LiveBuffer::from_raw(
-            buffer,
-        ));
-        LiveBuffer::from_raw(buffer)
-    };
-    live.expect("the preview buffer exists")
+    let find = || LiveBuffer::find(buflist_findnr(number));
+    super::ex_cmds_retired::buf_ensure_loaded(find());
+    find().expect("the preview buffer exists")
 }
 
 /// Highlights `results` of a `:substitute` over the lines `first` to `last`, and lists their lines in

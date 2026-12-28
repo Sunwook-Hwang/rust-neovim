@@ -144,45 +144,35 @@ fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
     code
 }
 
-pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
-    // SAFETY: `cmd`/`extra` are null or NUL-terminated.
-    unsafe {
-        let shell = reovim_base::option_values::SHELL.read();
-        if reovim_base::option_values::VERBOSE.get() > 3 {
-            message::reovim_verbose_enter();
-            message::smsg_fmt(
-                0,
-                c"Executing command: \"%s\"",
-                &[message::FormatArg::from_ptr(if cmd.is_null() {
-                    shell.as_ptr().cast_mut().cast()
-                } else {
-                    cmd
-                })],
-            );
-            message::reovim_msg_putchar(10);
-            message::reovim_verbose_leave();
-        }
-        let mut time = 0;
-        if reovim_base::editor_globals::do_profiling() == PROF_YES {
-            time = crate::upcalls_features::reovim_upcall_feat_prof_child_enter();
-        }
-        let code = if shell.is_empty() {
-            message::emsg_cstr(reovim_base::errors::E_SHELLEMPTY);
-            -1
-        } else {
-            crate::upcalls_features::reovim_upcall_feat_tag_freematch();
-            os_call_shell(
-                (!cmd.is_null()).then(|| CStr::from_ptr(cmd.cast())),
-                flags,
-                (!extra.is_null()).then(|| CStr::from_ptr(extra.cast())),
-            )
-        };
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SHELL_ERROR, i64::from(code));
-        if reovim_base::editor_globals::do_profiling() == PROF_YES {
-            crate::upcalls_features::reovim_upcall_feat_prof_child_exit(time);
-        }
-        code
+/// Runs `cmd`, or the shell itself when there is none, and gives its exit code (`call_shell()`).
+pub fn reovim_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
+    let shell = reovim_base::option_values::SHELL.read();
+    if reovim_base::option_values::VERBOSE.get() > 3 {
+        message::reovim_verbose_enter();
+        message::smsg_fmt(
+            0,
+            c"Executing command: \"%s\"",
+            &[message::FormatArg::Str(cmd.unwrap_or(&shell))],
+        );
+        message::reovim_msg_putchar(10);
+        message::reovim_verbose_leave();
     }
+    let mut time = 0;
+    if reovim_base::editor_globals::do_profiling() == PROF_YES {
+        time = crate::upcalls_features::reovim_upcall_feat_prof_child_enter();
+    }
+    let code = if shell.is_empty() {
+        message::emsg_cstr(reovim_base::errors::E_SHELLEMPTY);
+        -1
+    } else {
+        crate::upcalls_features::reovim_upcall_feat_tag_freematch();
+        os_call_shell(cmd, flags, extra)
+    };
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SHELL_ERROR, i64::from(code));
+    if reovim_base::editor_globals::do_profiling() == PROF_YES {
+        crate::upcalls_features::reovim_upcall_feat_prof_child_exit(time);
+    }
+    code
 }
 fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
     let result = with_path_from_bytes(path.to_bytes(), read_temp_from_path);
@@ -227,19 +217,23 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
             message::emsg_cstr(reovim_base::errors::E_NOTMP);
             return ptr::null_mut();
         }
-        let command = reovim_filter_command(cmd, input, temp, false);
+        let command = reovim_filter_command(
+            CStr::from_ptr(cmd.cast()),
+            (!input.is_null()).then(|| CStr::from_ptr(input.cast())),
+            Some(CStr::from_ptr(temp.cast())),
+            false,
+        );
         reovim_base::editor_globals::set_no_check_timestamps(
             reovim_base::editor_globals::no_check_timestamps() + 1,
         );
         reovim_call_shell(
-            command,
+            Some(&command),
             SHELL_OPT_DO_OUT | SHELL_OPT_EXPAND | flags,
-            ptr::null_mut(),
+            None,
         );
         reovim_base::editor_globals::set_no_check_timestamps(
             reovim_base::editor_globals::no_check_timestamps() - 1,
         );
-        xfree(command.cast());
         let output = read_temp(CStr::from_ptr(temp.cast()), ret_len.as_mut());
         xfree(temp.cast());
         output

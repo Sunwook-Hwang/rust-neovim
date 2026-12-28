@@ -214,7 +214,15 @@ pub fn reovim_upcall_l4e_expand_findfunc(
 e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
 e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(&mut *a.cast()));
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
-e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_filter_command(
+    command: &core::ffi::CStr,
+    input: Option<&core::ffi::CStr>,
+    output: Option<&core::ffi::CStr>,
+    do_in: B,
+) -> std::ffi::CString {
+    csu::reovim_filter_command(command, input, output, do_in)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_eval_filename(
     text: &CStr,

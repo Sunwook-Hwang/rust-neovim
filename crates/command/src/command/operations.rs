@@ -7,7 +7,7 @@ use crate::{
     message::{emsg_cstr, msg_cstr},
     value::{abi_types::OperatorArguments, mbyte::Position},
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 
@@ -608,16 +608,7 @@ fn put(e: &mut ExCommand<'_>, indent: bool) {
     set_current_cursor_line(spec.line);
     let regname = e.regname;
     crate::value::window::host::check_cursor_col(curwin_live());
-    // SAFETY: A null register record makes `do_put` read `regname`.
-    unsafe {
-        super::ex_docmd_retired::do_put(
-            regname,
-            ptr::null_mut(),
-            spec.direction as i32,
-            1,
-            spec.flags,
-        )
-    };
+    super::ex_docmd_retired::do_put(regname, spec.direction as i32, 1, spec.flags);
 }
 
 pub(crate) fn reovim_ex_put(e: &mut ExCommand<'_>) {

@@ -50,7 +50,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
-    pub fn reovim_upcall_l4e_filter_command(a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_autowrite_all();
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_can_abandon(a: LiveBuffer<'_>, b: B) -> B;
@@ -133,6 +132,12 @@ unsafe extern "C-unwind" {
 unsafe extern "Rust" {
     /// Takes one window away from `args`.
     pub safe fn reovim_upcall_l4e_alist_unlink(args: &reovim_base::arglist::Args);
+    pub safe fn reovim_upcall_l4e_filter_command(
+        command: &core::ffi::CStr,
+        input: Option<&core::ffi::CStr>,
+        output: Option<&core::ffi::CStr>,
+        do_in: B,
+    ) -> std::ffi::CString;
     pub safe fn reovim_upcall_l4e_cmd_changedir_func(new_dir: Option<&CStr>, scope: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(name: &CStr, mode: N) -> N;
     /// Opens the report `path` of `--startuptime` for the process `process`.
@@ -798,6 +803,16 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_x_refuses_function(_: &Dict, _: &core::ffi::CStr) -> B {
         false
     }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_filter_command(
+        _: &core::ffi::CStr,
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+        _: B,
+    ) -> std::ffi::CString {
+        std::ffi::CString::default()
+    }
+
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_dump_userfunc_stats();
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
@@ -840,7 +855,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
-        reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
         reovim_upcall_l4e_skip_cmd_arg(*mut u8, B) -> *mut u8;
         reovim_upcall_l4e_undo_cmdmod(V);

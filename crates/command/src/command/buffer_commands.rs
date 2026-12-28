@@ -1,10 +1,7 @@
 //! Changed-buffer ownership, autowrite and command-list iteration.
 use super::{services::run_command, write_controller::check_own_overwrite};
 use crate::allocation::reovim_xfree;
-use core::{
-    ffi::{CStr, c_void},
-    mem, ptr,
-};
+use core::{ffi::CStr, mem, ptr};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_features::ex_command::ExCommand;
@@ -128,58 +125,46 @@ fn confirmed() -> bool {
 }
 /// Writes the buffer when 'autowrite' says so: 1 when it is written.
 pub(crate) fn reovim_cmd_autowrite(live_b: LiveBuffer<'_>, force: bool) -> i32 {
-    use crate::value::window::{WriteName, host};
-    let b = live_b.as_ptr();
-    // SAFETY: `live_b` is a live `buf_T` on the editor main thread.
-    unsafe {
-        if (!reovim_base::option_values::AUTOWRITE.get()
-            && !reovim_base::option_values::AUTOWRITEALL.get())
-            || !reovim_base::option_values::WRITE.get()
-            || super::ex_cmds_retired::bt_dontwrite(Some(live_b))
-            || (!force && live_b.read(buf::READONLY) != 0)
-            || live_b.text_ptr(buf::FULL_NAME).is_null()
-        {
-            return 0;
-        }
-        let held = BufferNumber::of(live_b);
-        let result = reovim_cmd_write_all(b, force);
-        if held.is_live() && host::is_buffer_changed(live_b) {
-            0
-        } else {
-            result
-        }
+    use crate::value::window::host;
+    if (!reovim_base::option_values::AUTOWRITE.get()
+        && !reovim_base::option_values::AUTOWRITEALL.get())
+        || !reovim_base::option_values::WRITE.get()
+        || super::ex_cmds_retired::bt_dontwrite(Some(live_b))
+        || (!force && live_b.read(buf::READONLY) != 0)
+        || live_b.text_ptr(buf::FULL_NAME).is_null()
+    {
+        return 0;
+    }
+    let held = BufferNumber::of(live_b);
+    let result = reovim_cmd_write_all(live_b, force);
+    if held.is_live() && host::is_buffer_changed(live_b) {
+        0
+    } else {
+        result
     }
 }
-/// # Safety
-/// Traversal follows Native restart semantics when autocommands delete a buffer.
-pub(crate) extern "C-unwind" fn reovim_cmd_autowrite_all() {
+pub(crate) fn reovim_cmd_autowrite_all() {
     use crate::value::window::{WriteName, host};
-    // SAFETY: Main-thread buffer list and write globals are initialized.
-    unsafe {
-        if (!reovim_base::option_values::AUTOWRITE.get()
-            && !reovim_base::option_values::AUTOWRITEALL.get())
-            || !reovim_base::option_values::WRITE.get()
+    if (!reovim_base::option_values::AUTOWRITE.get()
+        && !reovim_base::option_values::AUTOWRITEALL.get())
+        || !reovim_base::option_values::WRITE.get()
+    {
+        return;
+    }
+    let mut cur = host::firstbuf_live();
+    while let Some(live_b) = cur {
+        if host::is_buffer_changed(live_b)
+            && live_b.read(buf::READONLY) == 0
+            && !super::ex_cmds_retired::bt_dontwrite(Some(live_b))
         {
-            return;
-        }
-        let mut cur = host::firstbuf_live();
-        while let Some(live_b) = cur {
-            let b = live_b.as_ptr();
-            if host::is_buffer_changed(live_b)
-                && live_b.read(buf::READONLY) == 0
-                && !super::ex_cmds_retired::bt_dontwrite(reovim_base::typed_refs::LiveBuffer::find(
-                    b,
-                ))
-            {
-                let held = BufferNumber::of(live_b);
-                reovim_cmd_write_all(b, false);
-                if !held.is_live() {
-                    cur = host::firstbuf_live();
-                    continue;
-                }
+            let held = BufferNumber::of(live_b);
+            reovim_cmd_write_all(live_b, false);
+            if !held.is_live() {
+                cur = host::firstbuf_live();
+                continue;
             }
-            cur = live_b.next();
         }
+        cur = live_b.next();
     }
 }
 fn count_named_changed_buffers() -> usize {
@@ -229,68 +214,64 @@ pub(crate) fn reovim_cmd_check_changed(live_b: LiveBuffer<'_>, flags: i32) -> bo
 }
 /// Asks whether to save the changes of the buffer, and does what the user says.
 pub(crate) fn reovim_cmd_dialog_changed(live_b: LiveBuffer<'_>, all: bool) {
-    use crate::value::window::{WriteName, host};
-    let b = live_b.as_ptr();
-    // SAFETY: `live_b` is a live `buf_T` on the editor main thread; buffer numbers guard reentry.
-    unsafe {
-        let mut text = [0u8; 1000];
-        // A "yes" to one overwrite question holds for the buffers after it.
-        let mut force = false;
-        let name =
-            (!live_b.text_ptr(buf::FNAME).is_null()).then(|| live_b.read_cstr_bytes(buf::FNAME));
-        format_dialog_message_slice(&mut text, b"Save changes to \"", name.as_deref(), b"\"?");
-        let prompt = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
-        let buffer = BufferNumber::of(live_b);
-        let answer = buffer_dialog(all, prompt);
-        // Code that ran while the dialog was open can have wiped the buffer out.
-        let Some(live_b) = buffer.get() else {
-            return;
-        };
-        match answer {
-            2 => {
-                let empty = live_b.text_ptr(buf::FNAME).is_null();
-                if empty {
-                    crate::value::window::buf_set_name_checked(live_b.number(), Some(c"Untitled"));
-                }
-                if check_own_overwrite(force, buffer).is_some()
-                    && reovim_cmd_write_all(b, false) == 1
-                {
-                    return;
-                }
-                if empty && let Some(mut live_mut) = buffer.get_mut() {
-                    drop(live_mut.take_names());
-                }
+    use crate::value::window::host;
+    let mut text = [0u8; 1000];
+    // A "yes" to one overwrite question holds for the buffers after it.
+    let mut force = false;
+    let name = (!live_b.text_ptr(buf::FNAME).is_null()).then(|| live_b.read_cstr_bytes(buf::FNAME));
+    format_dialog_message_slice(&mut text, b"Save changes to \"", name.as_deref(), b"\"?");
+    let prompt = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
+    let buffer = BufferNumber::of(live_b);
+    let answer = buffer_dialog(all, prompt);
+    // Code that ran while the dialog was open can have wiped the buffer out.
+    let Some(live_b) = buffer.get() else {
+        return;
+    };
+    match answer {
+        2 => {
+            let empty = live_b.text_ptr(buf::FNAME).is_null();
+            if empty {
+                crate::value::window::buf_set_name_checked(live_b.number(), Some(c"Untitled"));
             }
-            3 => crate::storage::change::reovim_change_unchanged(live_b, true, false),
-            5 => {
-                let mut cur = host::firstbuf_live();
-                while let Some(live_p) = cur {
-                    if host::is_buffer_changed(live_p)
-                        && !live_p.text_ptr(buf::FULL_NAME).is_null()
-                        && live_p.read(buf::READONLY) == 0
-                    {
-                        let held = BufferNumber::of(live_p);
-                        if !live_p.text_ptr(buf::FNAME).is_null()
-                            && let Some(granted) = check_own_overwrite(force, held)
-                        {
-                            force = granted;
-                            reovim_cmd_write_all(live_p.as_ptr(), false);
-                        }
-                        if !held.is_live() {
-                            cur = host::firstbuf_live();
-                            continue;
-                        }
-                    }
-                    cur = live_p.next();
-                }
+            if check_own_overwrite(force, buffer).is_some()
+                && let Some(live_b) = buffer.get()
+                && reovim_cmd_write_all(live_b, false) == 1
+            {
+                return;
             }
-            6 => {
-                for live_p in host::buffers_live_iter() {
-                    crate::storage::change::reovim_change_unchanged(live_p, true, false);
-                }
+            if empty && let Some(mut live_mut) = buffer.get_mut() {
+                drop(live_mut.take_names());
             }
-            _ => {}
         }
+        3 => crate::storage::change::reovim_change_unchanged(live_b, true, false),
+        5 => {
+            let mut cur = host::firstbuf_live();
+            while let Some(live_p) = cur {
+                if host::is_buffer_changed(live_p)
+                    && !live_p.text_ptr(buf::FULL_NAME).is_null()
+                    && live_p.read(buf::READONLY) == 0
+                {
+                    let held = BufferNumber::of(live_p);
+                    if !live_p.text_ptr(buf::FNAME).is_null()
+                        && let Some(granted) = check_own_overwrite(force, held)
+                    {
+                        force = granted;
+                        reovim_cmd_write_all(live_p, false);
+                    }
+                    if !held.is_live() {
+                        cur = host::firstbuf_live();
+                        continue;
+                    }
+                }
+                cur = live_p.next();
+            }
+        }
+        6 => {
+            for live_p in host::buffers_live_iter() {
+                crate::storage::change::reovim_change_unchanged(live_p, true, false);
+            }
+        }
+        _ => {}
     }
 }
 /// Asks whether the terminal may be closed.
@@ -319,16 +300,14 @@ fn push_unique_buf_nr(numbers: &mut Vec<i32>, number: i32) {
         numbers.push(number);
     }
 }
-/// # Safety
-/// Buffer names and line count are reread before entering the Native write service.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, force: bool) -> i32 {
+/// Writes the whole buffer to its own file (`buf_write_all()`).
+pub(crate) fn reovim_cmd_write_all(buffer: LiveBuffer<'_>, force: bool) -> i32 {
     use crate::value::window::{WriteName, host};
     let old = host::curbuf_live().map(LiveBuffer::raw);
-    let live_b = LiveBufferMut::find(b).expect("write_all buf non-null");
-    let last = live_b.as_ref().line_count();
-    let shown = WriteName::shown(live_b.as_ref());
+    let last = buffer.line_count();
+    let shown = WriteName::shown(buffer);
     let result = super::ex_cmds_retired::buf_write(
-        live_b,
+        buffer.to_mut(),
         WriteName::BufferFull,
         Some(shown),
         1,
@@ -548,54 +527,45 @@ enum ScriptHostOp {
 }
 
 fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
-    // SAFETY: The argument and the path are NUL-terminated; the provider takes over the list.
-    unsafe {
-        if !matches!(op, ScriptHostOp::Execute) && e.skip != 0 {
-            return;
-        }
-        let method = match op {
-            ScriptHostOp::Execute => {
-                let Some(script) = crate::completion::reovim_script_get(e) else {
-                    return;
-                };
-                let args = crate::value::List::alloc_new(3);
-                args.append_bytes(&script);
-                args.append_number(i64::from(e.line1));
-                args.append_number(i64::from(e.line2));
-                (c"execute", args)
-            }
-            ScriptHostOp::File => {
-                let mut path = [0u8; 4096];
-                assert!(id(15) as usize <= path.len());
-                super::ex_cmds_retired::reovim_buffer_full_name(
-                    e.arg_cstr().as_ptr().cast_mut().cast(),
-                    path.as_mut_ptr(),
-                    id(15) as usize,
-                    false,
-                );
-                let args = crate::value::List::alloc_new(3);
-                args.append_text(CStr::from_bytes_until_nul(&path).ok());
-                args.append_number(i64::from(e.line1));
-                args.append_number(i64::from(e.line2));
-                (c"execute_file", args)
-            }
-            ScriptHostOp::Range => {
-                let args = crate::value::List::alloc_new(3);
-                args.append_number(i64::from(e.line1));
-                args.append_number(i64::from(e.line2));
-                args.append_text(e.has_argument().then(|| e.arg_cstr()));
-                (c"do_range", args)
-            }
-        };
-        let args = crate::value::owned::OwnedList::share(method.1);
-        let method = method.0;
-        crate::value::expression::evaluator::provider::provider_call(
-            name,
-            Some(method),
-            Some(&args),
-            true,
-        );
+    if !matches!(op, ScriptHostOp::Execute) && e.skip != 0 {
+        return;
     }
+    let method = match op {
+        ScriptHostOp::Execute => {
+            let Some(script) = crate::completion::reovim_script_get(e) else {
+                return;
+            };
+            let args = crate::value::List::alloc_new(3);
+            args.append_bytes(&script);
+            args.append_number(i64::from(e.line1));
+            args.append_number(i64::from(e.line2));
+            (c"execute", args)
+        }
+        ScriptHostOp::File => {
+            let mut path = [0u8; 4096];
+            crate::paths::native::write_full_name(e.arg_cstr(), &mut path[..id(15) as usize]);
+            let args = crate::value::List::alloc_new(3);
+            args.append_text(CStr::from_bytes_until_nul(&path).ok());
+            args.append_number(i64::from(e.line1));
+            args.append_number(i64::from(e.line2));
+            (c"execute_file", args)
+        }
+        ScriptHostOp::Range => {
+            let args = crate::value::List::alloc_new(3);
+            args.append_number(i64::from(e.line1));
+            args.append_number(i64::from(e.line2));
+            args.append_text(e.has_argument().then(|| e.arg_cstr()));
+            (c"do_range", args)
+        }
+    };
+    let args = crate::value::owned::OwnedList::share(method.1);
+    let method = method.0;
+    crate::value::expression::evaluator::provider::provider_call(
+        name,
+        Some(method),
+        Some(&args),
+        true,
+    );
 }
 pub(crate) fn reovim_ex_ruby(e: &mut ExCommand<'_>) {
     script_host_invoke(c"ruby", e, ScriptHostOp::Execute);

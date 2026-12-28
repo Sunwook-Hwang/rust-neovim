@@ -11,7 +11,7 @@ use crate::{
     },
     runtime_rs::uv::fs,
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
 use std::io::Read as _;
 use std::path::Path;
@@ -436,14 +436,14 @@ pub fn os_expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames>
         let shell = shell_option.to_bytes();
         let name_cstr = CStr::from_ptr(name.cast());
         let style = style(&pat_slices, shell);
-        let (mut cmd, background) = command(&pat_slices, style, name_cstr.to_bytes(), flags, shell);
+        let (cmd, background) = command(&pat_slices, style, name_cstr.to_bytes(), flags, shell);
         let extra = match shell_expand_extra_arg(style, has_dollar_in_patterns(&pat_slices)) {
-            ShellExpandExtraArg::PrintNoGlob => c"-G".as_ptr().cast_mut().cast(),
-            ShellExpandExtraArg::GlobNoExpand => c"-f".as_ptr().cast_mut().cast(),
-            ShellExpandExtraArg::None => ptr::null_mut(),
+            ShellExpandExtraArg::PrintNoGlob => Some(c"-G"),
+            ShellExpandExtraArg::GlobNoExpand => Some(c"-f"),
+            ShellExpandExtraArg::None => None,
         };
         let opts = shell_expand_opts(flags);
-        let code = reovim_call_shell(cmd.as_mut_ptr(), opts, extra);
+        let code = reovim_call_shell(CStr::from_bytes_until_nul(&cmd).ok(), opts, extra);
         if background {
             reovim_os_delay(10, true);
         }

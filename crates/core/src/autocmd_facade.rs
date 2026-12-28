@@ -68,12 +68,8 @@ pub mod context {
 
 pub mod groups {
     use super::ue;
-    use core::ffi::c_void;
 
-    pub unsafe fn reovim_autocmd_group_exists(name: *const u8, _host: *const c_void) -> bool {
-        // SAFETY: Caller passes a valid NUL-terminated augroup name on the main thread.
-        unsafe { ue::reovim_upcall_ev_ac_augroup_exists(name) }
-    }
+    pub use ue::reovim_upcall_ev_ac_augroup_exists as reovim_autocmd_group_exists;
 
     pub fn reovim_autocmd_event_no_group(
         index: i32,

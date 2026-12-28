@@ -1,12 +1,12 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
 use super::line_pattern::LastPattern;
-use crate::allocation::{reovim_xfree, reovim_xmalloc};
+use crate::allocation::reovim_xfree;
 use crate::value::ex_command::VimgrepPattern;
 use core::{
     cell::RefCell,
     ffi::{CStr, c_void},
-    ptr, slice,
+    slice,
 };
 use reovim_base::change_list::ExtraFields;
 use std::ffi::CString;
@@ -481,44 +481,34 @@ pub(crate) fn reovim_filter_has_previous() -> i32 {
 /// # Safety
 /// Shell globals and input strings remain readable across Native allocation callbacks.
 pub(crate) fn reovim_filter_command(
-    cmd: *mut u8,
-    input: *mut u8,
-    output: *mut u8,
+    cmd: &CStr,
+    input: Option<&CStr>,
+    output: Option<&CStr>,
     do_in: bool,
-) -> *mut u8 {
-    // SAFETY: `cmd` and shell globals are NUL-terminated; `input` and `output` are NULL or NUL-terminated.
-    unsafe {
-        let shell = reovim_base::option_values::SHELL.read();
-        let tail_ptr =
-            super::ex_cmds_retired::invocation_path_tail(shell.as_ptr().cast(), ptr::null_mut());
-        let shell_tail = CStr::from_ptr(tail_ptr.cast()).to_bytes();
-        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        let input_bytes = (!input.is_null()).then(|| CStr::from_ptr(input.cast()).to_bytes());
-        let output_bytes = (!output.is_null()).then(|| CStr::from_ptr(output.cast()).to_bytes());
-        let shell_redir = reovim_base::option_values::SHELLREDIR.read();
-        let shell_redir = shell_redir.to_bytes();
-        let shell = FilterShell::detect(shell_tail, cfg!(unix));
-        let pipe_offset = if matches!(shell, FilterShell::NonUnix)
-            && reovim_base::option_values::SHELLQUOTE.first_byte() == 0
-        {
-            find_filter_pipe_offset(cmd_bytes, reovim_base::text::rem_backslash)
-        } else {
-            None
-        };
-        let built = build_filter_command_bytes(FilterCommandSpec {
-            shell,
-            cmd: cmd_bytes,
-            input: input_bytes,
-            output: output_bytes,
-            shell_redir,
-            pipe_offset,
-            do_in,
-        });
-        let buf = reovim_xmalloc(built.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(built.as_ptr(), buf, built.len());
-        *buf.add(built.len()) = 0;
-        buf
-    }
+) -> CString {
+    let shell = reovim_base::option_values::SHELL.read();
+    let shell_tail = crate::paths::native::invocation_tail(shell.to_bytes());
+    let cmd_bytes = cmd.to_bytes();
+    let shell_redir = reovim_base::option_values::SHELLREDIR.read();
+    let shell_redir = shell_redir.to_bytes();
+    let shell = FilterShell::detect(shell_tail, cfg!(unix));
+    let pipe_offset = if matches!(shell, FilterShell::NonUnix)
+        && reovim_base::option_values::SHELLQUOTE.first_byte() == 0
+    {
+        find_filter_pipe_offset(cmd_bytes, reovim_base::text::rem_backslash)
+    } else {
+        None
+    };
+    let built = build_filter_command_bytes(FilterCommandSpec {
+        shell,
+        cmd: cmd_bytes,
+        input: input.map(CStr::to_bytes),
+        output: output.map(CStr::to_bytes),
+        shell_redir,
+        pipe_offset,
+        do_in,
+    });
+    CString::new(built).expect("each part is a text without a NUL")
 }
 
 #[cfg(test)]

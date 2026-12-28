@@ -181,7 +181,10 @@ e!(safe reovim_upcall_l5i_compl_status_adding, () -> B, icr::compl_status_adding
 e!(safe reovim_upcall_l5i_compl_interrupted, () -> B, icr::ins_compl_interrupted());
 e!(safe reovim_upcall_l5i_compl_ctrl_x_not_default, () -> B, icr::ctrl_x_mode_not_default());
 e!(safe reovim_upcall_l5i_compl_check_keys, (a: N, b: B), icr::ins_compl_check_keys(a, b));
-e!(safe reovim_upcall_l5i_dig_get_for_char, (a: N) -> *mut u8, idr::get_digraph_for_char(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_dig_get_for_char(character: N) -> Option<[u8; 2]> {
+    super::digraph::digraph_of(character)
+}
 e!(safe reovim_upcall_l5i_dig_keymap_init, () -> *mut u8, idr::keymap_init());
 e!(safe reovim_upcall_l5i_dig_list, (a: B), idr::listdigraphs(a));
 #[unsafe(no_mangle)]
@@ -239,9 +242,15 @@ pub use im::reovim_expand_mappings as reovim_upcall_l5i_map_expand;
 e!(safe reovim_upcall_l5i_map_langmap_init, (), im::reovim_langmap_init());
 e!(safe reovim_upcall_l5i_map_langmap_adjust_mb, (a: N) -> N, im::reovim_langmap_adjust_mb(a));
 e!(safe reovim_upcall_l5i_reg_do_execreg, (a: N, b: N, c: N, d: N) -> N, irr::entry_do_execreg(a, b, c, d));
-e!(reovim_upcall_l5i_reg_do_put, (a: N, b: V, c: N, d: N, e: N), irr::entry_do_put(a, b.cast(), c, d, e));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_do_put(name: N, direction: N, count: N, flags: N) {
+    ir::put::do_put(name, None, direction, count, flags);
+}
 e!(safe reovim_upcall_l5i_reg_op_yank, (operator: &mut OperatorArguments, b: B) -> B, inp::register::op_yank(operator, b));
-e!(reovim_upcall_l5i_reg_set_expr_line, (a: *mut u8), irr::entry_set_expr_line(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_set_expr_line(line: Option<&[u8]>) {
+    ir::set_expression(line);
+}
 e!(safe reovim_upcall_l5i_reg_valid_yank, (a: N, b: B) -> B, irr::entry_valid_yank_reg(a, b));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_reg_write_contents(register: N, text: &[u8], append: B) {

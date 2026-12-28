@@ -15,7 +15,7 @@ use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
-use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
+use reovim_state::typed_refs::{LiveWindow, win};
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,17 +393,14 @@ pub(crate) fn reovim_ex_bunload(e: &mut ExCommand<'_>) {
     e.set_error_text(error);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
-    if let Some(saved_ref) = WindowRef::from_raw(saved)
+    if let Some(saved) = LiveWindow::find(saved)
         && let Some(cur) = crate::value::window::host::curwin_live()
-        && cur.raw() != saved_ref
-        && super::ex_docmd_retired::win_valid(saved_ref.as_ptr())
+        && cur != saved
+        && super::ex_docmd_retired::win_valid(saved.as_ptr())
     {
         super::ex_docmd_retired::validate_cursor(cur);
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur, id(17));
-        // SAFETY: `saved_ref` passed `win_valid` on the editor main thread.
-        unsafe {
-            super::ex_docmd_retired::win_enter(saved_ref.as_ptr(), true);
-        }
+        crate::value::window::control::enter(saved);
     }
     reovim_base::editor_globals::set_g_do_tagpreview(0);
 }
@@ -455,30 +452,20 @@ pub(crate) fn reovim_ex_only(e: &mut ExCommand<'_>) {
 }
 pub(crate) fn reovim_ex_resize(e: &mut ExCommand<'_>) {
     use crate::value::window::host;
-    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; `split` global is initialized.
-    unsafe {
-        let e = &*e;
-        let Some(win_ref) = (if e.addr_count > 0 {
-            window_number(e.line2)
-        } else {
-            host::curwin_live()
-        }) else {
-            return;
-        };
-        let arg_bytes = e.arg();
-        if self::split() & id(15) != 0 {
-            let n = compute_resize_target(arg_bytes, win_ref.width(), host::columns_val());
-            super::ex_docmd_retired::win_setwidth_win(
-                n,
-                reovim_base::typed_refs::LiveWindowMut::from_raw(win_ref.as_ptr()),
-            );
-        } else {
-            let n = compute_resize_target(arg_bytes, win_ref.height(), host::rows_val() - 1);
-            super::ex_docmd_retired::win_setheight_win(
-                n,
-                reovim_base::typed_refs::LiveWindowMut::from_raw(win_ref.as_ptr()),
-            );
-        }
+    let Some(win_ref) = (if e.addr_count > 0 {
+        window_number(e.line2)
+    } else {
+        host::curwin_live()
+    }) else {
+        return;
+    };
+    let arg_bytes = e.arg();
+    if self::split() & id(15) != 0 {
+        let n = compute_resize_target(arg_bytes, win_ref.width(), host::columns_val());
+        super::ex_docmd_retired::win_setwidth_win(n, Some(win_ref.to_mut()));
+    } else {
+        let n = compute_resize_target(arg_bytes, win_ref.height(), host::rows_val() - 1);
+        super::ex_docmd_retired::win_setheight_win(n, Some(win_ref.to_mut()));
     }
 }
 pub(crate) fn reovim_ex_winsize(e: &mut ExCommand<'_>) {

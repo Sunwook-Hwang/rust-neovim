@@ -53,7 +53,10 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_augroup_del, ar::augroup_del, (name: *const u8, stupid_legacy_mode: bool));
     ac_export!(reovim_upcall_ev_ac_augroup_find, ar::augroup_find, (name: *const u8) -> i32);
     ac_export!(safe reovim_upcall_ev_ac_augroup_name, ar::augroup_name, (group: i32) -> *mut u8);
-    ac_export!(reovim_upcall_ev_ac_augroup_exists, ar::augroup_exists, (name: *const u8) -> bool);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_augroup_exists(name: &core::ffi::CStr) -> bool {
+        crate::autocmd::groups::group_exists(name)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_do_augroup(name: &core::ffi::CStr, delete: bool) {
         crate::autocmd::commands::group(name, delete);
@@ -87,7 +90,14 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_do_all_autocmd_events, ar::do_all_autocmd_events, (pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_event, ar::do_autocmd_event, (event: i32, pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_autocmd_register, ar::autocmd_register, (id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool, desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32);
-    ac_export!(reovim_upcall_ev_ac_do_doautocmd, ar::do_doautocmd, (arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_doautocmd(
+        arg: &core::ffi::CStr,
+        message: bool,
+        did: Option<&mut bool>,
+    ) -> i32 {
+        crate::autocmd::dispatch::reovim_autocmd_do(arg, message, did)
+    }
     ac_export!(safe reovim_upcall_ev_ac_aucmd_prepbuf, crate::autocmd::context::aucmd_prepbuf, (aco: &mut AutoCommandSave, buf: LiveBuffer<'_>));
     ac_export!(safe reovim_upcall_ev_ac_aucmd_restbuf, crate::autocmd::context::aucmd_restbuf, (aco: &mut AutoCommandSave));
     ac_export!(reovim_upcall_ev_ac_aucmd_defer, ar::aucmd_defer, (event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject));

@@ -576,6 +576,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     }
 }
 
+/// `:preserve`.
+pub fn preserve_command(b: &mut LiveBufferMut<'_>) {
+    preserve(b, true, true, false);
+}
+
 pub(crate) fn preserve_before_write(b: &mut LiveBufferMut<'_>, fsync: bool) {
     preserve(b, false, fsync, true);
 }

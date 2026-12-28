@@ -7,6 +7,14 @@
 use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
+// SAFETY: Each is defined with this signature in the crate that owns it (`upcall_checks_*`).
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6s_setcursor_mayforce(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        force: bool,
+    );
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6s_redraw_later(window: LiveWindow<'_>, kind: i32);
@@ -44,7 +52,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6s_screen_resize(width: i32, height: i32);
     pub safe fn reovim_upcall_l6s_update_screen() -> i32;
     pub safe fn reovim_upcall_l6s_setcursor();
-    pub fn reovim_upcall_l6s_setcursor_mayforce(win: *mut c_void, force: bool);
     pub safe fn reovim_upcall_l6s_show_cursor_info_later(force: bool);
     pub safe fn reovim_upcall_l6s_skip_showmode() -> bool;
     pub safe fn reovim_upcall_l6s_showmode() -> i32;
@@ -62,6 +69,13 @@ unsafe extern "C-unwind" {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6s_setcursor_mayforce(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
+        _: bool,
+    ) {
+    }
+
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6s_check_screensize();
         reovim_upcall_l6s_clear();
@@ -87,7 +101,6 @@ mod link_test_stubs {
         reovim_upcall_l6s_screen_resize(i32, i32);
         reovim_upcall_l6s_set_must_redraw(i32);
         reovim_upcall_l6s_setcursor();
-        reovim_upcall_l6s_setcursor_mayforce(*mut c_void, bool);
         reovim_upcall_l6s_show_cursor_info_later(bool);
         reovim_upcall_l6s_showmode() -> i32;
         reovim_upcall_l6s_skip_showmode() -> bool;

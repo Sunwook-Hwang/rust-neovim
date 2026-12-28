@@ -765,7 +765,7 @@ fn format_findfunc_error(more: bool, pattern: &[u8]) -> Option<std::ffi::CString
 }
 
 /// Invokes `'findfunc'` for `pattern` and returns the 1-based `count`-th match as NUL-terminated bytes.
-pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> *mut u8 {
+pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> Option<CString> {
     let mut pat_buf = Vec::with_capacity(pattern.len() + 1);
     pat_buf.extend_from_slice(pattern);
     pat_buf.push(0);
@@ -776,12 +776,13 @@ pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> *mut u8 {
         if let Some(msg) = format_findfunc_error(n != 0, pattern) {
             emsg_cstr(&msg);
         }
-        return ptr::null_mut();
+        return None;
     }
-    list.as_ref()
+    let text = list
+        .as_ref()
         .and_then(|list| list.find(count - 1))
-        .and_then(|found| TypvalRef::from_ref(found).as_str_bytes())
-        .map_or(ptr::null_mut(), crate::value::duplicate_bytes)
+        .and_then(|found| TypvalRef::from_ref(found).as_str_bytes())?;
+    CString::new(text).ok()
 }
 pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *const u8 {
     let buffer = CallbackOwner::Buffer(BufferNumber::of(optset.buffer.as_ref()));

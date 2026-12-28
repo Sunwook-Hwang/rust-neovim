@@ -174,7 +174,7 @@ pub(super) fn reovim_diff_file(io: &mut Io, h: &Files) -> bool {
         );
         append_redir(&mut cmd, path(*h.redirect), path(out));
         crate::autocmd::block_autocmds();
-        call_shell(cmd.as_mut_ptr(), 13, ptr::null_mut());
+        call_shell(CStr::from_bytes_until_nul(&cmd).ok(), 13, None);
         crate::autocmd::unblock_autocmds();
         true
     }

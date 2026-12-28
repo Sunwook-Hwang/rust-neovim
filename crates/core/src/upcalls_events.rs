@@ -18,6 +18,12 @@ use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 unsafe extern "Rust" {
     /// Makes `buffer` the terminal of the job behind the channel, when that is there.
     pub safe fn reovim_upcall_ev_ch_terminal_alloc_native(buffer: LiveBufferMut<'_>, channel: u64);
+    pub safe fn reovim_upcall_ev_ac_augroup_exists(name: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_ev_ac_do_doautocmd(
+        arg: &core::ffi::CStr,
+        message: bool,
+        did: Option<&mut bool>,
+    ) -> i32;
     /// Opens the channel of the standard input and output.
     pub safe fn reovim_upcall_ev_ch_from_stdio_native(
         rpc_mode: bool,
@@ -55,7 +61,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_augroup_del(name: *const u8, stupid_legacy_mode: bool);
     pub fn reovim_upcall_ev_ac_augroup_find(name: *const u8) -> i32;
     pub safe fn reovim_upcall_ev_ac_augroup_name(group: i32) -> *mut u8;
-    pub fn reovim_upcall_ev_ac_augroup_exists(name: *const u8) -> bool;
     pub safe fn reovim_upcall_ev_ac_free_all_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
     pub fn reovim_upcall_ev_ac_event_name2nr(start: *const u8, end: *mut *mut u8) -> i32;
@@ -91,11 +96,6 @@ unsafe extern "C-unwind" {
         desc: *const u8,
         handler_cmd: *const u8,
         handler_fn: *mut Callback,
-    ) -> i32;
-    pub fn reovim_upcall_ev_ac_do_doautocmd(
-        arg_start: *mut u8,
-        do_msg: bool,
-        did_something: *mut bool,
     ) -> i32;
     /// Makes `buf` the current buffer, in a window that shows it or in a temporary one.
     pub safe fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: &mut AutoCommandSave, buf: LiveBuffer<'_>);
@@ -354,6 +354,20 @@ mod test_stubs {
         None
     }
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_doautocmd(
+        _: &core::ffi::CStr,
+        _: bool,
+        _: Option<&mut bool>,
+    ) -> i32 {
+        1
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_augroup_exists(_: &core::ffi::CStr) -> bool {
+        false
+    }
+
     macro_rules! stub_zero {
         (safe: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[unsafe(no_mangle)]
@@ -378,7 +392,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_augroup_add(*const u8) -> i32;
         reovim_upcall_ev_ac_augroup_del(*const u8, bool);
         reovim_upcall_ev_ac_augroup_find(*const u8) -> i32;
-        reovim_upcall_ev_ac_augroup_exists(*const u8) -> bool;
         reovim_upcall_ev_ac_event_name2nr(*const u8, *mut *mut u8) -> i32;
         reovim_upcall_ev_ac_event_name2nr_str(ApiString) -> i32;
         reovim_upcall_ev_ac_event_ignored(i32, *mut u8) -> bool;
@@ -386,7 +399,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_all_autocmd_events(*const u8, bool, i32, *const u8, bool, i32);
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;
-        reovim_upcall_ev_ac_do_doautocmd(*mut u8, bool, *mut bool) -> i32;
         reovim_upcall_ev_ac_aucmd_defer(i32, *mut u8, *mut u8, i32, *mut c_void, *mut c_void, *mut ApiObject);
         reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
         reovim_upcall_ev_ac_au_exists(*const u8) -> bool;

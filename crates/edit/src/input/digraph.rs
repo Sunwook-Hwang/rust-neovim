@@ -76,13 +76,7 @@ pub(crate) fn evaluate_string(
     join: bool,
     simple: bool,
 ) -> Option<std::ffi::CString> {
-    let text = crate::value::expression::evaluator::lifecycle::eval_to_string(source, join, simple);
-    // SAFETY: the text is null or a NUL-terminated one that is ours.
-    unsafe {
-        let owned = (!text.is_null()).then(|| CStr::from_ptr(text.cast()).to_owned());
-        crate::input::free(text.cast());
-        owned
-    }
+    crate::value::expression::evaluator::lifecycle::eval_to_text(source, join, simple)
 }
 fn find_digraph_exact(
     first: i32,
@@ -238,13 +232,16 @@ pub fn reovim_do_digraph(character: i32) -> i32 {
         s.do_digraph(character, enabled, retired::K_BS, &retired::DIGRAPHDEFAULT)
     })
 }
+/// The two characters that `:digraphs` and `ga` show for `character`.
+pub(crate) fn digraph_of(character: i32) -> Option<[u8; 2]> {
+    DIGRAPH_STATE
+        .with_borrow(|s| s.find_for_char(character, &retired::DIGRAPHDEFAULT))
+        .map(|(first, second)| [first, second])
+}
 pub fn reovim_get_digraph_for_char(character: i32) -> *mut u8 {
-    if let Some((first, second)) =
-        DIGRAPH_STATE.with_borrow(|s| s.find_for_char(character, &retired::DIGRAPHDEFAULT))
-    {
-        return retired::store_digraph_result(first, second);
-    }
-    ptr::null_mut()
+    digraph_of(character).map_or(ptr::null_mut(), |[first, second]| {
+        retired::store_digraph_result(first, second)
+    })
 }
 fn read_key() -> i32 {
     let _guard = reovim_base::live_state::UnmappedKeys::enter();

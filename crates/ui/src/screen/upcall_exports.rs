@@ -141,7 +141,13 @@ upcall_export!(safe reovim_upcall_l6s_redrawing, () -> bool, super::reovim_redra
 upcall_export!(safe reovim_upcall_l6s_screen_resize, (width: i32, height: i32), super::reovim_screen_resize(width, height));
 upcall_export!(safe reovim_upcall_l6s_update_screen, () -> i32, super::update_screen());
 upcall_export!(safe reovim_upcall_l6s_setcursor, (), super::setcursor());
-upcall_export!(reovim_upcall_l6s_setcursor_mayforce, (win: *mut c_void, force: bool), super::reovim_setcursor_mayforce(win, force));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6s_setcursor_mayforce(
+    window: reovim_base::typed_refs::LiveWindow<'_>,
+    force: bool,
+) {
+    super::setcursor_mayforce_live(window, force);
+}
 upcall_export!(safe reovim_upcall_l6s_show_cursor_info_later, (force: bool), super::show_cursor_info_later(force));
 upcall_export!(safe reovim_upcall_l6s_skip_showmode, () -> bool, super::reovim_skip_showmode());
 upcall_export!(safe reovim_upcall_l6s_showmode, () -> i32, super::showmode());

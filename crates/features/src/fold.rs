@@ -1136,11 +1136,8 @@ fn delete_fold(window: LiveWindow<'_>, start: i32, end: i32, recursive: bool, vi
         && let Some(buffer) = window.buffer()
     {
         let count = i64::from(last_line - first_line);
-        // SAFETY: `buffer` is the live buffer of `window`.
-        unsafe {
-            retired::changed_lines(buffer.as_ptr(), first_line, 0, last_line, 0, false);
-            self::retired::buf_updates_send_changes(buffer.as_ptr(), first_line, count, count);
-        }
+        retired::changed_lines(buffer.as_ptr(), first_line, 0, last_line, 0, false);
+        self::retired::buf_updates_send_changes(buffer.to_mut(), first_line, count, count);
     }
 }
 fn truncate_safe(fold: &mut Fold, end: i32, insert_mode: bool) -> bool {
@@ -1730,13 +1727,9 @@ fn create_markers(w: LiveWindow<'_>, start: Position, end: Position) {
     let (start_marker, end_marker) = (markers.start(), markers.end());
     add_marker(buffer, start, start_marker);
     add_marker(buffer, end, end_marker);
-    let buf_ptr = buffer.as_ptr();
     let count = i64::from(1 + end.line - start.line);
-    // SAFETY: `buf_ptr` is a live `buf_T` and `[start.line, end.line]` is the modified span.
-    unsafe {
-        retired::changed_lines(buf_ptr, start.line, 0, end.line, 0, false);
-        self::retired::buf_updates_send_changes(buf_ptr, start.line, count, count);
-    }
+    retired::changed_lines(buffer.as_ptr(), start.line, 0, end.line, 0, false);
+    self::retired::buf_updates_send_changes(buffer.to_mut(), start.line, count, count);
 }
 fn delete_markers(w: LiveWindow<'_>, fold: &Fold, recursive: bool, offset: i32) {
     if recursive {

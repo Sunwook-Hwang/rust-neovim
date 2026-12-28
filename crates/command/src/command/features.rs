@@ -133,10 +133,12 @@ pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
 
 pub(crate) fn reovim_ex_doautocmd(e: &mut ExCommand<'_>) {
     let nomodeline = reovim_base::text::strip_nomodeline_prefix(e.arg());
-    let arg = e.arg_start().wrapping_add(nomodeline.unwrap_or(0));
     let mut did = false;
-    // SAFETY: `arg` is the NUL-terminated argument after its `<nomodeline>`.
-    unsafe { crate::command::ex_docmd_retired::do_doautocmd(arg, false, &raw mut did) };
+    crate::command::ex_docmd_retired::do_doautocmd(
+        &e.arg_cstr()[nomodeline.unwrap_or(0)..],
+        false,
+        Some(&mut did),
+    );
     if nomodeline.is_none() && did {
         crate::value::window::frame::do_modelines(0);
     }

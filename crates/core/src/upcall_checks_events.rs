@@ -42,7 +42,8 @@ check_upcall_ev!(reovim_upcall_ev_ac_augroup_add, (*const u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_del, (*const u8, bool));
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_find, (*const u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_name, (i32) -> *mut u8);
-check_upcall_ev!(reovim_upcall_ev_ac_augroup_exists, (*const u8) -> bool);
+const _: fn(&core::ffi::CStr) -> bool =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_augroup_exists;
 check_upcall_ev!(reovim_upcall_ev_ac_free_all_autocmds, ());
 check_upcall_ev!(reovim_upcall_ev_ac_is_aucmd_win, (*mut c_void) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_event_name2nr, (*const u8, *mut *mut u8) -> i32);
@@ -59,7 +60,8 @@ check_upcall_ev!(
 );
 check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd_event, (i32, *const u8, bool, i32, *const u8, bool, i32) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_register, (i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32);
-check_upcall_ev!(reovim_upcall_ev_ac_do_doautocmd, (*mut u8, bool, *mut bool) -> i32);
+const _: fn(&core::ffi::CStr, bool, Option<&mut bool>) -> i32 =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_do_doautocmd;
 check_upcall_ev!(
     reovim_upcall_ev_ac_aucmd_prepbuf,
     (

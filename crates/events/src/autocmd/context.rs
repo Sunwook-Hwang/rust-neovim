@@ -374,16 +374,14 @@ fn restore(save: &mut AutoCommandSave) {
 fn all(command: &crate::value::abi_types::Exarg) {
     // SAFETY: Main thread; the argument of the command ends in a NUL.
     unsafe {
-        let mut arg = command.argument().as_ptr().cast_mut().cast::<u8>();
-        let modelines =
-            match reovim_base::text::strip_nomodeline_prefix(CStr::from_ptr(arg.cast()).to_bytes())
-            {
-                Some(offset) => {
-                    arg = arg.add(offset);
-                    false
-                }
-                None => true,
-            };
+        let mut arg = command.argument();
+        let modelines = match reovim_base::text::strip_nomodeline_prefix(arg.to_bytes()) {
+            Some(offset) => {
+                arg = &arg[offset..];
+                false
+            }
+            None => true,
+        };
         let mut result = 1;
         let mut did = false;
         let mut cur_buf = LiveBuffer::from_raw(live_state::first_buffer_ptr());
@@ -393,7 +391,7 @@ fn all(command: &crate::value::abi_types::Exarg) {
             if live_buf.is_loaded() && buf != live_state::current_buffer_ptr() {
                 prepare(&mut save, live_buf);
                 let id = BufferNumber::of(live_buf);
-                result = dispatch::reovim_autocmd_do(arg, false, &mut did);
+                result = dispatch::reovim_autocmd_do(arg, false, Some(&mut did));
                 if modelines && did {
                     super::retired::do_modelines(if is_window(live_state::current_window_ptr()) {
                         MODELINE_NO_WINDOW
@@ -410,7 +408,7 @@ fn all(command: &crate::value::abi_types::Exarg) {
             cur_buf = live_buf.next();
         }
         if result != 0 {
-            dispatch::reovim_autocmd_do(arg, false, &mut did);
+            dispatch::reovim_autocmd_do(arg, false, Some(&mut did));
             if modelines && did {
                 super::retired::do_modelines(0);
             }

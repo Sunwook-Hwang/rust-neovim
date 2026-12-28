@@ -15,6 +15,9 @@ macro_rules! r {
     };
 }
 macro_rules! c {
+    ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
+        const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
+    };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
@@ -161,5 +164,8 @@ c!(reovim_upcall_l4d_decor_conceal_line, (reovim_base::typed_refs::LiveWindow<'_
 
 // L4 display (`os_shell`) upcalls.
 c!(reovim_upcall_l2_path_get_cmd_output, (*mut u8, *mut u8, N, *mut usize) -> *mut u8);
-c!(reovim_upcall_l4d_os_call_shell, (*mut u8, N, *mut u8) -> N);
+c!(
+    reovim_upcall_l4d_os_call_shell,
+    rust(Option<&core::ffi::CStr>, N, Option<&core::ffi::CStr>) -> N
+);
 c!(reovim_upcall_l4d_os_system, (*mut *mut u8, *const u8, usize, *mut *mut u8, *mut usize) -> N);

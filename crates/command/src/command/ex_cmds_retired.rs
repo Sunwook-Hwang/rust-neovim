@@ -12,7 +12,6 @@ pub(super) use crate::fileio::retired::c_set_forced_fenc as set_forced_fenc;
 pub(crate) use crate::fileio::retired::c_vim_tempname as vim_tempname;
 pub(super) use crate::fileio::retired::c_write_lnum_adjust as write_lnum_adjust;
 use crate::value::mbyte::Position;
-pub(super) use crate::value::window::eval_retired::fix_fname;
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
     ffi::{CStr, c_void},
@@ -33,11 +32,9 @@ use crate::filesystem::operations::os_file_mkdir;
 pub(crate) use crate::filesystem::operations::os_remove;
 pub(super) use crate::fold::retired::entry_foldUpdate as foldUpdate;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
-pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
 
 pub(super) use crate::arglist::retired::editing_arg_idx;
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
-pub(super) use crate::paths::retired::entry_invocation_path_tail as invocation_path_tail;
 use crate::paths::retired::entry_vim_full_name;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite_msg;
@@ -71,7 +68,6 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as c
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as check_pos;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
-pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as get_cursor_pos_ptr;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol as getvcol;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win as invalidate_botline_win;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
@@ -88,7 +84,6 @@ pub(super) use crate::value::window::retired::win_valid_any_tab;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
 #[cfg(any(target_os = "macos", windows))]
-use crate::paths::retired::entry_path_fix_case as path_fix_case;
 pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;
 pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
@@ -201,19 +196,7 @@ pub(super) static reovim_buffer_command_ids: [i32; 23] = [
 
 pub(super) use super::write_commands::reovim_write_deleted as delbuf_msg;
 
-pub(super) extern "C" fn reovim_file_edit_case(text: *mut u8) {
-    #[cfg(any(target_os = "macos", windows))]
-    // SAFETY: Caller passes a valid writable NUL-terminated path buffer.
-    unsafe {
-        path_fix_case(text);
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = text;
-}
-
 pub(super) use crate::fileio::retired::c_buf_check_timestamp as reovim_buffer_check_timestamp;
-
-pub(super) use crate::paths::retired::entry_vim_full_name as reovim_buffer_full_name;
 
 // ============================================================================
 // Exported host tables.

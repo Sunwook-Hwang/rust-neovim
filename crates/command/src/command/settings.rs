@@ -2,11 +2,10 @@
 use super::ex_docmd_retired::setting_native as sn;
 use super::ranges::Exarg;
 use crate::{
-    allocation::reovim_xfree,
     completion::reovim_script_get,
     message::{FormatArg, semsg_fmt, smsg_fmt},
 };
-use core::ptr;
+
 use reovim_base::typed_refs::buf;
 use reovim_features::ex_command::ExCommand;
 
@@ -124,14 +123,7 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
                 }
             }
             if detect_now {
-                // SAFETY: Static NUL-terminated autocmd argument on the editor main thread.
-                unsafe {
-                    super::ex_docmd_retired::do_doautocmd(
-                        c"filetypedetect BufRead".as_ptr().cast_mut().cast(),
-                        true,
-                        ptr::null_mut(),
-                    );
-                }
+                super::ex_docmd_retired::do_doautocmd(c"filetypedetect BufRead", true, None);
                 crate::value::window::frame::direct::do_modelines(0);
             }
         }
@@ -177,18 +169,11 @@ pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
 pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
     if e.arg().is_empty() {
         reovim_base::editor_globals::add_emsg_off(1);
-        let value = crate::value::expression::evaluator::lifecycle::eval_to_string(
+        let name = crate::value::expression::evaluator::lifecycle::eval_to_text(
             c"g:colors_name",
             false,
             false,
         );
-        // SAFETY: A non-null result is owned NUL-terminated text.
-        let name = unsafe {
-            let name =
-                (!value.is_null()).then(|| core::ffi::CStr::from_ptr(value.cast()).to_owned());
-            reovim_xfree(value.cast());
-            name
-        };
         reovim_base::editor_globals::add_emsg_off(-1);
         sn::kind(reovim_base::message_kind::MessageKind::ListCmd);
         crate::message::msg_cstr(name.as_deref().unwrap_or(c"default"), 0);

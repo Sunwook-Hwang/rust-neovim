@@ -347,8 +347,8 @@ pub fn reovim_autocmd_group_name(group: i32, _h: *const c_void) -> *mut u8 {
     name(group)
 }
 
-pub(super) fn reovim_autocmd_group_exists(text: *const u8, _h: *const c_void) -> bool {
-    find_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes)) > 0
+pub fn group_exists(name: &CStr) -> bool {
+    find_bytes(name.to_bytes()) > 0
 }
 
 pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {

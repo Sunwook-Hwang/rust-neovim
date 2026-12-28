@@ -66,7 +66,6 @@ unsafe extern "C-unwind" {
         flags: N,
         len: *mut usize,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4d_os_call_shell(cmd: *mut u8, flags: N, extra: *mut u8) -> N;
     pub fn reovim_upcall_l4d_os_system(
         argv: *mut *mut u8,
         input: *const u8,
@@ -77,6 +76,11 @@ unsafe extern "C-unwind" {
 }
 
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4d_os_call_shell(
+        command: Option<&core::ffi::CStr>,
+        flags: N,
+        extra: Option<&core::ffi::CStr>,
+    ) -> N;
     pub safe fn reovim_upcall_l4d_hg_syn_name2id(name: &core::ffi::CStr) -> N;
     /// The number of the highlight group `name`, 0 when there is none.
     pub safe fn reovim_upcall_l4d_hg_lookup(name: &[u8]) -> N;
@@ -129,6 +133,15 @@ mod link_test_stubs {
 
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4d_os_call_shell(
+        _: Option<&core::ffi::CStr>,
+        _: N,
+        _: Option<&core::ffi::CStr>,
+    ) -> N {
+        0
+    }
+
     crate::upcall_link_test_stubs! {
         reovim_upcall_l2_diff_mode_buf(reovim_base::typed_refs::LiveBuffer<'_>) -> B;
         reovim_upcall_l2_diff_buf_delete(LiveBuffer<'_>, N);
@@ -169,7 +182,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_decor_free_all_mem();
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
-        reovim_upcall_l4d_os_call_shell(*mut u8, N, *mut u8) -> N;
         reovim_upcall_l4d_os_system(*mut *mut u8, *const u8, usize, *mut *mut u8, *mut usize) -> N;
     }
 }

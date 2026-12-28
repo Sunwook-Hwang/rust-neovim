@@ -171,8 +171,7 @@ pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
 }
 pub(crate) fn reovim_ex_sleep(e: &mut ExCommand<'_>) {
     if super::ex_docmd_retired::cursor_valid(super::ranges::live_window()) {
-        // SAFETY: The current window is live.
-        unsafe { super::ex_docmd_retired::setcursor_mayforce(window(), true) };
+        super::ex_docmd_retired::setcursor_mayforce(super::ranges::live_window(), true);
     }
     let unit = match e.arg().first() {
         Some(b'm') => 1,

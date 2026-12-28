@@ -15,7 +15,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    ptr::{self, NonNull},
+    ptr::NonNull,
 };
 use std::ffi::CString;
 
@@ -92,18 +92,19 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
                 new.as_ptr().cast_const(),
             );
         } else {
-            let mut command = [
+            let command = [
                 b"patch -o ".as_slice(),
                 new.as_bytes(),
                 b" ",
                 orig.as_bytes(),
                 b" < ",
                 &escaped,
-                b"\0",
             ]
             .concat();
             dispatch::reovim_autocmd_block();
-            call_shell(command.as_mut_ptr(), 1, ptr::null_mut());
+            // A name of a file has no NUL, and a command ends at the first one.
+            let command = CString::new(command).unwrap_or_default();
+            call_shell(Some(&command), 1, None);
             dispatch::reovim_autocmd_unblock();
         }
         #[cfg(unix)]
@@ -125,51 +126,45 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
 }
 
 pub fn reovim_ex_diffpatch(e: &mut ExCommand<'_>) {
-    // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
-    unsafe {
-        let old = reovim_base::live_state::current_window_ptr();
-        let (Some(orig), Some(new)) = (TempFile::new(), TempFile::new()) else {
-            return;
-        };
-        let Some(buf) = crate::value::window::host::curbuf_live_mut() else {
-            return;
-        };
-        let last = buf.as_ref().line_count();
-        if window::reovim_buf_write(
-            buf,
-            window::WriteName::File(orig.as_cstr()),
-            None,
-            1,
-            last,
-            None,
-            false,
-            false,
-            false,
-            true,
-        ) == 0
-        {
-            return;
-        }
-        apply(e.arg_cstr(), &orig, &new);
-        if !has_nonempty_file(new.as_cstr()) {
-            error(6);
-            return;
-        }
-        let name = reovim_base::live_state::current_buffer()
-            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::FNAME))
-            .map(|name| [name.to_bytes(), b".new\0"].concat());
-        if windows::open_patch(e, old, new.as_cstr())
-            && let Some(name) = name
-        {
-            e.with_arg(&name, crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file);
-            if groups::reovim_autocmd_group_exists(
-                c"filetypedetect".as_ptr().cast(),
-                core::ptr::null(),
-            ) {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
-                    c":doau filetypedetect BufRead",
-                );
-            }
+    let old = reovim_base::live_state::current_window_ptr();
+    let (Some(orig), Some(new)) = (TempFile::new(), TempFile::new()) else {
+        return;
+    };
+    let Some(buf) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    let last = buf.as_ref().line_count();
+    if window::reovim_buf_write(
+        buf,
+        window::WriteName::File(orig.as_cstr()),
+        None,
+        1,
+        last,
+        None,
+        false,
+        false,
+        false,
+        true,
+    ) == 0
+    {
+        return;
+    }
+    apply(e.arg_cstr(), &orig, &new);
+    if !has_nonempty_file(new.as_cstr()) {
+        error(6);
+        return;
+    }
+    let name = reovim_base::live_state::current_buffer()
+        .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::FNAME))
+        .map(|name| [name.to_bytes(), b".new\0"].concat());
+    if windows::open_patch(e, old, new.as_cstr())
+        && let Some(name) = name
+    {
+        e.with_arg(&name, crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file);
+        if groups::reovim_autocmd_group_exists(c"filetypedetect") {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
+                c":doau filetypedetect BufRead",
+            );
         }
     }
 }

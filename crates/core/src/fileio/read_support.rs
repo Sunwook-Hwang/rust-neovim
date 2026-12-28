@@ -62,53 +62,46 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
     }
 }
 pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
-    // SAFETY: Runs on the editor main thread.
-    unsafe {
-        let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
-        let apply = |event| {
-            crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
-        };
-        if renamed.get().is_some_and(|b| b.read(buf::LISTED) != 0) {
-            apply(events()[0]);
-        }
-        apply(events()[1]);
-        if reovim_upcall_feat_ex_aborting() {
-            return false;
-        }
-        if !renamed.names(crate::value::window::host::curbuf_live()) {
-            super::retired::read_changed_error();
-            return false;
-        }
-        if setfname(
-            crate::value::window::host::curbuf_live_mut(),
-            name,
-            short,
-            false,
-        ) != 0
-            && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
-        {
-            let flags = cur.read(buf::FLAGS);
-            cur.write(buf::FLAGS, flags | super::retired::BF_NOTEDITED);
-        }
-        apply(events()[2]);
-        if reovim_base::live_state::current_buffer().is_some_and(|b| b.read(buf::LISTED) != 0) {
-            apply(events()[3]);
-        }
-        if reovim_upcall_feat_ex_aborting() {
-            return false;
-        }
-        if reovim_base::live_state::current_buffer()
-            .is_some_and(|b| b.first_byte(buf::FILETYPE) == 0)
-        {
-            if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
-                // Group parsing can temporarily terminate the input.
-                let mut args = *b"filetypedetect BufRead\0";
-                reovim_autocmd_do(args.as_mut_ptr(), false, ptr::null_mut());
-            }
-            reovim_do_modelines(0);
-        }
-        true
+    let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
+    let apply = |event| {
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
+    };
+    if renamed.get().is_some_and(|b| b.read(buf::LISTED) != 0) {
+        apply(events()[0]);
     }
+    apply(events()[1]);
+    if reovim_upcall_feat_ex_aborting() {
+        return false;
+    }
+    if !renamed.names(crate::value::window::host::curbuf_live()) {
+        super::retired::read_changed_error();
+        return false;
+    }
+    if setfname(
+        crate::value::window::host::curbuf_live_mut(),
+        name,
+        short,
+        false,
+    ) != 0
+        && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
+    {
+        let flags = cur.read(buf::FLAGS);
+        cur.write(buf::FLAGS, flags | super::retired::BF_NOTEDITED);
+    }
+    apply(events()[2]);
+    if reovim_base::live_state::current_buffer().is_some_and(|b| b.read(buf::LISTED) != 0) {
+        apply(events()[3]);
+    }
+    if reovim_upcall_feat_ex_aborting() {
+        return false;
+    }
+    if reovim_base::live_state::current_buffer().is_some_and(|b| b.first_byte(buf::FILETYPE) == 0) {
+        if reovim_autocmd_group_exists(c"filetypedetect") {
+            reovim_autocmd_do(c"filetypedetect BufRead", false, None);
+        }
+        reovim_do_modelines(0);
+    }
+    true
 }
 pub(super) fn move_lines(from: LiveBuffer<'_>, to: LiveBuffer<'_>) -> bool {
     let from_ptr = from.as_ptr();

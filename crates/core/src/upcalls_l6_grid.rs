@@ -18,6 +18,7 @@ type V = *mut c_void;
 unsafe extern "Rust" {
     /// How many cells `text` takes in a message or a status line.
     pub safe fn reovim_upcall_l6g_stl_string_width(text: &[u8]) -> i32;
+    pub safe fn reovim_upcall_l6g_pum_make_popup(path: &core::ffi::CStr, use_mouse_pos: i32);
     /// Puts the place and the size of the popup menu in `dict`, when it is shown.
     pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut crate::value::Dict>);
     /// Gives `grid` cells for `rows` and `cols`, with what it showed when `copy` is set.
@@ -165,7 +166,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_pum_undisplay(p0: bool);
     pub safe fn reovim_upcall_l6g_pum_ui_flush();
     pub safe fn reovim_upcall_l6g_pum_redraw();
-    pub fn reovim_upcall_l6g_pum_make_popup(p0: *const u8, p1: i32);
     pub safe fn reovim_upcall_l6g_dump_pum_width_stats();
     pub safe fn reovim_upcall_l6g_terminal_enter() -> bool;
     pub safe fn reovim_upcall_l6g_terminal_check_refresh();
@@ -313,6 +313,9 @@ mod tui_test_stubs {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6g_pum_make_popup(_: &core::ffi::CStr, _: i32) {}
+
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6g_dump_pum_width_stats();
         reovim_upcall_l6g_grid_line_cursor_goto(i32);
@@ -326,7 +329,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_pum_clear();
         reovim_upcall_l6g_pum_drawn() -> bool;
         reovim_upcall_l6g_pum_get_height() -> i32;
-        reovim_upcall_l6g_pum_make_popup(*const u8, i32);
         reovim_upcall_l6g_pum_redraw();
         reovim_upcall_l6g_pum_undisplay(bool);
         reovim_upcall_l6g_pum_visible() -> bool;

@@ -306,7 +306,7 @@ fn resolve_group(v: &Object, nil_group: i32, reject_negative: bool, e: &mut Erro
                 } else {
                     augroup_name(id)
                 };
-                augroup_exists(name)
+                !name.is_null() && augroup_exists(CStr::from_ptr(name.cast()))
             };
             if !exists {
                 let display_n = if reject_negative { n } else { id as i64 };

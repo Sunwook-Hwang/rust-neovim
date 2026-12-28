@@ -123,7 +123,10 @@ upcall_export!(
     (),
     pum::reovim_pum_redraw()
 );
-upcall_export!(reovim_upcall_l6g_pum_make_popup, (path: *const u8, use_mouse_pos: i32), pum::retired::pum_make_popup(path, use_mouse_pos));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6g_pum_make_popup(path: &core::ffi::CStr, use_mouse_pos: i32) {
+    pum::reovim_pum_make_popup(path, use_mouse_pos);
+}
 upcall_export!(
     safe reovim_upcall_l6g_dump_pum_width_stats,
     (),

@@ -116,16 +116,13 @@ pub(crate) fn reovim_ex_bang(e: &mut ExCommand<'_>) {
     super::ex_docmd_retired::do_bang(e.addr_count, e, e.forceit != 0, true, true);
 }
 pub(crate) fn reovim_ex_fclose(e: &mut ExCommand<'_>) {
-    // SAFETY: Closes floats of the live main-thread window list.
-    unsafe { super::ex_docmd_retired::win_float_remove(e.forceit != 0, e.line1) };
+    super::ex_docmd_retired::win_float_remove(e.forceit != 0, e.line1);
 }
 pub(crate) fn reovim_ex_popup(e: &mut ExCommand<'_>) {
-    // SAFETY: `arg` is the NUL-terminated argument of the live command.
-    unsafe { super::ex_docmd_retired::pum_make_popup(e.arg_start(), e.forceit) };
+    super::ex_docmd_retired::pum_make_popup(e.arg_cstr(), e.forceit);
 }
 pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
-    // SAFETY: The current buffer is live.
-    unsafe { super::ex_docmd_retired::ml_preserve(super::ranges::cur_buffer(), true, true) };
+    crate::storage::memline::lifecycle::preserve_command(&mut super::ranges::live_buffer_mut());
 }
 
 pub use run_command as do_cmdline_cmd;

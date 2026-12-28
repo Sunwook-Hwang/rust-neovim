@@ -211,5 +211,12 @@ pub fn reovim_upcall_l2_path_os_expand_wildcards(
 ) -> Option<reovim_base::found_names::FoundNames> {
     crate::os_shell::wildcard::os_expand_wildcards(patterns, flags)
 }
-e!(reovim_upcall_l4d_os_call_shell, (cmd: *mut u8, flags: N, extra: *mut u8) -> N, crate::os_shell::command::reovim_call_shell(cmd, flags, extra));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_os_call_shell(
+    command: Option<&core::ffi::CStr>,
+    flags: N,
+    extra: Option<&core::ffi::CStr>,
+) -> N {
+    crate::os_shell::command::reovim_call_shell(command, flags, extra)
+}
 e!(reovim_upcall_l4d_os_system, (argv: *mut *mut u8, input: *const u8, len: usize, output: *mut *mut u8, nread: *mut usize) -> N, crate::os_shell::process::entry_os_system(argv, input, len, output, nread));

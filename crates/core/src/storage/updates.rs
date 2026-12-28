@@ -633,19 +633,10 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
 pub use reovim_update_free_callback as buffer_update_callbacks_free;
 pub use reovim_update_tick as buf_updates_changedtick;
 
-/// # Safety
-/// b is a live buffer.
-pub unsafe extern "C-unwind" fn buf_updates_send_changes(
-    b: *mut c_void,
-    line: i32,
-    added: i64,
-    removed: i64,
-) {
+/// Tells the listeners of `buf` that the lines from `line` on were replaced.
+pub fn buf_updates_send_changes(mut buf: LiveBufferMut<'_>, line: i32, added: i64, removed: i64) {
     let t0 = crate::key_trace::enter_stage();
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T`.
-    if let Some(mut buf) = LiveBufferMut::find(b) {
-        changes_live(&mut buf, line, added, removed);
-    }
+    changes_live(&mut buf, line, added, removed);
     crate::key_trace::record_on_bytes(t0);
 }
 

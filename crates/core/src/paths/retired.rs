@@ -70,16 +70,19 @@ entry!("path_tail_with_sep", entry_path_tail_with_sep, (fname: *mut u8) -> *mut 
     let name = CStr::from_ptr(fname.cast()).to_bytes();
     fname.add(name.len() - tail_sep_bytes(name, PLATFORM, letter).len())
 });
-entry!("invocation_path_tail", entry_invocation_path_tail,
-(invocation: *const u8, len: *mut usize) -> *const u8,
-{
-    let range = invocation_tail_range(
-        CStr::from_ptr(invocation.cast()).to_bytes(),
+pub(super) fn invocation_range(invocation: &[u8]) -> core::ops::Range<usize> {
+    invocation_tail_range(
+        invocation,
         PLATFORM,
         letter,
         reovim_base::live_state::arabic_shaping(),
         reovim_base::grapheme::stateful_break,
-    );
+    )
+}
+entry!("invocation_path_tail", entry_invocation_path_tail,
+(invocation: *const u8, len: *mut usize) -> *const u8,
+{
+    let range = invocation_range(CStr::from_ptr(invocation.cast()).to_bytes());
     if let Some(len) = len.as_mut() {
         *len = range.len();
     }

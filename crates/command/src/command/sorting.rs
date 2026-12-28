@@ -3,7 +3,6 @@ use super::{
     arguments::check_nextcmd_offset,
     ex_cmds_retired::{ExCmdsRuntimeState, printing_native},
     line_editing::{Extent, append_line, delete_line, save_range, splice_marks},
-    operations::cursor,
     printing::compare_text,
     ranges::live_buffer,
 };
@@ -19,6 +18,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
+use reovim_base::window_cursor;
 use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 
@@ -335,21 +335,18 @@ unsafe extern "C" fn compare_records_qsort(a: *const c_void, b: *const c_void) -
 
 /// Redraws after the range lost `deleted` lines and puts the cursor on its first line.
 fn finish_range(first: i32, last: i32, deleted: i32, changed: bool) {
-    // SAFETY: The current buffer and window are live; the line numbers are those of the range.
-    unsafe {
-        if changed {
-            crate::storage::change::views::changed_lines(
-                super::ranges::cur_buffer(),
-                first,
-                0,
-                last + 1,
-                -deleted,
-                true,
-            );
-        }
-        (*cursor()).line = first;
-        crate::command::ex_docmd_retired::beginline(IDS[7]);
+    if changed {
+        crate::storage::change::views::changed_lines(
+            super::ranges::cur_buffer(),
+            first,
+            0,
+            last + 1,
+            -deleted,
+            true,
+        );
     }
+    window_cursor::set_cursor_line(first);
+    crate::command::ex_docmd_retired::beginline(IDS[7]);
 }
 
 pub(crate) fn reovim_ex_sort(e: &mut ExCommand<'_>) {

@@ -107,10 +107,20 @@ pub unsafe fn fix_name(name: *const u8) -> *mut u8 {
     crate::value::duplicate_bytes(fix_name_text(name).to_bytes())
 }
 
+/// The name of the program in the command line `invocation`, without its directory and arguments.
+pub fn invocation_tail(invocation: &[u8]) -> &[u8] {
+    &invocation[super::retired::invocation_range(invocation)]
+}
+
 /// The full name of `name`, or `name` when it cannot be made; `force` also resolves a full name again.
 pub fn full_name_text(name: &CStr, force: bool) -> CString {
     CString::from_vec_with_nul(super::resolve::save_full_name_bytes(name, force, PLATFORM))
         .expect("one NUL ends the name")
+}
+
+/// Writes the full name of `name` to `buf`, with its NUL, or `name` when it cannot be made.
+pub fn write_full_name(name: &CStr, buf: &mut [u8]) {
+    super::resolve::full_name_into(name, buf, false, PLATFORM);
 }
 
 /// The name by which a buffer knows the file `name`.

@@ -12,13 +12,11 @@ use super::{
         report_text_lock,
     },
     navigation::{reovim_ex_back_window, reovim_ex_prepare_preview},
-    operations::cursor,
     ranges::Exarg,
 };
 use crate::command::ex_docmd_retired::{editing_native, normal_native};
 use crate::paths::file_search::{PLATFORM_FLAGS, PathSearch};
 use crate::{
-    allocation::reovim_xfree,
     garray::string_len,
     value::window::{control::only_one_window, frame, host},
 };
@@ -28,12 +26,14 @@ use core::{
 };
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::window_cursor;
 use reovim_features::ex_command::ExCommand;
 use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
+use reovim_state::typed_refs::{LiveWindow, buf, win};
+use std::ffi::CString;
 fn editing_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode.",
@@ -153,12 +153,10 @@ pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
     if !win.is_floating() && crate::command::ex_docmd_retired::window_layout_locked(id(5)) {
         return;
     }
-    let buffer = win.read(win::BUFFER);
-    // SAFETY: A live window shows a live buffer. The dialog may delete it, which the reference
-    // tells.
-    let hide = unsafe {
-        let mut hide = super::ex_cmds_retired::bufIsChanged(buffer.as_ptr())
-            && win.buffer().is_some_and(|b| b.read(buf::WINDOWS) <= 1);
+    let hide = {
+        let mut hide = win
+            .buffer()
+            .is_some_and(|b| host::is_buffer_changed(b) && b.read(buf::WINDOWS) <= 1);
         if hide && !frame::buf_hide(win.buffer()) && !force {
             let ask = reovim_base::option_values::CONFIRM.get()
                 || super::buffer_commands::modifier_flags() & id(6) != 0;
@@ -166,10 +164,10 @@ pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
                 super::ex_cmds_retired::no_write_message();
                 return;
             }
-            let asked = LiveBuffer::from_raw(buffer.as_ptr()).expect("a buffer of the list");
+            let asked = win.buffer().expect("a window shows a buffer");
             let held = BufferNumber::of(asked);
             reovim_cmd_dialog_changed(asked, false);
-            if held.is_live() && super::ex_cmds_retired::bufIsChanged(buffer.as_ptr()) {
+            if held.get().is_some_and(host::is_buffer_changed) {
                 return;
             }
             hide = false;
@@ -189,81 +187,82 @@ pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
 /// # Safety
 /// Ex-mode command callbacks may replace buffers/windows; each cursor/tick query reads current Native state.
 pub fn reovim_do_exmode() {
-    // SAFETY: Main-thread Ex mode state globals are initialized.
-    unsafe {
-        reovim_base::editor_globals::set_exmode_active(true);
-        normal_native::set_state(id(7));
-        super::ex_docmd_retired::may_trigger_modechanged();
-        // Global execution resumes at its caller after switching to Ex mode.
-        if reovim_base::editor_globals::global_busy() != 0 {
-            return;
-        }
-        let saved = reovim_base::editor_globals::msg_scroll();
-        reovim_base::editor_globals::adjust_redrawing_disabled(1);
-        reovim_base::editor_globals::adjust_no_wait_return(1); // message dispatch uses the Native text, without error severity.
-        crate::message::msg_cstr(editing_error_text(0), 0);
-        while reovim_base::editor_globals::exmode_active() {
-            if reovim_base::editor_globals::ex_normal_busy() > 0
-                && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
-            {
-                reovim_base::editor_globals::set_exmode_active(false);
-                break;
-            }
-            reovim_base::editor_globals::set_msg_scroll(1);
-            reovim_base::editor_globals::set_need_wait_return(false);
-            super::ex_docmd_retired::set_ex_pressedreturn(false);
-            reovim_base::editor_globals::set_ex_no_reprint(false);
-            let tick = live_buffer().changedtick();
-            let row = reovim_base::editor_globals::msg_row();
-            let line = (*cursor()).line;
-            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            super::commandline::run_lines(None, Some(&reovim_state::key_lines::ExPrompt), 0);
-            reovim_base::editor_globals::set_lines_left(super::navigation::rows() - 1);
-            if (line != (*cursor()).line || tick != live_buffer().changedtick())
-                && !reovim_base::editor_globals::ex_no_reprint()
-            {
-                if crate::command::ranges::live_buffer().has_no_lines() {
-                    crate::message::emsg_cstr(editing_error_text(1));
-                } else {
-                    if super::ex_docmd_retired::ex_pressedreturn() {
-                        super::ex_docmd_retired::msg_scroll_flush();
-                        reovim_base::editor_globals::set_msg_row(row);
-                        if row == super::navigation::rows() - 1 {
-                            reovim_base::editor_globals::set_msg_row(
-                                reovim_base::editor_globals::msg_row() - 1,
-                            );
-                        }
-                    }
-                    reovim_base::editor_globals::set_msg_col(0);
-                    super::ex_docmd_retired::print_line_no_prefix((*cursor()).line, false, false);
-                    super::ex_docmd_retired::msg_clr_eos();
-                }
-            } else if super::ex_docmd_retired::ex_pressedreturn()
-                && !reovim_base::editor_globals::ex_no_reprint()
-            {
-                crate::message::emsg_cstr(editing_error_text(
-                    if crate::command::ranges::live_buffer().has_no_lines() {
-                        1
-                    } else {
-                        2
-                    },
-                ));
-            }
-        }
-        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-        reovim_base::editor_globals::adjust_no_wait_return(-1);
-        crate::upcalls_ui::reovim_upcall_l6s_redraw_all_later(id(9));
-        crate::upcalls_ui::reovim_upcall_l6s_update_screen();
-        reovim_base::editor_globals::set_need_wait_return(false);
-        reovim_base::editor_globals::set_msg_scroll(saved);
+    reovim_base::editor_globals::set_exmode_active(true);
+    normal_native::set_state(id(7));
+    super::ex_docmd_retired::may_trigger_modechanged();
+    // Global execution resumes at its caller after switching to Ex mode.
+    if reovim_base::editor_globals::global_busy() != 0 {
+        return;
     }
+    let saved = reovim_base::editor_globals::msg_scroll();
+    reovim_base::editor_globals::adjust_redrawing_disabled(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1); // message dispatch uses the Native text, without error severity.
+    crate::message::msg_cstr(editing_error_text(0), 0);
+    while reovim_base::editor_globals::exmode_active() {
+        if reovim_base::editor_globals::ex_normal_busy() > 0
+            && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
+        {
+            reovim_base::editor_globals::set_exmode_active(false);
+            break;
+        }
+        reovim_base::editor_globals::set_msg_scroll(1);
+        reovim_base::editor_globals::set_need_wait_return(false);
+        super::ex_docmd_retired::set_ex_pressedreturn(false);
+        reovim_base::editor_globals::set_ex_no_reprint(false);
+        let tick = live_buffer().changedtick();
+        let row = reovim_base::editor_globals::msg_row();
+        let line = window_cursor::cursor().line;
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+        super::commandline::run_lines(None, Some(&reovim_state::key_lines::ExPrompt), 0);
+        reovim_base::editor_globals::set_lines_left(super::navigation::rows() - 1);
+        if (line != window_cursor::cursor().line || tick != live_buffer().changedtick())
+            && !reovim_base::editor_globals::ex_no_reprint()
+        {
+            if crate::command::ranges::live_buffer().has_no_lines() {
+                crate::message::emsg_cstr(editing_error_text(1));
+            } else {
+                if super::ex_docmd_retired::ex_pressedreturn() {
+                    super::ex_docmd_retired::msg_scroll_flush();
+                    reovim_base::editor_globals::set_msg_row(row);
+                    if row == super::navigation::rows() - 1 {
+                        reovim_base::editor_globals::set_msg_row(
+                            reovim_base::editor_globals::msg_row() - 1,
+                        );
+                    }
+                }
+                reovim_base::editor_globals::set_msg_col(0);
+                super::ex_docmd_retired::print_line_no_prefix(
+                    window_cursor::cursor().line,
+                    false,
+                    false,
+                );
+                super::ex_docmd_retired::msg_clr_eos();
+            }
+        } else if super::ex_docmd_retired::ex_pressedreturn()
+            && !reovim_base::editor_globals::ex_no_reprint()
+        {
+            crate::message::emsg_cstr(editing_error_text(
+                if crate::command::ranges::live_buffer().has_no_lines() {
+                    1
+                } else {
+                    2
+                },
+            ));
+        }
+    }
+    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    crate::upcalls_ui::reovim_upcall_l6s_redraw_all_later(id(9));
+    crate::upcalls_ui::reovim_upcall_l6s_update_screen();
+    reovim_base::editor_globals::set_need_wait_return(false);
+    reovim_base::editor_globals::set_msg_scroll(saved);
 }
 /// Match number `nth` of the argument in 'findfunc' or 'path'. A failure is reported.
 /// Returns the NUL-terminated path bytes owned as a `Vec<u8>`.
 fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<Vec<u8>> {
-    let name = if reovim_features::completion::findfunc_is_set() {
+    if reovim_features::completion::findfunc_is_set() {
         let count = if e.addr_count > 0 { e.line2 } else { 1 };
-        findfunc_file(e.arg(), count)
+        findfunc_file(e.arg(), count).map(CString::into_bytes_with_nul)
     } else {
         let related = live_buffer().read_cstr(buf::FULL_NAME);
         let mut search = PathSearch::in_path(e.arg(), id(10), related.as_deref(), PLATFORM_FLAGS)?;
@@ -271,18 +270,8 @@ fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<Vec<u8>> {
         for _ in 1..nth {
             name = search.next(true)?;
         }
-        return Some(name.into_bytes_with_nul());
-    };
-    if name.is_null() {
-        return None;
+        Some(name.into_bytes_with_nul())
     }
-    // SAFETY: `name` is an owned NUL-terminated allocation from `findfunc_file`, freed once here.
-    let owned = unsafe {
-        let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul().to_vec();
-        reovim_xfree(name.cast());
-        bytes
-    };
-    Some(owned)
 }
 
 pub(crate) fn reovim_ex_find(e: &mut ExCommand<'_>) {
@@ -438,8 +427,7 @@ fn set_alternate_file(old: *mut c_void) {
     {
         return;
     }
-    // SAFETY: `win_valid` found `old` in the window list.
-    if let Some(mut old) = unsafe { LiveWindowMut::from_raw(old) }
+    if let Some(mut old) = LiveWindow::find(old).map(LiveWindow::to_mut)
         && old.read(win::BUFFER) != cur_buffer()
     {
         old.write(win::ALT_FNUM, live_buffer().number());

@@ -102,7 +102,7 @@ c!(
     rust(&[u8], B, Option<&[u8]>, N, B, N) -> N
 );
 c!(reovim_upcall_l5i_compl_check_keys, (N, B));
-c!(reovim_upcall_l5i_dig_get_for_char, (N) -> *mut u8);
+c!(reovim_upcall_l5i_dig_get_for_char, rust (N) -> Option<[u8; 2]>);
 c!(reovim_upcall_l5i_dig_keymap_init, () -> *mut u8);
 c!(reovim_upcall_l5i_dig_list, (B));
 c!(reovim_upcall_l5i_dig_put, rust (&[u8]) -> ());
@@ -137,9 +137,12 @@ c!(
 );
 c!(reovim_upcall_l5i_map_langmap_adjust_mb, (N) -> N);
 c!(reovim_upcall_l5i_reg_do_execreg, (N, N, N, N) -> N);
-c!(reovim_upcall_l5i_reg_do_put, (N, V, N, N, N));
+c!(reovim_upcall_l5i_reg_do_put, rust (N, N, N, N) -> ());
 c!(reovim_upcall_l5i_reg_op_yank, (&mut OperatorArguments, B) -> B);
-c!(reovim_upcall_l5i_reg_set_expr_line, (*mut u8));
+c!(
+    reovim_upcall_l5i_reg_set_expr_line,
+    rust(Option<&[u8]>) -> ()
+);
 c!(reovim_upcall_l5i_reg_valid_yank, (N, B) -> B);
 c!(reovim_upcall_l5i_reg_write_contents, rust (N, &[u8], B) -> ());
 c!(
