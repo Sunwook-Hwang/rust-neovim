@@ -301,7 +301,8 @@ pub fn cleanup(list: &mut Vec<Suggest>, maxscore: i32, keep: i32) -> i32 {
     if list.is_empty() {
         return maxscore;
     }
-    list.sort_by(|a, b| suggest_score::sug_compare(a, b).cmp(&0));
+    // The C library's sort: suggestions of equal rank come in the order that Neovim shows them.
+    reovim_base::c_sort::sort_items(list, suggest_score::sug_compare);
     // Truncate the list to the number of suggestions that will be displayed.
     let keep_u = keep.max(0) as usize;
     if list.len() > keep_u {

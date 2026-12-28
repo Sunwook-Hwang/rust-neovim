@@ -59,24 +59,11 @@ struct FileAge {
     timestamp: u64,
     index: usize,
 }
-extern "C" fn compare_file_ages(a: &FileAge, b: &FileAge) -> i32 {
-    b.timestamp.cmp(&a.timestamp) as i32
-}
-/// Sorts the most recently used file first. This is the C library's `qsort`: how it orders files
+/// Sorts the most recently used file first. This is the C library's sort: how it orders files
 /// last used in the same second decides which of them `'` in 'shada' keeps, and their order in
 /// `:oldfiles`.
-fn sort_file_ages(ages: &mut [FileAge]) {
-    type Compare<T> = unsafe extern "C" fn(T, T) -> i32;
-    // SAFETY: `qsort` hands `compare_file_ages` pointers to elements of `ages`, and a reference has
-    // the ABI of a pointer.
-    unsafe {
-        reovim_base::libc_ext::qsort(
-            ages.as_mut_ptr().cast(),
-            ages.len(),
-            size_of::<FileAge>(),
-            core::mem::transmute::<Compare<&FileAge>, Compare<*const c_void>>(compare_file_ages),
-        );
-    }
+fn sort_file_ages(ages: &mut Vec<FileAge>) {
+    reovim_base::c_sort::sort_items(ages, |a, b| b.timestamp.cmp(&a.timestamp) as i32);
 }
 
 fn compute_read_when_writing_flags(o: &Options) -> u32 {
@@ -459,12 +446,12 @@ mod tests {
     #[test]
     fn sort_file_ages_puts_the_last_used_file_first() {
         let age = |timestamp, index| FileAge { timestamp, index };
-        let mut ages = [age(10, 0), age(30, 1), age(20, 2)];
+        let mut ages = vec![age(10, 0), age(30, 1), age(20, 2)];
         sort_file_ages(&mut ages);
         assert_eq!(ages, [age(30, 1), age(20, 2), age(10, 0)]);
         // Up to six files of the same age keep their order in every C library.
-        let mut same = [0, 1, 2, 3, 4, 5].map(|index| age(7, index));
+        let mut same: Vec<_> = (0..6).map(|index| age(7, index)).collect();
         sort_file_ages(&mut same);
-        assert_eq!(same.map(|age| age.index), [0, 1, 2, 3, 4, 5]);
+        assert!(same.iter().map(|age| age.index).eq(0..6));
     }
 }

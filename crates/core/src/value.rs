@@ -1849,7 +1849,7 @@ pub mod owned;
 pub mod refusal;
 pub mod script_table;
 pub mod sort;
-pub mod sorting;
+pub use reovim_base::c_sort as sorting;
 
 pub mod typval_retired;
 

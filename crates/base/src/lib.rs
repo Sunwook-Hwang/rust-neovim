@@ -61,6 +61,7 @@ pub mod autocmd_event;
 mod blocks;
 pub mod buffer_marks;
 pub mod buffer_store;
+pub mod c_sort;
 pub mod cells;
 pub mod change_list;
 pub mod char_options;
