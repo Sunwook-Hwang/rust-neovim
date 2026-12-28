@@ -6,7 +6,7 @@ use super::{
 use crate::value::{self, window::host::columns_val};
 use core::{ffi::CStr, ptr};
 use reovim_base::allocation::HeapText;
-use reovim_base::tag_stack::TagSlot;
+use reovim_base::tag_stack::{Tag, TagSlot};
 use std::ffi::CString;
 pub(super) const BUFFER_NUMBER: usize = 0;
 const PRIORITY_MASK: usize = 7;
@@ -155,11 +155,21 @@ pub fn reovim_tag_show_stack() {
     let Some(window) = super::current_window() else {
         return;
     };
-    let (count, index) = window.with_tags(|tags| (tags.len(), tags.index()));
+    let copy_of = |(tag, slot): (&Tag, &TagSlot)| (tag.name.clone(), *slot);
+    let (stack, index) = window.with_tags(|tags| {
+        let stack: Vec<_> = tags.iter().map(copy_of).collect();
+        (stack, tags.index())
+    });
+    let count = stack.len();
     crate::message::msg_puts_title_bytes(b"\n  # TO tag         FROM line  in file/text");
-    for i in 0..count {
-        let entry =
-            window.with_tags(|tags| tags.get(i).map(|(tag, slot)| (tag.name.clone(), *slot)));
+    for (i, listed) in stack.into_iter().enumerate() {
+        // While the more prompt waited an autocommand can have changed the stack, or closed the
+        // window: then the list goes on as it was.
+        let entry = if window.is_live() {
+            window.with_tags(|tags| tags.get(i).map(copy_of))
+        } else {
+            Some(listed)
+        };
         let Some((tag, slot)) = entry else { break };
         let Some(origin) = origin_name(&slot) else {
             continue;

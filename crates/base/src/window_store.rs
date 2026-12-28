@@ -458,6 +458,11 @@ impl WindowId {
         })
     }
 
+    /// Whether the window was not freed yet.
+    pub fn is_live(self) -> bool {
+        STORE.with_borrow(|windows| windows.get(self).is_some())
+    }
+
     /// The configuration of the window as it is now. It does not follow later changes.
     #[track_caller]
     pub fn config(self) -> Rc<FloatConfig> {
