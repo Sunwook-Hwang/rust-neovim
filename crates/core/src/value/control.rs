@@ -1,6 +1,5 @@
 //! Recursive value locks share Native depth state across reentrant diagnostics.
 use super::*;
-use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicI32, Ordering};
 /// Pure Safe Rust lock mutation preserving `VAR_FIXED` (2) immutability.
 fn change_lock(value: &mut i32, lock: bool) {
@@ -65,47 +64,49 @@ pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
     DEPTH.fetch_sub(1, Ordering::Relaxed);
 }
 
-/// The text of `value` in the buffer that all calls of a kind share, as `tv_get_string()` and, when
-/// `checked`, `tv_get_string_chk()` give it.
-fn get_string(value: &Value, checked: bool) -> *const u8 {
-    std::thread_local! {
-        static BUFFERS: [UnsafeCell<NumberBuffer>; 2] =
-            const { [UnsafeCell::new([0; 65]), UnsafeCell::new([0; 65])] };
-    }
-    let buffer = BUFFERS.with(|buffers| buffers[usize::from(checked)].get());
-    // SAFETY: the buffer lives as long as the thread. A text in it is read before the next call.
-    let text = value.text(unsafe { &mut *buffer });
-    let text = if checked { text } else { text.or(Some(c"")) };
-    text.map_or(ptr::null(), |text| text.as_ptr().cast())
+/// Text view of a [`Value`]: borrows directly for `STRING` values or holds formatted scalar bytes inline.
+pub enum ValueText<'a> {
+    Borrowed(&'a core::ffi::CStr),
+    Inline { buf: NumberBuffer, len: usize },
 }
-macro_rules! support{($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Original Native support arguments and host-owned buffers remain valid for this call.
- #[allow(unused_variables)]
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
-support!(reovim_value_bool,(value:*const Value)->i64,{
-    (*value).get_number(None)
-});
-support!(reovim_value_bool_checked,(value:*const Value,error:*mut bool)->i64,{
-    (*value).get_number(error.as_mut())
-});
-support!(reovim_value_number,(value:*const Value)->i64,{
-    (*value).get_number(Some(&mut false))
-});
-support!(reovim_value_get_string,(value:*const Value)->*const u8,{
-    value.as_ref().map_or_else(crate::value::host::empty, |v| get_string(v, false))
-});
-support!(reovim_value_string_checked,(value:*const Value)->*const u8,{
-    value.as_ref().map_or(ptr::null(), |v| get_string(v, true))
-});
-support!(reovim_value_string_buffer_checked,(value:*const Value,buffer:*mut u8)->*const u8,{
-    let text = (*value).text(&mut *buffer.cast::<NumberBuffer>());
-    text.map_or(ptr::null(), |text| text.as_ptr().cast())
-});
-support!(reovim_value_string_buffer,(value:*const Value,buffer:*mut u8)->*const u8,{
-    let text = (*value).text(&mut *buffer.cast::<NumberBuffer>());
-    text.unwrap_or_default().as_ptr().cast()
-});
+
+impl core::ops::Deref for ValueText<'_> {
+    type Target = core::ffi::CStr;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::Inline { buf, len } => {
+                core::ffi::CStr::from_bytes_with_nul(&buf[..=*len]).unwrap_or_default()
+            }
+        }
+    }
+}
+
+impl AsRef<core::ffi::CStr> for ValueText<'_> {
+    #[inline]
+    fn as_ref(&self) -> &core::ffi::CStr {
+        self
+    }
+}
+
+/// Converts `value` to NUL-terminated text, returning `None` (with an error message) on type error
+/// (`tv_get_string_chk()`).
+#[inline]
+pub fn value_text_checked(value: &Value) -> Option<ValueText<'_>> {
+    if let TypedPayload::Text(_) = value.payload() {
+        return Some(ValueText::Borrowed(value.as_text().unwrap_or_default()));
+    }
+    let mut buf: NumberBuffer = [0; 65];
+    let len = value.text(&mut buf)?.count_bytes();
+    Some(ValueText::Inline { buf, len })
+}
+
+/// Converts `value` to NUL-terminated text, falling back to `c""` on type error (`tv_get_string()`).
+#[inline]
+pub fn value_text(value: &Value) -> ValueText<'_> {
+    value_text_checked(value).unwrap_or(ValueText::Borrowed(c""))
+}
 
 pub mod clear;

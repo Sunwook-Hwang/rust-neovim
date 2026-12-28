@@ -230,8 +230,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         return;
     };
     buf_mut.write(buf::SWAPFILE, 0);
-    if !buf_mut.as_ref().is_loaded() && !crate::storage::memline::lifecycle::open_buf(&mut buf_mut)
-    {
+    if !buf_mut.as_ref().is_loaded() && !crate::storage::memline::lifecycle::open(&mut buf_mut) {
         reovim_state::event::proc::stop(process);
         channel::give_up(id);
         return;

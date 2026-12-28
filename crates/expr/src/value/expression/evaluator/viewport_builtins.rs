@@ -86,7 +86,7 @@ pub fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
 
 fn lookup_highlight_id(arg: &Value) -> i32 {
     let name = safe_tv::get_string(arg);
-    funcs_retired::native::syn_name2id(name)
+    funcs_retired::native::syn_name2id(&name)
 }
 
 pub fn reovim_viewport_highlight_id(args: &mut [Value], result: &mut Value) {

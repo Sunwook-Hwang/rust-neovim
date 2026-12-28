@@ -26,7 +26,7 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later a
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 pub(crate) use crate::value::indent::retired::entry_inindent as inindent;
 pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
-pub(crate) use crate::value::mbyte::retired::{utf_class, utf_head_off};
+pub(crate) use crate::value::mbyte::retired::utf_class;
 
 pub(crate) use crate::value::normal_mode::retired::entry_unadjust_for_sel as unadjust_for_sel;
 

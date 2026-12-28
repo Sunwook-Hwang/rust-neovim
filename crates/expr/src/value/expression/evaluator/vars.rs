@@ -559,10 +559,19 @@ pub fn vim_var_text(index: i32) -> std::ffi::CString {
 /// `get_vim_var_str()`: the text of a `v:` variable, up to the next text made from a number.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn get_vim_var_str(index: i32) -> *mut u8 {
-    with_vim_value(index, |value| safe_tv::get_string(value).as_ptr())
-        .unwrap_or(c"".as_ptr())
-        .cast_mut()
-        .cast()
+    std::thread_local! {
+        static BUF: std::cell::RefCell<[u8; 65]> = const { std::cell::RefCell::new([0; 65]) };
+    }
+    with_vim_value(index, |value| match safe_tv::get_string(value) {
+        crate::value::control::ValueText::Borrowed(s) => s.as_ptr(),
+        crate::value::control::ValueText::Inline { buf, .. } => BUF.with(|cell| {
+            *cell.borrow_mut() = buf;
+            cell.as_ptr().cast()
+        }),
+    })
+    .unwrap_or(c"".as_ptr())
+    .cast_mut()
+    .cast()
 }
 /// A `v:` variable that holds a string.
 #[derive(Clone, Copy)]
@@ -588,14 +597,6 @@ pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
 pub fn variable_copy(name: &CStr) -> Option<CString> {
     find_variable(name.to_bytes(), true)
         .map(|variable| variable.with(|item| safe_tv::get_string(&item.value).to_owned()))
-}
-/// `get_var_value()`: the text of the variable `name`, valid until the next text made from a value;
-/// null when there is no such variable.
-pub fn variable_text(name: &CStr) -> *mut u8 {
-    find_variable(name.to_bytes(), true).map_or(ptr::null_mut(), |variable| {
-        let text = |item: &mut DictItem| safe_tv::get_string(&item.value).as_ptr();
-        variable.with(text).cast_mut().cast()
-    })
 }
 /// Tells the lambda being parsed, if any, that its body names the variable or function in the first
 /// `length` bytes of `text`.

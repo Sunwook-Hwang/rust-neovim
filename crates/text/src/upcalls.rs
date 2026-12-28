@@ -1,6 +1,6 @@
 //! Link-time upcall imports resolved by `reovim-state` / `reovim-core` (`R1b`).
 
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use std::ffi::CString;
 
 /// What `z=` found when it looked for a Visual area.
@@ -190,7 +190,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub safe fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
-    pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
     // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.
     pub safe fn reovim_upcall_l5i_os_line_breakcheck();
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;

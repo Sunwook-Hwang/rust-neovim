@@ -438,28 +438,16 @@ pub(crate) fn emit_number_error(fmt: &CStr, n: i64) {
     crate::message::emsg_cstr(formatted);
 }
 
-/// Converts `v` to a `&CStr` via `tv_get_string` (never fails, returns `c""` on error).
+/// Converts `v` to a NUL-terminated [`ValueText`] via `tv_get_string` (never fails, returns `c""` on error).
 #[inline]
-pub(crate) fn get_string(v: &Value) -> &CStr {
-    // SAFETY: `v` is a live `Value` reference; `tv_get_string` returns a live NUL-terminated string.
-    unsafe {
-        let p = crate::value::control::reovim_value_get_string(ptr::from_ref(v));
-        if p.is_null() {
-            c""
-        } else {
-            CStr::from_ptr(p.cast())
-        }
-    }
+pub(crate) fn get_string(v: &Value) -> crate::value::control::ValueText<'_> {
+    crate::value::control::value_text(v)
 }
 
-/// Converts `v` to a `&CStr` via `tv_get_string_chk`, returning `None` on type error.
+/// Converts `v` to a NUL-terminated [`ValueText`] via `tv_get_string_chk`, returning `None` on type error.
 #[inline]
-pub(crate) fn get_string_checked(v: &Value) -> Option<&CStr> {
-    // SAFETY: `v` is a live `Value` reference; non-null return is NUL-terminated.
-    unsafe {
-        let p = crate::value::control::reovim_value_string_checked(ptr::from_ref(v));
-        (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
-    }
+pub(crate) fn get_string_checked(v: &Value) -> Option<crate::value::control::ValueText<'_>> {
+    crate::value::control::value_text_checked(v)
 }
 
 /// Converts `v` to a `&CStr` using caller-supplied `buf` for numeric conversions; `None` on error.

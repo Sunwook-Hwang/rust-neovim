@@ -337,11 +337,6 @@ pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
     added.is_ok()
 }
 
-/// Safe wrapper opening the memline for a live mutable buffer (`ml_open`).
-pub fn open_buf(buf: &mut LiveBufferMut<'_>) -> bool {
-    open(buf)
-}
-
 /// # Safety
 /// `b` is a live buffer without a memline that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {

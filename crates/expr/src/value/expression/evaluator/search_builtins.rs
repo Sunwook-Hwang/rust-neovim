@@ -441,7 +441,7 @@ fn reovim_search_common(
     let time = crate::profile_retired::profile_setlimit(limit);
     if invalid_search_flags(flags) {
         crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
-            safe_tv::get_string(arg1),
+            &safe_tv::get_string(arg1),
         );
         return 0;
     }
@@ -460,7 +460,7 @@ fn reovim_search_common(
         subpattern = search_from(
             &mut position,
             direction,
-            pattern,
+            &pattern,
             length,
             options,
             &mut extra,
@@ -679,7 +679,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
     }
     if invalid_pair_flags(flags) {
         crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
-            safe_tv::get_string(arg3),
+            &safe_tv::get_string(arg3),
         );
         return 0;
     }
@@ -695,7 +695,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
             stop = safe_tv::number_or_minus_one(arg5) as i32;
             if stop < 0 {
                 crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
-                    safe_tv::get_string(arg5),
+                    &safe_tv::get_string(arg5),
                 );
                 return 0;
             }
@@ -703,7 +703,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
                 limit = safe_tv::number_or_minus_one(arg6);
                 if limit < 0 {
                     crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
-                        safe_tv::get_string(arg6),
+                        &safe_tv::get_string(arg6),
                     );
                     return 0;
                 }
@@ -711,7 +711,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
         }
     }
     reovim_search_pair(
-        start, middle, end, direction, skip, flags, matched, stop, limit,
+        &start, middle, end, direction, skip, flags, matched, stop, limit,
     )
 }
 

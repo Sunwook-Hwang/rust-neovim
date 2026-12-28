@@ -82,7 +82,6 @@ pub(super) use crate::value::window::retired::win_valid_any_tab;
 pub(super) use crate::autocmd::retired::augroup_exists;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;
-pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
 pub(super) use crate::value::expression::evaluator::vars::set_vim_string;
 pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
 

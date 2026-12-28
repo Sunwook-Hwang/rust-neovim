@@ -74,7 +74,6 @@ unsafe extern "C-unwind" {
     // C6b-2a: value::expression::text
     pub safe fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
     pub safe fn reovim_upcall_l4e_t_vim_iswordc(a: N) -> B;
-    pub fn reovim_upcall_l4e_t_vim_iswordp_buf(a: U, b: V) -> B;
     pub safe fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
     pub safe fn reovim_upcall_l4e_t_transchar(a: N, b: &mut [u8; 11]);
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
@@ -88,9 +87,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_set_nr(a: N, b: i64);
     pub safe fn reovim_upcall_l4e_v_set_type(a: N, b: N);
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
-    pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
-    pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
+    pub safe fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub safe fn reovim_upcall_l4e_e_eval_init();
@@ -935,9 +933,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
-        reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
         reovim_upcall_l4e_v_get_nr(N) -> i64;
-        reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;
         reovim_upcall_l4e_v_reset_options();
         reovim_upcall_l4e_v_set_nr(N, i64);
         reovim_upcall_l4e_v_set_type(N, N);

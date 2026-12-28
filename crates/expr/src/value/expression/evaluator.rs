@@ -4000,7 +4000,7 @@ pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     for item in list.iter() {
         if item.as_str_ptr().is_some() {
             let text = safe_tv::get_string(item.as_raw());
-            get_matches_in_str(text, &mut reg, &mut output, index, sub, false);
+            get_matches_in_str(&text, &mut reg, &mut output, index, sub, false);
         }
         index = index.wrapping_add(1);
     }
@@ -4323,7 +4323,6 @@ pub mod eval_host {
         reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
-    pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
 }
 

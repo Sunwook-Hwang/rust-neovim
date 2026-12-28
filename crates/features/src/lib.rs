@@ -629,15 +629,14 @@ pub fn reovim_upcall_feat_pty_spawn(
     pty_impl::spawn_pty(start)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_libcall")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_libcall(
-    libname: *const u8,
-    funcname: *const u8,
-    argv: *const u8,
+pub fn reovim_upcall_feat_os_libcall(
+    libname: Option<&core::ffi::CStr>,
+    funcname: Option<&core::ffi::CStr>,
+    argv: Option<&core::ffi::CStr>,
     argi: i32,
-    str_out: *mut *mut u8,
-    int_out: *mut i32,
-) -> bool {
-    crate::os_libcall::entry_os_libcall(libname, funcname, argv, argi, str_out, int_out)
+    want_string: bool,
+) -> Option<reovim_state::os_libcall::LibcallValue> {
+    crate::os_libcall::entry_os_libcall(libname, funcname, argv, argi, want_string)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_get_total_mem_kib")]
 pub extern "C-unwind" fn reovim_upcall_feat_os_get_total_mem_kib() -> u64 {

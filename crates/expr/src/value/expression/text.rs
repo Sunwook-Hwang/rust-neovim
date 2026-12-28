@@ -573,7 +573,8 @@ fn ascii_leading_count_bytes<const UTF16: bool, const COMBINING: bool>(
 }
 pub fn reovim_strchar_common(args: &mut [Value], ret: &mut Value, skipcc: bool) {
     use super::safe_tv;
-    let bytes = safe_tv::get_string(&args[0]).to_bytes();
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     if bytes.is_empty() || (bytes[0] < 128 && bytes.get(1).copied().unwrap_or(0) < 128) {
         let fast = if skipcc {
             ascii_leading_count_bytes::<false, true>(
@@ -637,7 +638,8 @@ pub fn reovim_f_strutf16len(args: &mut [Value], ret: &mut Value) {
         .get(1)
         .filter(|v| v.kind != UNKNOWN)
         .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
-    let bytes = safe_tv::get_string(&args[0]).to_bytes();
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     if bytes.is_empty() || (bytes[0] < 128 && bytes.get(1).copied().unwrap_or(0) < 128) {
         let fast = if countcc {
             ascii_leading_count_bytes::<true, false>(
@@ -679,7 +681,7 @@ pub fn reovim_f_strdisplaywidth(args: &mut [Value], ret: &mut Value) {
         .map_or(0, |v| safe_tv::number_or_zero(v) as i32);
     safe_tv::set_number(
         ret,
-        i64::from(host::display_width(col, s).wrapping_sub(col)),
+        i64::from(host::display_width(col, &s).wrapping_sub(col)),
     );
 }
 /// Pure Safe Rust bounded character or byte slicing for `strcharpart`/`strpart` fast paths.
@@ -763,7 +765,8 @@ fn strcharpart_bytes(
 
 pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
-    let bytes = safe_tv::get_string(&args[0]).to_bytes();
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     if args[0].kind == STRING
         && args.get(1).is_some_and(|v| v.kind == NUMBER)
         && args.get(2).is_some_and(|v| v.kind == NUMBER)
@@ -849,7 +852,8 @@ fn strpart_bytes(
 
 pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
-    let bytes = safe_tv::get_string(&args[0]).to_bytes();
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     if args[0].kind == STRING
         && args.get(1).is_some_and(|v| v.kind == NUMBER)
         && args.get(2).is_some_and(|v| v.kind == NUMBER)
@@ -1986,36 +1990,6 @@ pub fn starts_with_word_char(
     !text.is_empty() && isword_in_buf(crate::utf8::decode_with_length_slice(text).1, buffer)
 }
 
-/// `vim_iswordp_buf()` for the regex engine, which holds addresses.
-///
-/// # Safety
-/// `p` must be readable through its first UTF-8 character and `buffer` must be a valid buffer pointer.
-pub unsafe extern "C" fn reovim_vim_iswordp_buf(p: *const u8, buffer: *mut c_void) -> bool {
-    // SAFETY: `p` is readable through its first UTF-8 character or first NUL/invalid byte,
-    // and `buffer` is valid.
-    let (c, live_buf) = unsafe {
-        let first = *p;
-        let lead = crate::utf8::lead_length(first);
-        let c = if lead > 1 {
-            let mut buf = [first, 0, 0, 0, 0, 0];
-            let mut n = 1;
-            while n < lead {
-                let b = *p.add(n);
-                if b & 0xc0 != 0x80 {
-                    break;
-                }
-                buf[n] = b;
-                n += 1;
-            }
-            reovim_base::mbyte::char_value(&buf[..n])
-        } else {
-            i32::from(first)
-        };
-        (c, crate::typed_refs::LiveBuffer::from_raw(buffer))
-    };
-    isword_in_buf(c, live_buf)
-}
-
 pub extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
     if CHARTAB.has(c, CharTable::FNAME, true) || c == 93 {
         return true;
@@ -2382,7 +2356,8 @@ pub(super) fn check_printf_format(format: &core::ffi::CStr, given: usize) -> Opt
 pub fn reovim_f_str2list(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut list = safe_tv::ListOut::alloc_ret(ret, -1);
-    let bytes = safe_tv::get_string(&args[0]).to_bytes();
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     let mut rest = bytes;
     while !rest.is_empty() {
         let (step, ch) = crate::utf8::decode_with_length_slice(rest);
@@ -2402,12 +2377,14 @@ pub fn reovim_f_strtrans(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_tolower(args: &mut [Value], ret: &mut Value) {
-    let bytes = super::safe_tv::get_string(&args[0]).to_bytes();
+    let text = super::safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, false));
 }
 
 pub fn reovim_f_toupper(args: &mut [Value], ret: &mut Value) {
-    let bytes = super::safe_tv::get_string(&args[0]).to_bytes();
+    let text = super::safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
     super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, true));
 }
 
@@ -2432,7 +2409,8 @@ pub fn reovim_f_charclass(args: &mut [Value], ret: &mut Value) {
 
 /// `strwidth()`.
 pub fn reovim_f_strwidth(args: &mut [Value], ret: &mut Value) {
-    let text = super::safe_tv::get_string(&args[0]).to_bytes();
+    let text_val = super::safe_tv::get_string(&args[0]);
+    let text = text_val.to_bytes();
     let width = crate::value::mbyte::with_width_table(|table| {
         crate::unicode::string_cells_slice::<false>(
             text,

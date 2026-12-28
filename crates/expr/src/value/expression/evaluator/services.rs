@@ -72,33 +72,27 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
     {
         return;
     }
-    let library = arg0.as_str_ptr().unwrap_or(ptr::null());
-    let function = arg1.as_str_ptr().unwrap_or(ptr::null());
-    let string = TypvalRef::from_ref(&args[2])
-        .as_str_ptr()
-        .unwrap_or(ptr::null());
+    let library = args[0].as_text();
+    let function = args[1].as_text();
+    let string = (args[2].kind == crate::value::STRING)
+        .then(|| args[2].as_text())
+        .flatten();
     let input = libcall_int_arg(&args[2]);
-    let mut out_str: *mut u8 = ptr::null_mut();
-    let output = match output_kind {
-        LibcallOutput::String => &raw mut out_str,
-        LibcallOutput::Number => ptr::null_mut(),
-    };
-    let mut number = 0;
-    // SAFETY: `library`, `function`, and `string` are null or NUL-terminated C string pointers
-    // borrowed from `args`, and `output` is either null or points to `out_str`.
-    let ok = unsafe {
-        funcs_retired::native::os_libcall(library, function, string, input, output, &mut number)
-    };
-    if !ok {
+    let want_string = matches!(output_kind, LibcallOutput::String);
+    let Some(result) =
+        funcs_retired::native::os_libcall(library, function, string, input, want_string)
+    else {
         safe_tv::emit_string_error(
             c"E364: Library call failed for \"%s()\"",
-            safe_tv::get_string(&args[1]),
+            &safe_tv::get_string(&args[1]),
         );
         return;
-    }
-    match output_kind {
-        LibcallOutput::Number => ret_mut.set_number(i64::from(number)),
-        LibcallOutput::String => ret_mut.set_owned_string(out_str),
+    };
+    match result {
+        crate::os_libcall::LibcallValue::Number(number) => ret_mut.set_number(i64::from(number)),
+        crate::os_libcall::LibcallValue::String(out_str) => {
+            ret_mut.set_owned_string(reovim_base::heap_text::HeapText::raw_or_null(out_str));
+        }
     }
 }
 

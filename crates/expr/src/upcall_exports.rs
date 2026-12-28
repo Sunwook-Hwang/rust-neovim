@@ -1,5 +1,5 @@
 //! L4 downcalls from reovim-state into `reovim-expr` (B9).
-#![allow(clippy::too_many_arguments, unused_unsafe)]
+#![allow(clippy::too_many_arguments)]
 use crate::value::expr_types::{CallRef, EvalArg, FuncExec, Function};
 use crate::value::expression::evaluator::{
     self as ee,
@@ -23,17 +23,6 @@ macro_rules! e {
         #[unsafe(export_name = stringify!($n))]
         pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
             $body
-        }
-    };
-    ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
-        e!("C-unwind" $n, ($($a: $t),*) $(-> $r)?, $body);
-    };
-    // The Rust ABI is for a function that names a Rust type without a fixed layout, like `List`.
-    ($abi:tt $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern $abi fn $n($($a: $t),*) $(-> $r)? {
-            // SAFETY: L4 expr link-time downcall shim; caller satisfies editor invariants.
-            unsafe { $body }
         }
     };
 }
@@ -197,7 +186,6 @@ mod c6b {
     use crate::value::expression::text::{self as et, retired as etr};
     e!(safe reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::vim_isprintc(a));
     e!(safe reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, et::is_word_char(a));
-    e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
     #[unsafe(export_name = "reovim_upcall_l4e_t_char2cells")]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_char2cells(c: N) -> N {
         et::reovim_char2cells(c)
@@ -272,7 +260,6 @@ mod c6b {
     ) -> B {
         ev::charconvert(from, to, input, output)
     }
-    e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, ev::variable_text(CStr::from_ptr(a.cast())));
     e!(
         safe reovim_upcall_l4e_v_reset_options,
         (),
@@ -286,7 +273,7 @@ mod c6b {
     ) -> Option<crate::value::owned::OwnedList> {
         ev::heredoc(command, at, script)
     }
-    e!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
+    e!(safe reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_spell_expr(
         word: &core::ffi::CStr,

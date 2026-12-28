@@ -30,8 +30,5 @@ pub(super) fn unnamed_name() -> i32 {
 }
 /// `get_yank_register(name, YREG_YANK)`.
 pub(super) fn select_yank(name: i32) {
-    // SAFETY: L5 register selection on the main thread.
-    unsafe {
-        get_yank_register(name, YREG_YANK);
-    }
+    get_yank_register(name, YREG_YANK);
 }

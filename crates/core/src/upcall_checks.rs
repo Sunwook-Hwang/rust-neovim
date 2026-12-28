@@ -215,6 +215,10 @@ const _: () = {
         crate::upcall_exports_l0::reovim_upcall_l0_getenv;
     let _: fn(&[u8]) = reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
     let _: fn(&[u8]) = crate::upcall_exports_l0::reovim_upcall_l0_semsg_bytes;
+    let _: fn(&core::ffi::CStr) -> Option<std::ffi::CString> =
+        reovim_base::upcalls::reovim_upcall_l4e_v_variable_text;
+    let _: fn(&core::ffi::CStr) -> Option<std::ffi::CString> =
+        reovim_expr::upcall_exports::reovim_upcall_l4e_v_variable_text;
     #[cfg(windows)]
     let _: unsafe extern "C-unwind" fn(*const u16, i32, *mut *mut u8) -> i32 =
         reovim_base::upcalls::reovim_upcall_l0_utf16_to_utf8;

@@ -80,13 +80,14 @@ pub(crate) fn reovim_remaining_function_name(
         remaining_builtins_funcs_retired::set_name_index(-1);
     }
     if remaining_builtins_funcs_retired::get_name_index() < 0 {
-        let name = userfunc::reovim_user_get_user_func_name(context, index);
-        if !name.is_null() {
-            // SAFETY: the name is a C string that stays until the next name is asked for.
-            let text = unsafe { CStr::from_ptr(name.cast()) };
+        let name = userfunc::with_user_func_name(context, index, |text, raw| {
             if should_prefix_global_user_func(text.to_bytes(), &context.pattern_head()) {
-                return vars::retired::prefixed_name(b'g', text);
+                vars::retired::prefixed_name(b'g', text)
+            } else {
+                raw
             }
+        });
+        if !name.is_null() {
             return name;
         }
     }

@@ -2135,8 +2135,8 @@ option_cb!(reovim_did_set_encoding, (args:&mut OptionSet<'_>) -> *const u8, {
         lifecycle::reovim_redraw_titles();
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(buffer);
     }
-    let canonical = crate::value::mbyte::reovim_enc_canonize(option.read().as_ptr().cast_mut().cast());
-    drop(option.replace(OptionText::from_raw(canonical)));
+    let canonical = crate::value::mbyte::enc_canonize(option.read().to_bytes());
+    drop(option.replace(canonical));
     if args.variable == OptionSlot::Text(&reovim_base::option_values::ENCODING) {
         if !option.is(b"utf-8") { return crate::options::host::unsupported_option(); }
         crate::upcalls_l3::reovim_upcall_l3_spell_reload();
@@ -2169,22 +2169,31 @@ option_cb!(reovim_did_set_keymap, (args:&mut OptionSet<'_>) -> *const u8, {
     result
 });
 
-option_cb!(reovim_did_set_background, (args:&mut OptionSet<'_>) -> *const u8, {
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_did_set_background(args: &mut OptionSet<'_>) -> *const u8 {
     let result = reovim_did_set_str_generic(args);
-    if !result.is_null() { return result; }
-    if args.old.text().first() == Some(&reovim_base::option_values::BACKGROUND.first_byte()) { return ptr::null(); }
+    if !result.is_null() {
+        return result;
+    }
+    if args.old.text().first() == Some(&reovim_base::option_values::BACKGROUND.first_byte()) {
+        return ptr::null();
+    }
     let dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
-    crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
-    if dark != (reovim_base::option_values::BACKGROUND.first_byte() == b'd') && !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(c"g:colors_name".as_ptr().cast()).is_null() {
+    crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false, false);
+    if dark != (reovim_base::option_values::BACKGROUND.first_byte() == b'd')
+        && crate::upcalls_l4_eval::reovim_upcall_l4e_v_variable_text(c"g:colors_name").is_some()
+    {
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(c"g:colors_name", true);
         reovim_base::option_values::BACKGROUND.set(if dark { b"dark" } else { b"light" });
-        crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false, false);
     }
     for buffer in BufferIter::from_raw(reovim_base::live_state::first_buffer_ptr()) {
-        if let Some(terminal) = buffer.read(buf::TERMINAL) { crate::options::retired::terminal_notify_theme(terminal, dark); }
+        if let Some(terminal) = buffer.read(buf::TERMINAL) {
+            crate::options::retired::terminal_notify_theme(terminal, dark);
+        }
     }
     ptr::null()
-});
+}
 
 pub extern "C" fn reovim_did_set_winhighlight(args: &mut OptionSet<'_>) -> *const u8 {
     let local = sets_local_value(args);

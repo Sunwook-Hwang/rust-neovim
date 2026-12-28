@@ -4,68 +4,76 @@ use crate::allocation::xstrdup;
 use crate::runtime_rs::uv::os::{self, DynamicLibrary};
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    mem,
 };
+use reovim_base::heap_text::HeapText;
+use reovim_state::os_libcall::LibcallValue;
 
 /// Returns total system memory in KiB.
 pub extern "C" fn entry_os_get_total_mem_kib() -> u64 {
     os::total_memory() / 1024
 }
 
-/// # Safety
-/// Retains Neovim's `os_libcall` C entry point contract.
+/// Dynamic-library call for VimL `libcall()` and `libcallnr()`.
 pub(crate) fn entry_os_libcall(
-    libname: *const u8,
-    funcname: *const u8,
-    argv: *const u8,
+    libname: Option<&CStr>,
+    funcname: Option<&CStr>,
+    argv: Option<&CStr>,
     argi: i32,
-    str_out: *mut *mut u8,
-    int_out: *mut i32,
-) -> bool {
-    // SAFETY: Caller obeys Neovim's `os_libcall` C ABI contract.
+    want_string: bool,
+) -> Option<LibcallValue> {
+    let (libname, funcname) = (libname?, funcname?);
+    // SAFETY: The Vimscript `libcall` contract allows loading the requested library and requires
+    // the target C symbol to match the argument and return ABI; returned strings are duplicated
+    // before closing.
     unsafe {
-        if libname.is_null() || funcname.is_null() {
-            return false;
-        }
-        // SAFETY: The libcall ABI allows callers to load the specified local library.
-        let library = match DynamicLibrary::open(CStr::from_ptr(libname.cast())) {
+        let library = match DynamicLibrary::open(libname) {
             Ok(library) => library,
-            Err(error) => return report_error(&error),
+            Err(error) => {
+                report_error(&error);
+                return None;
+            }
         };
-        let address = match library.symbol(CStr::from_ptr(funcname.cast())) {
+        let address = match library.symbol(funcname) {
             Ok(address) => address,
-            Err(error) => return report_error(&error),
+            Err(error) => {
+                report_error(&error);
+                return None;
+            }
         };
-        // The caller specifies the argument and return types; the function must
-        // implement the matching native C ABI. Copy returned strings before closing.
-        if !str_out.is_null() {
-            let value = if argv.is_null() {
-                mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> *const u8>(address)(argi)
-            } else {
-                mem::transmute::<*mut c_void, unsafe extern "C" fn(*const u8) -> *const u8>(address)(
-                    argv,
-                )
+        if want_string {
+            let value = match argv {
+                None => mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> *const u8>(
+                    address,
+                )(argi),
+                Some(arg) => mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*const u8) -> *const u8,
+                >(address)(arg.as_ptr().cast()),
             };
-            *str_out = if matches!(value.addr(), 0 | 1 | usize::MAX) {
-                ptr::null_mut()
+            let copied = if matches!(value.addr(), 0 | 1 | usize::MAX) {
+                None
             } else {
-                xstrdup(value)
+                HeapText::from_raw(xstrdup(value))
             };
+            Some(LibcallValue::String(copied))
         } else {
-            *int_out = if argv.is_null() {
-                mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> i32>(address)(argi)
-            } else {
-                mem::transmute::<*mut c_void, unsafe extern "C" fn(*const u8) -> i32>(address)(argv)
+            let number = match argv {
+                None => {
+                    mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> i32>(address)(argi)
+                }
+                Some(arg) => mem::transmute::<*mut c_void, unsafe extern "C" fn(*const u8) -> i32>(
+                    address,
+                )(arg.as_ptr().cast()),
             };
+            Some(LibcallValue::Number(number))
         }
-        true
     }
 }
 
-fn report_error(error: &CStr) -> bool {
+fn report_error(error: &CStr) {
     crate::message::semsg_fmt(
         c"dlerror = \"%s\"",
         &[crate::message::FormatArg::Str(error)],
     );
-    false
 }

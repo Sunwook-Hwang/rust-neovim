@@ -2,11 +2,8 @@
 use crate::value::abi_types::ScriptContext;
 use crate::value::expr_types::{CallRef, FuncExec, Function};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
-use core::ffi::c_void;
 type B = bool;
 type N = i32;
-type V = *mut c_void;
-type U = *const u8;
 
 macro_rules! r {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
@@ -89,7 +86,6 @@ r!(reovim_upcall_l4e_x_get_function_name, (&reovim_base::expand::Expand, N) -> *
 // Moved from `upcall_exports_l4.rs` (state) with `value::expression`.
 c!(reovim_upcall_l4e_t_vim_isprintc, (N) -> B);
 c!(reovim_upcall_l4e_t_vim_iswordc, (N) -> B);
-c!(reovim_upcall_l4e_t_vim_iswordp_buf, (U, V) -> B);
 c!(reovim_upcall_l4e_t_char2cells, (N) -> N);
 c!(reovim_upcall_l4e_t_transchar, (N, &mut [u8; 11]));
 r!(reovim_upcall_l4e_t_trans_characters, (&mut [u8]));
@@ -127,7 +123,6 @@ r!(
     reovim_upcall_l4e_v_charconvert,
     (&core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr) -> B
 );
-c!(reovim_upcall_l4e_v_get_var_value, (U) -> *mut u8);
 c!(reovim_upcall_l4e_v_reset_options, ());
 r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
 c!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle);

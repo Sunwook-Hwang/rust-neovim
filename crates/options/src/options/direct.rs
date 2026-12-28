@@ -185,7 +185,7 @@ pub(super) mod host_fns {
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv as option_as_tv;
-    host_forward!(cmdline_color_global_dictionary() -> crate::value::DictHandle => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict as cmdline_color_global_dictionary;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char as cmdline_set_variable_character;
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──

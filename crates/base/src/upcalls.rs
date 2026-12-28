@@ -17,6 +17,10 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l0_siemsg_bytes(text: &[u8]);
     /// `semsg_bytes(...)` callback for error reporting.
     pub safe fn reovim_upcall_l0_semsg_bytes(text: &[u8]);
+    /// `get_var_value(name)` copy for `keycodes_retired`.
+    pub safe fn reovim_upcall_l4e_v_variable_text(
+        name: &core::ffi::CStr,
+    ) -> Option<std::ffi::CString>;
 }
 
 unsafe extern "C-unwind" {
@@ -33,8 +37,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
     /// `vim_isprintc(c)` of `value/expression/text_retired.rs`.
     pub safe fn vim_isprintc(c: i32) -> bool;
-    /// `get_var_value(name)` callback for `keycodes_retired`.
-    pub fn reovim_upcall_l4e_v_get_var_value(name: *const u8) -> *mut u8;
     /// Writes the text shown for `c` into `text`, up to a NUL.
     pub safe fn reovim_upcall_l4e_t_transchar(c: i32, text: &mut [u8; 11]);
     /// `utf16_to_utf8(...)` callback for `environment_{identity,users}` on Windows.

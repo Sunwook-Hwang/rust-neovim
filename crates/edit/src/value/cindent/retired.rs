@@ -23,7 +23,6 @@ pub(super) use crate::value::indent::retired::{
     entry_fixthisline as fixthisline, entry_get_expr_indent as get_expr_indent,
     entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,
 };
-pub(super) use crate::value::mbyte::retired::mb_prevptr;
 pub(super) use native_get_c_indent as get_c_indent;
 
 /// `FM_BACKWARD` (search.h).

@@ -1021,7 +1021,7 @@ pub fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
             STRING => {
                 let mut buf = [0u8; 65];
                 if let Some(needle) = safe_tv::get_string_buf(&args[1], &mut buf) {
-                    n = count_string(safe_tv::get_string(&args[0]), needle, ic != 0);
+                    n = count_string(&safe_tv::get_string(&args[0]), needle, ic != 0);
                 }
             }
             LIST => {
@@ -1605,7 +1605,8 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
             if is_null_container(&args[0], STRING) {
                 ValueMut::from_value(ret).set_empty_string();
             } else {
-                let src = safe_tv::get_string(&args[0]).to_bytes();
+                let src_text = safe_tv::get_string(&args[0]);
+                let src = src_text.to_bytes();
                 let mut dst = vec![0u8; src.len() + 1];
                 reovim_base::text_unicode::reverse_clusters_into(
                     src,

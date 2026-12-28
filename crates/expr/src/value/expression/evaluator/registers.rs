@@ -333,7 +333,8 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
                 let mut failed = false;
                 for item in safe_tv::list_values(contents_val) {
                     if item.kind == STRING {
-                        list_lines.push(Cow::Borrowed(safe_tv::get_string(item).to_bytes()));
+                        list_lines
+                            .push(Cow::Borrowed(item.as_text().unwrap_or_default().to_bytes()));
                     } else {
                         let mut buf = [0u8; 65];
                         let Some(text) = safe_tv::get_string_buf(item, &mut buf) else {

@@ -93,12 +93,9 @@ fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u
     buf
 }
 
-/// # Safety
-/// Caller passes a valid NUL-terminated encoding name.
-pub unsafe extern "C" fn reovim_enc_canonize(name: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    let input = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
-    crate::value::duplicate_bytes(&encoding::canonize(input))
+/// Canonicalizes an encoding name (`enc_canonize()`).
+pub fn enc_canonize(name: &[u8]) -> reovim_base::option_text::OptionText {
+    reovim_base::option_text::OptionText::copy_of(&encoding::canonize(name))
 }
 
 /// The encoding that the C library uses for characters. Empty when it has none.
@@ -219,37 +216,21 @@ fn format_utf8_hex_bytes(
 
 pub use reovim_base::mbyte::head_off as utf_head_off_slice;
 
-/// # Safety
-/// Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
-pub unsafe extern "C" fn reovim_utf_head_off(base: *const u8, p: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
-    let (buf, pos) = unsafe {
-        if *p < 128 {
-            return 0;
-        }
-        let pos = p.offset_from(base) as usize;
-        let mut tail = 0usize;
-        while tail < 6 && *p.add(tail) != 0 {
-            tail += 1;
-        }
-        (core::slice::from_raw_parts(base, pos + tail), pos)
-    };
-    utf_head_off_slice(buf, pos) as i32
-}
-
-/// Passes line `lnum` of `buf` to `f`, which must not read or change another buffer line.
+/// Passes line `lnum` of `buf` (up to its first NUL) to `f`, which must not read or change another buffer line.
 pub(crate) fn with_buf_line<R>(
     buf: reovim_base::typed_refs::LiveBuffer<'_>,
     lnum: i32,
     f: impl FnOnce(&[u8]) -> R,
 ) -> R {
-    // SAFETY: `buf` is live; its NUL-terminated line stays valid until the next memline access.
-    let line = unsafe {
-        core::ffi::CStr::from_ptr(
-            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(buf.as_ptr(), lnum).cast(),
-        )
-    };
-    f(line.to_bytes())
+    let mut f = Some(f);
+    let mut result = None;
+    crate::upcalls_l2_storage::reovim_upcall_l2s_ml_with_line(buf, lnum, &mut |raw| {
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+        if let Some(f) = f.take() {
+            result = Some(f(&raw[..end]));
+        }
+    });
+    result.unwrap_or_else(|| f.take().unwrap()(&[]))
 }
 
 fn show_utf8() {
@@ -536,18 +517,6 @@ pub(super) fn sort_and_verify_cellwidths(
     Ok(())
 }
 
-/// # Safety
-/// Caller guarantees `base <= text` within a NUL-terminated UTF-8 buffer.
-pub unsafe extern "C" fn reovim_mb_prevptr(base: *mut u8, text: *mut u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `base <= text` within a NUL-terminated UTF-8 buffer.
-    unsafe {
-        if text > base {
-            text.sub(reovim_utf_head_off(base, text.sub(1)) as usize + 1)
-        } else {
-            text
-        }
-    }
-}
 fn lowercase(character: i32) -> bool {
     mb_toupper(character) != character
 }

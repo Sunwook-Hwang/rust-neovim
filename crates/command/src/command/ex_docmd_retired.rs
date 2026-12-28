@@ -282,7 +282,6 @@ pub(crate) use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 use crate::value::mbyte::retired::get_encoding_name;
-pub(super) use crate::value::mbyte::retired::utf_head_off;
 #[inline]
 pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &mut bool) -> usize {
     crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
@@ -345,7 +344,6 @@ use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(windows)]
 use crate::os_win_console_retired::os_swap_to_hidden_console;
 use crate::storage::memline::native::ml_recover;
-pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_changed as check_changed;
 pub(crate) use crate::command::ex_cmds_retired::retired_do_bang as do_bang;

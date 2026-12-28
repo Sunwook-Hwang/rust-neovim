@@ -261,7 +261,7 @@ pub use super::{
     reovim_mb_toupper as mb_toupper,
 };
 
-pub use super::{reovim_show_utf8 as show_utf8, reovim_utf_head_off as utf_head_off};
+pub use super::reovim_show_utf8 as show_utf8;
 
 pub extern "C" fn utf_eat_space(cc: i32) -> bool {
     grapheme::reovim_utf_eat_space(cc)
@@ -293,9 +293,7 @@ pub extern "C" fn mb_adjust_cursor() {
     win_ref.to_mut().write(win::CURSOR, place);
 }
 
-pub use super::reovim_mb_prevptr as mb_prevptr;
-
-pub use super::{reovim_enc_canonize as enc_canonize, reovim_enc_locale as enc_locale};
+pub use super::reovim_enc_locale as enc_locale;
 
 fn iter_list(list: &crate::value::List) -> impl Iterator<Item = ValueRef<'_>> {
     list.iter().map(ValueRef::from_value)

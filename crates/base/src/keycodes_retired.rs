@@ -5,7 +5,7 @@ use super::*;
 
 use crate::cstr_arg::CStrArg;
 use crate::heap_text::HeapText;
-use crate::upcalls::{reovim_upcall_l4e_v_get_var_value as get_var_value, vim_isprintc};
+use crate::upcalls::{reovim_upcall_l4e_v_variable_text as variable_text, vim_isprintc};
 
 static MOD_MASK_TABLE: [Modifier; 10] = [
     Modifier {
@@ -1255,11 +1255,7 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn variable(name: &core::ffi::CStr) -> Option<std::ffi::CString> {
-        // SAFETY: `name` is a NUL-terminated variable name; the value is null or NUL-terminated.
-        unsafe {
-            let value = get_var_value(name.as_ptr().cast());
-            (!value.is_null()).then(|| core::ffi::CStr::from_ptr(value.cast()).to_owned())
-        }
+        variable_text(name)
     }
     #[inline(always)]
     pub(crate) fn sid() -> i32 {

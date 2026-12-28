@@ -115,7 +115,6 @@ pub(crate) use crate::value::mbyte::retired::mb_toupper;
 pub(crate) use crate::value::mbyte::retired::utf_char2cells;
 use crate::value::mbyte::retired::utf_char2len;
 use crate::value::mbyte::retired::utf_eat_space;
-pub(crate) use crate::value::mbyte::retired::utf_head_off;
 pub(crate) use crate::value::mbyte::retired::utf_ptr2len;
 pub(crate) use crate::value::normal_mode::retired::entry_clearop as clearop;
 pub(crate) use crate::value::normal_mode::retired::entry_clearopbeep as clearopbeep;

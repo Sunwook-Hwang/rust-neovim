@@ -156,7 +156,17 @@ check_upcall_feat_root!(reovim_upcall_feat_os_proc_running, (i32) -> bool);
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (reovim_state::event::proc::ChildPid, i32) -> bool);
 #[cfg(windows)]
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_info, (i32, Option<&mut reovim_state::allocation::Arena>) -> reovim_state::script::api_object::ApiDict);
-check_upcall_feat_root!(reovim_upcall_feat_os_libcall, (*const u8, *const u8, *const u8, i32, *mut *mut u8, *mut i32) -> bool);
+const _: () = {
+    type LibcallFn = fn(
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>,
+        i32,
+        bool,
+    ) -> Option<reovim_state::os_libcall::LibcallValue>;
+    let _: LibcallFn = decls::reovim_upcall_feat_os_libcall;
+    let _: LibcallFn = reovim_features::reovim_upcall_feat_os_libcall;
+};
 check_upcall_feat_root!(reovim_upcall_feat_os_get_total_mem_kib, () -> u64);
 check_upcall_feat_root!(reovim_upcall_feat_os_signal_init, ());
 check_upcall_feat_root!(reovim_upcall_feat_os_signal_teardown, ());

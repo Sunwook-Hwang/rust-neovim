@@ -109,4 +109,10 @@ unsafe extern "Rust" {
         line: i32,
         text: &mut Vec<u8>,
     );
+    /// Lends line `lnum` of `buf`, without its trailing NUL, to `read`, which does not read another line.
+    pub safe fn reovim_upcall_l2s_ml_with_line(
+        buf: LiveBuffer<'_>,
+        lnum: i32,
+        read: &mut dyn FnMut(&[u8]),
+    );
 }

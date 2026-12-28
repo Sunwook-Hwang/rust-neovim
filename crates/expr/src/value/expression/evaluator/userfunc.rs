@@ -3288,11 +3288,12 @@ std::thread_local! {
     /// The text of the last function name that was asked for with its parentheses.
     static COMPLETION_NAME: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-/// Command line completion: the user functions one after the other, from `index` 0 on.
-/// `get_user_func_name()`: the name stays valid until the next one is asked for.
-pub fn reovim_user_get_user_func_name(
+/// Command line completion: the user functions one after the other, from `index` 0 on,
+/// passing the formatted name and its raw pointer (valid until the next call) to `map`.
+pub(super) fn with_user_func_name(
     context: &reovim_base::expand::Expand,
     index: i32,
+    map: impl FnOnce(&CStr, *mut u8) -> *mut u8,
 ) -> *mut u8 {
     let mut cursor = fn_host::completion_get();
     if index == 0 {
@@ -3314,10 +3315,10 @@ pub fn reovim_user_get_user_func_name(
     fn_host::completion_set(cursor);
     let name = function.name.to_bytes();
     if function.flags.get() & FC_DICT != 0 || name.starts_with(b"<lambda>") {
-        return c"".as_ptr().cast_mut().cast();
+        return map(c"", c"".as_ptr().cast_mut().cast());
     }
     if name.len() + 4 >= retired::IOSIZE {
-        return function.name.as_ptr().cast_mut().cast();
+        return map(&function.name, function.name.as_ptr().cast_mut().cast());
     }
     let mut shown = COMPLETION_NAME.take();
     shown.resize(retired::IOSIZE, 0);
@@ -3328,8 +3329,19 @@ pub fn reovim_user_get_user_func_name(
         &mut shown,
     );
     let start = shown.as_mut_ptr();
+    let text = CStr::from_bytes_until_nul(&shown).unwrap_or(c"");
+    let out = map(text, start);
     COMPLETION_NAME.set(shown);
-    start
+    out
+}
+
+/// Command line completion: the user functions one after the other, from `index` 0 on.
+/// `get_user_func_name()`: the name stays valid until the next one is asked for.
+pub fn reovim_user_get_user_func_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
+    with_user_func_name(context, index, |_, raw| raw)
 }
 /// Lists the local variables of the running function.
 pub(super) fn list_func_vars(first: &mut i32) {

@@ -53,10 +53,6 @@ pub(crate) const IO_CAPACITY: usize = 1025;
 
 pub(crate) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
 pub(crate) use crate::completion::boundary::reovim_get_cmdline_firstc as first_character;
-pub(crate) use crate::value::control::reovim_value_bool_checked as value_number_checked;
-pub(crate) use crate::value::control::reovim_value_number as value_number;
-pub(crate) use crate::value::control::reovim_value_string_buffer as value_string_buffer;
-pub(crate) use crate::value::control::reovim_value_string_checked as value_string_checked;
 
 pub(crate) use crate::message::reovim_msg_ext_set_kind as set_message_kind;
 pub(crate) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;

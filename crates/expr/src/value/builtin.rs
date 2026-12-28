@@ -115,14 +115,13 @@ pub fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
     if TypvalRef::from_ref(&args[0]).as_str_ptr().is_none() {
         return;
     }
-    let stopped = server::stop(safe_tv::get_string(&args[0]), false);
+    let stopped = server::stop(&safe_tv::get_string(&args[0]), false);
     safe_tv::set_number(ret, i64::from(stopped));
 }
 
 pub fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
-    let include = args
-        .first()
-        .map(|arg0| safe_tv::get_string(arg0).to_bytes());
+    let include_text = args.first().map(safe_tv::get_string);
+    let include = include_text.as_deref().map(CStr::to_bytes);
     let bytes = build_state_bytes(include, read_state_flags());
     if bytes.is_empty() {
         ValueMut::from_value(ret).set_empty_string();
@@ -187,7 +186,9 @@ pub fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
         return;
     };
     crate::value::expression::evaluator::funcs_retired::native::get_tags(
-        &mut list, pattern, filename,
+        &mut list,
+        &pattern,
+        filename.as_deref(),
     );
 }
 
@@ -209,7 +210,8 @@ pub fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
 
 /// `fullcommand()`
 pub fn reovim_builtin_fullcommand(args: &mut [Value], ret: &mut Value) {
-    let name = safe_tv::get_string(&args[0]).to_bytes();
+    let name_text = safe_tv::get_string(&args[0]);
+    let name = name_text.to_bytes();
     let full = crate::upcalls_l4_eval::reovim_upcall_l4e_full_command_name(name);
     match full {
         Some(full) => safe_tv::set_string_bytes(ret, &full),
@@ -310,7 +312,7 @@ pub fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let path = safe_tv::get_string(&args[0]);
-    crate::storage::memline::discovery::swap_dictionary(Some(path), dict.dict_mut());
+    crate::storage::memline::discovery::swap_dictionary(Some(&path), dict.dict_mut());
 }
 
 fn append_mark_dict(

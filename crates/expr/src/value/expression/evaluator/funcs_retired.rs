@@ -73,7 +73,7 @@ pub mod native {
     pub(crate) use reovim_display::highlight_group::retired::{
         get_highlight_name_ext, highlight_color, highlight_has_attr, syn_get_final_id,
     };
-    pub(crate) unsafe extern "C-unwind" fn get_yank_register(
+    pub(crate) fn get_yank_register(
         regname: i32,
         mode: i32,
     ) -> *mut crate::value::abi_types::YankRegister {
@@ -131,8 +131,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached as ui_rgb_attached;
     use crate::value::abi_types::OperatorArguments;
     pub(crate) use crate::value::context::kCtxAll;
-    pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;
-    pub(crate) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_gc_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_position_host;

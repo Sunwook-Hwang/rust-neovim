@@ -56,6 +56,14 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_pty_spawn(
         start: &crate::event::proc::PtyStart<'_>,
     ) -> Result<crate::event::proc::StartedPty, i32>;
+    /// Dynamic-library call for `libcall()` and `libcallnr()`.
+    pub safe fn reovim_upcall_feat_os_libcall(
+        libname: Option<&core::ffi::CStr>,
+        funcname: Option<&core::ffi::CStr>,
+        argv: Option<&core::ffi::CStr>,
+        argi: i32,
+        want_string: bool,
+    ) -> Option<crate::os_libcall::LibcallValue>;
     /// Hands command-line completion the names that live in the crates above it.
     pub safe fn reovim_upcall_core_install_completion_names();
     /// Hands the Ex command dispatch the commands of the crates above it.
@@ -325,14 +333,6 @@ unsafe extern "C-unwind" {
     ) -> bool;
     #[cfg(windows)]
     pub safe fn reovim_upcall_feat_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict;
-    pub fn reovim_upcall_feat_os_libcall(
-        libname: *const u8,
-        funcname: *const u8,
-        argv: *const u8,
-        argi: i32,
-        str_out: *mut *mut u8,
-        int_out: *mut i32,
-    ) -> bool;
     pub safe fn reovim_upcall_feat_os_get_total_mem_kib() -> u64;
     pub safe fn reovim_upcall_feat_os_signal_init();
     pub safe fn reovim_upcall_feat_os_signal_teardown();
@@ -362,6 +362,15 @@ mod test_stubs {
         _: &crate::event::proc::PtyStart<'_>,
     ) -> Result<crate::event::proc::StartedPty, i32> {
         Err(-1)
+    }
+    pub fn reovim_upcall_feat_os_libcall(
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+        _: i32,
+        _: bool,
+    ) -> Option<crate::os_libcall::LibcallValue> {
+        None
     }
     pub fn reovim_upcall_feat_cmp_expand_generic(
         _: &core::ffi::CStr,

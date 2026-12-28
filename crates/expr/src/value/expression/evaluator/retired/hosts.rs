@@ -52,7 +52,6 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_get_pressedreturn as ge
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_pressedreturn as set_pressedreturn;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
-pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;

@@ -61,7 +61,7 @@ pub fn reovim_job_environment(
                 let key = crate::value::expression::text::strcase_bytes(key, true);
                 let text = safe_tv::get_string(&item.value);
                 let key = std::ffi::CString::new(key).unwrap_or_default();
-                replace(&mut env, &key, text);
+                replace(&mut env, &key, &text);
             }
         } else {
             add_all(&env, custom);
