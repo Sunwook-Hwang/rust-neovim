@@ -195,8 +195,6 @@ fn restore(save: &mut AutoCommandSave) {
         live_state::set_previous_window(
             window_of_handle(save.previous_window).and_then(LiveWindow::id),
         );
-        reovim_base::editor_globals::set_visual_active(save.visual);
-        super::retired::check_cursor(crate::value::window::host::curwin());
     }
     reovim_base::editor_globals::set_visual_active(save.visual);
     super::retired::check_cursor(crate::value::window::host::curwin());
