@@ -3,6 +3,7 @@
 pub const EOF: isize = super::UV_EOF as isize;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Buffer {
     #[cfg(windows)]
     len: u32,

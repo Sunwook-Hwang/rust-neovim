@@ -37,8 +37,9 @@ pub fn hrtime_ns() -> u64 {
 }
 
 pub fn now_ms() -> u64 {
+    let raw = core::ptr::NonNull::new(super::raw_main_loop()).expect("the main loop is a static");
     // SAFETY: The editor ABI embeds uv_loop_t at LOOP_UV in the initialized main loop.
-    unsafe { ffi::uv_now(super::raw_main_loop()) }
+    ffi::uv_now(unsafe { ffi::Loop::from_raw(raw) })
 }
 
 pub fn realtime_ns() -> UvResult<i64> {
@@ -483,35 +484,39 @@ pub fn getaddrinfo_details(
     callback: impl FnOnce(UvResult<Vec<AddrInfo>>) + 'static,
 ) -> UvResult<DnsRequest> {
     let hints = hints.native();
-    let node = node.map_or(ptr::null(), |name| name.as_ptr().cast());
-    let service = service.map_or(ptr::null(), |name| name.as_ptr().cast());
+    let node = node.map(reovim_base::cstr_arg::CStrArg::new);
+    let service = service.map(reovim_base::cstr_arg::CStrArg::new);
     let request = DnsRequest(Rc::new(Cell::new(true)));
     let data = DnsCompletion {
         request: request.clone(),
         callback: Some(Box::new(callback)),
     };
-    with_loop(|loop_| {
-        Request::submit(GETADDRINFO_REQUEST, data, |req| {
+    let submitted = with_loop(|loop_| {
+        Ok(Request::submit(GETADDRINFO_REQUEST, data, |req| {
             // SAFETY: req is a UV_GETADDRINFO request. libuv copies the optional names and hints
             // before returning from submission and calls dns_complete on the loop owner thread.
             unsafe {
-                ffi::uv_getaddrinfo(
+                ffi::uv_getaddrinfo_async(
                     loop_,
                     req,
-                    dns_complete as *const c_void,
+                    dns_complete,
                     node,
                     service,
                     (&raw const hints).cast(),
                 )
             }
-        })
+        }))
     })?;
+    if let Err((error, completion)) = submitted {
+        drop(completion);
+        return Err(error);
+    }
     Ok(request)
 }
 
-unsafe extern "C" fn dns_complete(request: *mut c_void, status: i32, addresses: *mut c_void) {
+extern "C" fn dns_complete(request: ffi::DoneReq<'_>, status: i32, addresses: *mut c_void) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv completes the submitted request once; take transfers it back to Rust.
+        // SAFETY: libuv completes the submitted `DnsCompletion` request once; take transfers it back to Rust.
         let mut request = unsafe { Request::<DnsCompletion>::take(request) };
         request.data.request.0.set(false);
         let addresses = ResolvedAddresses(addresses);

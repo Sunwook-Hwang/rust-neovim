@@ -1,9 +1,10 @@
 use super::{
-    HandleKind, INVALID, Request, can_dispatch, close_handle, fast_callback_boundary, ffi,
-    handle_ptr, register_handle, status,
+    HandleKind, INVALID, Request, can_dispatch, close_handle, fast_callback_boundary,
+    ffi::{self, DoneReq, Tcp},
+    register_handle, status, with_active_open,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -22,7 +23,7 @@ impl Completion {
 const UV_CONNECT: i32 = 2;
 
 #[repr(C, align(16))]
-pub(super) struct SocketStorage([u8; 128]);
+pub(crate) struct SocketStorage([u8; 128]);
 
 impl SocketStorage {
     pub(super) fn for_address(address: SocketAddr) -> Self {
@@ -47,16 +48,12 @@ impl SocketStorage {
     }
 
     /// The address that `fill` writes, given the room for it and its size.
-    pub(super) fn filled(fill: impl FnOnce(*mut c_void, &mut i32) -> i32) -> Option<SocketAddr> {
+    pub(super) fn filled(fill: impl FnOnce(&mut Self, &mut i32) -> i32) -> Option<SocketAddr> {
         let mut storage = Self([0; 128]);
         let mut len = storage.0.len() as i32;
-        let status = fill(storage.0.as_mut_ptr().cast(), &mut len);
+        let status = fill(&mut storage, &mut len);
         let len = usize::try_from(len).ok().filter(|_| status == 0)?;
         decode_sockaddr_bytes(storage.0.get(..len)?)
-    }
-
-    pub(super) fn ptr(&self) -> *const c_void {
-        self.0.as_ptr().cast()
     }
 }
 
@@ -133,11 +130,7 @@ pub(in crate::runtime_rs::uv) fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<S
 }
 
 pub fn tcp_new() -> UvResult<TcpId> {
-    register_handle(HandleKind::Tcp, |loop_, tcp| {
-        // SAFETY: register_handle provides a live loop and stable TCP storage.
-        unsafe { ffi::uv_tcp_init(loop_, tcp) }
-    })
-    .map(TcpId)
+    register_handle::<Tcp>(|loop_, tcp| ffi::uv_tcp_init(loop_, tcp)).map(TcpId)
 }
 
 pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
@@ -155,9 +148,9 @@ pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
     decode_sockaddr_bytes(&storage.0[..len]).ok_or(INVALID)
 }
 
-unsafe extern "C" fn completed(request: *mut c_void, code: i32) {
+extern "C" fn completed(request: DoneReq<'_>, code: i32) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv completes each successfully submitted request exactly once.
+        // SAFETY: libuv completes each successfully submitted `Completion` request once.
         let request = unsafe { Request::<Completion>::take(request) };
         request.data.finish(code);
     });
@@ -168,12 +161,20 @@ pub fn tcp_connect(
     address: SocketAddr,
     callback: impl FnOnce(UvResult<()>) + 'static,
 ) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     let address = SocketStorage::for_address(address);
-    Request::submit(UV_CONNECT, Completion(Box::new(callback)), |request| {
-        // SAFETY: this live TCP handle belongs to the main loop; libuv consumes address here.
-        unsafe { ffi::uv_tcp_connect(request, handle, address.ptr(), completed) }
-    })
+    let result = with_active_open::<Tcp, _>(id.0, |handle| {
+        Request::submit(UV_CONNECT, Completion(Box::new(callback)), |request| {
+            ffi::uv_tcp_connect(request, handle, &address, completed)
+        })
+    });
+    match result {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err((err, completion))) => {
+            drop(completion);
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub fn tcp_close(id: TcpId) {

@@ -22,7 +22,6 @@ pub fn tty_set_vterm_state(state: i32) {
 
 pub fn tty_get_vterm_state() -> Result<i32, i32> {
     let mut state = 0;
-    // SAFETY: state is writable for the duration of the call.
-    let status = unsafe { uv::uv_tty_get_vterm_state(&mut state) };
+    let status = uv::uv_tty_get_vterm_state(&mut state);
     if status < 0 { Err(status) } else { Ok(state) }
 }

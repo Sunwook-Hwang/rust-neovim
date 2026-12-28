@@ -336,6 +336,7 @@ pub mod luv_watch;
 pub mod main_loop;
 pub(in crate::runtime_rs::uv) mod os;
 pub(in crate::runtime_rs::uv) mod process;
+pub mod terminal_output;
 
 pub fn raw_main_loop() -> *mut c_void {
     crate::startup::globals_retired::main_loop.get().cast()

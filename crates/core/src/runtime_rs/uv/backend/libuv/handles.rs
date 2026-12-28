@@ -3,21 +3,29 @@
 pub(in crate::runtime_rs::uv) mod pipe;
 pub(in crate::runtime_rs::uv) mod process;
 pub(in crate::runtime_rs::uv) mod signal;
-pub(in crate::runtime_rs::uv) mod stream;
+pub(crate) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;
 pub(in crate::runtime_rs::uv) mod wakeup;
 
-use super::{ffi, raw_main_loop};
+use super::{
+    ffi::{
+        self, Async, DoneReq, Fresh, Handle, Idle, Loop, Native, Open, Pipe, Process, ReadyReq,
+        Signal, Stream, Tcp, Timer, Tty,
+    },
+    raw_main_loop,
+};
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
     registry::{HandleId, UvRegistry},
 };
-use core::ffi::c_void;
+use core::{
+    ffi::c_void,
+    ptr::{self, NonNull},
+};
 use std::{
     cell::{RefCell, UnsafeCell},
     io::Write as _,
     panic::{AssertUnwindSafe, catch_unwind},
-    ptr,
     rc::Rc,
 };
 
@@ -47,13 +55,42 @@ pub(in crate::runtime_rs::uv) enum HandleKind {
     Signal = 16,
 }
 
+pub(in crate::runtime_rs::uv) trait HandleMeta {
+    const KIND: HandleKind;
+}
+
+impl HandleMeta for Async {
+    const KIND: HandleKind = HandleKind::Async;
+}
+impl HandleMeta for Idle {
+    const KIND: HandleKind = HandleKind::Idle;
+}
+impl HandleMeta for Pipe {
+    const KIND: HandleKind = HandleKind::Pipe;
+}
+impl HandleMeta for Process {
+    const KIND: HandleKind = HandleKind::Process;
+}
+impl HandleMeta for Tcp {
+    const KIND: HandleKind = HandleKind::Tcp;
+}
+impl HandleMeta for Timer {
+    const KIND: HandleKind = HandleKind::Timer;
+}
+impl HandleMeta for Tty {
+    const KIND: HandleKind = HandleKind::Tty;
+}
+impl HandleMeta for Signal {
+    const KIND: HandleKind = HandleKind::Signal;
+}
+
 #[repr(C, align(16))]
 struct Align16(UnsafeCell<[u8; 16]>);
 
-struct Storage(Box<[Align16]>);
+pub(in crate::runtime_rs::uv) struct Storage(Box<[Align16]>);
 
 impl Storage {
-    fn new(len: usize) -> Self {
+    pub(in crate::runtime_rs::uv) fn new(len: usize) -> Self {
         assert_ne!(len, 0, "libuv reported empty storage");
         // Libuv requires at least the alignment of its public handle types.
         let blocks = len.div_ceil(16);
@@ -62,8 +99,12 @@ impl Storage {
         Self(storage.into_boxed_slice())
     }
 
-    fn ptr(&self) -> *mut c_void {
+    pub(in crate::runtime_rs::uv) fn ptr(&self) -> *mut c_void {
         self.0.as_ptr().cast_mut().cast()
+    }
+
+    pub(in crate::runtime_rs::uv) fn non_null(&self) -> NonNull<c_void> {
+        NonNull::from(&self.0[0]).cast()
     }
 }
 
@@ -165,9 +206,12 @@ pub fn close_if_main(editor_loop: *mut c_void) {
     }
 }
 
-pub fn with_loop<T>(call: impl FnOnce(*mut c_void) -> UvResult<T>) -> UvResult<T> {
+pub fn with_loop<T>(call: impl FnOnce(Loop<'_>) -> UvResult<T>) -> UvResult<T> {
     if MAIN.with_borrow(|state| state.attached && !state.closing) {
-        call(raw_main_loop())
+        let raw = NonNull::new(raw_main_loop()).expect("the main loop is a static");
+        // SAFETY: the main loop is attached and not closing for the duration of this synchronous call.
+        let loop_ = unsafe { Loop::from_raw(raw) };
+        call(loop_)
     } else {
         Err(INVALID)
     }
@@ -211,17 +255,16 @@ pub fn fast_callback_boundary(callback: impl FnOnce()) {
     }
 }
 
-pub(in crate::runtime_rs::uv) fn register_handle(
-    kind: HandleKind,
-    init: impl FnOnce(*mut c_void, *mut c_void) -> i32,
+pub(in crate::runtime_rs::uv) fn register_handle<K: HandleMeta>(
+    init: impl FnOnce(Loop<'_>, Fresh<'_, K>) -> i32,
 ) -> UvResult<HandleId> {
     with_loop(|loop_| {
-        let raw = Storage::new(ffi::uv_handle_size(kind as i32));
+        let raw = Storage::new(ffi::uv_handle_size(K::KIND as i32));
         let (id, ptr) = MAIN
             .with_borrow_mut(|state| {
                 let id = state.handles.insert(Entry {
                     raw,
-                    kind,
+                    kind: K::KIND,
                     state: HandleState::Active,
                     event: CallbackSlot::new(),
                     closed: None,
@@ -229,15 +272,19 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     stream: None,
                     clients: None,
                 })?;
-                let ptr = state.handles.get_mut(id)?.raw.ptr();
+                let ptr = state.handles.get_mut(id)?.raw.non_null();
                 Some((id, ptr))
             })
             .ok_or(NO_SLOTS)?;
-        // The backend initializer is synchronous and does not dispatch callbacks before returning.
-        let result = status(init(loop_, ptr));
+        // SAFETY: `ptr` is zeroed, 16-byte aligned storage of `uv_handle_size(K::KIND)` owned by
+        // the registry entry until `handle_closed` reclaims it; `init` does not dispatch callbacks.
+        let fresh = unsafe { Fresh::<K>::from_raw(ptr) };
+        let result = status(init(loop_, fresh));
         if result.is_ok() {
-            // SAFETY: the handle is initialized and lives through its close callback.
-            unsafe { ffi::uv_handle_set_data(ptr, ptr::without_provenance_mut(id.token())) };
+            // SAFETY: `init` succeeded, so `ptr` is an initialized handle of kind `K` live through
+            // its close callback.
+            let handle = unsafe { Native::<K>::from_raw(ptr) };
+            ffi::uv_handle_set_data_typed(handle.any(), ptr::without_provenance_mut(id.token()));
         } else {
             let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
             drop(entry);
@@ -257,6 +304,81 @@ fn with_active<T>(
     })
 }
 
+pub(in crate::runtime_rs::uv) fn with_active_native<K: HandleMeta, T>(
+    id: HandleId,
+    call: impl FnOnce(Native<'_, K>) -> T,
+) -> UvResult<T> {
+    with_active(id, K::KIND, |entry| {
+        // SAFETY: `entry` is active and has kind `K::KIND`; its storage lives through `call`.
+        let handle = unsafe { Native::<K>::from_raw(entry.raw.non_null()) };
+        call(handle)
+    })
+}
+
+pub(in crate::runtime_rs::uv) fn with_active_open<K: HandleMeta, T>(
+    id: HandleId,
+    call: impl FnOnce(Open<'_, K>) -> T,
+) -> UvResult<T> {
+    with_active(id, K::KIND, |entry| {
+        // SAFETY: `entry.state == HandleState::Active` guarantees the handle is not closing.
+        let handle = unsafe { Open::<K>::from_raw(entry.raw.non_null()) };
+        call(handle)
+    })
+}
+
+pub(in crate::runtime_rs::uv) fn with_active_stream<T>(
+    id: HandleId,
+    kind: HandleKind,
+    call: impl FnOnce(Native<'_, Stream>) -> T,
+) -> UvResult<T> {
+    if !matches!(kind, HandleKind::Pipe | HandleKind::Tcp | HandleKind::Tty) {
+        return Err(INVALID);
+    }
+    with_active(id, kind, |entry| {
+        // SAFETY: `kind` is Pipe, Tcp, or Tty (all `uv_stream_t` subtypes) and `entry` is active.
+        let stream = unsafe { Native::<Stream>::from_raw(entry.raw.non_null()) };
+        call(stream)
+    })
+}
+
+pub(in crate::runtime_rs::uv) fn with_active_accept<T>(
+    server_id: HandleId,
+    client_id: HandleId,
+    kind: HandleKind,
+    call: impl FnOnce(Native<'_, Stream>, Open<'_, Stream>) -> T,
+) -> UvResult<T> {
+    if !matches!(kind, HandleKind::Pipe | HandleKind::Tcp) {
+        return Err(INVALID);
+    }
+    MAIN.with_borrow_mut(|state| {
+        let server_ptr = match state.handles.get_mut(server_id) {
+            Some(entry)
+                if entry.kind == kind
+                    && entry.state == HandleState::Active
+                    && entry.clients.is_some() =>
+            {
+                entry.raw.non_null()
+            }
+            _ => return Err(INVALID),
+        };
+        let client_ptr = match state.handles.get_mut(client_id) {
+            Some(entry) if entry.kind == kind && entry.state == HandleState::Active => {
+                entry.raw.non_null()
+            }
+            _ => return Err(INVALID),
+        };
+        // SAFETY: both entries are active stream handles of `kind` in `MAIN`, and `uv_accept`
+        // does not invoke callbacks synchronously.
+        let (server, client) = unsafe {
+            (
+                Native::<Stream>::from_raw(server_ptr),
+                Open::<Stream>::from_raw(client_ptr),
+            )
+        };
+        Ok(call(server, client))
+    })
+}
+
 pub(in crate::runtime_rs::uv) fn handle_ptr(
     id: HandleId,
     kind: HandleKind,
@@ -264,9 +386,8 @@ pub(in crate::runtime_rs::uv) fn handle_ptr(
     with_active(id, kind, |entry| entry.raw.ptr())
 }
 
-pub(in crate::runtime_rs::uv) unsafe fn handle_id(raw: *mut c_void) -> Option<HandleId> {
-    // SAFETY: the caller provides an initialized handle in a backend callback.
-    let token = unsafe { ffi::uv_handle_get_data(raw) }.addr();
+pub(in crate::runtime_rs::uv) fn handle_id(raw: Native<'_>) -> Option<HandleId> {
+    let token = ffi::uv_handle_get_data(raw).addr();
     HandleId::from_token(token)
 }
 
@@ -290,14 +411,18 @@ fn begin_close(entry: &mut Entry) {
             waker.disarm();
         }
         // SAFETY: only active registry entries submit uv_close. The close callback owns reclamation.
-        unsafe { ffi::uv_close(entry.raw.ptr(), Some(handle_closed)) };
+        unsafe {
+            ffi::uv_close_typed(
+                Open::<Handle>::from_raw(entry.raw.non_null()),
+                Some(handle_closed),
+            );
+        }
     }
 }
 
-unsafe extern "C" fn handle_closed(raw: *mut c_void) {
+extern "C" fn handle_closed(raw: Native<'_>) {
     callback_boundary(|| {
-        // SAFETY: libuv passes the still-live handle registered by begin_close.
-        let Some(id) = (unsafe { handle_id(raw) }) else {
+        let Some(id) = handle_id(raw) else {
             return;
         };
         let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
@@ -352,23 +477,37 @@ pub struct Request<T> {
 }
 
 impl<T: 'static> Request<T> {
-    pub fn submit(kind: i32, data: T, call: impl FnOnce(*mut c_void) -> i32) -> UvResult<()> {
+    /// Allocates and submits a libuv request. On synchronous submission failure, returns the
+    /// payload alongside the error so the caller can drop it outside any `MAIN` registry borrow.
+    pub fn submit(
+        kind: i32,
+        data: T,
+        call: impl FnOnce(ReadyReq<'_>) -> i32,
+    ) -> Result<(), (UvError, T)> {
         let raw = Storage::new(ffi::uv_req_size(kind));
         let boxed = Box::new(Self { _raw: raw, data });
-        let req = boxed._raw.ptr();
+        let req = boxed._raw.non_null();
         let data = Box::into_raw(boxed);
-        // SAFETY: libuv reserves the data field for users before submission.
-        unsafe { ffi::uv_req_set_data(req, data.cast()) };
-        let result = status(call(req));
-        if result.is_err() {
+        // SAFETY: `req` is freshly allocated with `uv_req_size(kind)` bytes and lives until its
+        // completion callback runs or submission fails below.
+        let ready = unsafe { ReadyReq::from_raw(req) };
+        ffi::uv_req_set_data_typed(ready.as_req(), data.cast());
+        let result = status(call(ready));
+        if let Err(error) = result {
             // SAFETY: libuv does not deliver the callback on submission failure.
-            drop(unsafe { Self::take(req) });
+            let boxed = unsafe { Self::take(DoneReq::from_raw(req)) };
+            return Err((error, boxed.data));
         }
-        result
+        Ok(())
     }
 
-    pub unsafe fn take(req: *mut c_void) -> Box<Self> {
-        // SAFETY: the caller is the unique consumer, and submit wrote this exact box pointer.
-        unsafe { Box::from_raw(ffi::uv_req_get_data(req).cast()) }
+    /// Reclaims the owned [`Request`] from a completed libuv request.
+    ///
+    /// # Safety
+    /// `req` must have been submitted via [`Request::<T>::submit`] with this exact payload type `T`.
+    pub unsafe fn take(req: DoneReq<'_>) -> Box<Self> {
+        let data = ffi::uv_req_get_data_typed(req.as_req());
+        // SAFETY: `DoneReq` is consumed by value once, and `submit` wrote this exact `Box<Self>`.
+        unsafe { Box::from_raw(data.cast()) }
     }
 }

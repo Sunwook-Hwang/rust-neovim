@@ -1,17 +1,17 @@
 //! A handle with which other threads wake the main loop.
 
 use super::{
-    EventCallback, HandleKind, dispatch, fast_callback_boundary, ffi, handle_id, register_handle,
-    update_callback, with_active,
+    EventCallback, HandleKind, dispatch, fast_callback_boundary,
+    ffi::{self, Async, Native},
+    handle_id, register_handle, update_callback, with_active,
 };
 use crate::runtime_rs::uv::error::UvResult;
-use core::{ffi::c_void, ptr::NonNull};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 const KIND: HandleKind = HandleKind::Async;
 
 /// The address of a `uv_async_t` that is open.
-struct OpenAsync(NonNull<c_void>);
+struct OpenAsync(Native<'static, Async>);
 
 // SAFETY: `uv_async_send` is the one function of libuv that any thread may call, and `Waker::wake` calls no other.
 unsafe impl Send for OpenAsync {}
@@ -28,8 +28,7 @@ impl Waker {
 
     pub fn wake(&self) {
         if let Some(handle) = &*self.target() {
-            // SAFETY: the handle is open while its address is here, and the lock keeps it here during the call.
-            unsafe { ffi::uv_async_send(handle.0.as_ptr()) };
+            ffi::uv_async_send_typed(handle.0);
         }
     }
 
@@ -38,10 +37,9 @@ impl Waker {
     }
 }
 
-unsafe extern "C" fn woken(handle: *mut c_void) {
+extern "C" fn woken(handle: Native<'_, Async>) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv passed our initialized handle and its stored ID.
-        let Some(id) = (unsafe { handle_id(handle) }) else {
+        let Some(id) = handle_id(handle.any()) else {
             return;
         };
         dispatch(
@@ -60,14 +58,16 @@ unsafe extern "C" fn woken(handle: *mut c_void) {
 /// Calls `callback` in the main loop after each wake, once for wakes that come together. The handle lives until the
 /// loop closes.
 pub fn wakeup(callback: impl FnMut() + 'static) -> UvResult<Waker> {
-    let id = register_handle(KIND, |loop_, handle| {
-        // SAFETY: register_handle provides a live loop and stable storage.
-        unsafe { ffi::uv_async_init(loop_, handle, woken) }
-    })?;
+    let id =
+        register_handle::<Async>(|loop_, handle| ffi::uv_async_init_typed(loop_, handle, woken))?;
     let event = EventCallback::Wakeup(Box::new(callback));
     update_callback(id, KIND, |entry| &mut entry.event, Some(event))?;
     with_active(id, KIND, |entry| {
-        let target = NonNull::new(entry.raw.ptr()).map(OpenAsync);
+        // SAFETY: `entry` is an active `uv_async_t` and `begin_close` disarms the mutex before
+        // calling `uv_close`, so the handle is open for every call under the lock.
+        let target = Some(OpenAsync(unsafe {
+            Native::<Async>::from_raw(entry.raw.non_null())
+        }));
         entry
             .waker
             .insert(Waker(Arc::new(Mutex::new(target))))

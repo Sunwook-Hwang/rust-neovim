@@ -1,6 +1,7 @@
 use super::{
-    EventCallback, HandleKind, callback_boundary, close_handle, close_handle_then, ffi, handle_id,
-    handle_ptr, register_handle, status, with_active,
+    EventCallback, HandleKind, callback_boundary, close_handle, close_handle_then,
+    ffi::{self, Native, Process},
+    handle_id, register_handle, status, with_active, with_active_native,
 };
 use crate::event::stream::StreamId;
 use crate::runtime_rs::uv::{
@@ -9,7 +10,7 @@ use crate::runtime_rs::uv::{
     registry::HandleId,
 };
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_char},
     ptr,
 };
 use std::ffi::CString;
@@ -71,8 +72,8 @@ impl ProcessHandle {
         let args = text_addresses(command.args);
         let env = command.env.map(text_addresses);
         let mut stdio: Vec<Stdio> = command.stdio.iter().map(|io| io.native()).collect();
-        let options = Options {
-            exit: process_exited as unsafe extern "C" fn(*mut c_void, i64, i32),
+        let options = Options::<extern "C" fn(Native<'_, Process>, i64, i32)> {
+            exit: process_exited,
             file: command.file.as_ptr(),
             args: args.as_ptr(),
             env: env.as_ref().map_or(ptr::null(), Vec::as_ptr),
@@ -86,10 +87,12 @@ impl ProcessHandle {
         let mut spawned = 0;
         // libuv has the handle in its loop also when the process does not start, so it is registered in both
         // cases and closed.
-        let id = register_handle(KIND, |loop_, handle| {
+        let id = register_handle::<Process>(|loop_, handle| {
             // SAFETY: register_handle gives a live loop and the storage of a process; the options and all that
             // they name live until this returns, and libuv keeps nothing of them.
-            spawned = unsafe { ffi::uv_spawn(loop_, handle, (&raw const options).cast()) };
+            spawned = unsafe {
+                ffi::uv_spawn(loop_.as_ptr(), handle.as_ptr(), (&raw const options).cast())
+            };
             0
         })?;
         if let Err(error) = status(spawned) {
@@ -98,18 +101,13 @@ impl ProcessHandle {
         }
         let exited = EventCallback::Exit(Box::new(exited));
         with_active(id, KIND, |entry| entry.event.replace(Some(exited)))?;
-        let handle = handle_ptr(id, KIND)?;
-        // SAFETY: the registry keeps the process that was just started.
-        let pid = unsafe { ffi::uv_process_get_pid(handle) };
+        let pid = with_active_native::<Process, _>(id, |handle| ffi::uv_process_get_pid(handle))?;
         Ok((Self(id), pid))
     }
 
     /// The loop does not wait for the process any more.
     pub fn unref(self) {
-        if let Ok(handle) = handle_ptr(self.0, KIND) {
-            // SAFETY: the registry keeps the handle.
-            unsafe { ffi::uv_unref(handle) };
-        }
+        let _ = with_active_native::<Process, _>(self.0, |handle| ffi::uv_unref(handle.any()));
     }
 
     pub fn close(self, closed: impl FnOnce() + 'static) {
@@ -117,10 +115,9 @@ impl ProcessHandle {
     }
 }
 
-unsafe extern "C" fn process_exited(handle: *mut c_void, status: i64, signal: i32) {
+extern "C" fn process_exited(handle: Native<'_, Process>, status: i64, signal: i32) {
     callback_boundary(|| {
-        // SAFETY: libuv passed our initialized handle and its stored ID.
-        let Some(id) = (unsafe { handle_id(handle) }) else {
+        let Some(id) = handle_id(handle.any()) else {
             return;
         };
         let exited = with_active(id, KIND, |entry| entry.event.take());

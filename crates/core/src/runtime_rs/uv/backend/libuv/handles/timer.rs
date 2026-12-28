@@ -1,9 +1,9 @@
 use super::{
     EventCallback, HandleKind, close_handle, close_handle_then, dispatch, fast_callback_boundary,
-    ffi, handle_id, handle_ptr, register_handle, status, update_callback,
+    ffi::{self, Native, Timer},
+    handle_id, register_handle, status, update_callback, with_active_native,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
-use core::ffi::c_void;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TimerId(HandleId);
@@ -11,17 +11,12 @@ pub struct TimerId(HandleId);
 const KIND: HandleKind = HandleKind::Timer;
 
 pub fn timer_new() -> UvResult<TimerId> {
-    register_handle(KIND, |loop_, timer| {
-        // SAFETY: register_handle provides a live loop and stable timer storage.
-        unsafe { ffi::uv_timer_init(loop_, timer) }
-    })
-    .map(TimerId)
+    register_handle::<Timer>(|loop_, timer| ffi::uv_timer_init(loop_, timer)).map(TimerId)
 }
 
-unsafe extern "C" fn tick(timer: *mut c_void) {
+extern "C" fn tick(timer: Native<'_, Timer>) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv passed our initialized handle and its stored ID.
-        let Some(id) = (unsafe { handle_id(timer) }) else {
+        let Some(id) = handle_id(timer.any()) else {
             return;
         };
         dispatch(
@@ -43,9 +38,10 @@ pub fn timer_start(
     repeat_ms: u64,
     callback: impl FnMut() + 'static,
 ) -> UvResult<()> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the active timer live and libuv defers tick to the main loop.
-    status(unsafe { ffi::uv_timer_start(timer, tick, timeout_ms, repeat_ms) })?;
+    let code = with_active_native::<Timer, _>(id.0, |timer| {
+        ffi::uv_timer_start(timer, tick, timeout_ms, repeat_ms)
+    })?;
+    status(code)?;
     update_callback(
         id.0,
         KIND,
@@ -55,18 +51,14 @@ pub fn timer_start(
 }
 
 pub fn timer_stop(id: TimerId) -> UvResult<()> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the timer live.
-    status(unsafe { ffi::uv_timer_stop(timer) })?;
+    let code = with_active_native::<Timer, _>(id.0, |timer| ffi::uv_timer_stop(timer))?;
+    status(code)?;
     update_callback(id.0, KIND, |entry| &mut entry.event, None)
 }
 
 /// The milliseconds until the timer runs: 0 for a timer that does not run or is due.
 pub fn timer_due_in(id: TimerId) -> u64 {
-    handle_ptr(id.0, KIND).map_or(0, |timer| {
-        // SAFETY: the registry keeps the timer live.
-        unsafe { ffi::uv_timer_get_due_in(timer) }
-    })
+    with_active_native::<Timer, _>(id.0, |timer| ffi::uv_timer_get_due_in(timer)).unwrap_or(0)
 }
 
 pub fn timer_close(id: TimerId) {

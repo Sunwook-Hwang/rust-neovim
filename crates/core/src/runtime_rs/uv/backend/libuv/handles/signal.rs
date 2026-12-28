@@ -1,9 +1,9 @@
 use super::{
-    EventCallback, HandleKind, close_handle, dispatch, fast_callback_boundary, ffi, handle_id,
-    handle_ptr, register_handle, status, update_callback,
+    EventCallback, HandleKind, close_handle, dispatch, fast_callback_boundary,
+    ffi::{self, Native, Signal},
+    handle_id, register_handle, status, update_callback, with_active_open,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
-use core::ffi::c_void;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SignalId(HandleId);
@@ -11,17 +11,12 @@ pub struct SignalId(HandleId);
 const KIND: HandleKind = HandleKind::Signal;
 
 pub fn signal_new() -> UvResult<SignalId> {
-    register_handle(KIND, |loop_, handle| {
-        // SAFETY: register_handle provides a live loop and stable signal storage.
-        unsafe { ffi::uv_signal_init(loop_, handle) }
-    })
-    .map(SignalId)
+    register_handle::<Signal>(|loop_, handle| ffi::uv_signal_init(loop_, handle)).map(SignalId)
 }
 
-unsafe extern "C" fn received(handle: *mut c_void, signum: i32) {
+extern "C" fn received(handle: Native<'_, Signal>, signum: i32) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv passed our initialized handle and its stored ID.
-        let Some(id) = (unsafe { handle_id(handle) }) else {
+        let Some(id) = handle_id(handle.any()) else {
             return;
         };
         dispatch(
@@ -42,9 +37,10 @@ pub fn signal_start(
     signum: i32,
     callback: impl FnMut(i32) + 'static,
 ) -> UvResult<()> {
-    let handle = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the signal live and its callback runs on the main loop.
-    status(unsafe { ffi::uv_signal_start(handle, received, signum) })?;
+    let code = with_active_open::<Signal, _>(id.0, |handle| {
+        ffi::uv_signal_start(handle, received, signum)
+    })?;
+    status(code)?;
     update_callback(
         id.0,
         KIND,
@@ -54,9 +50,8 @@ pub fn signal_start(
 }
 
 pub fn signal_stop(id: SignalId) -> UvResult<()> {
-    let handle = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the signal live.
-    status(unsafe { ffi::uv_signal_stop(handle) })?;
+    let code = with_active_open::<Signal, _>(id.0, |handle| ffi::uv_signal_stop(handle))?;
+    status(code)?;
     update_callback(id.0, KIND, |entry| &mut entry.event, None)
 }
 

@@ -5,18 +5,23 @@
 //! a callback.
 
 use super::{
-    Entry, HandleKind, INVALID, MAIN, Request, close_handle_then, ffi, handle_id, handle_ptr,
-    register_handle, stream::SocketStorage, with_active,
+    Entry, HandleKind, HandleMeta, INVALID, MAIN, Request, close_handle_then,
+    ffi::{self, DoneReq, Fresh, Idle, Loop, Native, Pipe, Stream, Tcp, Tty},
+    handle_id, handle_ptr, register_handle,
+    stream::SocketStorage,
+    with_active, with_active_accept, with_active_native, with_active_open, with_active_stream,
 };
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
-    legacy::{Buffer, run_trampoline},
+    legacy::run_trampoline,
+    luv_stream::Buffer,
     registry::HandleId,
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::cstr_arg::CStrArg;
 use std::{net::SocketAddr, rc::Rc};
 
 /// The first size of a read buffer, nvim's `ARENA_BLOCK_SIZE`.
@@ -104,11 +109,10 @@ pub struct StreamHandle {
     kind: HandleKind,
 }
 
-fn register(
-    kind: HandleKind,
-    init: impl FnOnce(*mut c_void, *mut c_void) -> i32,
+fn register<K: HandleMeta>(
+    init: impl FnOnce(Loop<'_>, Fresh<'_, K>) -> i32,
 ) -> UvResult<StreamHandle> {
-    register_handle(kind, init).map(|id| StreamHandle { id, kind })
+    register_handle::<K>(init).map(|id| StreamHandle { id, kind: K::KIND })
 }
 
 /// The status of a call on a handle that is not open.
@@ -116,38 +120,24 @@ pub const INVALID_STATUS: i32 = INVALID.0;
 
 impl StreamHandle {
     pub fn pipe() -> UvResult<Self> {
-        register(HandleKind::Pipe, |loop_, pipe| {
-            // SAFETY: register_handle provides a live loop and stable pipe storage.
-            unsafe { ffi::uv_pipe_init(loop_, pipe, 0) }
-        })
+        register::<Pipe>(|loop_, pipe| ffi::uv_pipe_init_typed(loop_, pipe, 0))
     }
 
     /// A handle for a file, which libuv cannot watch: it is read whenever the loop is idle.
     pub fn file() -> UvResult<Self> {
-        register(HandleKind::Idle, |loop_, idle| {
-            // SAFETY: register_handle provides a live loop and stable idle storage.
-            unsafe { ffi::uv_idle_init(loop_, idle) }
-        })
+        register::<Idle>(|loop_, idle| ffi::uv_idle_init(loop_, idle))
     }
 
     /// A console of Windows, where a pipe cannot take one.
     pub fn tty(fd: i32) -> UvResult<Self> {
-        register(HandleKind::Tty, |loop_, tty| {
-            // SAFETY: register_handle provides a live loop and stable TTY storage.
-            unsafe { ffi::uv_tty_init(loop_, tty, fd, 0) }
-        })
+        register::<Tty>(|loop_, tty| ffi::uv_tty_init_typed(loop_, tty, fd, 0))
     }
 
     /// A socket without the delay of small writes.
     pub fn tcp() -> UvResult<Self> {
-        register(HandleKind::Tcp, |loop_, tcp| {
-            // SAFETY: register_handle provides a live loop and stable TCP storage.
-            unsafe {
-                let status = ffi::uv_tcp_init(loop_, tcp);
-                ffi::uv_tcp_nodelay(tcp, 1);
-                status
-            }
-        })
+        let handle = register::<Tcp>(|loop_, tcp| ffi::uv_tcp_init(loop_, tcp))?;
+        let _ = with_active_native::<Tcp, _>(handle.id, |tcp| ffi::uv_tcp_nodelay(tcp, 1));
+        Ok(handle)
     }
 
     pub const fn is_file(self) -> bool {
@@ -181,196 +171,176 @@ impl StreamHandle {
 
     /// The pipe takes `fd` over when the status is 0.
     pub fn open(self, fd: i32) -> i32 {
-        match self.raw() {
-            // SAFETY: an active pipe of the registry.
-            Ok(pipe) if self.kind == HandleKind::Pipe => unsafe { ffi::uv_pipe_open(pipe, fd) },
-            _ => INVALID.0,
-        }
+        with_active_open::<Pipe, _>(self.id, |pipe| ffi::uv_pipe_open_typed(pipe, fd))
+            .unwrap_or(INVALID.0)
     }
 
     pub fn start(self) {
-        let Ok(raw) = self.raw() else { return };
-        // SAFETY: an active handle of the kind that each call is for.
-        unsafe {
-            if self.is_file() {
-                ffi::uv_idle_start(raw, file_idle);
-            } else {
-                ffi::uv_read_start(raw, read_buffer, read_complete);
-            }
+        if self.is_file() {
+            let _ =
+                with_active_open::<Idle, _>(self.id, |idle| ffi::uv_idle_start(idle, file_idle));
+        } else {
+            let _ = with_active_stream(self.id, self.kind, |stream| {
+                ffi::uv_read_start(stream, read_buffer, read_complete)
+            });
         }
     }
 
     pub fn stop(self) {
-        let Ok(raw) = self.raw() else { return };
-        // SAFETY: as in `start`.
-        unsafe {
-            if self.is_file() {
-                ffi::uv_idle_stop(raw);
-            } else {
-                ffi::uv_read_stop(raw);
-            }
+        if self.is_file() {
+            let _ = with_active_native::<Idle, _>(self.id, |idle| ffi::uv_idle_stop(idle));
+        } else {
+            let _ = with_active_stream(self.id, self.kind, |stream| ffi::uv_read_stop(stream));
         }
     }
 
     /// The bytes that wait to be written.
     pub fn queued(self) -> usize {
-        match self.raw() {
-            // SAFETY: an active pipe or socket.
-            Ok(raw) if !self.is_file() => unsafe { ffi::uv_stream_get_write_queue_size(raw) },
-            _ => 0,
-        }
+        with_active_stream(self.id, self.kind, |stream| {
+            ffi::uv_stream_get_write_queue_size(stream)
+        })
+        .unwrap_or(0)
     }
 
     pub fn receive_buffer_size(self) -> Option<i32> {
-        let raw = self.raw().ok().filter(|_| !self.is_file())?;
         let mut size = 0;
-        // SAFETY: an active pipe or socket, and libuv writes the size before it returns.
-        (unsafe { ffi::uv_recv_buffer_size(raw, &mut size) } == 0).then_some(size)
+        let status = with_active_stream(self.id, self.kind, |stream| {
+            ffi::uv_recv_buffer_size(stream.any(), &mut size)
+        })
+        .ok()?;
+        (status == 0).then_some(size)
     }
 
     /// Writes what fits right now, and answers how many bytes that were or an error.
     pub fn try_write(self, bytes: &[u8]) -> i32 {
-        match self.raw() {
-            Ok(raw) if !self.is_file() => {
-                let buf = Buffer::new(bytes.as_ptr().cast_mut().cast(), bytes.len());
-                // SAFETY: an active pipe or socket; libuv only reads the bytes, before it returns.
-                unsafe { ffi::uv_try_write(raw, (&raw const buf).cast(), 1) }
-            }
-            _ => INVALID.0,
-        }
+        let buf = Buffer::new(bytes.as_ptr().cast_mut(), bytes.len());
+        with_active_stream(self.id, self.kind, |stream| {
+            // SAFETY: an active pipe or socket; libuv only reads the bytes, before it returns.
+            unsafe { ffi::uv_try_write(stream, &raw const buf, 1) }
+        })
+        .unwrap_or(INVALID.0)
     }
 
     /// Queues `bytes[from..]`. The request has its own reference to the bytes, which goes before `done` runs
     /// with the status. When libuv refuses the request its error is the result, and `done` never runs.
     pub fn write(self, bytes: Rc<Vec<u8>>, from: usize, done: impl FnOnce(i32) + 'static) -> i32 {
-        let Ok(raw) = self.raw() else {
-            return INVALID.0;
-        };
         if self.is_file() {
             return INVALID.0;
         }
         let rest = &bytes[from..];
-        let buf = Buffer::new(rest.as_ptr().cast_mut().cast(), rest.len());
+        let buf = Buffer::new(rest.as_ptr().cast_mut(), rest.len());
         let write = Write {
             bytes,
             done: Box::new(done),
         };
-        submitted(Request::submit(UV_WRITE, write, |request| {
-            // SAFETY: an active pipe or socket. The request owns the bytes until `written` takes it, and
-            // libuv copies the buffer record.
-            unsafe {
-                ffi::uv_write(
-                    request,
-                    raw,
-                    (&raw const buf).cast(),
-                    1,
-                    written as *const c_void,
-                )
-            }
+        submitted(with_active_stream(self.id, self.kind, |stream| {
+            Request::submit(UV_WRITE, write, |request| {
+                // SAFETY: an active pipe or socket. The request owns the bytes until `written`
+                // takes it, and libuv copies the buffer record synchronously.
+                unsafe { ffi::uv_write_typed(request, stream, &raw const buf, 1, Some(written)) }
+            })
         }))
     }
 
     /// Connects a socket. `done` runs from the loop with the status, also when the handle is closed before.
     pub fn connect_tcp(self, address: SocketAddr, done: impl FnOnce(i32) + 'static) -> i32 {
-        let Ok(raw) = self.raw() else {
-            return INVALID.0;
-        };
         if self.kind != HandleKind::Tcp {
             return INVALID.0;
         }
         let address = SocketStorage::for_address(address);
-        submitted(Request::submit(
-            UV_CONNECT,
-            Connect(Box::new(done)),
-            // SAFETY: an active socket; libuv copies the address before it returns.
-            |request| unsafe { ffi::uv_tcp_connect(request, raw, address.ptr(), connected) },
-        ))
+        submitted(with_active_open::<Tcp, _>(self.id, |socket| {
+            Request::submit(UV_CONNECT, Connect(Box::new(done)), |request| {
+                ffi::uv_tcp_connect(request, socket, &address, connected)
+            })
+        }))
     }
 
     /// Connects a pipe, as `connect_tcp`. An error of the name comes to `done` too.
     pub fn connect_pipe(self, name: &CStr, done: impl FnOnce(i32) + 'static) -> i32 {
-        let Ok(raw) = self.raw() else {
-            return INVALID.0;
-        };
         if self.kind != HandleKind::Pipe {
             return INVALID.0;
         }
-        submitted(Request::submit(
-            UV_CONNECT,
-            Connect(Box::new(done)),
-            |request| {
-                // SAFETY: an active pipe; libuv copies the name before it returns.
-                unsafe { ffi::uv_pipe_connect(request, raw, name.as_ptr().cast(), connected) };
+        let name = CStrArg::new(name);
+        submitted(with_active_open::<Pipe, _>(self.id, |pipe| {
+            Request::submit(UV_CONNECT, Connect(Box::new(done)), |request| {
+                ffi::uv_pipe_connect(request, pipe, name, connected);
                 0
-            },
-        ))
+            })
+        }))
     }
 
     /// Gives a socket its address. The status of libuv, which tells of an address in use only at `listen`.
     pub fn bind_tcp(self, address: SocketAddr) -> i32 {
-        match self.raw() {
-            Ok(socket) if self.is_tcp() => {
-                let address = SocketStorage::for_address(address);
-                // SAFETY: an active socket; libuv copies the address before it returns.
-                unsafe { ffi::uv_tcp_bind(socket, address.ptr(), 0) }
-            }
-            _ => INVALID.0,
-        }
+        let address = SocketStorage::for_address(address);
+        with_active_native::<Tcp, _>(self.id, |socket| ffi::uv_tcp_bind(socket, &address, 0))
+            .unwrap_or(INVALID.0)
     }
 
     /// Gives a pipe its name. One that is too long is refused and not cut.
     pub fn bind_pipe(self, name: &CStr) -> i32 {
         const NO_TRUNCATE: u32 = 1;
-        match self.raw() {
-            Ok(pipe) if self.kind == HandleKind::Pipe => {
-                let bytes = name.to_bytes();
-                // SAFETY: an active pipe; libuv copies the name before it returns.
-                unsafe { ffi::uv_pipe_bind2(pipe, bytes.as_ptr(), bytes.len(), NO_TRUNCATE) }
-            }
-            _ => INVALID.0,
-        }
+        let bytes = name.to_bytes();
+        with_active_native::<Pipe, _>(self.id, |pipe| {
+            // SAFETY: an active pipe; libuv copies the name before it returns.
+            unsafe { ffi::uv_pipe_bind2(pipe, bytes.as_ptr(), bytes.len(), NO_TRUNCATE) }
+        })
+        .unwrap_or(INVALID.0)
     }
 
     /// Waits for clients of a pipe or socket that has its address. `clients` runs from the loop for each of
     /// them with the status, and takes it with `accept`.
     pub fn listen(self, backlog: i32, clients: impl Fn(i32) + 'static) -> i32 {
-        let Ok(server) = self.raw() else {
-            return INVALID.0;
-        };
         if self.kind != HandleKind::Pipe && !self.is_tcp() {
             return INVALID.0;
         }
         let clients: Rc<dyn Fn(i32)> = Rc::new(clients);
-        let previous = with_active(self.id, self.kind, |entry| entry.clients.replace(clients));
+        let previous = match with_active(self.id, self.kind, |entry| entry.clients.replace(clients))
+        {
+            Ok(previous) => previous,
+            Err(error) => return error.0,
+        };
         drop(previous);
-        // SAFETY: an active pipe or socket.
-        unsafe { ffi::uv_listen(server, backlog, connection) }
+        with_active_stream(self.id, self.kind, |server| {
+            ffi::uv_listen(server, backlog, connection)
+        })
+        .unwrap_or(INVALID.0)
     }
 
     /// The port that a socket has, which the system chose when its address had none.
     pub fn port(self) -> Option<u16> {
-        let socket = self.raw().ok().filter(|_| self.is_tcp())?;
+        if !self.is_tcp() {
+            return None;
+        }
         SocketStorage::filled(|storage, len| {
-            // SAFETY: an active socket; libuv writes at most `len` bytes before it returns.
-            unsafe { ffi::uv_tcp_getsockname(socket, storage, len) }
+            with_active_native::<Tcp, _>(self.id, |socket| {
+                // SAFETY: an active socket; `len` is initialized to `SocketStorage` size.
+                unsafe { ffi::uv_tcp_getsockname(socket, storage, len) }
+            })
+            .unwrap_or(INVALID.0)
         })
         .map(|address| address.port())
     }
 
     /// The next client of a listening server as a stream of its own.
     pub fn accept(self) -> UvResult<Self> {
-        let server = with_active(self.id, self.kind, |entry| {
-            entry.clients.as_ref().map(|_| entry.raw.ptr())
-        })?
-        .ok_or(INVALID)?;
+        let has_clients = with_active(self.id, self.kind, |entry| entry.clients.is_some())?;
+        if !has_clients {
+            return Err(INVALID);
+        }
         let client = if self.is_tcp() {
             Self::tcp()?
         } else {
             Self::pipe()?
         };
-        // SAFETY: a server that `listen` was called for and a new handle of the same kind. Without a
-        // client that waits the status is an error.
-        let status = unsafe { ffi::uv_accept(server, client.raw()?) };
+        let status = match with_active_accept(self.id, client.id, self.kind, |server, client| {
+            ffi::uv_accept(server, client)
+        }) {
+            Ok(status) => status,
+            Err(error) => {
+                client.close(|| {});
+                return Err(error);
+            }
+        };
         if status != 0 {
             client.close(|| {});
             return Err(UvError(status));
@@ -387,8 +357,15 @@ impl StreamHandle {
     }
 }
 
-fn submitted(result: UvResult<()>) -> i32 {
-    result.map_or_else(|error| error.0, |()| 0)
+fn submitted<T>(result: UvResult<Result<(), (UvError, T)>>) -> i32 {
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err((error, payload))) => {
+            drop(payload);
+            error.0
+        }
+        Err(error) => error.0,
+    }
 }
 
 const UV_CONNECT: i32 = 2;
@@ -402,27 +379,26 @@ struct Write {
 
 struct Connect(Box<dyn FnOnce(i32)>);
 
-unsafe extern "C" fn written(request: *mut c_void, status: i32) {
+extern "C" fn written(request: DoneReq<'_>, status: i32) {
     run_trampoline(|| {
-        // SAFETY: libuv completes each request that `write` submitted exactly once.
+        // SAFETY: libuv completes each `Write` request that `write` submitted exactly once.
         let write = unsafe { Request::<Write>::take(request) }.data;
         drop(write.bytes);
         (write.done)(status);
     });
 }
 
-unsafe extern "C" fn connected(request: *mut c_void, status: i32) {
+extern "C" fn connected(request: DoneReq<'_>, status: i32) {
     run_trampoline(|| {
-        // SAFETY: libuv completes each request that a connect submitted exactly once.
+        // SAFETY: libuv completes each `Connect` request that a connect submitted exactly once.
         let connect = unsafe { Request::<Connect>::take(request) }.data;
         (connect.0)(status);
     });
 }
 
-unsafe extern "C" fn connection(handle: *mut c_void, status: i32) {
+extern "C" fn connection(handle: Native<'_, Stream>, status: i32) {
     run_trampoline(|| {
-        // SAFETY: libuv passes a handle of the registry that `listen` was called for.
-        let id = unsafe { handle_id(handle) };
+        let id = handle_id(handle.any());
         let clients = MAIN.with_borrow_mut(|state| state.handles.get_mut(id?)?.clients.clone());
         if let Some(clients) = clients {
             clients(status);
@@ -445,27 +421,23 @@ fn lend(id: Option<HandleId>, buffer: Option<Box<ReadBuffer>>) -> Buffer {
         part.lent = buffer;
         part.lent.as_mut().map(|buffer| {
             let space = buffer.space();
-            Buffer::new(space.as_mut_ptr().cast(), space.len())
+            Buffer::new(space.as_mut_ptr(), space.len())
         })
     })
     .flatten()
     .unwrap_or(Buffer::new(ptr::null_mut(), 0))
 }
 
-unsafe extern "C" fn read_buffer(handle: *mut c_void, _suggested: usize, buf: *mut c_void) {
+extern "C" fn read_buffer(handle: Native<'_, Stream>, _suggested: usize, buf: &mut Buffer) {
     run_trampoline(|| {
-        // SAFETY: libuv passes a handle of the registry that `start` was called for.
-        let id = unsafe { handle_id(handle) };
-        let space = lend(id, events(id).and_then(|events| events.space()));
-        // SAFETY: libuv passes a buffer record of its own to fill in.
-        unsafe { buf.cast::<Buffer>().write(space) };
+        let id = handle_id(handle.any());
+        *buf = lend(id, events(id).and_then(|events| events.space()));
     });
 }
 
-unsafe extern "C" fn read_complete(handle: *mut c_void, count: isize, _buf: *const c_void) {
+extern "C" fn read_complete(handle: Native<'_, Stream>, count: isize, _buf: &Buffer) {
     run_trampoline(|| {
-        // SAFETY: as in `read_buffer`.
-        let id = unsafe { handle_id(handle) };
+        let id = handle_id(handle.any());
         let mut buffer = with_part(id, |part| part.lent.take()).flatten();
         if let (Some(buffer), Ok(count)) = (&mut buffer, usize::try_from(count)) {
             buffer.filled(count);
@@ -476,10 +448,9 @@ unsafe extern "C" fn read_complete(handle: *mut c_void, count: isize, _buf: *con
     });
 }
 
-unsafe extern "C" fn file_idle(handle: *mut c_void) {
+extern "C" fn file_idle(handle: Native<'_, Idle>) {
     run_trampoline(|| {
-        // SAFETY: as in `read_buffer`.
-        let id = unsafe { handle_id(handle) };
+        let id = handle_id(handle.any());
         if let Some(events) = events(id) {
             events.idle();
         }
