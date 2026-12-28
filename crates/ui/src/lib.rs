@@ -140,22 +140,6 @@ pub mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {
         crate::terminal::reovim_terminal_teardown();
     }
-    #[unsafe(export_name = "reovim_upcall_l6g_terminal_receive")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_receive(
-        term: *mut c_void,
-        data: *const u8,
-        len: usize,
-    ) {
-        // SAFETY: Caller passes valid terminal handle and byte slice.
-        unsafe { crate::terminal::reovim_terminal_receive(term.cast(), data, len) }
-    }
-    #[unsafe(export_name = "reovim_upcall_l6g_terminal_set_state")]
-    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_set_state(
-        term: *mut c_void,
-        suspended: bool,
-    ) {
-        crate::terminal::reovim_terminal_set_state(term, suspended);
-    }
     #[unsafe(export_name = "reovim_upcall_l6u_c_hl_group_set")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(name: ApiString, id: i64) {
         crate::ui::retired::ui_call_hl_group_set(name, id);

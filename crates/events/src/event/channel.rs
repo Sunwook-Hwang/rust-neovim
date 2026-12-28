@@ -40,6 +40,7 @@ use core::{
     mem,
     ptr::{self, NonNull},
 };
+use reovim_base::terminal_id::TerminalId;
 use reovim_base::typed_refs::{LiveBufferMut, buf as buf_fields};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -93,7 +94,7 @@ pub(super) struct ChannelRepr {
     pub(super) detach: bool,
     _pad_rpc: [u8; 6],
     pub(super) rpc: rpc::State,
-    term: *mut c_void,
+    term: Option<TerminalId>,
     data_reader: Reader,
     err_reader: Reader,
     exit_callback: Callback,
@@ -284,7 +285,7 @@ impl ChannelRepr {
             detach: false,
             _pad_rpc: [0; 6],
             rpc: rpc::State::empty(),
-            term: ptr::null_mut(),
+            term: None,
             data_reader: empty_reader(),
             err_reader: empty_reader(),
             exit_callback: Callback::None,
@@ -397,12 +398,12 @@ impl ChannelRepr {
     }
 
     #[inline]
-    fn take_internal_cb(&mut self) -> Option<(i32, *mut *mut c_void)> {
-        (!self.term.is_null()).then(|| {
+    fn take_internal_cb(&mut self) -> Option<(i32, TerminalId)> {
+        self.term.map(|term| {
             let cb = self.internal_cb();
             self.set_internal_cb(NO_REF);
             self.set_internal_closed(true);
-            (cb, &raw mut self.term)
+            (cb, term)
         })
     }
 }
@@ -815,9 +816,9 @@ pub(crate) fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
                     *err = channel_hf::err_invstream();
                     return false;
                 }
-                if let Some((cb, term_ptr)) = live.with_mut(ChannelRepr::take_internal_cb) {
+                if let Some((cb, term)) = live.with_mut(ChannelRepr::take_internal_cb) {
                     crate::upcalls::reovim_lua_free_ref(cb);
-                    retired::terminal_close(term_ptr, 0);
+                    retired::terminal_close(term, 0);
                     live.with_mut(|c| c.exit_status = 0);
                 } else {
                     decref(ch);
@@ -885,11 +886,13 @@ pub(crate) fn send(
                 Some(StreamKind::Internal) => {
                     if is_rpc {
                         *error = channel_hf::err_raw_to_rpc();
-                    } else if term.is_null() || internal_closed {
-                        *error = channel_hf::err_closed_stream();
-                    } else {
-                        reovim_terminal_receive(term, data, len);
+                    } else if let Some(term) = term
+                        && !internal_closed
+                    {
+                        reovim_terminal_receive(term, bytes_at(data, len));
                         written = len;
+                    } else {
+                        *error = channel_hf::err_closed_stream();
                     }
                 }
                 _ => {
@@ -922,9 +925,8 @@ fn buffer_list(bytes: &[u8]) -> OwnedList {
 fn output(ch: Channel, bytes: &[u8], eof: bool, slot: ReaderSlot) -> usize {
     // SAFETY: `ch` is a live `Channel` and `slot` selects its initialized data/err `CallbackReader`.
     unsafe {
-        let term = (*ch.cast::<ChannelRepr>()).term;
-        if !term.is_null() {
-            reovim_terminal_receive(term, bytes.as_ptr(), bytes.len());
+        if let Some(term) = (*ch.cast::<ChannelRepr>()).term {
+            reovim_terminal_receive(term, bytes);
         }
         let ch_ref = &mut *ch.cast::<ChannelRepr>();
         let r = ch_ref.reader_mut(slot);
@@ -1040,18 +1042,13 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
 /// The process of a job channel ended with `status`, and gives its reference to the channel back.
 fn proc_exit(id: u64, status: i32) {
     let ch = find(id);
-    // SAFETY: The process has a reference to its channel until the end of this, and the terminal of a channel is live
-    // as long as its slot is set.
-    let live = unsafe {
-        let Some(live) = LiveChannel::from_raw(ch) else {
-            return;
-        };
-        if !live.with(|channel| channel.term).is_null() {
-            let slot = live.with_mut(|channel| &raw mut channel.term);
-            retired::terminal_close(slot, status);
-        }
-        live
+    // SAFETY: The process has a reference to its channel until the end of this.
+    let Some(live) = (unsafe { LiveChannel::from_raw(ch) }) else {
+        return;
     };
+    if let Some(term) = live.with(|channel| channel.term) {
+        retired::terminal_close(term, status);
+    }
     if !reovim_base::editor_globals::exiting()
         && reovim_base::editor_globals::ui_client_channel_id() == id
     {
@@ -1072,15 +1069,10 @@ fn proc_exit(id: u64, status: i32) {
 }
 /// The process of a job channel is suspended, or goes on.
 fn proc_state(id: u64, suspended: bool) {
-    // SAFETY: The process has a reference to its channel, whose terminal is live as long as it is set.
-    unsafe {
-        let Some(live) = LiveChannel::from_raw(find(id)) else {
-            return;
-        };
-        let term = live.with(|channel| channel.term);
-        if !term.is_null() {
-            reovim_terminal_set_state(term, suspended);
-        }
+    // SAFETY: The process has a reference to its channel.
+    let live = unsafe { LiveChannel::from_raw(find(id)) };
+    if let Some(term) = live.and_then(|live| live.with(|channel| channel.term)) {
+        reovim_terminal_set_state(term, suspended);
     }
 }
 fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
@@ -1123,13 +1115,16 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
         drop(lines);
     }
 }
-pub(crate) fn terminal_alloc(buf: *mut c_void, ch: Channel) {
-    // SAFETY: `buf` is a valid `buf_T*` and `ch` is a live PTY `Channel`.
+/// Makes `buffer` the terminal of the channel `id`, when that is there.
+pub(crate) fn terminal_alloc(mut buffer: LiveBufferMut<'_>, id: u64) {
+    let ch = find(id);
+    if ch.is_null() {
+        return;
+    }
+    // SAFETY: `ch` was just found, and the terminal gets a reference to it, which `term_delayed` gives
+    // back when nothing calls the terminal's callbacks any more.
     unsafe {
-        let (id, (width, height)) = {
-            let ch_ref = &*ch.cast::<ChannelRepr>();
-            (ch_ref.id, ch_ref.payload.pty_size())
-        };
+        let (width, height) = (*ch.cast::<ChannelRepr>()).payload.pty_size();
         let opts = crate::value::abi_types::TerminalOptions {
             data: ch,
             width,
@@ -1141,12 +1136,10 @@ pub(crate) fn terminal_alloc(buf: *mut c_void, ch: Channel) {
             close: term_close,
             force_crlf: false,
         };
-        if let Some(mut live_buf) = LiveBufferMut::from_raw(buf) {
-            live_buf.write(buf_fields::CHANNEL, id as i64);
-        }
+        buffer.write(buf_fields::CHANNEL, id as i64);
         incref(ch);
-        let term = crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(buf, opts);
-        (*ch.cast::<ChannelRepr>()).term = term;
+        let term = crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(buffer, opts);
+        (*ch.cast::<ChannelRepr>()).term = Some(term);
     }
 }
 unsafe extern "C" fn term_pause(pause: bool, ch: Channel) {
@@ -1185,21 +1178,21 @@ unsafe extern "C" fn term_resume(ch: Channel) {
 unsafe fn term_delayed(ch: Channel) {
     // SAFETY: As above.
     unsafe {
-        let (proc_in, proc_out, events, term_slot) = {
+        let (proc_in, proc_out, events, term) = {
             let ch_ref = &mut *ch.cast::<ChannelRepr>();
             (
                 ch_ref.instream(),
                 ch_ref.outstream(),
                 ch_ref.events,
-                (!ch_ref.term.is_null()).then_some(&raw mut ch_ref.term),
+                ch_ref.term,
             )
         };
         if stream::requests(proc_in) != 0 || stream::requests(proc_out) != 0 {
             enqueue(events, move || term_delayed(ch));
             return;
         }
-        if let Some(term) = term_slot {
-            retired::terminal_destroy(term);
+        if term.is_some_and(retired::terminal_destroy) {
+            (*ch.cast::<ChannelRepr>()).term = None;
         }
         decref(ch);
     }
@@ -1298,13 +1291,12 @@ pub(crate) fn info(id: u64, mut arena: Option<&mut Arena>) -> ApiDict {
         let desc = stream_kind_name(kind);
         add(&mut d, c"stream", string(Some(desc)));
         let is_rpc = ch_ref.is_rpc;
-        let term = if is_rpc { ptr::null_mut() } else { ch_ref.term };
+        let term = if is_rpc { None } else { ch_ref.term };
         if is_rpc {
             let copy = |info: &_| crate::script::api_own::copy_pairs(info, arena.as_deref_mut());
             let client = ch_ref.rpc.with_info(copy);
             add(&mut d, c"client", dictionary(client));
-        } else if !term.is_null() {
-            // terminal_buf is a pure handle getter; both aliases describe one snapshot.
+        } else if let Some(term) = term {
             let buffer = retired::terminal_buf(term);
             let buf_obj = Object {
                 kind: 8,
@@ -1316,7 +1308,7 @@ pub(crate) fn info(id: u64, mut arena: Option<&mut Arena>) -> ApiDict {
             add(&mut d, c"buffer", buf_obj);
             add(&mut d, c"exitcode", integer(ch_ref.exit_status as i64));
         }
-        let mode = channel_mode_name(is_rpc, !term.is_null());
+        let mode = channel_mode_name(is_rpc, term.is_some());
         add(&mut d, c"mode", string(Some(mode)));
         d.into_dict()
     }

@@ -129,7 +129,7 @@ fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWin
     }
 }
 
-fn ensure_loaded_live<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {
+pub(crate) fn ensure_loaded<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {
     let b = helpers::find_buffer_live(id, e)?;
     if !b.is_loaded() {
         let loaded = window::buf_ensure_loaded(Some(b));
@@ -139,9 +139,6 @@ fn ensure_loaded_live<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {
         }
     }
     Some(b)
-}
-pub(crate) fn ensure_loaded(id: i32, e: &mut Error) -> Option<BufferRef> {
-    ensure_loaded_live(id, e).map(LiveBuffer::raw)
 }
 fn count(id: i32, e: &mut Error) -> i64 {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -741,7 +738,7 @@ pub(crate) fn set_lines(
     _arena: Option<&mut Arena>,
     e: &mut Error,
 ) {
-    let Some(b) = ensure_loaded_live(id, e) else {
+    let Some(b) = ensure_loaded(id, e) else {
         return;
     };
     let mut oob = false;
@@ -836,7 +833,7 @@ fn set_text(
     _arena: Option<&mut Arena>,
     e: &mut Error,
 ) {
-    let Some(b) = ensure_loaded_live(id, e) else {
+    let Some(b) = ensure_loaded(id, e) else {
         return;
     };
     let mut oob = false;
@@ -1198,7 +1195,7 @@ fn set_mark(
     col: i64,
     e: &mut Error,
 ) -> bool {
-    let Some(b) = ensure_loaded_live(id, e) else {
+    let Some(b) = ensure_loaded(id, e) else {
         return false;
     };
     if mark_name(name_bytes, e).is_none() {
@@ -1405,7 +1402,7 @@ macro_rules! entry_export {
         }
     };
 }
-entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,safe,(id:i32,e:&mut Error)->*mut c_void,ensure_loaded(id,e).map_or(ptr::null_mut(),BufferRef::as_ptr));
+entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,safe,(id:i32,e:&mut Error)->*mut c_void,ensure_loaded(id,e).map_or(ptr::null_mut(),LiveBuffer::as_ptr));
 entry!("nvim_buf_line_count",entry_nvim_buf_line_count,safe,(id:i32,e:&mut Error)->i64,count(id,e));
 entry_export!("nvim_buf_attach",entry_nvim_buf_attach,safe,(c:u64,id:i32,send:bool,opts:Option<&mut AttachOptions>,e:&mut Error)->bool,attach(c,id,send,opts,e));
 entry_export!("nvim_buf_detach",entry_nvim_buf_detach,safe,(c:u64,id:i32,e:&mut Error)->bool,detach(c,id,e));

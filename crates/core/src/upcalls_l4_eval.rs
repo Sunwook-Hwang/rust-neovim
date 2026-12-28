@@ -15,7 +15,6 @@ type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l4e_alist_unlink(a: V);
     pub safe fn reovim_upcall_l4e_check_arg_idx(a: LiveWindow<'_>);
     pub safe fn reovim_upcall_l4e_compl_use_pum(a: B) -> B;
     pub safe fn reovim_upcall_l4e_cmdline_last_prompt_id() -> u32;
@@ -132,6 +131,8 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// Takes one window away from `args`.
+    pub safe fn reovim_upcall_l4e_alist_unlink(args: &reovim_base::arglist::Args);
     pub safe fn reovim_upcall_l4e_cmd_changedir_func(new_dir: Option<&CStr>, scope: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(name: &CStr, mode: N) -> N;
     /// Opens the report `path` of `--startuptime` for the process `process`.
@@ -485,6 +486,9 @@ unsafe extern "Rust" {
 mod link_test_stubs {
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_alist_unlink(_: &reovim_base::arglist::Args) {}
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_alist_add(_: &core::ffi::CStr, _: B) {}
 
     #[unsafe(no_mangle)]
@@ -821,7 +825,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_check_arg_idx(LiveWindow<'_>);
         reovim_upcall_l4e_cmd_body_end(V);
         reovim_upcall_l4e_cmd_body_enter_finally(V) -> V;

@@ -238,9 +238,9 @@ pub(super) fn kernel_check<'w>(
         line.character_attribute = combine(state.base, state.primary);
     }
     if w.buffer().is_some_and(|buffer| {
-        !buffer
+        buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_some()
     }) {
         let attr = usize::try_from(line.virtual_column)
             .ok()

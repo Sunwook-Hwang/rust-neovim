@@ -1,7 +1,6 @@
 //! The C entry points of the retired `terminal.c` and its constants.
-use super::{Terminal, cells, owner, record, refresh};
-use core::ptr;
-use reovim_base::typed_refs::LiveBufferMut;
+use super::{cells, owner, record, refresh};
+use reovim_base::{terminal_id::TerminalId, typed_refs::LiveBufferMut};
 
 pub(super) const UPD_NOT_VALID: i32 = 40;
 pub(super) const UPD_VALID: i32 = 10;
@@ -15,7 +14,7 @@ pub(super) const OPT_LOCAL: i32 = 2;
 pub(super) const K_OPT_VAL_TYPE_STRING: i32 = 2;
 pub(super) const K_CULOPT_FLAG_NUMBER: u8 = 4;
 pub(super) const SB_MAX: i64 = 1_000_000;
-pub(super) const TERM_ATTRS_MAX: i32 = 1024;
+pub(super) const TERM_ATTRS_MAX: usize = 1024;
 pub(super) const K_MARK_ADJUST_TERM: i32 = 2;
 pub(super) const K_EXTMARK_UNDO: i32 = 1;
 pub(super) const EVENT_TERMREQUEST: i32 = 122;
@@ -59,44 +58,27 @@ pub use refresh::{
 
 pub use crate::value::abi_types::TerminalOptions;
 
-/// Makes `buf` a terminal and returns the handle of its terminal.
+/// Makes `buffer` a terminal and returns the name of its terminal.
 ///
 /// # Safety
-/// `buf` is a live buffer, and `opts` holds the callbacks of a job with their `data`.
-pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) -> Terminal {
-    // SAFETY: the caller's contract.
-    let buffer = unsafe { LiveBufferMut::from_raw(buf) }.expect("a live buffer");
+/// `opts` holds the callbacks of a job with their `data`, which lives until `close` was called.
+pub unsafe fn c_terminal_alloc(buffer: LiveBufferMut<'_>, opts: TerminalOptions) -> TerminalId {
     owner::alloc(buffer, opts)
 }
 
-/// # Safety
-/// `slot` holds the handle of a terminal.
-pub unsafe extern "C" fn c_terminal_close(slot: *mut Terminal, status: i32) {
-    // SAFETY: the caller's contract.
-    if let Some(term) = record::find(unsafe { *slot }) {
+pub fn c_terminal_close(id: TerminalId, status: i32) {
+    if let Some(term) = record::find(id) {
         owner::close(&term, status);
     }
 }
 
-/// Destroys the terminal and empties `slot`, unless an autocommand still holds the terminal.
-///
-/// # Safety
-/// `slot` holds the handle of a terminal.
-pub unsafe extern "C" fn c_terminal_destroy(slot: *mut Terminal) {
-    // SAFETY: the caller's contract.
-    if let Some(term) = record::find(unsafe { *slot })
-        && owner::destroy(&term)
-    {
-        // SAFETY: as above.
-        unsafe { *slot = ptr::null_mut() };
-    }
+/// Destroys the terminal. False when it is gone already or an autocommand still holds it.
+pub fn c_terminal_destroy(id: TerminalId) -> bool {
+    record::find(id).is_some_and(|term| owner::destroy(&term))
 }
 
-/// # Safety
-/// `slot` holds the handle of a terminal.
-pub unsafe extern "C" fn c_terminal_open(slot: *mut Terminal, _buf: Terminal) {
-    // SAFETY: the caller's contract.
-    if let Some(term) = record::find(unsafe { *slot }) {
+pub fn c_terminal_open(id: TerminalId) {
+    if let Some(term) = record::find(id) {
         owner::open(&term);
     }
 }

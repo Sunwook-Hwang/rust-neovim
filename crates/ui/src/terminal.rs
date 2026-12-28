@@ -12,14 +12,12 @@ pub(crate) use refresh::{
 };
 mod requests;
 pub(crate) mod retired;
+use crate::startup::globals_retired as globals;
 use crate::{decoration::ApiString, ui::vim_beep};
 use core::{ffi::c_void, ptr, slice};
+use reovim_base::terminal_id::TerminalId;
 pub(crate) use reovim_base::vterm;
 use std::borrow::Cow;
-/// The name of a terminal outside of this module: see [`record`].
-type Terminal = *mut c_void;
-
-use crate::startup::globals_retired as globals;
 /// `&main_loop`
 const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
@@ -98,7 +96,7 @@ fn reovim_terminal_send(term: &TermData, data: &[u8]) {
     }
     term.write_to_job(data);
 }
-pub fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
+pub fn reovim_terminal_set_streamed_paste(term: TerminalId, streamed: bool) {
     let Some(term) = record::find(term) else {
         return;
     };
@@ -154,21 +152,11 @@ unsafe fn bytes_of<'a>(data: *const u8, len: usize) -> &'a [u8] {
     // SAFETY: the caller's contract.
     unsafe { slice::from_raw_parts(data, len) }
 }
-/// # Safety
-/// A non-null `data` is readable for `len` bytes.
-pub(crate) unsafe extern "C" fn reovim_terminal_receive(
-    term: Terminal,
-    data: *const u8,
-    len: usize,
-) {
-    if data.is_null() {
-        return;
+/// `terminal_receive`: what the job wrote.
+pub(crate) fn reovim_terminal_receive(term: TerminalId, bytes: &[u8]) {
+    if let Some(term) = record::find(term) {
+        receive(&term, bytes);
     }
-    let Some(term) = record::find(term) else {
-        return;
-    };
-    // SAFETY: the caller's contract; the emulator copies what it keeps.
-    receive(&term, unsafe { bytes_of(data, len) });
 }
 fn receive(term: &TermData, bytes: &[u8]) {
     let input = normalize_crlf(bytes, term.force_crlf());
@@ -180,16 +168,16 @@ fn receive(term: &TermData, bytes: &[u8]) {
         requests::post(requests::MainWork::SyncFlush(term.buf_handle.get()));
     }
 }
-pub fn reovim_terminal_buf(term: Terminal) -> i32 {
+pub fn reovim_terminal_buf(term: TerminalId) -> i32 {
     record::find(term).map_or(0, |term| term.buf_handle.get())
 }
-pub fn reovim_terminal_running(term: Terminal) -> bool {
+pub fn reovim_terminal_running(term: TerminalId) -> bool {
     record::find(term).is_some_and(|term| term.running())
 }
-pub fn reovim_terminal_suspended(term: Terminal) -> bool {
+pub fn reovim_terminal_suspended(term: TerminalId) -> bool {
     record::find(term).is_some_and(|term| term.suspended.get())
 }
-pub fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
+pub fn reovim_terminal_notify_theme(term: TerminalId, dark: bool) {
     if let Some(term) = record::find(term)
         && term.theme_updates.get()
     {
@@ -214,7 +202,7 @@ fn in_terminal_mode() -> bool {
 fn reovim_terminal_is_focused(term: &TermData) -> bool {
     in_terminal_mode()
         && crate::value::window::host::curbuf_live().is_some_and(|buffer| {
-            buffer.read(reovim_base::typed_refs::buf::TERMINAL) == term.handle()
+            buffer.read(reovim_base::typed_refs::buf::TERMINAL) == Some(term.id())
         })
 }
 

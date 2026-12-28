@@ -112,9 +112,9 @@ pub(super) fn reovim_winline_eol_finish(
         });
     }
     let terminal = w.buffer().is_some_and(|buffer| {
-        !buffer
+        buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_some()
     });
     let virtual_cursor = w.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
     let cursor = w.read(reovim_state::typed_refs::win::CURSOR);

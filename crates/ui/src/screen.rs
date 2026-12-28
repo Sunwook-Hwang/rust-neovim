@@ -1874,7 +1874,7 @@ pub fn reovim_showmode() -> i32 {
                         crate::message::msg_puts_hl_bytes(text.to_bytes(), highlight, false);
                     };
                     let has_terminal =
-                        host::curbuf_live().is_some_and(|b| !b.read(buf::TERMINAL).is_null());
+                        host::curbuf_live().is_some_and(|b| b.read(buf::TERMINAL).is_some());
                     let (reverse, primary) = mode_label(
                         reovim_base::live_state::mode_state(),
                         reovim_base::option_values::REVINS.get(),
@@ -3187,8 +3187,10 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         crate::decoration::decor_redraw_reset(win.as_ref());
         crate::decoration::providers_invoke_win(win.as_ref());
         let _render_plan_guard = RenderPlan::begin(win.as_ref(), buf_ref);
-        let terminal = buf_ref.read(buf::TERMINAL);
-        if !terminal.is_null() && retired::terminal_suspended(terminal) {
+        if buf_ref
+            .read(buf::TERMINAL)
+            .is_some_and(retired::terminal_suspended)
+        {
             let last = buf_ref.line_count() - 1;
             let at = crate::decoration::MarkPos { row: last, col: 0 };
             crate::decoration::decor_range_add_virt(at, at, retired::suspended_text().into());
@@ -3296,8 +3298,9 @@ pub fn reovim_win_update(win_ref: WindowRef) {
                 }
             }
         }
-        let terminal = buf_ref.read(buf::TERMINAL);
-        if number_width_before != win.read(win::NRWIDTH) && !terminal.is_null() {
+        if number_width_before != win.read(win::NRWIDTH)
+            && let Some(terminal) = buf_ref.read(buf::TERMINAL)
+        {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
         if !reovim_base::editor_globals::got_int() {

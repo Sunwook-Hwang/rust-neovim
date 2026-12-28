@@ -41,7 +41,7 @@ impl InputMode for InsertState {
             reovim_base::editor_globals::INSSTART_ORIG
                 .set(reovim_base::editor_globals::INSSTART.get());
         }
-        if !(crate::cursor::curbuf().read(buf::TERMINAL)).is_null()
+        if (crate::cursor::curbuf().read(buf::TERMINAL)).is_some()
             && !reovim_base::editor_globals::stop_insert_mode()
         {
             reovim_base::editor_globals::set_stop_insert_mode(true);
@@ -343,7 +343,7 @@ fn error(which: i32) {
 
 /// Enter Insert/Replace mode for `command` with repeat `count`.
 pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
-    if !crate::cursor::curbuf().read(buf::TERMINAL).is_null() {
+    if crate::cursor::curbuf().read(buf::TERMINAL).is_some() {
         if reovim_base::editor_globals::ex_normal_busy() != 0 {
             reovim_base::editor_globals::set_restart_edit(105);
             reovim_base::editor_globals::set_force_restart_edit(1);

@@ -112,8 +112,7 @@ pub fn lines_mut<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Lines {
 /// be called while it is borrowed.
 #[inline]
 pub fn buffer_file<'a>(buf: &'a LiveBuffer<'_>) -> Option<&'a MemFile> {
-    // SAFETY: the buffer is live and `b_ml.ml_mfp` is at this offset, as `Lines::file`.
-    unsafe { &*buf.field_ptr(buf::MEMFILE).cast::<Option<Box<MemFile>>>() }.as_deref()
+    cached_lines_of(*buf).file.as_deref()
 }
 
 #[inline]

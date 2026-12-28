@@ -7,7 +7,7 @@ use core::{
 };
 use reovim_base::{arena::TabpageId, text::getdigits_i32_bytes};
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveBufferMut, LiveWindow, alist, win};
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveBufferMut, LiveWindow, win};
 
 #[inline(always)]
 pub(crate) fn cur_buffer() -> *mut c_void {

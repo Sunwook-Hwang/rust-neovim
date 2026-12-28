@@ -25,6 +25,7 @@ use crate::{
     value::marks::direct::mark_adjust_buf,
 };
 use core::slice;
+use reovim_base::terminal_id::TerminalId;
 use reovim_base::{
     buffer_store::BufferNumber,
     typed_refs::{LiveBufferMut, buf},
@@ -414,7 +415,7 @@ fn collect_line_attr_runs(
         if row >= height {
             return false;
         }
-        let limit = vt.screen.cols.clamp(0, TERM_ATTRS_MAX) as usize;
+        let limit = (vt.screen.cols.max(0) as usize).min(TERM_ATTRS_MAX);
         if row >= 0 {
             let Some(cells) = vt.screen.row_cells(row) else {
                 return true;
@@ -482,14 +483,10 @@ std::thread_local! {
 }
 
 /// Writes the attributes of buffer line `line`, for as many cells as the terminal has.
-///
-/// # Safety
-/// `attrs` is writable for `TERM_ATTRS_MAX` entries.
-pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
-    term: Terminal,
-    _win: Terminal,
+pub fn reovim_terminal_get_line_attributes(
+    term: TerminalId,
     line: i32,
-    attrs: *mut i32,
+    attrs: &mut [i32; TERM_ATTRS_MAX],
 ) {
     debug_assert_ne!(line, 0);
     let Some(term) = record::find(term) else {
@@ -502,8 +499,8 @@ pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
     let collected = collect_line_attr_runs(&term, line, &mut runs);
     let total_len = runs.last().map_or(0, |&(end, _)| end);
     if collected == Some(true) && total_len > 0 {
-        // SAFETY: a run ends at the last column at most, and the columns are cut at `TERM_ATTRS_MAX`.
-        let out = unsafe { slice::from_raw_parts_mut(attrs, total_len) };
+        // A run ends at the last column at most, and the columns are cut at `TERM_ATTRS_MAX`.
+        let out = &mut attrs[..total_len];
         let mut start = 0usize;
         for &(end, spec) in &runs {
             let mut id = match spec.to_hl_attrs() {
@@ -539,7 +536,7 @@ fn adjust_marks(buf: &LiveBufferMut<'_>, count: i32) {
         K_EXTMARK_UNDO,
     );
 }
-pub fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
+pub fn reovim_terminal_on_scrollback_option_changed(term: TerminalId) {
     if let Some(term) = record::find(term)
         && term.scrollback.borrow().is_allocated()
     {

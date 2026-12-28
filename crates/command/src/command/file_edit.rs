@@ -127,7 +127,7 @@ pub fn do_ecmd(
                 })
             }
         };
-        if !other && !live_buffer().read(buf::TERMINAL).is_null() {
+        if !other && live_buffer().read(buf::TERMINAL).is_some() {
             crate::command::ex_docmd_retired::check_arg_idx(live_window());
             crate::command::ex_docmd_retired::maketitle();
             result = 1;
@@ -262,12 +262,11 @@ pub fn do_ecmd(
                         unsafe { super::ex_cmds_retired::buf_copy_options(target.as_ptr(), id(5)) };
                     }
                     crate::storage::undo::reovim_undo_sync(false);
-                    let terminal = live_buffer().read(buf::TERMINAL);
                     let action = if flags & 1 != 0
-                        || (!terminal.is_null()
-                            && crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(
-                                terminal.cast(),
-                            )) {
+                        || live_buffer()
+                            .read(buf::TERMINAL)
+                            .is_some_and(crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running)
+                    {
                         0
                     } else {
                         id(6)
@@ -562,17 +561,13 @@ pub fn do_ecmd(
         }
         crate::value::window::frame::direct::do_autochdir();
     }
-    if let Some(old) = old.get() {
-        let old_term = old.read(buf::TERMINAL);
-        if !old_term.is_null() {
-            super::ex_cmds_retired::terminal_check_size(old_term);
-        }
+    if let Some(old_term) = old.get().and_then(|old| old.read(buf::TERMINAL)) {
+        super::ex_cmds_retired::terminal_check_size(old_term);
     }
-    if !old.names(Some(live_buffer())) {
-        let cur_term = live_buffer().read(buf::TERMINAL);
-        if !cur_term.is_null() {
-            super::ex_cmds_retired::terminal_check_size(cur_term);
-        }
+    if !old.names(Some(live_buffer()))
+        && let Some(cur_term) = live_buffer().read(buf::TERMINAL)
+    {
+        super::ex_cmds_retired::terminal_check_size(cur_term);
     }
     if redraw_inc {
         reovim_base::editor_globals::adjust_redrawing_disabled(-1);

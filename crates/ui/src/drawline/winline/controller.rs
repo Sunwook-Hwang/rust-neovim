@@ -26,8 +26,8 @@ impl WinlineTerminalScratch {
         self.0.as_ref().expect("active scratch").as_slice()
     }
 
-    fn as_mut_ptr(&mut self) -> *mut i32 {
-        self.0.as_mut().expect("active scratch").as_mut_ptr()
+    fn cells(&mut self) -> &mut [i32; 1024] {
+        self.0.as_mut().expect("active scratch")
     }
 }
 
@@ -271,13 +271,9 @@ pub(crate) fn reovim_win_line<'w>(
         .buffer()
         .expect("live w_buffer")
         .read(reovim_state::typed_refs::buf::TERMINAL);
-    let terminal_attrs_guard = if !terminal.is_null() {
+    let terminal_attrs_guard = if let Some(terminal) = terminal {
         let mut buf = WinlineTerminalScratch::acquire();
-        // SAFETY: the window shows the terminal, and the buffer has an attribute for each of the
-        // 1024 cells (`TERM_ATTRS_MAX`) that are asked for at most.
-        unsafe {
-            retired::terminal_get_line_attributes(terminal, w.as_ptr(), n, buf.as_mut_ptr());
-        }
+        retired::terminal_get_line_attributes(terminal, n, buf.cells());
         preparation.extra = true;
         plain_extra = true;
         Some(buf)

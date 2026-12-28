@@ -480,9 +480,9 @@ pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
             let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
             if reovim_base::editor_globals::exiting()
                 && e.forceit == 0
-                && !buf_ref
+                && buf_ref
                     .read(reovim_state::typed_refs::buf::TERMINAL)
-                    .is_null()
+                    .is_some()
                 && crate::value::window::host::job_running(
                     buf_ref.read(reovim_state::typed_refs::buf::CHANNEL) as u64,
                 )

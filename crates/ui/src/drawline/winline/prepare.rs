@@ -37,7 +37,7 @@ pub(super) fn reovim_winline_prepare(
     line.color_columns = if w.buffer().is_none_or(|buffer| {
         buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_none()
     }) {
         w.held(reovim_state::typed_refs::win::COLORCOLUMNS).into()
     } else {

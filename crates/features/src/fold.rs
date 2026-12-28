@@ -328,7 +328,7 @@ pub fn any_folding(w: LiveWindow<'_>) -> bool {
     w.buffer().is_some_and(|buffer| {
         buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_none()
             && w.read(reovim_state::typed_refs::win::FOLDENABLE) != 0
             && (!window_method(w, 3, b'u') || w.has_folds())
     })

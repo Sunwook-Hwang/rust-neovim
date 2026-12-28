@@ -25,6 +25,7 @@ use crate::{
     value::{mbyte::direct::mb_check_adjust_col, window::host},
 };
 use reovim_base::buffer_marks::BufferMark;
+use reovim_base::terminal_id::TerminalId;
 use reovim_base::{
     Position,
     buffer_store::BufferNumber,
@@ -233,19 +234,19 @@ pub(super) fn flush_sync(buf_handle: i32) {
         return;
     }
     if let Some(buffer) = BufferNumber::from(buf_handle).get()
-        && let Some(term) = record::find(buffer.read(buf::TERMINAL))
+        && let Some(term) = buffer.read(buf::TERMINAL).and_then(record::find)
     {
         refresh_silently(&term);
     }
 }
 fn run_state_change(buf_handle: i32) {
     if let Some(buffer) = BufferNumber::from(buf_handle).get()
-        && !buffer.read(buf::TERMINAL).is_null()
+        && buffer.read(buf::TERMINAL).is_some()
     {
         redraw_buf_line_later(buffer, buffer.line_count(), false);
     }
 }
-pub(crate) fn reovim_terminal_set_state(term: Terminal, suspended: bool) {
+pub(crate) fn reovim_terminal_set_state(term: TerminalId, suspended: bool) {
     if let Some(term) = record::find(term) {
         set_suspended(&term, suspended);
     }
@@ -258,7 +259,7 @@ pub(super) fn set_suspended(term: &TermData, suspended: bool) {
         }
     }
 }
-pub fn reovim_terminal_check_size(term: Terminal) {
+pub fn reovim_terminal_check_size(term: TerminalId) {
     if let Some(term) = record::find(term) {
         check_size(&term);
     }
@@ -275,7 +276,7 @@ pub(super) fn check_size(term: &TermData) {
     reovim_base::live_state::all_windows().for_each(|win| {
         if !is_aucmd_win(win.as_ptr())
             && let Some(buf) = win.buffer()
-            && buf.read(buf::TERMINAL) == term.handle()
+            && buf.read(buf::TERMINAL) == Some(term.id())
         {
             let avail_w = (win.view_width() - col_off(win)).max(0) as u16;
             w = w.max(avail_w);

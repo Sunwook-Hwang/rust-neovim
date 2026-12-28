@@ -136,9 +136,7 @@ pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool
     // SAFETY: `live_win` is a live `win_T` whose `w_p_eiw` field is a valid NUL-terminated C string.
     unsafe { event_ignored(window_resize_event_id(resize), eiw) }
 }
-pub extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
-    terminal_check_size(terminal);
-}
+pub use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as reovim_window_terminal_size;
 pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
     if ui_has(UI_MULTIGRID) {
         let adj = live_win.read(win::BORDER_ADJ);
@@ -171,7 +169,6 @@ pub extern "C" fn reovim_window_shorten_names() {
     shorten_fnames(1)
 }
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as reovim_window_virtual_active;
-pub(crate) use alist_unlink as reovim_window_unlink_alist;
 pub(crate) use qf_free_window as reovim_window_free_quickfix;
 pub(crate) extern "C" fn reovim_window_clear_command_area() {
     let cmd_row = reovim_base::editor_globals::cmdline_row();
@@ -277,8 +274,9 @@ pub(crate) extern "C" fn reovim_window_view_quickfix() {
     qf_view_result(true)
 }
 pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
-    // SAFETY: `live_buf` has a live `b_terminal` slot on the editor main thread.
-    unsafe { terminal_close(live_buf.field_ptr(buf::TERMINAL).cast(), -1) }
+    if let Some(terminal) = live_buf.read(buf::TERMINAL) {
+        terminal_close(terminal, -1);
+    }
 }
 pub(crate) fn reovim_buffer_chdir_file(name: &core::ffi::CStr) -> i32 {
     crate::paths::file_search::vim_chdirfile(name, CD_CAUSE_AUTO)
@@ -353,8 +351,8 @@ pub(crate) extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
 pub fn reovim_buffer_autowrite(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
     autowrite(buffer, false)
 }
+pub use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running as reovim_buffer_terminal_running;
 pub use crate::upcalls_l6_ui::ui_has_messages as reovim_buffer_messages_ui;
-pub use terminal_running as reovim_buffer_terminal_running;
 pub(crate) fn reovim_buffer_list_format_time(text: &mut [u8], used: i64) {
     reovim_storage::undo::report::format_time_slice(text, used)
 }
@@ -398,7 +396,6 @@ use crate::message::reovim_msg_grid_validate as msg_grid_validate;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
-pub(crate) use crate::startup::globals_retired::global_alist;
 use crate::startup::main_retired::getout;
 fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
     let bytes = text.to_bytes();
@@ -436,8 +433,7 @@ pub(crate) use crate::upcalls_l2::{
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover;
 pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
 pub use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,
-    reovim_upcall_l4e_check_arg_idx as check_arg_idx,
+    reovim_upcall_l4e_autowrite as autowrite, reovim_upcall_l4e_check_arg_idx as check_arg_idx,
 };
 pub(crate) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_e_execute as execute,
@@ -453,7 +449,6 @@ pub use crate::upcalls_l5_input::{
     reovim_upcall_l5i_nm_reset_visual_and_resel as reset_VIsual_and_resel,
 };
 pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window as reovim_api_indirect_reovim_window_find_api_window;
-use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
 pub use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
     reovim_upcall_l6s_redraw_later as redraw_later,
@@ -461,6 +456,8 @@ pub use crate::upcalls_l6_screen::{
 };
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
+pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
+use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;
 pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer as reovim_api_indirect_reovim_window_create_preview_buffer,
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float as reovim_api_indirect_reovim_window_find_for_float,
@@ -468,11 +465,6 @@ pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error as reovim_api_indirect_reovim_window_float_error,
 };
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
-pub extern "C" fn terminal_running(a0: *const c_void) -> bool {
-    crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut())
-}
-pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
-use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
 
 pub mod host_fns {

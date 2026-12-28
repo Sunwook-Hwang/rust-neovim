@@ -210,7 +210,7 @@ pub(super) fn reovim_terminal_send_mouse_event(term: &TermData, mut c: i32) -> b
     if let Some(found) = crate::cursor::mouse::inner(&mut grid, &mut row, &mut col) {
         let own = found
             .buffer()
-            .is_some_and(|buffer| buffer.read(buf::TERMINAL) == term.handle());
+            .is_some_and(|buffer| buffer.read(buf::TERMINAL) == Some(term.id()));
         if !term.suspended.get()
             && term.running()
             && term.forward_mouse.get()

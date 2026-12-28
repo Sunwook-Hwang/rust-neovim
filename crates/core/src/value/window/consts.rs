@@ -394,18 +394,10 @@ pub const BUFFER_KEYWORDS: usize = 11264;
 pub const BUFFER_KEYWORDS_IGNORE_CASE: usize = 11560;
 /// `offsetof(buf_T,b_prompt_append_new_line)`
 pub const BUFFER_PROMPT_APPEND: usize = 11216;
-/// `offsetof(buf_T,update_channels.items)`
-pub const BUFFER_UPDATE_CHANNELS_ITEMS: usize = 12672;
 /// `offsetof(buf_T,update_channels.size)`
 pub const BUFFER_UPDATE_CHANNELS_SIZE: usize = 12656;
-/// `offsetof(buf_T,update_channels.capacity)`
-pub const BUFFER_UPDATE_CHANNELS_CAPACITY: usize = 12664;
-/// `offsetof(buf_T,update_callbacks.items)`
-pub const BUFFER_UPDATE_CALLBACKS_ITEMS: usize = 12696;
 /// `offsetof(buf_T,update_callbacks.size)`
 pub const BUFFER_UPDATE_CALLBACKS_SIZE: usize = 12680;
-/// `offsetof(buf_T,update_callbacks.capacity)`
-pub const BUFFER_UPDATE_CALLBACKS_CAPACITY: usize = 12688;
 /// `sizeof(buf_T)`
 /// `BLN_NEW`
 pub const NEW_BUFFER_FLAG: i32 = 8;

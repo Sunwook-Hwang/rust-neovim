@@ -21,10 +21,6 @@ pub(crate) const AUCMD_COUNT: *const usize = crate::value::window::eval_retired:
         size
     ))
     .cast();
-/// `&global_alist`
-pub(crate) const GLOBAL_ALIST: *mut c_void = crate::value::window::eval_retired::global_alist
-    .get()
-    .cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired::cmdmod
     .get()

@@ -3,7 +3,6 @@
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 
 use crate::SyncCell;
-use crate::arglist::ArgList;
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64};
@@ -110,7 +109,6 @@ pub static display_tick: AtomicU64 = AtomicU64::new(0);
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static firstbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
-pub static global_alist: SyncCell<ArgList> = SyncCell::new(ArgList::new(0, 0));
 pub static last_cursormoved_win: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static lastbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));

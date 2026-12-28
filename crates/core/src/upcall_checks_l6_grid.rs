@@ -3,15 +3,20 @@
 use crate::grid::upcall_exports as defs;
 use crate::upcalls_l6_grid as decls;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
-use core::ffi::c_void;
 use reovim_base::{
     menu_items::MenuItems,
-    typed_refs::{LiveWindow, LiveWindowMut},
+    terminal_id::TerminalId,
+    typed_refs::{LiveBufferMut, LiveWindow, LiveWindowMut},
 };
 use std::rc::Rc;
-type V = *mut c_void;
 type G<'a> = &'a ScreenGrid;
 macro_rules! check_upcall_l6g {
+    ($name:ident, unsafe rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: unsafe fn($($arg),*) -> $ret = decls::$name;
+            let _: unsafe fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: fn($($arg),*) -> $ret = decls::$name;
@@ -118,17 +123,22 @@ check_upcall_l6g!(
 );
 check_upcall_l6g!(reovim_upcall_l6g_pum_make_popup, (*const u8, i32));
 check_upcall_l6g!(reovim_upcall_l6g_dump_pum_width_stats, ());
-check_upcall_l6g!(reovim_upcall_l6g_terminal_running, (V) -> bool);
-check_upcall_l6g!(reovim_upcall_l6g_terminal_check_size, (V));
-check_upcall_l6g!(reovim_upcall_l6g_terminal_close, (*mut V, i32));
-check_upcall_l6g!(reovim_upcall_l6g_terminal_destroy, (*mut V));
-check_upcall_l6g!(reovim_upcall_l6g_terminal_alloc, (V, TerminalOptions) -> V);
+check_upcall_l6g!(reovim_upcall_l6g_terminal_running, rust(TerminalId) -> bool);
+check_upcall_l6g!(reovim_upcall_l6g_terminal_check_size, rust(TerminalId) -> ());
+check_upcall_l6g!(reovim_upcall_l6g_terminal_close, rust(TerminalId, i32) -> ());
+check_upcall_l6g!(reovim_upcall_l6g_terminal_destroy, rust(TerminalId) -> bool);
+check_upcall_l6g!(reovim_upcall_l6g_on_scrollback_option_changed, rust(TerminalId) -> ());
+check_upcall_l6g!(reovim_upcall_l6g_terminal_notify_theme, rust(TerminalId, bool) -> ());
+check_upcall_l6g!(reovim_upcall_l6g_terminal_buf, rust(TerminalId) -> i32);
+check_upcall_l6g!(reovim_upcall_l6g_terminal_open, rust(TerminalId) -> ());
+check_upcall_l6g!(reovim_upcall_l6g_terminal_receive, rust(TerminalId, &[u8]) -> ());
+check_upcall_l6g!(reovim_upcall_l6g_terminal_set_state, rust(TerminalId, bool) -> ());
+check_upcall_l6g!(
+    reovim_upcall_l6g_terminal_alloc,
+    unsafe rust(LiveBufferMut<'_>, TerminalOptions) -> TerminalId
+);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_enter, () -> bool);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_paste, rust (i32, &[&[u8]]) -> ());
-check_upcall_l6g!(reovim_upcall_l6g_on_scrollback_option_changed, (V));
-check_upcall_l6g!(reovim_upcall_l6g_terminal_notify_theme, (V, bool));
-check_upcall_l6g!(reovim_upcall_l6g_terminal_buf, (V) -> i32);
-check_upcall_l6g!(reovim_upcall_l6g_terminal_open, (*mut V, V));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_check_refresh, ());
 check_upcall_l6g!(
     reovim_upcall_l6g_window_line_start,

@@ -95,7 +95,10 @@ pub fn reovim_upcall_l4e_alist_exp(
 pub fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B) {
     ar::add_startup_file(name, use_curbuf);
 }
-e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_alist_unlink(args: &reovim_base::arglist::Args) {
+    ar::unlink(args);
+}
 e_safe!(reovim_upcall_l4e_check_arg_idx, (a: LiveWindow<'_>), ar::check_arg_idx(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_expand_sfile(text: &CStr) -> Option<std::ffi::CString> {

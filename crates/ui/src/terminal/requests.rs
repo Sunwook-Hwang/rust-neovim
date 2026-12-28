@@ -121,7 +121,7 @@ fn emit_termrequest(request: TermRequest) {
     let Some(buffer) = BufferNumber::from(request.buf_handle).get() else {
         return;
     };
-    let Some(term) = record::find(buffer.read(buf::TERMINAL)) else {
+    let Some(term) = buffer.read(buf::TERMINAL).and_then(record::find) else {
         return;
     };
     if term.sb_pending.get() > 0 {

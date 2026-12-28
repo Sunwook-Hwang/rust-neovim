@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::LiveBufferMut;
 use reovim_state::allocation::Arena;
 use reovim_state::script::api_object::{
     ApiArray as Array, ApiDict, ApiError as Error, ApiObject, ApiString,
@@ -127,10 +128,8 @@ check_upcall_ev!(
     reovim_upcall_ev_ch_create_event_native,
     (*mut c_void, *const u8)
 );
-check_upcall_ev!(
-    reovim_upcall_ev_ch_terminal_alloc_native,
-    (*mut c_void, *mut c_void)
-);
+const _: fn(LiveBufferMut<'_>, u64) =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_terminal_alloc_native;
 check_upcall_ev!(reovim_upcall_ev_ch_job_running_native, (u64) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ch_send_native, (u64, *mut u8, usize, bool, *mut *const u8) -> usize);
 check_upcall_ev!(

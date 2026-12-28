@@ -283,9 +283,9 @@ fn check_and_run(
     let buffer = super::ranges::live_buffer();
     if buffer.modifiable() == 0
         && e.argt & id(15) as u32 != 0
-        && !(!buffer
+        && !(buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_some()
             && (e.cmdidx == id(16) || e.cmdidx == id(17)))
     {
         return refused(dispatch_error_text(2));

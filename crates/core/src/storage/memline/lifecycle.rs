@@ -317,7 +317,7 @@ pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
     if is_swap_forbidden() {
         buf_mut.write(buf::SWAPFILE, 0);
     }
-    let may_swap = buf_mut.read(buf::TERMINAL).is_null()
+    let may_swap = buf_mut.read(buf::TERMINAL).is_none()
         && reovim_base::option_values::UPDATECOUNT.get() != 0
         && buf_mut.read(buf::SWAPFILE) != 0;
     buf_mut.write(buf::MAY_SWAP, may_swap);
@@ -380,7 +380,7 @@ pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
     if has_open_swap_file(buf_mut)
         || buf_mut.read(buf::SWAPFILE) == 0
         || is_swap_forbidden()
-        || !buf_mut.read(buf::TERMINAL).is_null()
+        || buf_mut.read(buf::TERMINAL).is_some()
     {
         return;
     }

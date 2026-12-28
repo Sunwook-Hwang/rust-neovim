@@ -1273,11 +1273,14 @@ pub extern "C" fn reovim_did_set_readonly(args: &mut OptionSet<'_>) -> *const u8
     lifecycle::reovim_redraw_titles();
     ptr::null()
 }
-option_cb!(reovim_did_set_scrollback, (args:&mut OptionSet<'_>) -> *const u8, {
-    let terminal=load::<*mut c_void>(args.buffer.as_ptr(),BUFFER_TERMINAL);
-    if !terminal.is_null() && args.number().get()<args.old.number() { crate::options::retired::on_scrollback_option_changed(terminal); }
+pub extern "C" fn reovim_did_set_scrollback(args: &mut OptionSet<'_>) -> *const u8 {
+    if let Some(terminal) = args.buffer.read(buf::TERMINAL)
+        && args.number().get() < args.old.number()
+    {
+        crate::options::retired::on_scrollback_option_changed(terminal);
+    }
     ptr::null()
-});
+}
 pub extern "C" fn reovim_did_set_scrollbind(args: &mut OptionSet<'_>) -> *const u8 {
     if args.window.read(win::SCROLLBIND) == 0 {
         return ptr::null();
@@ -2265,8 +2268,7 @@ option_cb!(reovim_did_set_background, (args:&mut OptionSet<'_>) -> *const u8, {
         crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     }
     for buffer in BufferIter::from_raw(reovim_base::live_state::first_buffer_ptr()) {
-        let terminal: *mut c_void = buffer.read(buf::TERMINAL);
-        if !terminal.is_null() { crate::options::retired::terminal_notify_theme(terminal,dark); }
+        if let Some(terminal) = buffer.read(buf::TERMINAL) { crate::options::retired::terminal_notify_theme(terminal, dark); }
     }
     ptr::null()
 });
@@ -2287,8 +2289,8 @@ option_cb!(reovim_did_set_buftype, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer = args.buffer.as_ptr();
     let window = args.window.as_ptr();
     let value: *mut u8 = BufferRef::from_raw_unchecked(buffer).as_live().text_ptr(buf::TYPE);
-    let terminal: *mut c_void = BufferRef::from_raw_unchecked(buffer).read(buf::TERMINAL);
-    if terminal.is_null() != (*value != b't') || string_flags(bytes(value), BUFFER_TYPE_VALUES, false).is_none() { return crate::options::host::invalid_argument(); }
+    let terminal = args.buffer.read(buf::TERMINAL);
+    if terminal.is_none() != (*value != b't') || string_flags(bytes(value), BUFFER_TYPE_VALUES, false).is_none() { return crate::options::host::invalid_argument(); }
     if *value == b'p' {
         set_direct(COMMENTS_INDEX,GivenValue::Text(c""),2,crate::options::NO_SCRIPT_ID);
         if let Some(mut live) = LiveBufferMut::from_raw(buffer) {

@@ -292,7 +292,7 @@ pub fn current_mode_bytes() -> ([u8; 4], usize) {
         finish_operation: reovim_base::editor_globals::finish_op(),
         motion_force: reovim_base::editor_globals::motion_force(),
         is_terminal_buf: reovim_base::live_state::current_buffer()
-            .is_some_and(|buffer| !buffer.read(buf::TERMINAL).is_null()),
+            .is_some_and(|buffer| buffer.read(buf::TERMINAL).is_some()),
         restart_edit: reovim_base::editor_globals::restart_edit(),
     };
     let mut out = [0u8; 4];

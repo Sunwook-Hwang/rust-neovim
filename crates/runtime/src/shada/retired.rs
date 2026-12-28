@@ -162,7 +162,6 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
 
 pub(super) fn restore() -> &'static RestoreLayout {
     RESTORE.get_or_init(|| RestoreLayout {
-        args: crate::value::window::WIN_ALIST,
         argc: 0,
         number: crate::value::window::BUF_NUMBER,
         win_buf: crate::value::window::WIN_BUFFER,

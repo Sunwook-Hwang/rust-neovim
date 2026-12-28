@@ -17,11 +17,10 @@ use core::mem;
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::global_marks::{GlobalMark, GlobalMarkName};
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 use std::collections::HashSet;
 #[repr(C)]
 pub(super) struct Layout {
-    pub(super) args: usize,
     pub(super) argc: usize,
     pub(super) number: usize,
     pub(super) win_buf: usize,

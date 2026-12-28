@@ -1,20 +1,15 @@
 //! The state of one `:terminal`, and the handles by which the rest of the editor names it.
 //!
-//! `b_terminal` and the channel keep a `*mut c_void`. It is only a name: [`find`] looks it up, and
-//! nothing reads memory through it. An entry point looks the terminal up once and keeps the `Rc`, so
+//! `b_terminal` and the channel keep a [`TerminalId`], which [`find`] looks up. An entry point looks the terminal up once and keeps the `Rc`, so
 //! the state outlives a destroy that happens inside a callback of that entry point.
 use super::{
-    Terminal,
     cells::{Scrollback, TEXTBUF_SIZE},
     emulator::Emulator,
     requests::{Reply, TermRequest},
 };
 use crate::event::channel::TerminalOptions as Job;
-use core::{
-    cell::{Cell, RefCell},
-    ptr,
-};
-use reovim_base::typed_refs::buf;
+use core::cell::{Cell, RefCell};
+use reovim_base::{terminal_id::TerminalId, typed_refs::buf};
 use std::{collections::HashMap, rc::Rc};
 
 /// The cursor as the emulator reports it.
@@ -28,6 +23,7 @@ pub(super) struct TermCursor {
 }
 
 pub(super) struct TermData {
+    id: TerminalId,
     job: Job,
     pub(super) emulator: Emulator,
     /// The text of the row that is copied to the buffer.
@@ -70,20 +66,20 @@ pub(super) struct TermData {
 }
 
 thread_local! {
-    static TERMINALS: RefCell<HashMap<usize, Rc<TermData>>> = RefCell::default();
+    static TERMINALS: RefCell<HashMap<TerminalId, Rc<TermData>>> = RefCell::default();
     /// Terminals to refresh, in the order of their first change.
-    static DIRTY: RefCell<Vec<Terminal>> = const { RefCell::new(Vec::new()) };
+    static DIRTY: RefCell<Vec<TerminalId>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The terminal `handle` names, `None` for null and for a destroyed one.
-pub(super) fn find(handle: Terminal) -> Option<Rc<TermData>> {
-    TERMINALS.with_borrow(|all| all.get(&handle.addr()).cloned())
+/// The terminal `id` names, `None` for a destroyed one.
+pub(super) fn find(id: TerminalId) -> Option<Rc<TermData>> {
+    TERMINALS.with_borrow(|all| all.get(&id).cloned())
 }
 
 /// The terminal of the current buffer.
 pub(super) fn current() -> Option<Rc<TermData>> {
     let buffer = crate::value::window::host::curbuf_live()?;
-    find(buffer.read(buf::TERMINAL))
+    find(buffer.read(buf::TERMINAL)?)
 }
 
 /// Takes the terminals to refresh. Changes from now on list a terminal again.
@@ -101,6 +97,7 @@ pub(super) fn clear_dirty() {
 impl TermData {
     pub(super) fn register(job: Job, buf_handle: i32) -> Rc<Self> {
         let term = Rc::new(Self {
+            id: TerminalId::fresh(),
             emulator: Emulator::new(job.height.into(), job.width.into()),
             job,
             textbuf: RefCell::default(),
@@ -134,17 +131,17 @@ impl TermData {
             refcount: Cell::new(0),
             dirty: Cell::new(false),
         });
-        TERMINALS.with_borrow_mut(|all| all.insert(term.handle().addr(), Rc::clone(&term)));
+        TERMINALS.with_borrow_mut(|all| all.insert(term.id, Rc::clone(&term)));
         term
     }
 
     /// Ends the name of this terminal. The state goes with the last `Rc`.
     pub(super) fn unregister(&self) {
-        TERMINALS.with_borrow_mut(|all| all.remove(&self.handle().addr()));
+        TERMINALS.with_borrow_mut(|all| all.remove(&self.id));
     }
 
-    pub(super) fn handle(&self) -> Terminal {
-        ptr::from_ref(self).cast_mut().cast()
+    pub(super) const fn id(&self) -> TerminalId {
+        self.id
     }
 
     pub(super) fn force_crlf(&self) -> bool {
@@ -169,7 +166,7 @@ impl TermData {
     /// Lists the terminal for the next refresh, unless a synchronized update runs.
     pub(super) fn mark_dirty(&self) {
         if !self.synchronized_output.get() && !self.dirty.replace(true) {
-            DIRTY.with_borrow_mut(|dirty| dirty.push(self.handle()));
+            DIRTY.with_borrow_mut(|dirty| dirty.push(self.id));
         }
     }
 
@@ -179,7 +176,7 @@ impl TermData {
 
     pub(super) fn unmark_dirty(&self) {
         if self.dirty.replace(false) {
-            DIRTY.with_borrow_mut(|dirty| dirty.retain(|&other| other != self.handle()));
+            DIRTY.with_borrow_mut(|dirty| dirty.retain(|&other| other != self.id));
         }
     }
 
@@ -253,7 +250,7 @@ mod tests {
 
     fn terminal(buf_handle: i32) -> Rc<TermData> {
         let job = Job {
-            data: ptr::null_mut(),
+            data: core::ptr::null_mut(),
             width: 8,
             height: 2,
             pause,
@@ -267,13 +264,12 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_names_a_terminal_until_it_is_unregistered() {
+    fn an_id_names_a_terminal_until_it_is_unregistered() {
         let term = terminal(3);
-        let handle = term.handle();
-        assert_eq!(find(handle).map(|found| found.buf_handle.get()), Some(3));
+        let id = term.id();
+        assert_eq!(find(id).map(|found| found.buf_handle.get()), Some(3));
         term.unregister();
-        assert!(find(handle).is_none());
-        assert!(find(ptr::null_mut()).is_none());
+        assert!(find(id).is_none());
         assert_eq!(term.buf_handle.get(), 3, "the holder still has the state");
     }
 

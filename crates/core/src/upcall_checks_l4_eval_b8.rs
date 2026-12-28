@@ -41,8 +41,11 @@ c!(reovim_upcall_l4e_cmd_body_end, (V));
 
 // Moved from `upcall_exports_l4.rs` (state) with `command`/`arglist`.
 r!(reovim_upcall_l4e_alist_exp, (&core::ffi::CStr, B) -> Option<reovim_base::found_names::FoundNames>);
+r!(
+    reovim_upcall_l4e_alist_unlink,
+    (&reovim_base::arglist::Args)
+);
 r!(reovim_upcall_l4e_alist_add, (&core::ffi::CStr, B));
-c!(reovim_upcall_l4e_alist_unlink, (V));
 c!(
     reovim_upcall_l4e_check_arg_idx,
     (reovim_base::typed_refs::LiveWindow<'_>)

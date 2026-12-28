@@ -120,6 +120,7 @@ pub mod sha256;
 pub mod table;
 pub mod tabpage_store;
 pub mod tag_stack;
+pub mod terminal_id;
 pub mod text;
 pub mod text_file;
 pub mod text_scan;

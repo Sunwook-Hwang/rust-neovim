@@ -38,7 +38,7 @@ impl LiveWindow<'_> {
         if crate::live_state::mode_state() & TERMINAL_MODE != 0
             && self
                 .buffer()
-                .is_some_and(|b| !b.read(crate::typed_refs::buf::TERMINAL).is_null())
+                .is_some_and(|b| b.read(crate::typed_refs::buf::TERMINAL).is_some())
         {
             return 0;
         }

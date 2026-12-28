@@ -196,21 +196,6 @@ pub mod file_info {
         FieldOffset::new(window::FILE_INFO_MODIFIED_SECONDS);
 }
 
-/// Marker tag for Neovim `alist_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AlistTag;
-/// Borrowed live read-only view of an [`crate::arglist::ArgList`].
-pub type LiveAlist<'a> = LiveRef<'a, AlistTag>;
-
-/// The fields of an [`crate::arglist::ArgList`] that windows read and write in place.
-pub mod alist {
-    use super::{AlistTag, FieldOffset};
-    use crate::arglist;
-
-    pub const COUNT: FieldOffset<AlistTag, i32> = FieldOffset::new(arglist::COUNT_OFFSET);
-    pub const REFS: FieldOffset<AlistTag, i32> = FieldOffset::new(arglist::REFS_OFFSET);
-}
-
 /// Marker tag for Neovim `synblock_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SynBlockTag;
@@ -1197,7 +1182,9 @@ impl<'a> LiveBuffer<'a> {
 
     #[inline(always)]
     pub fn terminal_channel(self) -> Option<u64> {
-        (!self.read(buf::TERMINAL).is_null()).then(|| self.read(buf::CHANNEL) as u64)
+        self.read(buf::TERMINAL)
+            .is_some()
+            .then(|| self.read(buf::CHANNEL) as u64)
     }
 }
 
@@ -1795,8 +1782,10 @@ pub mod buf {
     pub const KEYWORD_PROGRAM: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_KEYWORD_PROGRAM);
     pub const LISTED: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_LISTED);
-    pub const MEMFILE: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(window::BUFFER_MEMFILE);
+    /// Nvim's `ml_mfp`. It is the one of [`MEMLINE`], whose crate alone may set it: here it only says
+    /// whether the buffer is loaded, see [`super::LiveRef::is_loaded`].
+    pub const MEMFILE: ReadOnlyField<BufferTag, *mut c_void> =
+        ReadOnlyField::new(window::BUFFER_MEMFILE);
     pub const MODIFIABLE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_MODIFIABLE);
     pub const MODIFIED_WAS_SET: FieldOffset<BufferTag, bool> =
         FieldOffset::new(oc::BUFFER_MODIFIED_WAS_SET);
@@ -1829,7 +1818,8 @@ pub mod buf {
         FieldOffset::new(oc::BUFFER_TABSTOP_VALUE);
     pub const TAGCASE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_TAGCASE);
     pub const TAG_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(oc::BUFFER_TAG_FLAGS);
-    pub const TERMINAL: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(oc::BUFFER_TERMINAL);
+    pub const TERMINAL: FieldOffset<BufferTag, Option<crate::terminal_id::TerminalId>> =
+        FieldOffset::new(oc::BUFFER_TERMINAL);
     pub const TYPE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_TYPE);
     pub const UNDOLEVELS: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_UNDOLEVELS);
     pub const UNDO_FILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_UNDO_FILE);
@@ -1892,16 +1882,8 @@ pub mod buf {
     pub const START_EOF: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_EOF);
     pub const START_EOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_EOL);
     pub const TICK_KEY: FieldOffset<BufferTag, u8> = FieldOffset::new(window::BUFFER_TICK_KEY);
-    pub const UPDATE_CALLBACKS_CAPACITY: FieldOffset<BufferTag, usize> =
-        FieldOffset::new(window::BUFFER_UPDATE_CALLBACKS_CAPACITY);
-    pub const UPDATE_CALLBACKS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(window::BUFFER_UPDATE_CALLBACKS_ITEMS);
     pub const UPDATE_CALLBACKS_SIZE: FieldOffset<BufferTag, usize> =
         FieldOffset::new(window::BUFFER_UPDATE_CALLBACKS_SIZE);
-    pub const UPDATE_CHANNELS_CAPACITY: FieldOffset<BufferTag, usize> =
-        FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_CAPACITY);
-    pub const UPDATE_CHANNELS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_ITEMS);
     pub const UPDATE_CHANNELS_SIZE: FieldOffset<BufferTag, usize> =
         FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_SIZE);
     pub const USER_COMMANDS: FieldOffset<BufferTag, c_void> =
@@ -2192,7 +2174,8 @@ pub mod win {
     pub const EMPTY_ROWS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_EMPTY_ROWS);
     pub const VALID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VALID);
     pub const SCROLL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_SCROLL);
-    pub const ALIST: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_ALIST);
+    pub const ALIST: FieldOffset<WindowTag, Option<crate::arglist::ArgListName>> =
+        FieldOffset::new(window::WIN_ALIST);
     pub const ARG_INDEX: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ARG_INDEX);
     pub const ARG_IDX_INVALID: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::ARGUMENT_INVALID);
@@ -2983,11 +2966,7 @@ mod tests {
         assert_aligned(buf::START_EOF);
         assert_aligned(buf::START_EOL);
         assert_aligned(buf::TICK_KEY);
-        assert_aligned(buf::UPDATE_CALLBACKS_CAPACITY);
-        assert_aligned(buf::UPDATE_CALLBACKS_ITEMS);
         assert_aligned(buf::UPDATE_CALLBACKS_SIZE);
-        assert_aligned(buf::UPDATE_CHANNELS_CAPACITY);
-        assert_aligned(buf::UPDATE_CHANNELS_ITEMS);
         assert_aligned(buf::UPDATE_CHANNELS_SIZE);
         assert_eq!(
             buf::DID_FILETYPE.offset(),
@@ -3072,24 +3051,8 @@ mod tests {
             crate::window_consts::BUFFER_TICK_KEY
         );
         assert_eq!(
-            buf::UPDATE_CALLBACKS_CAPACITY.offset(),
-            crate::window_consts::BUFFER_UPDATE_CALLBACKS_CAPACITY
-        );
-        assert_eq!(
-            buf::UPDATE_CALLBACKS_ITEMS.offset(),
-            crate::window_consts::BUFFER_UPDATE_CALLBACKS_ITEMS
-        );
-        assert_eq!(
             buf::UPDATE_CALLBACKS_SIZE.offset(),
             crate::window_consts::BUFFER_UPDATE_CALLBACKS_SIZE
-        );
-        assert_eq!(
-            buf::UPDATE_CHANNELS_CAPACITY.offset(),
-            crate::window_consts::BUFFER_UPDATE_CHANNELS_CAPACITY
-        );
-        assert_eq!(
-            buf::UPDATE_CHANNELS_ITEMS.offset(),
-            crate::window_consts::BUFFER_UPDATE_CHANNELS_ITEMS
         );
         assert_eq!(
             buf::UPDATE_CHANNELS_SIZE.offset(),

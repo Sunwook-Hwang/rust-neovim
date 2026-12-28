@@ -8,7 +8,8 @@ use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 use reovim_base::{
     menu_items::MenuItems,
-    typed_refs::{LiveWindow, LiveWindowMut},
+    terminal_id::TerminalId,
+    typed_refs::{LiveBufferMut, LiveWindow, LiveWindowMut},
 };
 use std::rc::Rc;
 type V = *mut c_void;
@@ -102,6 +103,30 @@ unsafe extern "Rust" {
     /// Puts `text` at column `col` of the line in work and returns its width.
     /// Writes the text of a screen character to `out`, and gives its length.
     pub safe fn reovim_upcall_l6g_schar_text(character: u32, out: &mut [u8; 32]) -> usize;
+    /// Whether the job of the terminal runs. False for a terminal that is destroyed, and so do the
+    /// others below nothing for one.
+    pub safe fn reovim_upcall_l6g_terminal_running(term: TerminalId) -> bool;
+    /// Fits the terminal to the largest window that shows it.
+    pub safe fn reovim_upcall_l6g_terminal_check_size(term: TerminalId);
+    /// With `status` -1 the buffer of the terminal is about to be freed.
+    pub safe fn reovim_upcall_l6g_terminal_close(term: TerminalId, status: i32);
+    /// False when the terminal is gone already or an autocommand still holds it.
+    pub safe fn reovim_upcall_l6g_terminal_destroy(term: TerminalId) -> bool;
+    /// Makes `buffer` a terminal. The callbacks in `opts` get the `data` that is in it, which has to
+    /// live until `close` was called.
+    pub fn reovim_upcall_l6g_terminal_alloc(
+        buffer: LiveBufferMut<'_>,
+        opts: TerminalOptions,
+    ) -> TerminalId;
+    pub safe fn reovim_upcall_l6g_on_scrollback_option_changed(term: TerminalId);
+    pub safe fn reovim_upcall_l6g_terminal_notify_theme(term: TerminalId, dark: bool);
+    /// The number of the terminal's buffer, 0 when that is gone.
+    pub safe fn reovim_upcall_l6g_terminal_buf(term: TerminalId) -> i32;
+    /// Shows the terminal in its buffer and runs TermOpen.
+    pub safe fn reovim_upcall_l6g_terminal_open(term: TerminalId);
+    /// Shows what the job wrote.
+    pub safe fn reovim_upcall_l6g_terminal_receive(term: TerminalId, bytes: &[u8]);
+    pub safe fn reovim_upcall_l6g_terminal_set_state(term: TerminalId, suspended: bool);
     /// Sends `lines` to the terminal of the current buffer, `count` times.
     pub safe fn reovim_upcall_l6g_terminal_paste(count: i32, lines: &[&[u8]]);
     pub safe fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32;
@@ -141,17 +166,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_pum_redraw();
     pub fn reovim_upcall_l6g_pum_make_popup(p0: *const u8, p1: i32);
     pub safe fn reovim_upcall_l6g_dump_pum_width_stats();
-    /// `p0` is the handle of a terminal: it is looked up, never dereferenced.
-    pub safe fn reovim_upcall_l6g_terminal_running(p0: V) -> bool;
-    pub safe fn reovim_upcall_l6g_terminal_check_size(p0: V);
-    pub fn reovim_upcall_l6g_terminal_close(p0: *mut V, p1: i32);
-    pub fn reovim_upcall_l6g_terminal_destroy(p0: *mut V);
-    pub fn reovim_upcall_l6g_terminal_alloc(p0: V, p1: TerminalOptions) -> V;
     pub safe fn reovim_upcall_l6g_terminal_enter() -> bool;
-    pub fn reovim_upcall_l6g_on_scrollback_option_changed(p0: V);
-    pub fn reovim_upcall_l6g_terminal_notify_theme(p0: V, p1: bool);
-    pub fn reovim_upcall_l6g_terminal_buf(p0: V) -> i32;
-    pub fn reovim_upcall_l6g_terminal_open(p0: *mut V, p1: V);
     pub safe fn reovim_upcall_l6g_terminal_check_refresh();
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void;
@@ -171,10 +186,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_terminal_init();
     #[cfg(not(test))]
     pub fn reovim_upcall_l6g_terminal_teardown();
-    #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_terminal_receive(p0: V, p1: *const u8, p2: usize);
-    #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_terminal_set_state(p0: V, p1: bool);
 }
 
 #[cfg(test)]
@@ -272,13 +283,28 @@ mod tui_test_stubs {
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_receive(
-        _: V,
-        _: *const u8,
-        _: usize,
-    ) {
+    pub fn reovim_upcall_l6g_terminal_running(_: TerminalId) -> bool {
+        false
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_set_state(_: V, _: bool) {}
+    pub fn reovim_upcall_l6g_terminal_check_size(_: TerminalId) {}
+    pub fn reovim_upcall_l6g_terminal_close(_: TerminalId, _: i32) {}
+    pub fn reovim_upcall_l6g_terminal_destroy(_: TerminalId) -> bool {
+        false
+    }
+    pub unsafe fn reovim_upcall_l6g_terminal_alloc(
+        _: LiveBufferMut<'_>,
+        _: TerminalOptions,
+    ) -> TerminalId {
+        TerminalId::fresh()
+    }
+    pub fn reovim_upcall_l6g_on_scrollback_option_changed(_: TerminalId) {}
+    pub fn reovim_upcall_l6g_terminal_notify_theme(_: TerminalId, _: bool) {}
+    pub fn reovim_upcall_l6g_terminal_buf(_: TerminalId) -> i32 {
+        0
+    }
+    pub fn reovim_upcall_l6g_terminal_open(_: TerminalId) {}
+    pub fn reovim_upcall_l6g_terminal_receive(_: TerminalId, _: &[u8]) {}
+    pub fn reovim_upcall_l6g_terminal_set_state(_: TerminalId, _: bool) {}
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -295,7 +321,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_grid_line_mirror(i32);
         reovim_upcall_l6g_grid_line_put_schar(i32, u32, i32);
         reovim_upcall_l6g_grid_line_puts(i32, *const u8, i32, i32) -> i32;
-        reovim_upcall_l6g_on_scrollback_option_changed(V);
         reovim_upcall_l6g_pum_check_clear();
         reovim_upcall_l6g_pum_clear();
         reovim_upcall_l6g_pum_drawn() -> bool;
@@ -309,15 +334,7 @@ mod link_test_stubs {
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;
         reovim_upcall_l6g_stl_string_width(*const u8) -> i32;
-        reovim_upcall_l6g_terminal_alloc(V, TerminalOptions) -> V;
-        reovim_upcall_l6g_terminal_buf(V) -> i32;
         reovim_upcall_l6g_terminal_check_refresh();
-        reovim_upcall_l6g_terminal_check_size(V);
-        reovim_upcall_l6g_terminal_close(*mut V, i32);
-        reovim_upcall_l6g_terminal_destroy(*mut V);
         reovim_upcall_l6g_terminal_enter() -> bool;
-        reovim_upcall_l6g_terminal_notify_theme(V, bool);
-        reovim_upcall_l6g_terminal_open(*mut V, V);
-        reovim_upcall_l6g_terminal_running(V) -> bool;
     }
 }

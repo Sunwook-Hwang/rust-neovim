@@ -280,9 +280,9 @@ fn check_allowed(e: &ExCommand<'_>, ni: bool) -> Result<(), Refused> {
     let buffer = super::ranges::live_buffer();
     if buffer.modifiable() == 0
         && e.argt & 0x100000 != 0
-        && !(!buffer
+        && !(buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_some()
             && (e.cmdidx == id(1) || e.cmdidx == id(2)))
     {
         return Err(refused(c"E21: Cannot make changes, 'modifiable' is off"));

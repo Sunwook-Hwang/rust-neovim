@@ -10,6 +10,7 @@ use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::global_marks::{self, GlobalMarkName};
 use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
+use reovim_base::terminal_id::TerminalId;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 use super::helpers::ApiOwned;
@@ -1089,9 +1090,9 @@ pub(crate) fn paste(
     }
     match with_paste_stream_state(|st| st.begin_phase(phase)) {
         PasteBeginAction::StartStream => {
-            let term = crate::value::window::host::curbuf_live()
-                .map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
-            if !term.is_null() {
+            if let Some(term) =
+                crate::value::window::host::curbuf_live().and_then(|b| b.read(buf::TERMINAL))
+            {
                 crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
             }
         }
@@ -1104,9 +1105,10 @@ pub(crate) fn paste(
     let accepted = err.kind == -1 && !matches!(Arg::from(rv.get()), Arg::Bool(false));
     let plan = with_paste_stream_state(|st| st.finish_phase(phase, accepted));
     // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
-    let term = crate::value::window::host::curbuf_live()
-        .map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
-    if plan.clear_streamed_paste && !term.is_null() {
+    if plan.clear_streamed_paste
+        && let Some(term) =
+            crate::value::window::host::curbuf_live().and_then(|b| b.read(buf::TERMINAL))
+    {
         crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
     }
     if plan.store_start {
@@ -1194,7 +1196,9 @@ unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) 
             Object {
                 kind: 8,
                 data: ApiData {
-                    integer: channel::retired::terminal_buf(read(ch, channel::TERM)) as i64,
+                    integer: read::<Option<TerminalId>>(ch, channel::TERM)
+                        .map_or(0, channel::retired::terminal_buf)
+                        .into(),
                 },
             },
             string(String {
@@ -1212,7 +1216,10 @@ unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) 
 unsafe extern "C" fn term_close(ch: *mut c_void) {
     // SAFETY: Caller supplies a live channel pointer `ch` being closed.
     unsafe {
-        channel::retired::terminal_destroy(ch.byte_add(channel::TERM).cast());
+        let slot = ch.byte_add(channel::TERM).cast::<Option<TerminalId>>();
+        if (*slot).is_some_and(channel::retired::terminal_destroy) {
+            *slot = None;
+        }
         executor::reovim_lua_free_ref(read(ch, channel::INTERNAL_CB));
         ch.byte_add(channel::INTERNAL_CB)
             .cast::<i32>()
@@ -1689,8 +1696,7 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
     // SAFETY: `bref` is a live loaded buffer on the main thread; terminal/channel setup runs on main thread.
     unsafe {
         let mut may_read = true;
-        let terminal = bref.read(buf::TERMINAL);
-        if !terminal.is_null() {
+        if let Some(terminal) = bref.read(buf::TERMINAL) {
             if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 helpers::set_error(
                     err,
@@ -1703,7 +1709,7 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
                 );
                 return 0;
             }
-            window::buf_close_terminal(reovim_base::typed_refs::LiveBufferMut::from_raw(b));
+            window::buf_close_terminal(Some(bref.to_mut()));
             may_read = false;
         }
         let callback = if opts.present & vim_hf::terminal_bits()[0] != 0 {
@@ -1738,19 +1744,15 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
         }
         let mut contents = Vec::new();
         if may_read {
-            window::read_buffer_into(
-                reovim_base::typed_refs::LiveBuffer::from_raw(b),
-                1,
-                bref.read(buf::LINES),
-                &mut contents,
-            );
+            window::read_buffer_into(Some(bref), 1, bref.read(buf::LINES), &mut contents);
         }
         channel::reovim_channel_channel_incref(ch);
-        let terminal_slot = ch.byte_add(channel::TERM).cast::<*mut c_void>();
-        *terminal_slot = channel::retired::terminal_alloc(b, options);
-        crate::terminal::retired::c_terminal_open(terminal_slot, b);
-        if !(*terminal_slot).is_null() {
-            crate::value::window::eval_retired::reovim_window_terminal_size(*terminal_slot);
+        let terminal_slot = ch.byte_add(channel::TERM).cast::<Option<TerminalId>>();
+        let terminal = channel::retired::terminal_alloc(bref.to_mut(), options);
+        *terminal_slot = Some(terminal);
+        crate::terminal::retired::c_terminal_open(terminal);
+        if let Some(terminal) = *terminal_slot {
+            crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
         channel::reovim_channel_channel_decref(ch);
         if !contents.is_empty() {

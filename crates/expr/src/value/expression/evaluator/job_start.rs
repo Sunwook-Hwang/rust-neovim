@@ -3,6 +3,7 @@
 use self::job_start_funcs_retired::*;
 use super::*;
 use crate::decoration::ApiError;
+use reovim_base::terminal_id::TerminalId;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalKind};
 use reovim_state::typed_refs::buf;
 const CHANNEL_ID_OFFSET: usize = reovim_state::event::channel_facade::ID;
@@ -65,12 +66,15 @@ pub(crate) fn format_terminal_bufname(
 fn option(dict: Option<&Dict>, key: &[u8]) -> i64 {
     dict.map_or(0, |d| FacadeDictRef::from_ref(d).get_number_def(key, 0))
 }
-unsafe fn live_terminal(channel: *mut u8) -> bool {
+/// The terminal of the channel, when its buffer is there.
+unsafe fn live_terminal(channel: *mut u8) -> Option<TerminalId> {
     // SAFETY: `channel` is a live `Channel*` on the editor main thread.
-    unsafe {
-        let term = *channel.add(CHANNEL_TERM_OFFSET).cast::<*mut u8>();
-        !term.is_null() && funcs_retired::native::terminal_buf(term.cast()) != 0
-    }
+    let term = unsafe {
+        *channel
+            .add(CHANNEL_TERM_OFFSET)
+            .cast::<Option<TerminalId>>()
+    };
+    term.filter(|&term| funcs_retired::native::terminal_buf(term) != 0)
 }
 
 pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
@@ -194,9 +198,8 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            let current_terminal = cur_buf.read(buf::TERMINAL);
-            if !current_terminal.is_null() {
-                if funcs_retired::native::terminal_running(current_terminal.cast()) {
+            if let Some(current_terminal) = cur_buf.read(buf::TERMINAL) {
+                if funcs_retired::native::terminal_running(current_terminal) {
                     job_start_funcs_retired::reovim_job_diagnostic(3, None, cur_buf.number());
                     funcs_retired::native::shell_free_argv(argv);
                     return;
@@ -285,13 +288,16 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             return;
         }
         funcs_retired::native::reovim_channel_incref_native(channel);
-        funcs_retired::native::reovim_channel_terminal_alloc_native(buf_mut.as_ptr(), channel);
+        funcs_retired::native::reovim_channel_terminal_alloc_native(
+            buf_mut.as_ref().to_mut(),
+            *channel.add(CHANNEL_ID_OFFSET).cast::<u64>(),
+        );
         crate::autocmd::fire(crate::autocmd::AutoEvent::new(
             EVENTS[0],
             reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()),
         ));
         'terminal: {
-            if !live_terminal(channel.cast()) {
+            if live_terminal(channel.cast()).is_none() {
                 break 'terminal;
             }
             let mut name = vec![0; HOST_NAME_SIZE];
@@ -312,7 +318,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 EVENTS[1],
                 reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()),
             ));
-            if !live_terminal(channel.cast()) {
+            if live_terminal(channel.cast()).is_none() {
                 break 'terminal;
             }
             let mut error = ApiError {
@@ -342,13 +348,9 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
             let cur_locked = buf_mut.read(buf::LOCKED);
             buf_mut.write(buf::LOCKED, cur_locked.wrapping_sub(1));
-            if !live_terminal(channel.cast()) {
-                break 'terminal;
+            if let Some(term) = live_terminal(channel.cast()) {
+                funcs_retired::native::terminal_open(term);
             }
-            funcs_retired::native::terminal_open(
-                channel.add(CHANNEL_TERM_OFFSET).cast(),
-                buf_mut.as_ptr(),
-            );
         }
         funcs_retired::native::reovim_channel_create_event_native(channel, ptr::null());
         funcs_retired::native::reovim_channel_decref_native(channel);

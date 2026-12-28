@@ -787,7 +787,7 @@ pub(in crate::value::normal_mode) fn can_insert() -> bool {
     with_curbuf(|b| {
         can_insert_in_buffer(
             b.modifiable() != 0,
-            !b.read(reovim_state::typed_refs::buf::TERMINAL).is_null(),
+            b.read(reovim_state::typed_refs::buf::TERMINAL).is_some(),
         )
     })
 }

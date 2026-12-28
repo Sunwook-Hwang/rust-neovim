@@ -194,7 +194,7 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         let b = live_b.as_ptr();
         let saved = BufferNumber::of(live_b.as_ref());
         let full = live_b.text_ptr(buf::FULL_NAME);
-        if !live_b.read(buf::TERMINAL).is_null()
+        if live_b.read(buf::TERMINAL).is_some()
             || full.is_null()
             || live_b.read(buf::MEMFILE).is_null()
             || !live_b

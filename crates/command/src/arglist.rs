@@ -176,14 +176,9 @@ pub mod retired {
     }
 
     /// Takes one window away from `args`.
-    pub(super) fn unlink(args: &Args) {
+    pub(crate) fn unlink(args: &Args) {
         if args.release() && arglist_locked() {
             lock_error();
-        }
-    }
-    pub(crate) fn alist_unlink(list: *mut c_void) {
-        if let Some(args) = Args::find(list) {
-            unlink(&args);
         }
     }
     /// Adds the argument `name` at the end of `args`, with a buffer when `buffer_flags` are given.

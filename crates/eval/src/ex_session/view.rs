@@ -7,7 +7,7 @@ use super::{
 use core::ffi::c_void;
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::arglist::Args;
-use reovim_base::typed_refs::{LiveBuffer, LiveWindow, alist, buf, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ impl ViewOptions {
 }
 
 fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
-    if !buffer.read(buf::TERMINAL).is_null() {
+    if buffer.read(buf::TERMINAL).is_some() {
         return true;
     }
     !super::is_non_editable_buftype(&buffer.read_cstr_bytes(buf::BUFTYPE))

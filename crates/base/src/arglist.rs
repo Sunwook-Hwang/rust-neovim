@@ -1,10 +1,11 @@
 //! The argument lists: the global one, and the ones that `:arglocal` makes for windows.
 //!
-//! A window holds the address of its list (nvim's `w_alist`) and shares it with the windows that are
-//! split from it. It does not own the list: the local lists are kept here until the last window lets
-//! go of them, and an address that is not kept here names no list.
+//! A window holds the name of its list (nvim's `w_alist`) and shares it with the windows that are
+//! split from it. It does not own the list: the lists are kept here, a local one until the last window
+//! lets go of it, and a name that is not kept here names no list.
 use core::cell::{Cell, Ref, RefCell};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
+use core::num::NonZeroI64;
 use core::ops::{Deref, Range};
 use std::ffi::CString;
 use std::mem::ManuallyDrop;
@@ -13,7 +14,7 @@ use std::rc::Rc;
 use crate::buffer_store::BufferNumber;
 use crate::option_text::LentText;
 use crate::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
-use crate::{editor_globals, globals_retired, live_state};
+use crate::{editor_globals, live_state};
 
 /// One argument (nvim's `aentry_T`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,20 +60,20 @@ impl Argument {
 /// one of the calls below.
 pub struct ArgList {
     places: RefCell<Vec<Argument>>,
-    /// How many of the places count, all but those of an open gap. The window code reads it through
-    /// `alist::COUNT`.
+    /// How many of the places count, all but those of an open gap.
     count: Cell<i32>,
-    /// The windows that use the list. `win_init()` adds to it through `alist::REFS`.
+    /// The windows that use the list.
     refs: Cell<i32>,
     id: i32,
 }
 
-/// Where the fields for `typed_refs::alist` are in an [`ArgList`].
-pub(crate) const COUNT_OFFSET: usize = core::mem::offset_of!(ArgList, count);
-pub(crate) const REFS_OFFSET: usize = core::mem::offset_of!(ArgList, refs);
+/// Names an argument list: its id and one, so that a blank field names none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct ArgListName(NonZeroI64);
 
 impl ArgList {
-    pub(crate) const fn new(id: i32, refs: i32) -> Self {
+    fn new(id: i32, refs: i32) -> Self {
         Self {
             places: RefCell::new(Vec::new()),
             count: Cell::new(0),
@@ -91,6 +92,10 @@ impl ArgList {
 
     pub fn id(&self) -> i32 {
         self.id
+    }
+
+    pub fn name(&self) -> ArgListName {
+        ArgListName(NonZeroI64::new(i64::from(self.id) + 1).expect("ids count up from 0"))
     }
 
     /// The arguments that count.
@@ -170,41 +175,38 @@ impl ArgList {
 }
 
 std::thread_local! {
+    /// The list with id 0. Never dropped, like the others.
+    static GLOBAL: ManuallyDrop<Rc<ArgList>> = ManuallyDrop::new(Rc::new(ArgList::new(0, 0)));
     /// The local lists. Never dropped: the process ends with them in place.
     static LOCAL: RefCell<ManuallyDrop<Vec<Rc<ArgList>>>> =
         const { RefCell::new(ManuallyDrop::new(Vec::new())) };
 }
 
-fn global() -> &'static ArgList {
-    // SAFETY: the global list is never moved or freed, and only its cells change.
-    unsafe { &*globals_retired::global_alist.get() }
-}
-
 /// An argument list in use. It stays readable when its last window lets go of it meanwhile.
 #[derive(Clone)]
-pub struct Args(Option<Rc<ArgList>>);
+pub struct Args(Rc<ArgList>);
 
 impl Deref for Args {
     type Target = ArgList;
 
     fn deref(&self) -> &ArgList {
-        self.0.as_deref().unwrap_or_else(|| global())
+        &self.0
     }
 }
 
 impl PartialEq for Args {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(&raw const **self, &raw const **other)
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
 impl Args {
     pub fn global() -> Self {
-        Self(None)
+        Self(GLOBAL.with(|list| Rc::clone(list)))
     }
 
     pub fn is_global(&self) -> bool {
-        self.0.is_none()
+        self.id == 0
     }
 
     /// Makes an empty list with the next id for one window.
@@ -213,23 +215,18 @@ impl Args {
         editor_globals::set_max_alist_id(id);
         let list = Rc::new(ArgList::new(id, 1));
         LOCAL.with_borrow_mut(|lists| lists.push(Rc::clone(&list)));
-        Self(Some(list))
+        Self(list)
     }
 
-    fn address(&self) -> *const c_void {
-        core::ptr::from_ref::<ArgList>(self).cast()
-    }
-
-    /// The list that a window names with `address`.
-    pub fn find(address: *const c_void) -> Option<Self> {
-        if address == Self::global().address() {
-            return Some(Self::global());
+    /// The list with this name, `None` for a local one that is gone.
+    pub fn find(name: ArgListName) -> Option<Self> {
+        let global = Self::global();
+        if name == global.name() {
+            return Some(global);
         }
         LOCAL.with_borrow(|lists| {
-            let list = lists
-                .iter()
-                .find(|list| Rc::as_ptr(list).cast() == address)?;
-            Some(Self(Some(Rc::clone(list))))
+            let list = lists.iter().find(|list| list.name() == name)?;
+            Some(Self(Rc::clone(list)))
         })
     }
 
@@ -247,10 +244,7 @@ impl Args {
         self.refs.set(self.refs.get() - 1);
         let gone = self.refs.get() <= 0;
         if gone {
-            let address = self.address();
-            LOCAL.with_borrow_mut(|lists| {
-                lists.retain(|list| Rc::as_ptr(list).cast() != address);
-            });
+            LOCAL.with_borrow_mut(|lists| lists.retain(|list| !Rc::ptr_eq(list, &self.0)));
         }
         gone
     }
@@ -259,7 +253,7 @@ impl Args {
 impl LiveWindow<'_> {
     /// The argument list of the window.
     pub fn args(self) -> Option<Args> {
-        Args::find(self.read(win::ALIST))
+        self.read(win::ALIST).and_then(Args::find)
     }
 
     /// How many arguments the list of the window has.
@@ -271,7 +265,7 @@ impl LiveWindow<'_> {
 impl LiveWindowMut<'_> {
     /// Gives the window `args`, whose windows the caller counts.
     pub fn set_args(&mut self, args: &Args) {
-        self.write(win::ALIST, args.address().cast_mut());
+        self.write(win::ALIST, Some(args.name()));
     }
 }
 
@@ -314,14 +308,14 @@ mod tests {
     #[test]
     fn a_local_list_is_found_until_its_last_window_lets_go() {
         let list = Args::new_local();
-        let address = list.address();
+        let name = list.name();
         assert!(!list.is_global() && list != Args::global());
-        assert!(Args::find(address).is_some_and(|found| found == list));
+        assert!(Args::find(name).is_some_and(|found| found == list));
         list.share();
         assert!(!list.release());
         assert!(list.release());
-        assert!(Args::find(address).is_none());
-        assert!(Args::find(core::ptr::null()).is_none());
+        assert!(Args::find(name).is_none());
+        assert!(Args::global().is_global() && Args::find(Args::global().name()).is_some());
         assert!(!Args::global().release());
     }
 }

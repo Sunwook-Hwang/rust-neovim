@@ -31,14 +31,15 @@ use reovim_base::{
     Position,
     buffer_store::BufferNumber,
     editor_globals::exiting,
+    terminal_id::TerminalId,
     typed_refs::{LiveBuffer, LiveBufferMut, buf, win},
 };
 
-/// `terminal_alloc`: makes `buffer` a terminal and returns the handle of the new terminal.
-pub(super) fn alloc(mut buffer: LiveBufferMut<'_>, job: Job) -> Terminal {
+/// `terminal_alloc`: makes `buffer` a terminal and returns the name of the new terminal.
+pub(super) fn alloc(mut buffer: LiveBufferMut<'_>, job: Job) -> TerminalId {
     let height = job.height;
     let term = TermData::register(job, buffer.read(buf::NUMBER));
-    buffer.write(buf::TERMINAL, term.handle());
+    buffer.write(buf::TERMINAL, Some(term.id()));
     emulator::setup(&term);
     let (shape, blink) = refresh::with_shape(|entry| {
         let shape = match entry.shape {
@@ -57,7 +58,7 @@ pub(super) fn alloc(mut buffer: LiveBufferMut<'_>, job: Job) -> Terminal {
     term.set_invalid(0, i32::from(height));
     cells::delete_all_lines(&buffer);
     term.old_height.set(1);
-    term.handle()
+    term.id()
 }
 /// The colour that the variable `key` of the buffer names, or the global one without it.
 fn config_color(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Color> {
@@ -131,7 +132,7 @@ pub(super) fn open(term: &TermData) {
     }
     crate::autocmd::fire(crate::autocmd::AutoEvent::new(EVENT_TERMOPEN, number));
     aucmd_restbuf(&mut aco);
-    if record::find(term.handle()).is_none() || term.buf_handle.get() == 0 {
+    if record::find(term.id()).is_none() || term.buf_handle.get() == 0 {
         return;
     }
     if !cells::reovim_term_may_alloc_scrollback(term) {
@@ -154,7 +155,7 @@ pub(super) fn open(term: &TermData) {
 /// Ends the link between the terminal and its buffer, and returns the buffer.
 fn detach(term: &TermData) {
     if let Some(mut buffer) = BufferNumber::from(term.buf_handle.take()).get_mut() {
-        buffer.write(buf::TERMINAL, ptr::null_mut());
+        buffer.write(buf::TERMINAL, None);
     }
 }
 /// `terminal_destroy`. False if an autocommand still holds the terminal.

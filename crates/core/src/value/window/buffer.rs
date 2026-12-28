@@ -114,7 +114,7 @@ pub fn curbuf_reusable() -> bool {
     };
     let has_full_name = !buf.text_ptr(reovim_base::typed_refs::buf::FULL_NAME).is_null();
     let window_count = buf.read(reovim_base::typed_refs::buf::WINDOWS);
-    let has_terminal = !buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
+    let has_terminal = buf.read(reovim_base::typed_refs::buf::TERMINAL).is_some();
     if !should_reuse_buffer(
         has_full_name,
         window_count,
@@ -492,17 +492,17 @@ pub fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
 }
 fn bt_nofilename_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     let bt = live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
-    let has_terminal = !live_buf
+    let has_terminal = live_buf
         .read(reovim_base::typed_refs::buf::TERMINAL)
-        .is_null();
+        .is_some();
     buftype_has_no_filename(&bt, has_terminal)
 }
 
 fn bt_dontwrite_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     let bt = live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
-    let has_terminal = !live_buf
+    let has_terminal = live_buf
         .read(reovim_base::typed_refs::buf::TERMINAL)
-        .is_null();
+        .is_some();
     buftype_is_dontwrite(&bt, has_terminal)
 }
 
@@ -735,9 +735,9 @@ fn can_unload_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) 
 }
 fn buf_close_terminal_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
     debug_assert!(
-        !live_buf
+        live_buf
             .read(reovim_base::typed_refs::buf::TERMINAL)
-            .is_null()
+            .is_some()
     );
     let locked = live_buf.read(reovim_base::typed_refs::buf::LOCKED);
     live_buf.write(reovim_base::typed_refs::buf::LOCKED, locked + 1);
@@ -1829,7 +1829,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         let split_lock = buf_mut.read(buf::SPLIT_LOCK);
         buf_mut.write(buf::SPLIT_LOCK, split_lock + 1);
         let reference = reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref());
-        if !buf_mut.read(buf::TERMINAL).is_null() {
+        if buf_mut.read(buf::TERMINAL).is_some() {
             buf_close_terminal_live(buf_mut);
         }
         super::host::notify_buffer_unload(buf_mut);
@@ -1879,7 +1879,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         for w in buf_mut.as_ref().windows() {
             super::host::clear_folds(w.to_mut());
         }
-        if !buf_mut.read(buf::TERMINAL).is_null() {
+        if buf_mut.read(buf::TERMINAL).is_some() {
             crate::value::window::eval_retired::reovim_window_block(true);
             buf_close_terminal_live(buf_mut);
             crate::value::window::eval_retired::reovim_window_block(false);
@@ -2172,8 +2172,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
                 buf::LAST_USED,
                 crate::value::window::eval_retired::reovim_buffer_current_time(),
             );
-            let terminal = cur_buf.read(buf::TERMINAL);
-            if !terminal.is_null() {
+            if let Some(terminal) = cur_buf.read(buf::TERMINAL) {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
             }
         }
@@ -2301,8 +2300,7 @@ pub fn set_curbuf(
             }
         }
         if let Some(prev_buf) = previous_ref.get() {
-            let terminal = prev_buf.read(buf::TERMINAL);
-            if !terminal.is_null() {
+            if let Some(terminal) = prev_buf.read(buf::TERMINAL) {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
             }
         }
@@ -2889,23 +2887,8 @@ pub fn buflist_new<'a>(
             buf::LISTED,
             i32::from(flags & super::LISTED_BUFFER_CREATION_FLAG != 0),
         );
-        for (items_f, size_f, cap_f) in [
-            (
-                buf::UPDATE_CHANNELS_ITEMS,
-                buf::UPDATE_CHANNELS_SIZE,
-                buf::UPDATE_CHANNELS_CAPACITY,
-            ),
-            (
-                buf::UPDATE_CALLBACKS_ITEMS,
-                buf::UPDATE_CALLBACKS_SIZE,
-                buf::UPDATE_CALLBACKS_CAPACITY,
-            ),
-        ] {
-            crate::allocation::xfree(live_buf.read(items_f));
-            live_buf.write(items_f, ptr::null_mut());
-            live_buf.write(size_f, 0);
-            live_buf.write(cap_f, 0);
-        }
+        live_buf.write(buf::UPDATE_CHANNELS_SIZE, 0);
+        live_buf.write(buf::UPDATE_CALLBACKS_SIZE, 0);
         if flags & crate::value::window::DUMMY_BUFFER_CREATION_FLAG == 0 {
             let reference = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
             if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFNEW, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()))) && !reference.is_live()
@@ -2993,7 +2976,7 @@ pub fn close_buffer(
     let window = live_win_arg.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     let was_current_window =
         super::host::curwin_live().is_some_and(|w| w.read(win::BUFFER) == live_buf.as_ptr());
-    let has_terminal = !live_buf.read(buf::TERMINAL).is_null();
+    let has_terminal = live_buf.read(buf::TERMINAL).is_some();
     let bufhidden_first = live_buf
         .read_cstr_bytes(buf::HIDDEN)
         .first()
@@ -3776,10 +3759,9 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
         // Read command options anew each iteration; polling may change editor state.
         let argument = eap.argument().to_bytes();
         let force = eap.forceit != 0;
-        let term_ptr = live_buf.read(buf::TERMINAL);
-        let terminal = (!term_ptr.is_null()).then(|| {
-            crate::value::window::eval_retired::reovim_buffer_terminal_running(term_ptr)
-        });
+        let terminal = live_buf
+            .read(buf::TERMINAL)
+            .map(crate::value::window::eval_retired::reovim_buffer_terminal_running);
         let is_current = super::host::curbuf_live().is_some_and(|cb| cb == live_buf);
         let alt_fnum = super::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM));
         let is_alternate = alt_fnum == live_buf.number();
@@ -3992,10 +3974,10 @@ pub(super) fn do_buffer_ext(
                     return 0;
                 }
             }
-            let terminal = target_buf.read(buf::TERMINAL);
             if !force
-                && !terminal.is_null()
-                && crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal)
+                && target_buf
+                    .read(buf::TERMINAL)
+                    .is_some_and(crate::value::window::eval_retired::reovim_buffer_terminal_running)
             {
                 if reovim_base::option_values::CONFIRM.get()
                     || super::host::command_flags_val() & super::CONFIRM_FLAG != 0

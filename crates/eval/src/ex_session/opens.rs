@@ -23,7 +23,7 @@ fn edit_candidate(window: LiveWindow<'_>, flags: u32) -> bool {
     };
     if buffer.text_ptr(buf::FULL_NAME).is_null()
         || buffer.is_help()
-        || !buffer.read(buf::TERMINAL).is_null()
+        || buffer.read(buf::TERMINAL).is_some()
     {
         return false;
     }

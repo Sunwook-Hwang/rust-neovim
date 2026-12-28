@@ -862,11 +862,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_memline() -> FieldOffset<BufferTag, *mut c_void> {
-        buf::MEMFILE
-    }
-
-    #[inline]
     pub(super) fn win_spell() -> FieldOffset<WindowTag, i32> {
         reovim_state::typed_refs::win::SPELL
     }
@@ -3533,7 +3528,7 @@ fn ins_compl_next_buf(buffer: BufferNumber, flag: i32) -> Option<BufferRef> {
         }
         let lb = host::live_buffer(bref);
         let listed = lb.read(buf::LISTED) != 0;
-        let memline_null = lb.read(host::buf_memline()).is_null();
+        let memline_null = !lb.is_loaded();
         let skip = if flag == b'U' as i32 {
             listed
         } else {
@@ -6865,7 +6860,7 @@ fn process_next_cpt_value(
             result = 2;
         } else if let Some(bref) = next_buf {
             let lb = host::live_buffer(bref);
-            if !lb.read(host::buf_memline()).is_null() {
+            if lb.is_loaded() {
                 compl_state(|s| s.started.set(true));
                 let lcount = lb.line_count();
                 state.update(|ns| {

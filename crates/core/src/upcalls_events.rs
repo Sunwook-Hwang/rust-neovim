@@ -12,10 +12,12 @@ use crate::value::{
 use core::ffi::c_void;
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Makes `buffer` the terminal of the job behind the channel, when that is there.
+    pub safe fn reovim_upcall_ev_ch_terminal_alloc_native(buffer: LiveBufferMut<'_>, channel: u64);
     /// Opens the channel of the standard input and output.
     pub safe fn reovim_upcall_ev_ch_from_stdio_native(
         rpc_mode: bool,
@@ -145,7 +147,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ch_close_native(id: u64, part: i32, error: *mut *const u8) -> bool;
     pub fn reovim_upcall_ev_ch_reader_free_native(r: *mut Reader);
     pub fn reovim_upcall_ev_ch_create_event_native(c: *mut c_void, source: *const u8);
-    pub fn reovim_upcall_ev_ch_terminal_alloc_native(buf: *mut c_void, c: *mut c_void);
     pub safe fn reovim_upcall_ev_ch_job_running_native(id: u64) -> bool;
     pub fn reovim_upcall_ev_ch_send_native(
         id: u64,
@@ -282,6 +283,8 @@ mod test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_au_event_restore(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_terminal_alloc_native(_: LiveBufferMut<'_>, _: u64) {}
+    #[unsafe(no_mangle)]
     pub fn reovim_autocmd_fire(_: AutoEvent<'_>) -> bool {
         false
     }
@@ -402,7 +405,6 @@ mod test_stubs {
         reovim_upcall_ev_ch_close_native(u64, i32, *mut *const u8) -> bool;
         reovim_upcall_ev_ch_reader_free_native(*mut Reader);
         reovim_upcall_ev_ch_create_event_native(*mut c_void, *const u8);
-        reovim_upcall_ev_ch_terminal_alloc_native(*mut c_void, *mut c_void);
         reovim_upcall_ev_ch_send_native(u64, *mut u8, usize, bool, *mut *const u8) -> usize;
         reovim_upcall_ev_ch_job_start_native(*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void;
         reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;

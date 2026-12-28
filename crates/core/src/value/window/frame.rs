@@ -1844,11 +1844,11 @@ pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cur
                 crate::value::window::UPDATE_INVALID,
             );
         }
-        let terminal = live_win
+        if let Some(terminal) = live_win
             .as_ref()
             .buffer()
-            .map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
-        if !terminal.is_null() {
+            .and_then(|b| b.read(buf::TERMINAL))
+        {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
     }
@@ -3830,7 +3830,7 @@ fn close_last_window_tabpage(
     }
     let old_buffer = super::host::curbuf_live().map(LiveBuffer::raw);
     let live_buf = live_win.and_then(|w| w.buffer());
-    if live_buf.is_some_and(|b| !b.read(buf::TERMINAL).is_null()) {
+    if live_buf.is_some_and(|b| b.read(buf::TERMINAL).is_some()) {
         free_buffer = false;
     }
     goto_tabpage_tp(alt_tabpage_selected(), false, live_buf.is_some());
@@ -4006,7 +4006,7 @@ fn win_alloc_firstwin(old: Option<LiveWindow<'_>>) -> i32 {
                 cw.set_buffer(Some(cb.raw()));
                 cw.share_syntax();
                 cb.write(buf::WINDOWS, 1);
-                cw.write(win::ALIST, super::GLOBAL_ALIST);
+                cw.set_args(&reovim_base::arglist::Args::global());
                 win_init_empty_live(&mut cw);
             }
             Some(old_live) => {
@@ -4072,7 +4072,9 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
     unsafe {
         reovim_base::window_store::unlist_handle(live_win.read(win::HANDLE));
         super::host::clear_folds(live_win.as_ref().to_mut());
-        eval_retired::reovim_window_unlink_alist(live_win.read(win::ALIST));
+        if let Some(args) = live_win.as_ref().args() {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_alist_unlink(&args);
+        }
         crate::value::window::eval_retired::reovim_window_block(true);
         drop(live_win.replace(win::NAMESPACES, None));
         live_win.clear_option_texts();
@@ -4310,8 +4312,7 @@ pub fn win_new_tabpage(
     win_comp_scroll(super::host::curwin_live_mut());
     id.set_frame(topframe());
     last_status(false);
-    let terminal = super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
-    if !terminal.is_null() {
+    if let Some(terminal) = super::host::curbuf_live().and_then(|b| b.read(buf::TERMINAL)) {
         crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
     }
     if enter {
@@ -5001,8 +5002,7 @@ pub fn win_close_othertab(
             Some(live_tab),
         );
         if let Some(ref_buf) = reference.get() {
-            let terminal = ref_buf.read(buf::TERMINAL);
-            if !terminal.is_null() {
+            if let Some(terminal) = ref_buf.read(buf::TERMINAL) {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
             }
         }
@@ -5308,8 +5308,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
         reovim_base::editor_globals::set_redraw_cmdline(true);
     }
     if let Some(ref_buf) = reference.get() {
-        let terminal = ref_buf.read(buf::TERMINAL);
-        if !terminal.is_null() {
+        if let Some(terminal) = ref_buf.read(buf::TERMINAL) {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
     }

@@ -86,7 +86,7 @@ fn line_len(n: i32) -> i32 {
 
 #[inline]
 fn is_terminal() -> bool {
-    !curbuf_live().read(buf::TERMINAL).is_null()
+    curbuf_live().read(buf::TERMINAL).is_some()
 }
 
 #[inline]
