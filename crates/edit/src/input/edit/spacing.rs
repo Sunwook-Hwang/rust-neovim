@@ -140,14 +140,10 @@ pub fn reovim_ins_tab() -> bool {
             || (reovim_base::option_values::SMARTTAB.get() && in_indent))
     {
         let window = crate::cursor::curwin();
-        // Virtual Replace mode edits a copy of the line, and moves this copy of the cursor in it.
+        // The tabs are put into a copy of the line, and this copy of the cursor moves in it.
         let mut target = cursor();
         let virtual_replace = reovim_base::live_state::mode_state() & 0x200 != 0;
-        let mut copy = if virtual_replace {
-            crate::cursor::with_buf_line_cstr(curbuf, target.line, <[u8]>::to_vec)
-        } else {
-            Vec::new()
-        };
+        let mut copy = crate::cursor::with_buf_line_cstr(curbuf, target.line, <[u8]>::to_vec);
         let saved_list = window.read(reovim_state::typed_refs::win::LIST);
         if !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
             window
@@ -181,15 +177,7 @@ pub fn reovim_ins_tab() -> bool {
                 None,
             );
         }
-        let mut run = TabRun::default();
-        let mut put = |text: &mut [u8]| {
-            run = put_tabs(window, text, first.col as usize, vcol, wanted);
-        };
-        if virtual_replace {
-            put(&mut copy);
-        } else {
-            crate::cursor::with_curbuf_line_cstr_mut(first.line, put);
-        }
+        let run = put_tabs(window, &mut copy, first.col as usize, vcol, wanted);
         if let Some(change_column) = run.changed_from {
             let change_column = change_column as i32;
             if first.line == insert_start.line && change_column < insert_start.col {
@@ -197,16 +185,17 @@ pub fn reovim_ins_tab() -> bool {
             }
             first.col = run.end as i32;
             let removed = target.col - first.col;
-            if removed > 0 {
-                if virtual_replace {
-                    copy.drain(first.col as usize..target.col as usize);
-                } else {
-                    crate::storage::memline::replace_in_line(
-                        &mut crate::value::indent::current_buffer_mut(),
-                        first.line,
-                        first.col as usize..target.col as usize,
-                        b"",
-                    );
+            if virtual_replace {
+                copy.drain(first.col as usize..target.col as usize);
+            } else {
+                // The blanks that go away are not counted as deleted, as in nvim.
+                crate::storage::memline::replace_in_line(
+                    &mut crate::value::indent::current_buffer_mut(),
+                    first.line,
+                    change_column as usize..target.col as usize,
+                    &copy[change_column as usize..first.col as usize],
+                );
+                if removed > 0 {
                     crate::storage::change::inserted_bytes(
                         first.line,
                         change_column,

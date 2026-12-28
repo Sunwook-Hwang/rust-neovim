@@ -60,6 +60,30 @@ upcall_export!(safe reovim_upcall_l3_search_pattern_cleared, (substitute: bool) 
 pub(crate) extern "Rust" fn reovim_upcall_l3_check_linecomment(line: &[u8]) -> i32 {
     crate::search::patterns::check_linecomment(line)
 }
+#[unsafe(export_name = "reovim_upcall_l3_find_path_pattern")]
+pub(crate) extern "Rust" fn reovim_upcall_l3_find_path_pattern(
+    text: &[u8],
+    all: bool,
+    any: bool,
+    count: i32,
+) {
+    const FIND_ANY: i32 = 1;
+    const FIND_DEFINE: i32 = 2;
+    const ACTION_SPLIT: i32 = 3;
+    crate::search::patterns::find_pattern_in_path(
+        text,
+        0,
+        true,
+        all,
+        if any { FIND_ANY } else { FIND_DEFINE },
+        count,
+        ACTION_SPLIT,
+        1,
+        i32::MAX,
+        false,
+        false,
+    );
+}
 upcall_export!(safe reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::search::patterns::retired::entry_linewhite(lnum));
 upcall_export!(safe reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
 // --- spell ---

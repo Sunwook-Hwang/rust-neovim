@@ -144,6 +144,13 @@ struct Height(i32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Slot(i32);
 
+/// The index of a checked read, as it was given. LuaJIT counts an index from the top again when it
+/// writes "bad argument #n", with the name of the wrong type on the stack by then, so the same value has
+/// another number there than its [`Slot`].
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct Argument(i32);
+
 impl Slot {
     pub(crate) const REGISTRY: Self = Self(-10000);
     pub(crate) const GLOBALS: Self = Self(-10002);
@@ -300,6 +307,18 @@ impl<'l> LuaStack<'l> {
         lua_settop(self, Height((at.0 - 1).max(0)));
     }
 
+    /// `at` for a checked read. An index below the frame becomes the free slot, as everywhere.
+    #[inline]
+    fn argument(self, at: impl At) -> Argument {
+        let index = at.index();
+        let counted = index < 0 && index > Slot::REGISTRY.0;
+        Argument(if counted && -index <= self.get_top() {
+            index
+        } else {
+            at.slot(self).0
+        })
+    }
+
     /// `at` as the slot of a value that the frame holds.
     #[inline]
     fn held_slot(self, at: impl At) -> Slot {
@@ -397,18 +416,17 @@ impl<'l> LuaStack<'l> {
 
     #[inline]
     pub(crate) fn check_lstring(&self, at: impl At) -> &[u8] {
-        let at = at.slot(*self);
-        if let Some([text @ .., _]) = self.text_at(at) {
+        if let Some([text @ .., _]) = self.text_at(at.slot(*self)) {
             return text;
         }
         // Not a text: raises the error of the argument.
-        luaL_checklstring(*self, at, &mut 0);
+        luaL_checklstring(*self, self.argument(at), &mut 0);
         &NO_TEXT[..0]
     }
 
     #[inline]
     pub(crate) fn check_type(self, at: impl At, ty: i32) {
-        luaL_checktype(self, at.slot(self), ty);
+        luaL_checktype(self, self.argument(at), ty);
     }
 
     #[inline]
@@ -796,12 +814,12 @@ impl<'l> LuaStack<'l> {
 
     #[inline]
     pub(crate) fn check_number(self, at: impl At) -> f64 {
-        luaL_checknumber(self, at.slot(self))
+        luaL_checknumber(self, self.argument(at))
     }
 
     #[inline]
     pub(crate) fn check_integer(self, at: impl At) -> isize {
-        luaL_checkinteger(self, at.slot(self))
+        luaL_checkinteger(self, self.argument(at))
     }
 
     #[inline]
@@ -841,7 +859,7 @@ impl<'l> LuaStack<'l> {
 
     #[inline]
     pub(crate) fn check_udata(self, at: impl At, name: &CStr) -> *mut core::ffi::c_void {
-        luaL_checkudata(self, at.slot(self), name.into())
+        luaL_checkudata(self, self.argument(at), name.into())
     }
 
     #[inline]

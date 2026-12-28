@@ -87,10 +87,7 @@ c!("Rust" reovim_upcall_l4e_parse_cmdline, (&mut crate::value::ex_command::ExCom
 c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
 r!(reovim_upcall_l4e_excmd_get_cmdidx, (&[u8], usize) -> N);
-const _: unsafe fn(&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N =
-    crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd;
-const _: unsafe fn(&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N =
-    reovim_command::upcall_exports::reovim_upcall_l4e_execute_cmd;
+c!("Rust" reovim_upcall_l4e_execute_cmd, (&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N);
 r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
 r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
 c!(reovim_upcall_l4e_skip_cmd_arg, (*mut u8, B) -> *mut u8);

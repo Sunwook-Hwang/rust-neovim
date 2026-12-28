@@ -15,9 +15,6 @@ use crate::options::ids::{
     K_OPT_TITLESTRING, K_OPT_WINDOW,
 };
 const FIND_IDENT: i32 = 1;
-const FIND_ANY: i32 = 1;
-const FIND_DEFINE: i32 = 2;
-const ACTION_SPLIT: i32 = 3;
 const MAXLNUM: i32 = 0x7fff_ffff;
 const UV_FS_COPYFILE_FICLONE: i32 = 2;
 const RE_MAGIC: i32 = 1;
@@ -965,24 +962,7 @@ pub mod host_fns {
         crate::event::lifecycle::leave::getout(0)
     }
     pub use crate::event::channel::reovim_channel_job_running_native as job_running;
-    #[inline]
-    pub(crate) fn find_path_pattern(text: &[u8], first: bool, any: bool, count: i32) {
-        {
-            crate::search::patterns::find_pattern_in_path(
-                text,
-                0,
-                true,
-                first,
-                if any { FIND_ANY } else { FIND_DEFINE },
-                count,
-                ACTION_SPLIT,
-                1,
-                MAXLNUM,
-                false,
-                false,
-            )
-        }
-    }
+    pub(crate) use crate::upcalls_l3::reovim_upcall_l3_find_path_pattern as find_path_pattern;
     #[inline]
     pub(crate) fn write_user_id() -> u64 {
         #[cfg(unix)]

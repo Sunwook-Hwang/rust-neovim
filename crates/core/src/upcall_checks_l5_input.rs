@@ -177,10 +177,7 @@ c!(
     reovim_upcall_l5i_edit_cursor_up_inner,
     (&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
 );
-const _: fn(&core::ffi::CStr) -> bool =
-    reovim_state::upcalls_l5_input::reovim_upcall_l5i_buf_open_scriptin;
-const _: fn(&core::ffi::CStr) -> bool =
-    reovim_edit::input::upcall_exports::reovim_upcall_l5i_buf_open_scriptin;
+c!(reovim_upcall_l5i_buf_open_scriptin, rust (&core::ffi::CStr) -> B);
 c!(reovim_upcall_l5i_buf_close_all_scripts, ());
 c!(reovim_upcall_l5i_os_input_start, ());
 

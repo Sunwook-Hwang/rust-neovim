@@ -10,6 +10,9 @@ use reovim_base::typed_refs::LiveWindowMut;
 
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_check_linecomment(line: &[u8]) -> i32;
+    /// Splits the window at the match number `count` of the word `text` in this file and the files it
+    /// includes: a definition of it, or `any` line. `all` starts at the first line of the file.
+    pub safe fn reovim_upcall_l3_find_path_pattern(text: &[u8], all: bool, any: bool, count: i32);
     /// The column widths in a value of 'vartabstop' or 'varsofttabstop', none for one that sets
     /// none; `None` when the value is wrong, which was reported.
     pub safe fn reovim_upcall_l3_parse_tabstops(

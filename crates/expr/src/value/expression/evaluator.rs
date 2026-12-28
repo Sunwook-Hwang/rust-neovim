@@ -3723,7 +3723,13 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
             && (!funcref || translated.is_some())
     });
     let Some(name) = usable else {
-        let detail = if string { given } else { name };
+        // nvim converts the value once more, so a wrong type is reported twice.
+        let mut again = [0u8; 65];
+        let detail = if string {
+            safe_tv::get_string_buf(&args[0], &mut again).or(Some(c""))
+        } else {
+            name
+        };
         safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, detail.unwrap_or(c"[NULL]"));
         return;
     };

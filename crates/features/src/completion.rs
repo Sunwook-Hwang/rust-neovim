@@ -4290,8 +4290,7 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     let mut command=crate::value::abi_types::Exarg::new();
     let mut parsed_storage=[0usize; 128];
     let parsed=parsed_storage.as_mut_ptr().cast::<c_void>();
-    let text=CStr::from_bytes_until_nul(&line.text()).unwrap_or_default().to_bytes_with_nul().to_vec();
-    command.set_line(text,0,None);
+    command.set_line(line.text().to_vec(),0,None);
     reovim_base::editor_globals::add_emsg_off(1);
     let valid=crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline(&mut crate::ex_command::ExCommand::new(&mut command,None,None),parsed);
     reovim_base::editor_globals::add_emsg_off(-(1));

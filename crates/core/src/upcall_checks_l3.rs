@@ -48,6 +48,10 @@ check_upcall_l3!(
 );
 check_upcall_l3!(reovim_upcall_l3_check_linecomment, fn(&[u8]) -> i32);
 check_upcall_l3!(
+    reovim_upcall_l3_find_path_pattern,
+    fn(&[u8], bool, bool, i32)
+);
+check_upcall_l3!(
     reovim_upcall_l3_linewhite,
     unsafe extern "C-unwind" fn(i32) -> bool
 );

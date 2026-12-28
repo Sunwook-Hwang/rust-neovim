@@ -2,11 +2,12 @@
 //!
 //! A function is declared safe when no argument that its types admit makes LuaJIT read or write
 //! outside of its own objects. [`LuaStack`] is a live state, [`Slot`] an index that LuaJIT answers with
-//! nil when nothing is there, [`Height`] a number of values. The rest needs a table in the slot, or
+//! nil when nothing is there, [`Argument`] one that a checked read names in its error, [`Height`] a
+//! number of values. The rest needs a table in the slot, or
 //! values above the frame of the caller, or a pointer with its length, and stays unsafe.
 //!
 //! LuaJIT grows the stack itself in every function that pushes.
-use super::{DebugInfo, Height, LuaStack, OwnedLuaState, SafeLuaFn, Slot};
+use super::{Argument, DebugInfo, Height, LuaStack, OwnedLuaState, SafeLuaFn, Slot};
 use core::ffi::c_void;
 use reovim_base::cstr_arg::CStrArg;
 
@@ -58,17 +59,17 @@ unsafe extern "C-unwind" {
     pub(super) safe fn luaL_getmetafield(lua: LuaStack<'_>, at: Slot, name: CStrArg<'_>) -> i32;
     pub(super) safe fn luaL_newmetatable(lua: LuaStack<'_>, name: CStrArg<'_>) -> i32;
 
-    pub(super) safe fn luaL_checktype(lua: LuaStack<'_>, at: Slot, kind: i32);
-    pub(super) safe fn luaL_checknumber(lua: LuaStack<'_>, at: Slot) -> f64;
-    pub(super) safe fn luaL_checkinteger(lua: LuaStack<'_>, at: Slot) -> isize;
+    pub(super) safe fn luaL_checktype(lua: LuaStack<'_>, at: Argument, kind: i32);
+    pub(super) safe fn luaL_checknumber(lua: LuaStack<'_>, at: Argument) -> f64;
+    pub(super) safe fn luaL_checkinteger(lua: LuaStack<'_>, at: Argument) -> isize;
     pub(super) safe fn luaL_checklstring(
         lua: LuaStack<'_>,
-        at: Slot,
+        at: Argument,
         length: &mut usize,
     ) -> *const u8;
     pub(super) safe fn luaL_checkudata(
         lua: LuaStack<'_>,
-        at: Slot,
+        at: Argument,
         name: CStrArg<'_>,
     ) -> *mut c_void;
     pub(super) safe fn luaL_argerror(lua: LuaStack<'_>, argument: i32, text: CStrArg<'_>) -> i32;
