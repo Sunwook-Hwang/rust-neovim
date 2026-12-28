@@ -447,14 +447,7 @@ impl Drop for ClosingHandle {
 #[derive(Clone, Copy)]
 pub struct Loop<'l>(NonNull<c_void>, PhantomData<&'l c_void>);
 
-impl<'l> Loop<'l> {
-    /// # Safety
-    /// `raw` is an initialized `uv_loop_t` that stays open for `'l`.
-    #[inline]
-    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData)
-    }
-
+impl Loop<'_> {
     #[inline]
     pub const fn as_ptr(self) -> *mut c_void {
         self.0.as_ptr()
@@ -465,9 +458,25 @@ impl<'l> Loop<'l> {
 #[repr(transparent)]
 pub struct FreshLoop<'l>(NonNull<c_void>, PhantomData<&'l mut c_void>);
 
-/// Owns a heap-pinned, initialized private `uv_loop_t`. If `uv_loop_close` reports `UV_EBUSY`,
-/// the storage is leaked rather than freed while handles still point back to the loop.
-pub struct OwnedLoop(Option<Storage>);
+enum LoopStorage {
+    Heap(Storage),
+    Static(NonNull<c_void>),
+}
+
+impl LoopStorage {
+    #[inline]
+    fn non_null(&self) -> NonNull<c_void> {
+        match self {
+            Self::Heap(storage) => storage.non_null(),
+            Self::Static(raw) => *raw,
+        }
+    }
+}
+
+/// Owns a pinned, initialized `uv_loop_t` (either heap-allocated for a private loop or backed by
+/// the static editor `main_loop`). If `uv_loop_close` reports `UV_EBUSY` on a heap loop, the
+/// storage is leaked rather than freed while handles still point back to the loop.
+pub struct OwnedLoop(Option<LoopStorage>);
 
 impl OwnedLoop {
     pub fn new() -> Result<Self, i32> {
@@ -476,7 +485,24 @@ impl OwnedLoop {
         if status != 0 {
             return Err(status);
         }
-        Ok(Self(Some(storage)))
+        Ok(Self(Some(LoopStorage::Heap(storage))))
+    }
+
+    fn init_static_main() -> Result<Self, i32> {
+        assert!(
+            uv_loop_size() <= core::mem::size_of_val(&crate::startup::globals_retired::main_loop),
+            "static main_loop storage is smaller than uv_loop_size()"
+        );
+        let raw = NonNull::new(crate::startup::globals_retired::main_loop.get().cast())
+            .expect("the main loop is a static");
+        let status = uv_loop_init_typed(FreshLoop(raw, PhantomData));
+        if status != 0 {
+            return Err(status);
+        }
+        let loop_ = Loop(raw, PhantomData);
+        // `data` is the first field of `uv_loop_t`; handles find the editor `Loop` there.
+        uv_loop_set_data(loop_, raw.as_ptr());
+        Ok(Self(Some(LoopStorage::Static(raw))))
     }
 
     #[inline]
@@ -495,7 +521,7 @@ impl OwnedLoop {
         let Some(storage) = self.0.as_ref() else {
             return 0;
         };
-        // SAFETY: `storage` was initialized in `new` and has not yet been closed.
+        // SAFETY: `storage` was initialized in `new`/`init_static_main` and has not yet been closed.
         let status = unsafe { uv_loop_close_typed(Loop(storage.non_null(), PhantomData)) };
         if status == 0 {
             let _ = self.0.take();
@@ -508,9 +534,14 @@ impl OwnedLoop {
     }
 
     fn close_inner(&mut self) -> i32 {
+        if matches!(self.0, Some(LoopStorage::Static(_))) {
+            // The static main loop is closed explicitly by `MainLoop::close`, never in Drop.
+            let _ = self.0.take();
+            return 0;
+        }
         let status = self.try_close();
         if status != 0
-            && let Some(storage) = self.0.take()
+            && let Some(LoopStorage::Heap(storage)) = self.0.take()
         {
             // Handles still attached: leak storage rather than letting them dangle.
             core::mem::forget(storage);
@@ -522,6 +553,91 @@ impl OwnedLoop {
 impl Drop for OwnedLoop {
     fn drop(&mut self) {
         let _ = self.close_inner();
+    }
+}
+
+static MAIN_LOOP_CLAIMED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+struct DepthGuard<'a>(&'a core::cell::Cell<usize>);
+
+impl Drop for DepthGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
+}
+
+/// Thread-local lifecycle owner for the single static editor `main_loop`.
+///
+/// Tracks re-entrant `with_live` calls via `depth` so callbacks running inside `uv_run` can
+/// borrow `Loop<'_>` without holding a `RefCell` borrow across callbacks, while `close` is
+/// structurally prevented from closing the loop while any `with_live` is active.
+pub struct MainLoop {
+    owned: RefCell<Option<OwnedLoop>>,
+    depth: core::cell::Cell<usize>,
+}
+
+impl MainLoop {
+    pub const fn new() -> Self {
+        Self {
+            owned: RefCell::new(None),
+            depth: core::cell::Cell::new(0),
+        }
+    }
+
+    #[inline]
+    pub fn is_live(&self) -> bool {
+        self.owned.borrow().is_some()
+    }
+
+    pub fn init(&self) {
+        let mut slot = self.owned.borrow_mut();
+        assert!(slot.is_none(), "the main loop is started twice");
+        assert!(
+            !MAIN_LOOP_CLAIMED.swap(true, core::sync::atomic::Ordering::AcqRel),
+            "the main loop is already active on another thread"
+        );
+        match OwnedLoop::init_static_main() {
+            Ok(owned) => *slot = Some(owned),
+            Err(status) => {
+                MAIN_LOOP_CLAIMED.store(false, core::sync::atomic::Ordering::Release);
+                panic!("uv_loop_init failed for main_loop with status {status}");
+            }
+        }
+    }
+
+    pub fn with_live<T>(&self, call: impl FnOnce(Loop<'_>) -> T) -> T {
+        let raw = {
+            let slot = self.owned.borrow();
+            slot.as_ref()
+                .expect("the main loop does not run in this thread")
+                .0
+                .as_ref()
+                .expect("OwnedLoop is live until closed")
+                .non_null()
+        };
+        self.depth.set(self.depth.get() + 1);
+        let _guard = DepthGuard(&self.depth);
+        call(Loop(raw, PhantomData))
+    }
+
+    /// Closes the main loop if no handles remain (`status != busy`).
+    pub fn close(&self, busy: i32) -> bool {
+        assert_eq!(
+            self.depth.get(),
+            0,
+            "the main loop cannot be closed while running"
+        );
+        let mut slot = self.owned.borrow_mut();
+        let owned = slot
+            .as_mut()
+            .expect("the main loop does not run in this thread");
+        let closed = owned.try_close() != busy;
+        if closed {
+            *slot = None;
+            MAIN_LOOP_CLAIMED.store(false, core::sync::atomic::Ordering::Release);
+        }
+        closed
     }
 }
 
@@ -661,16 +777,90 @@ impl SockLen {
     }
 }
 
+/// Linear non-null owner of a `struct addrinfo` linked list returned by `uv_getaddrinfo`,
+/// consumed once by `uv_freeaddrinfo` on drop.
+#[repr(transparent)]
+pub struct RawAddrInfo(NonNull<c_void>);
+
+/// Platform `struct addrinfo` node borrowed from a live [`OwnedAddrInfo`] for `'a`.
+#[repr(C)]
+pub struct NativeAddrinfo<'a> {
+    pub flags: i32,
+    pub family: i32,
+    pub socket_type: i32,
+    pub protocol: i32,
+    #[cfg(windows)]
+    length: usize,
+    #[cfg(not(windows))]
+    length: u32,
+    #[cfg(not(target_os = "linux"))]
+    canonname: Option<CStrArg<'a>>,
+    address: *const c_void,
+    #[cfg(target_os = "linux")]
+    canonname: Option<CStrArg<'a>>,
+    next: Option<&'a Self>,
+}
+
+const _: () =
+    assert!(core::mem::size_of::<NativeAddrinfo<'_>>() == core::mem::size_of::<AddrHintsNative>());
+const _: () = assert!(
+    core::mem::align_of::<NativeAddrinfo<'_>>() == core::mem::align_of::<AddrHintsNative>()
+);
+
+impl<'a> NativeAddrinfo<'a> {
+    #[inline]
+    pub fn canonname(&self) -> Option<&'a core::ffi::CStr> {
+        self.canonname.map(CStrArg::text)
+    }
+
+    #[inline]
+    pub fn addr_bytes(&self) -> Option<&'a [u8]> {
+        (!self.address.is_null()).then(|| {
+            // SAFETY: libuv provides a sockaddr pointer valid for `length` bytes while the
+            // owning `OwnedAddrInfo` is alive (`'a`).
+            unsafe { core::slice::from_raw_parts(self.address.cast::<u8>(), self.length as usize) }
+        })
+    }
+}
+
+/// Owned `struct addrinfo` linked list returned by synchronous or asynchronous `uv_getaddrinfo`.
+pub struct OwnedAddrInfo(Option<RawAddrInfo>);
+
+impl OwnedAddrInfo {
+    #[inline]
+    pub const fn from_raw_option(raw: Option<RawAddrInfo>) -> Self {
+        Self(raw)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &NativeAddrinfo<'_>> {
+        let first = self.0.as_ref().map(|raw| {
+            // SAFETY: `raw` is a live `struct addrinfo` head owned by `self` until `Drop`.
+            unsafe { raw.0.cast::<NativeAddrinfo<'_>>().as_ref() }
+        });
+        core::iter::successors(first, |node| node.next)
+    }
+}
+
+impl Drop for OwnedAddrInfo {
+    fn drop(&mut self) {
+        if let Some(raw) = self.0.take() {
+            uv_freeaddrinfo_owned(raw);
+        }
+    }
+}
+
 /// Zero-initialized, aligned `uv_getaddrinfo_t` storage for synchronous `uv_getaddrinfo`.
 /// Private fields prevent safe code from forging `addrinfo` pointers.
 #[repr(C, align(16))]
 pub struct GetAddrInfoReqBuf {
     _prefix: [u8; 144],
-    addrinfo: *mut c_void,
+    addrinfo: Option<RawAddrInfo>,
     _tail: [u8; 104],
 }
 
 const _: () = assert!(core::mem::offset_of!(GetAddrInfoReqBuf, addrinfo) == 144);
+const _: () =
+    assert!(core::mem::size_of::<Option<RawAddrInfo>>() == core::mem::size_of::<*mut c_void>());
 
 impl GetAddrInfoReqBuf {
     #[inline]
@@ -679,14 +869,22 @@ impl GetAddrInfoReqBuf {
         debug_assert!(uv_req_size(UV_GETADDRINFO) <= core::mem::size_of::<Self>());
         Self {
             _prefix: [0; 144],
-            addrinfo: core::ptr::null_mut(),
+            addrinfo: None,
             _tail: [0; 104],
         }
     }
 
     #[inline]
-    pub(crate) fn into_addrinfo(self) -> *mut c_void {
-        self.addrinfo
+    pub(crate) fn into_addrinfo(mut self) -> OwnedAddrInfo {
+        OwnedAddrInfo::from_raw_option(self.addrinfo.take())
+    }
+}
+
+impl Drop for GetAddrInfoReqBuf {
+    fn drop(&mut self) {
+        if let Some(raw) = self.addrinfo.take() {
+            uv_freeaddrinfo_owned(raw);
+        }
     }
 }
 
@@ -737,7 +935,7 @@ impl DoneReq<'_> {
 }
 
 pub type ReqDone<T> = fn(T, i32);
-pub type DnsDone<T> = fn(T, i32, *mut c_void);
+pub type DnsDone<T> = fn(T, i32, OwnedAddrInfo);
 
 /// The callbacks an envelope may hold: only function pointers, which `on_req_done` and `on_dns_done`
 /// take back. The name of a function has a type of its own without a size; an envelope with that one
@@ -852,7 +1050,12 @@ extern "C" fn on_req_done<T: 'static>(req: DoneReq<'_>, status: i32) {
     (env.on_done)(env.data, status);
 }
 
-extern "C" fn on_dns_done<T: 'static>(req: DoneReq<'_>, status: i32, addresses: *mut c_void) {
+extern "C" fn on_dns_done<T: 'static>(
+    req: DoneReq<'_>,
+    status: i32,
+    addresses: Option<RawAddrInfo>,
+) {
+    let addresses = OwnedAddrInfo::from_raw_option(addresses);
     let token = uv_req_get_data_typed(req.as_req()).addr();
     let Some(pending) = take_pending_req(token) else {
         return;
@@ -1081,6 +1284,7 @@ unsafe extern "C" {
     pub safe fn uv_is_closing_typed(handle: Native<'_>) -> i32;
     #[link_name = "uv_loop_init"]
     pub safe fn uv_loop_init_typed(loop_: FreshLoop<'_>) -> i32;
+    pub safe fn uv_loop_set_data(loop_: Loop<'_>, data: *mut c_void);
     #[link_name = "uv_loop_close"]
     pub fn uv_loop_close_typed(loop_: Loop<'_>) -> i32;
     #[link_name = "uv_run"]
@@ -1128,6 +1332,8 @@ unsafe extern "C" {
     #[link_name = "uv_req_get_data"]
     pub safe fn uv_req_get_data_typed(req: Req<'_>) -> *mut c_void;
     pub fn uv_freeaddrinfo(ai: *mut c_void);
+    #[link_name = "uv_freeaddrinfo"]
+    safe fn uv_freeaddrinfo_owned(ai: RawAddrInfo);
     #[link_name = "uv_fs_read"]
     pub safe fn uv_fs_read_sync(
         loop_: SyncNull,
@@ -1169,7 +1375,7 @@ unsafe extern "C" {
     pub safe fn uv_getaddrinfo_async(
         loop_: Loop<'_>,
         req: ReadyReq<'_, GetAddrInfoReq>,
-        cb: extern "C" fn(DoneReq<'_>, i32, *mut c_void),
+        cb: extern "C" fn(DoneReq<'_>, i32, Option<RawAddrInfo>),
         node: Option<CStrArg<'_>>,
         service: Option<CStrArg<'_>>,
         hints: &AddrHintsNative,
@@ -1252,6 +1458,11 @@ unsafe extern "C" {
 
     // Clock and diagnostics helpers used by `logging` and `matches`.
     pub fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
+    #[link_name = "uv_print_all_handles"]
+    pub safe fn uv_print_all_handles_typed(
+        loop_: Loop<'_>,
+        stream: reovim_base::libc_ext::FileStream<'_>,
+    );
     pub safe fn uv_now(loop_state: Loop<'_>) -> u64;
     pub safe fn uv_timer_get_due_in(timer: Native<'_, Timer>) -> u64;
     pub safe fn uv_handle_get_data(handle: Native<'_>) -> *mut c_void;

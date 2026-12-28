@@ -7,10 +7,11 @@ use super::{
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::{
     cell::Cell,
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     mem::MaybeUninit,
     ptr,
 };
+use reovim_base::cstr_arg::CStrArg;
 use std::{
     ffi::CString,
     net::{IpAddr, SocketAddr},
@@ -179,8 +180,8 @@ pub struct CpuTimes {
 }
 
 #[repr(C)]
-struct NativeCpuInfo {
-    model: *const c_char,
+struct NativeCpuInfo<'a> {
+    model: Option<CStrArg<'a>>,
     speed: i32,
     times: CpuTimes,
 }
@@ -215,15 +216,15 @@ pub fn cpu_info() -> UvResult<Vec<CpuInfo>> {
     // SAFETY: A successful call returned count initialized uv_cpu_info_t entries.
     // NativeCpuInfo has the C layout, and list frees the array after conversion.
     let native = unsafe {
-        core::slice::from_raw_parts(list.entries.cast::<NativeCpuInfo>(), list.count as usize)
+        core::slice::from_raw_parts(
+            list.entries.cast::<NativeCpuInfo<'_>>(),
+            list.count as usize,
+        )
     };
     Ok(native
         .iter()
         .map(|cpu| CpuInfo {
-            model: (!cpu.model.is_null()).then(|| {
-                // SAFETY: The non-null model is a NUL-terminated string owned by list.
-                unsafe { CStr::from_ptr(cpu.model) }.to_owned()
-            }),
+            model: cpu.model.map(|model| model.text().to_owned()),
             speed: cpu.speed,
             times: cpu.times,
         })
@@ -287,8 +288,8 @@ pub fn get_passwd() -> UvResult<PasswdInfo> {
 }
 
 #[repr(C)]
-struct NativeInterface {
-    name: *const core::ffi::c_char,
+struct NativeInterface<'a> {
+    name: Option<CStrArg<'a>>,
     mac: [u8; 6],
     internal: i32,
     // Each is a union of sockaddr_in and sockaddr_in6.
@@ -308,14 +309,15 @@ pub struct InterfaceAddr {
 pub fn interface_addresses() -> UvResult<Vec<InterfaceAddr>> {
     let mut entries = ptr::null_mut();
     let mut count = 0;
+    UvError::from_status(ffi::uv_interface_addresses(&mut entries, &mut count))?;
     // SAFETY: libuv returns an owned buffer of count entries via these two outputs.
     unsafe {
-        UvError::from_status(ffi::uv_interface_addresses(&mut entries, &mut count))?;
-        if count == 0 {
+        if count <= 0 || entries.is_null() {
             ffi::uv_free_interface_addresses(entries, count);
             return Ok(Vec::new());
         }
-        let native = core::slice::from_raw_parts(entries.cast::<NativeInterface>(), count as usize);
+        let native =
+            core::slice::from_raw_parts(entries.cast::<NativeInterface<'_>>(), count as usize);
         let addresses = native
             .iter()
             .filter_map(|entry| {
@@ -328,7 +330,7 @@ pub fn interface_addresses() -> UvResult<Vec<InterfaceAddr>> {
                     size_of_val(&entry.netmask),
                 ))?;
                 Some(InterfaceAddr {
-                    name: CStr::from_ptr(entry.name).to_owned(),
+                    name: CStrArg::text_or_empty(entry.name).to_owned(),
                     mac: entry.mac,
                     internal: entry.internal != 0,
                     address: address.ip(),
@@ -350,25 +352,7 @@ pub struct AddrHints {
     pub stream: bool,
 }
 
-#[repr(C)]
-struct NativeAddrinfo {
-    flags: i32,
-    family: i32,
-    socket_type: i32,
-    protocol: i32,
-    #[cfg(windows)]
-    length: usize,
-    #[cfg(not(windows))]
-    length: u32,
-    #[cfg(not(target_os = "linux"))]
-    canonname: *const core::ffi::c_char,
-    address: *const c_void,
-    #[cfg(target_os = "linux")]
-    canonname: *const core::ffi::c_char,
-    next: *const Self,
-}
-
-pub(super) struct ResolvedAddresses(*mut c_void);
+pub(super) struct ResolvedAddresses(ffi::OwnedAddrInfo);
 
 impl ResolvedAddresses {
     /// Takes ownership of the `addrinfo` list populated by a successful synchronous
@@ -378,41 +362,18 @@ impl ResolvedAddresses {
     }
 
     pub(super) fn decode(&self) -> Vec<AddrInfo> {
-        let mut next = self.0.cast::<NativeAddrinfo>().cast_const();
         let mut found = Vec::new();
-        while !next.is_null() {
-            // SAFETY: all nodes are valid until ResolvedAddresses is dropped.
-            let info = unsafe { &*next };
-            // SAFETY: libuv provides a sockaddr pointer valid for ai_addrlen bytes.
-            let addr_bytes = (!info.address.is_null()).then(|| unsafe {
-                core::slice::from_raw_parts(info.address.cast::<u8>(), info.length as usize)
-            });
-            if let Some(addr) = addr_bytes.and_then(decode_sockaddr_bytes) {
-                let canonname = if info.canonname.is_null() {
-                    None
-                } else {
-                    // SAFETY: canonname is an optional owned string in the live addrinfo.
-                    Some(unsafe { CStr::from_ptr(info.canonname) }.to_owned())
-                };
+        for info in self.0.iter() {
+            if let Some(addr) = info.addr_bytes().and_then(decode_sockaddr_bytes) {
                 found.push(AddrInfo {
                     address: addr,
                     socket_type: info.socket_type,
                     protocol: info.protocol,
-                    canonname,
+                    canonname: info.canonname().map(CStr::to_owned),
                 });
             }
-            next = info.next;
         }
         found
-    }
-}
-
-impl Drop for ResolvedAddresses {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: libuv gives DNS completion sole ownership of the returned list.
-            unsafe { ffi::uv_freeaddrinfo(self.0) };
-        }
     }
 }
 
@@ -494,7 +455,7 @@ pub fn getaddrinfo_details(
     Ok(request)
 }
 
-fn dns_complete(mut completion: DnsCompletion, status: i32, addresses: *mut c_void) {
+fn dns_complete(mut completion: DnsCompletion, status: i32, addresses: ffi::OwnedAddrInfo) {
     fast_callback_boundary(|| {
         completion.request.0.set(false);
         let addresses = ResolvedAddresses(addresses);

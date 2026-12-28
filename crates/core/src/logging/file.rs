@@ -1,6 +1,5 @@
 //! The file the editor logs to: finding one at startup, and writing records to it.
 use core::ffi::CStr;
-use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::ffi::CString;
 use std::fs::File;
@@ -9,11 +8,11 @@ use std::sync::OnceLock;
 
 use crate::environment::access::{getenv_bytes, os_setenv};
 use crate::environment::{expand, stdpaths};
-use crate::ffi::libc_ext::{fclose, fopen, stderr};
+use crate::ffi::libc_ext::{OwnedFile, stderr_stream};
 use crate::filesystem::{operations, os_isdir};
 use crate::os_time::LocalTime;
 use crate::paths::native::path_tail_slice;
-use crate::runtime_rs::uv::{error::UvError, legacy, os};
+use crate::runtime_rs::uv::{error::UvError, main_loop, os};
 use crate::startup::globals_retired::g_stats;
 use reovim_base::logging_records::{LogLock, Record, Writing, instance_name};
 
@@ -176,17 +175,12 @@ pub(super) fn log(record: &Record<'_>) -> bool {
 pub(crate) fn log_uv_handles() {
     let _lock = LogLock::new();
     let path = open_log().and(LOG_FILE.get().and_then(Option::as_deref));
-    // SAFETY: the main loop is live until it could be closed; libuv prints its handles to a stream open until the end of this block.
-    unsafe {
-        let file = path.map_or(ptr::null_mut(), |path| {
-            fopen(path.as_ptr().cast(), c"a".as_ptr().cast())
-        });
-        legacy::print_all_handles(
-            crate::runtime_rs::uv::raw_main_loop(),
-            if file.is_null() { stderr } else { file },
-        );
-        if !file.is_null() {
-            fclose(file);
-        }
-    }
+    let file = path.and_then(|path| OwnedFile::open(path, c"a"));
+    let Some(stream) = (match &file {
+        Some(file) => Some(file.as_stream()),
+        None => stderr_stream(),
+    }) else {
+        return;
+    };
+    main_loop::print_all_handles(stream);
 }

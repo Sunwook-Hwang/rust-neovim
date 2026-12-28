@@ -1,15 +1,8 @@
 //! The one `uv_loop_t` that the editor turns, a static. It is reached by functions and not by address, and each of
 //! them asks first whether the loop is there.
 
-use super::{
-    ffi::{self, Loop, Native},
-    raw_main_loop,
-};
-use core::{
-    cell::Cell,
-    ffi::c_void,
-    ptr::{self, NonNull},
-};
+use super::ffi::{self, Loop, MainLoop, Native};
+use core::{ffi::c_void, ptr};
 
 /// How long [`run`] stays in the loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,27 +17,16 @@ pub enum RunMode {
 }
 
 thread_local! {
-    /// Whether this thread started the loop and did not close it.
-    static LIVE: Cell<bool> = const { Cell::new(false) };
+    /// Lifecycle owner for the static editor `main_loop` on this thread.
+    static MAIN: MainLoop = const { MainLoop::new() };
 }
 
 pub(super) fn with_live<T>(call: impl FnOnce(Loop<'_>) -> T) -> T {
-    assert!(LIVE.get(), "the main loop does not run in this thread");
-    let raw = NonNull::new(raw_main_loop()).expect("the main loop is a static");
-    // SAFETY: `LIVE` guarantees `init` initialized the main loop and `close` has not closed it.
-    call(unsafe { Loop::from_raw(raw) })
+    MAIN.with(|main| main.with_live(call))
 }
 
 pub fn init() {
-    assert!(!LIVE.get(), "the main loop is started twice");
-    let loop_ = raw_main_loop();
-    // SAFETY: the static has the size of an editor `Loop`, and libuv does not have it yet. `data` is the first field
-    // of a `uv_loop_t`; the handles find the `Loop` of the editor there, which begins with the loop.
-    unsafe {
-        ffi::uv_loop_init(loop_);
-        loop_.cast::<*mut c_void>().write(loop_);
-    }
-    LIVE.set(true);
+    MAIN.with(MainLoop::init);
 }
 
 pub fn run(mode: RunMode) {
@@ -74,7 +56,18 @@ pub fn now() -> u64 {
 
 /// The clock of the loop, or `0` before [`init`] has run (matching zeroed static `uv_loop_t`).
 pub(super) fn now_or_zero() -> u64 {
-    if LIVE.get() { now() } else { 0 }
+    if MAIN.with(MainLoop::is_live) {
+        now()
+    } else {
+        0
+    }
+}
+
+/// Prints every handle left on the main loop to `stream`, if the main loop is live.
+pub(crate) fn print_all_handles(stream: reovim_base::libc_ext::FileStream<'_>) {
+    if MAIN.with(MainLoop::is_live) {
+        with_live(|loop_| ffi::uv_print_all_handles_typed(loop_, stream));
+    }
 }
 
 /// Whether the kernel queue of the loop can hold an event. Darwin gives the number of the events that wait in a kqueue
@@ -99,10 +92,7 @@ extern "C" fn close_walked(handle: Native<'_>, _: *mut c_void) {
 
 /// Closes the loop and tells whether it could: a loop with handles is busy and stays.
 pub fn close() -> bool {
-    // SAFETY: the loop is live and does not turn; `run` is over.
-    let closed = with_live(|loop_| unsafe { ffi::uv_loop_close_typed(loop_) }) != BUSY;
-    LIVE.set(!closed);
-    closed
+    MAIN.with(|main| main.close(BUSY))
 }
 
 /// What `uv_loop_close` returns for a loop with handles.

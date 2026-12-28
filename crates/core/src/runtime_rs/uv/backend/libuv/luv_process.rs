@@ -1,7 +1,7 @@
 //! Native process options for Lua-owned streams and process handles.
 
 pub use super::process::Options;
-use super::{legacy, process::StdioData};
+use super::process::StdioData;
 use crate::runtime_rs::uv::error::UvError;
 use core::{
     ffi::{c_char, c_void},
@@ -70,11 +70,6 @@ impl Stdio {
 pub const HANDLE_TYPE_OFFSET: usize = 2 * core::mem::size_of::<*mut c_void>();
 /// `UV_PROCESS` handle kind tag written before `uv_spawn` so userdata registration sees its type.
 pub const UV_PROCESS_KIND: i32 = 10;
-
-pub unsafe fn spawn<E>(loop_: *mut c_void, h: *mut c_void, options: &Options<E>) -> i32 {
-    // SAFETY: the native options, argument pointers and streams remain live throughout the call.
-    unsafe { legacy::spawn_process(loop_, h, (&raw const *options).cast()) }
-}
 
 pub fn kill(pid: i32, sig: i32) -> i32 {
     crate::runtime_rs::uv::native::helpers::uv_kill(pid, sig)

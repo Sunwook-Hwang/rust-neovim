@@ -435,8 +435,7 @@ fn file_size(mut file: &File) -> i64 {
 #[cfg(unix)]
 fn close_swap(file: File) -> Result<(), SwapError> {
     use std::os::fd::IntoRawFd;
-    // SAFETY: `into_raw_fd` gives up the open descriptor, which is closed only here.
-    if unsafe { crate::ffi::libc_ext::close(file.into_raw_fd()) } < 0 {
+    if crate::upcalls::reovim_upcall_l2_fs_uv_close(file.into_raw_fd()) < 0 {
         return Err(SwapError::Close);
     }
     Ok(())

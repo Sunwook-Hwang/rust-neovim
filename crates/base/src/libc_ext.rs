@@ -764,6 +764,49 @@ impl Drop for IconvHandle {
     }
 }
 
+/// Linear non-null token for an open C `FILE *`, consumed once by `fclose` on drop.
+#[repr(transparent)]
+#[derive(Debug)]
+struct RawFile(core::ptr::NonNull<c_void>);
+
+/// Borrowed non-null C `FILE *` stream valid for `'a`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub struct FileStream<'a>(
+    core::ptr::NonNull<c_void>,
+    core::marker::PhantomData<&'a c_void>,
+);
+
+/// Owns an open C `FILE *` returned by `fopen` and closes it via `fclose` on drop.
+#[derive(Debug)]
+pub struct OwnedFile(Option<RawFile>);
+
+impl OwnedFile {
+    /// Opens `path` with C stdio `mode`, returning `None` on failure.
+    pub fn open(path: &core::ffi::CStr, mode: &core::ffi::CStr) -> Option<Self> {
+        fopen_owned(path.into(), mode.into()).map(|raw| Self(Some(raw)))
+    }
+
+    #[inline]
+    pub fn as_stream(&self) -> FileStream<'_> {
+        let raw = self.0.as_ref().expect("OwnedFile is open until drop").0;
+        FileStream(raw, core::marker::PhantomData)
+    }
+}
+
+impl Drop for OwnedFile {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.take() {
+            let _ = fclose_owned(file);
+        }
+    }
+}
+
+/// Process standard error as a borrowed [`FileStream`], or `None` if null.
+pub fn stderr_stream<'a>() -> Option<FileStream<'a>> {
+    core::ptr::NonNull::new(STDERR_FILE).map(|raw| FileStream(raw, core::marker::PhantomData))
+}
+
 /// Standard POSIX signal disposition (`SIG_DFL` or `SIG_IGN`) for [`signal`].
 #[cfg(unix)]
 #[repr(transparent)]
@@ -789,9 +832,16 @@ unsafe extern "C" {
     pub safe fn dup(fd: i32) -> i32;
     pub fn exit(status: i32) -> !;
     pub fn fclose(file: *mut c_void) -> i32;
+    #[link_name = "fclose"]
+    safe fn fclose_owned(file: RawFile) -> i32;
     pub fn fileno(stream: *mut c_void) -> i32;
     pub safe fn fmod(a: f64, b: f64) -> f64;
     pub fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    #[link_name = "fopen"]
+    safe fn fopen_owned(
+        path: crate::cstr_arg::CStrArg<'_>,
+        mode: crate::cstr_arg::CStrArg<'_>,
+    ) -> Option<RawFile>;
     pub fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
     pub fn fputs(text: *const u8, stream: *mut c_void) -> i32;
     pub fn free(ptr: *mut c_void);
@@ -841,6 +891,9 @@ unsafe extern "C" {
     pub fn setlocale(category: i32, locale: *const u8) -> *const u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     pub static stderr: *mut c_void;
+    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
+    safe static STDERR_FILE: *mut c_void;
     pub fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
     #[cfg_attr(windows, link_name = "_stricmp")]
     pub fn strcasecmp(a: *const u8, b: *const u8) -> i32;

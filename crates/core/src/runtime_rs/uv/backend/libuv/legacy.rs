@@ -21,7 +21,7 @@ pub use super::handles::process::{ChildIo, Command, ProcessHandle, text_addresse
 pub use super::terminal_output::TerminalOutput;
 pub use ffi::{
     uv_close as close_handle, uv_is_closing as handle_is_closing, uv_loop_init as init_loop,
-    uv_print_all_handles as print_all_handles, uv_run as run_loop, uv_spawn as spawn_process,
+    uv_print_all_handles as print_all_handles, uv_run as run_loop,
 };
 
 #[cfg(windows)]
