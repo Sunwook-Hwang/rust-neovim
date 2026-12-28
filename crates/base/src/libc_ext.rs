@@ -666,6 +666,8 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn gettimeofday(tv: *mut c_void, tz: *mut c_void) -> c_int;
     #[cfg(unix)]
+    pub fn getcwd(buf: *mut c_char, size: usize) -> *mut c_char;
+    #[cfg(unix)]
     pub fn chdir(path: *const c_char) -> c_int;
     #[cfg(unix)]
     pub safe fn getpid() -> c_int;
