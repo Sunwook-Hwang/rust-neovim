@@ -1768,7 +1768,9 @@ pub fn option_expand(index: i32, value: Option<&core::ffi::CStr>) -> Option<Vec<
         _ => None,
     };
     let value = value.or(current.as_deref())?;
-    if value.count_bytes() > PATH_CAPACITY {
+    if value.count_bytes() > PATH_CAPACITY
+        || crate::environment::expand::expands_to_itself(value.to_bytes(), PATH_CAPACITY)
+    {
         return None;
     }
     let escape = index == ids::K_OPT_TAGS || index == ids::K_OPT_PATH;

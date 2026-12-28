@@ -149,6 +149,14 @@ fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
     Some((consumed, len))
 }
 
+/// Whether [`expand_env_into`] gives `source` back as it is: no blank before it, nothing in it to
+/// expand and room for all of it in `capacity` bytes.
+pub fn expands_to_itself(source: &[u8], capacity: usize) -> bool {
+    source.len() < capacity
+        && !matches!(source, [b' ' | b'\t', ..])
+        && !source.iter().any(|byte| matches!(byte, b'$' | b'~' | b'`'))
+}
+
 /// Safe Rust expansion kernel writing into `dst` (up to `dst.len() - 1` bytes + NUL).
 /// `expand_env_esc()`: expands `source_with_nul` into `dst`, which gets a NUL; returns the length.
 pub fn expand_env_into(
@@ -211,6 +219,9 @@ pub fn expand_env_into(
 }
 
 pub(super) fn expand_env_bytes(src: &CStr, one: bool, capacity: usize) -> Vec<u8> {
+    if expands_to_itself(src.to_bytes(), capacity) {
+        return src.to_bytes().to_vec();
+    }
     let mut buf = vec![0u8; capacity.max(1)];
     let written = expand_env_into(src.to_bytes_with_nul(), &mut buf, false, one, None);
     buf.truncate(written);
@@ -285,7 +296,26 @@ pub use self::reovim_expand_env as expand_env;
 
 #[cfg(test)]
 mod tests {
-    use super::{HomeDirCache, escape_spaces_tabs};
+    use super::{HomeDirCache, escape_spaces_tabs, expand_env_into, expands_to_itself};
+
+    #[test]
+    fn text_without_anything_to_expand_is_given_back() {
+        for text in ["", "make -j4", "a\\ b,\\,c", "x \t", "\\", "한글 %f"] {
+            assert!(expands_to_itself(text.as_bytes(), 32));
+            let mut out = [1; 32];
+            let length = expand_env_into(
+                format!("{text}\0").as_bytes(),
+                &mut out,
+                true,
+                false,
+                Some(b"file:"),
+            );
+            assert_eq!(&out[..length], text.as_bytes());
+        }
+        for text in [" a", "\ta", "$A", "a ~", "`=1`", "0123456789"] {
+            assert!(!expands_to_itself(text.as_bytes(), 10));
+        }
+    }
 
     #[test]
     fn escape_spaces_tabs_escapes_only_whitespace() {
