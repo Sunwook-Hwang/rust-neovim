@@ -579,13 +579,15 @@ impl CompiledBody {
         reovim_base::editor_globals::set_key_typed(false);
         Some(body)
     }
+}
 
+impl crate::value::expr_types::BodyShell for CompiledBody {
     /// The part of running one statement before it, as `do_one_cmd` would. `run_post`
     /// then applies `do_cmdline`'s per-command rules and returns `true` when the body must
     /// stop or unwind to `:finally`.
     ///
     /// Main thread, between `begin` and `end`.
-    pub(crate) fn run_pre(&mut self) {
+    fn run_pre(&mut self) {
         commandline_native::add_depth(1);
         self.statement = Some(super::execution::CommandFrame::enter());
     }
@@ -593,7 +595,7 @@ impl CompiledBody {
     /// The part of `run` after the statement: `name` is the command name.
     ///
     /// Main thread, right after `run_pre` and the statement.
-    pub(crate) fn run_post(&mut self, name: &CStr) -> bool {
+    fn run_post(&mut self, name: &CStr) -> bool {
         if reovim_base::editor_globals::need_rethrow() {
             reovim_do_throw(&mut self.stack);
         }
@@ -626,7 +628,7 @@ impl CompiledBody {
     }
 
     /// `:try`: errors inside now convert to exceptions, also when ":silent!" runs the function.
-    pub(crate) fn enter_try(&mut self) {
+    fn enter_try(&mut self) {
         if self.stack.try_level == 0 {
             self.silent = reovim_base::editor_globals::emsg_silent();
             if self.silent != 0 {
@@ -638,15 +640,15 @@ impl CompiledBody {
     }
 
     /// Entering `:finally`: set the pending state aside so the clause runs clean.
-    pub(crate) fn enter_finally(&mut self) -> PendingTry {
+    fn enter_finally(&mut self) -> Box<dyn core::any::Any> {
         let thrown = reovim_base::editor_globals::did_throw();
         reovim_base::editor_globals::set_did_throw(false);
-        PendingTry {
+        Box::new(PendingTry {
             errors: reovim_base::editor_globals::take_did_emsg(),
             interrupted: reovim_base::editor_globals::take_got_int(),
             thrown,
             exception: current_exception(),
-        }
+        })
     }
 
     /// Leaving a `:try` region (errors in its `:finally` were still inside it). At
@@ -655,15 +657,14 @@ impl CompiledBody {
     /// `cleanup_conditionals` does. ":silent!" counts again from here on. Returns `true` when the
     /// body must stop.
     ///
-    /// # Safety
     /// Main thread, between `begin` and `end`, once per `enter_try`.
-    pub(crate) fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
+    fn leave_try(&mut self, pending: Option<Box<dyn core::any::Any>>, resume: bool) -> bool {
         self.stack.try_level -= 1;
         reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
         if self.stack.try_level == 0 && self.silent != 0 {
             reovim_base::editor_globals::set_emsg_silent(self.silent);
         }
-        if let Some(pending) = pending {
+        if let Some(pending) = pending.and_then(|pending| pending.downcast::<PendingTry>().ok()) {
             let own = reovim_base::editor_globals::did_emsg() != 0
                 || reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::did_throw();
@@ -685,7 +686,7 @@ impl CompiledBody {
     }
 
     /// Epilogue, as at the end of `do_cmdline` for a function body.
-    pub(crate) fn end(&mut self) {
+    fn end(&mut self) {
         reovim_base::editor_globals::set_trylevel(self.initial_try);
         reovim_do_errthrow(Some(&mut self.stack), Some(c"endfunction"));
         if reovim_base::editor_globals::trylevel() == 0 {

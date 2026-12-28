@@ -1,5 +1,5 @@
 //! Retired `eval.c` (`REOVIM_RUST_CORE`): the C file no longer compiles. Its 104 C entry
-//! points, its file-scope state (`eval_lavars_used`, `echo_hl_id`, the
+//! points, its file-scope state (`LOCALS_USED`, `echo_hl_id`, the
 //! timer map and id, the parser recursion counters) and the fifteen host
 //! tables it defined live here; `hosts.rs` holds the tables and the `static` C callbacks they
 //! name. Every entry point forwards to the same Rust kernel the C wrapper called, with the same
@@ -12,17 +12,23 @@ use crate::value::{List, Value};
 use core::ffi::c_void;
 
 thread_local! {
-    /// `bool *eval_lavars_used = NULL;`
-    static EVAL_LAVARS_USED: core::cell::Cell<*mut bool> =
-        const { core::cell::Cell::new(core::ptr::null_mut()) };
+    /// Whether the lambda whose body is parsed now names a variable of the function around it; `None`
+    /// outside of a lambda. nvim's `eval_lavars_used`.
+    static LOCALS_USED: core::cell::Cell<Option<bool>> = const { core::cell::Cell::new(None) };
     /// `int reovim_callback_depth = 0;` (named by `reovim_evaluator_host`).
     static REOVIM_CALLBACK_DEPTH: core::cell::Cell<i32> =
         const { core::cell::Cell::new(0) };
 }
 
+/// Whether the body of a lambda is parsed now.
 #[inline]
-pub fn eval_lavars_used_ptr() -> *mut *mut bool {
-    EVAL_LAVARS_USED.with(core::cell::Cell::as_ptr)
+pub(crate) fn notes_locals() -> bool {
+    LOCALS_USED.get().is_some()
+}
+
+/// Starts to note uses of local variables, notes one, or goes back to what was before.
+pub(crate) fn note_locals_for(used: Option<bool>) -> Option<bool> {
+    LOCALS_USED.replace(used)
 }
 
 /// How many callbacks run now.

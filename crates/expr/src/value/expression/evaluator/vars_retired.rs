@@ -490,10 +490,6 @@ pub mod var_runtime_host {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn locals_used() -> *mut *mut bool {
-        super::super::super::retired::eval_lavars_used_ptr()
-    }
-    #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
         c"E474: Invalid argument".as_ptr().cast()
     }

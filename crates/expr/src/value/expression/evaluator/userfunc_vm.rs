@@ -555,7 +555,6 @@ fn set_source_line(line: i32) {
 /// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
 #[inline(never)]
 pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
-    use compiled_body::{CompiledBody, PendingTry};
     if reovim_base::editor_globals::do_profiling() == 1
         || super::host_verbose() >= 12
         || reovim_base::editor_globals::debug_tick() != 0
@@ -574,8 +573,10 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
     if !super::parser::ParserRecurseGuard::fits(compiled.max_depth) {
         return false;
     }
-    let Some(mut body) = CompiledBody::begin(fc.state.level.get(), fp.flags.get() & FC_ABORT != 0)
-    else {
+    let Some(mut body) = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_body_begin(
+        fc.state.level.get(),
+        fp.flags.get() & FC_ABORT != 0,
+    ) else {
         return true;
     };
     let counter = if compiled.slots {
@@ -595,7 +596,7 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
         finally_pc: usize,
         end_line: i32,
         /// Set once its `:finally` is entered.
-        pending: Option<PendingTry>,
+        pending: Option<Box<dyn core::any::Any>>,
     }
     let mut tries: Vec<OpenTry> = Vec::new();
     let mut returning = false;
@@ -824,65 +825,5 @@ mod userfunc_vm_safe_tests {
         assert!(!has_unquoted_bar_or_heredoc(b"let s = \"a | b\""));
         assert!(has_unquoted_bar_or_heredoc(b"let lines =<< END"));
         assert!(!has_unquoted_bar_or_heredoc(b"let s = '=<<'"));
-    }
-}
-
-/// State-side handle on `reovim-command`'s `CompiledBody` (the `do_cmdline` shell around a
-/// compiled function body), driven through L4 command upcalls.
-mod compiled_body {
-    use crate::upcalls_l4_eval as up;
-    use core::ffi::{CStr, c_void};
-
-    pub(super) struct CompiledBody(*mut c_void);
-
-    /// Pending `:finally` state; dropping it without `leave_try` frees it.
-    pub(super) struct PendingTry(*mut c_void);
-
-    impl Drop for PendingTry {
-        fn drop(&mut self) {
-            // SAFETY: the handle came from `enter_finally` and was not consumed.
-            unsafe { up::reovim_upcall_l4e_cmd_body_pending_free(self.0) }
-        }
-    }
-
-    impl CompiledBody {
-        pub(super) fn begin(level: i32, aborts: bool) -> Option<Self> {
-            let body = up::reovim_upcall_l4e_cmd_body_begin(level, aborts);
-            (!body.is_null()).then_some(Self(body))
-        }
-
-        pub(super) fn run(&mut self, name: &CStr, f: impl FnOnce()) -> bool {
-            // SAFETY: live handle from `begin`; `name` is NUL-terminated.
-            unsafe {
-                up::reovim_upcall_l4e_cmd_body_run_pre(self.0);
-                f();
-                up::reovim_upcall_l4e_cmd_body_run_post(self.0, name.as_ptr().cast())
-            }
-        }
-
-        pub(super) fn enter_try(&mut self) {
-            // SAFETY: live handle from `begin`.
-            unsafe { up::reovim_upcall_l4e_cmd_body_enter_try(self.0) }
-        }
-
-        pub(super) fn enter_finally(&mut self) -> PendingTry {
-            // SAFETY: live handle from `begin`.
-            PendingTry(unsafe { up::reovim_upcall_l4e_cmd_body_enter_finally(self.0) })
-        }
-
-        pub(super) fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
-            let pending = pending.map_or(core::ptr::null_mut(), |p| {
-                let raw = p.0;
-                core::mem::forget(p);
-                raw
-            });
-            // SAFETY: live handle from `begin`; the command side takes `pending`.
-            unsafe { up::reovim_upcall_l4e_cmd_body_leave_try(self.0, pending, resume) }
-        }
-
-        pub(super) fn end(self) {
-            // SAFETY: live handle from `begin`; the command side frees it.
-            unsafe { up::reovim_upcall_l4e_cmd_body_end(self.0) }
-        }
     }
 }

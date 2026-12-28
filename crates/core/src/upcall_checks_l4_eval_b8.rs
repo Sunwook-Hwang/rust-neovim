@@ -30,14 +30,7 @@ r!(reovim_upcall_l4e_full_command_name, (&[u8]) -> Option<Vec<u8>>);
 r!(reovim_upcall_l4e_cmd_find_cmdline_var, (&[u8]) -> Option<usize>);
 r!(reovim_upcall_l4e_cmd_changedir_func, (Option<&core::ffi::CStr>, N) -> B);
 r!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (&core::ffi::CStr, N) -> N);
-r!(reovim_upcall_l4e_cmd_body_begin, (N, B) -> V);
-c!(reovim_upcall_l4e_cmd_body_run_pre, (V));
-c!(reovim_upcall_l4e_cmd_body_run_post, (V, U) -> B);
-c!(reovim_upcall_l4e_cmd_body_enter_try, (V));
-c!(reovim_upcall_l4e_cmd_body_enter_finally, (V) -> V);
-c!(reovim_upcall_l4e_cmd_body_leave_try, (V, V, B) -> B);
-c!(reovim_upcall_l4e_cmd_body_pending_free, (V));
-c!(reovim_upcall_l4e_cmd_body_end, (V));
+r!(reovim_upcall_l4e_cmd_body_begin, (N, B) -> Option<Box<dyn crate::value::expr_types::BodyShell>>);
 
 // Moved from `upcall_exports_l4.rs` (state) with `command`/`arglist`.
 r!(reovim_upcall_l4e_alist_exp, (&core::ffi::CStr, B) -> Option<reovim_base::found_names::FoundNames>);

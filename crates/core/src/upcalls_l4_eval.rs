@@ -103,13 +103,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
-    pub fn reovim_upcall_l4e_cmd_body_run_pre(a: V);
-    pub fn reovim_upcall_l4e_cmd_body_run_post(a: V, b: U) -> B;
-    pub fn reovim_upcall_l4e_cmd_body_enter_try(a: V);
-    pub fn reovim_upcall_l4e_cmd_body_enter_finally(a: V) -> V;
-    pub fn reovim_upcall_l4e_cmd_body_leave_try(a: V, b: V, c: B) -> B;
-    pub fn reovim_upcall_l4e_cmd_body_pending_free(a: V);
-    pub fn reovim_upcall_l4e_cmd_body_end(a: V);
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub safe fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
@@ -248,7 +241,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_x_dbg_check_skipped(
         command: &mut crate::value::ex_command::ExCommand<'_>,
     ) -> B;
-    pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
+    /// Starts a compiled function body; `None` when the call is too deep.
+    pub safe fn reovim_upcall_l4e_cmd_body_begin(
+        level: N,
+        aborts: B,
+    ) -> Option<Box<dyn crate::value::expr_types::BodyShell>>;
     /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
     pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
     /// The length of the `%`, `#` or `<cword>` that `text` starts with.
@@ -864,13 +861,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_check_arg_idx(LiveWindow<'_>);
-        reovim_upcall_l4e_cmd_body_end(V);
-        reovim_upcall_l4e_cmd_body_enter_finally(V) -> V;
-        reovim_upcall_l4e_cmd_body_enter_try(V);
-        reovim_upcall_l4e_cmd_body_leave_try(V, V, B) -> B;
-        reovim_upcall_l4e_cmd_body_pending_free(V);
-        reovim_upcall_l4e_cmd_body_run_post(V, U) -> B;
-        reovim_upcall_l4e_cmd_body_run_pre(V);
         reovim_upcall_l4e_cmd_can_abandon(LiveBuffer<'_>, B) -> B;
         reovim_upcall_l4e_cmd_changedir_func(*mut u8, N) -> B;
         reovim_upcall_l4e_cmd_check_nextcmd(*mut u8) -> *mut u8;

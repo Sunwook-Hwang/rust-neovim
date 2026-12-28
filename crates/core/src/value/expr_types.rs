@@ -3,9 +3,37 @@
 #![allow(non_upper_case_globals)]
 use crate::value::function::PartialFunction;
 use crate::value::*;
+use core::any::Any;
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use std::ffi::CString;
+
+/// What the command crate keeps for a compiled function body while it runs: the shell that `do_cmdline`
+/// is around a body that is read line by line. Drop it after `end`.
+pub trait BodyShell {
+    /// Before one statement.
+    fn run_pre(&mut self);
+    /// After the statement of the command `name`: whether the body must stop or unwind to `:finally`.
+    fn run_post(&mut self, name: &CStr) -> bool;
+    /// `:try`.
+    fn enter_try(&mut self);
+    /// `:finally`: the error, interrupt or exception that waits until the clause is done.
+    fn enter_finally(&mut self) -> Box<dyn Any>;
+    /// Leaves a `:try` region, with what `enter_finally` gave: whether the body must stop.
+    fn leave_try(&mut self, pending: Option<Box<dyn Any>>, resume: bool) -> bool;
+    /// The end of the body.
+    fn end(&mut self);
+}
+
+impl dyn BodyShell {
+    /// Runs `statement`, which stands for the command `name`: whether the body must stop or unwind.
+    #[inline]
+    pub fn run(&mut self, name: &CStr, statement: impl FnOnce()) -> bool {
+        self.run_pre();
+        statement();
+        self.run_post(name)
+    }
+}
 
 /// How an expression is read. A command is complete when its expression is: nothing asks for more
 /// lines.

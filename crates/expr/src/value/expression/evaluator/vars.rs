@@ -603,14 +603,13 @@ pub(super) fn note_local_use(text: LineText<'_>, length: usize) {
     let Some(name) = text.to_bytes().get(..length) else {
         return;
     };
-    // SAFETY: the flag is null or belongs to the lambda whose body is being parsed.
-    let Some(used) = (unsafe { (*retired::var_runtime_host::locals_used()).as_mut() }) else {
+    if !super::retired::notes_locals() {
         return;
-    };
+    }
     let in_call = scope_of(name)
         .is_some_and(|(scope, _)| scope.is_of(VarScope::Local) || scope.is_of(VarScope::Args));
     if in_call && find_variable(name, false).is_some() {
-        *used = true;
+        super::retired::note_locals_for(Some(true));
     }
 }
 /// `get_spellword()`: the word, valid until the next text made from a value, and the score of one item

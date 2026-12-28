@@ -197,23 +197,6 @@ impl Drop for OwnedXString {
     }
 }
 
-/// RAII guard that restores `*fn_host::local_usage()` on drop.
-struct LocalUsageGuard(*mut bool);
-
-impl LocalUsageGuard {
-    #[inline]
-    const fn new(saved: *mut bool) -> Self {
-        Self(saved)
-    }
-}
-
-impl Drop for LocalUsageGuard {
-    fn drop(&mut self) {
-        // SAFETY: Restores the saved `*fn_host::local_usage()` pointer.
-        unsafe { *fn_host::local_usage() = self.0 };
-    }
-}
-
 /// RAII guard for `emsg_skip` balanced increment/decrement.
 struct EmsgSkipGuard;
 
@@ -2696,9 +2679,6 @@ pub(super) fn get_lambda_tv(
     if probe.peek() != b'>' {
         return None;
     }
-    let uses_locals = core::cell::Cell::new(false);
-    // SAFETY: the slot is a main-thread static; the guard restores it before `uses_locals` ends.
-    let _local_guard = LocalUsageGuard::new(unsafe { *fn_host::local_usage() });
     cursor.advance_white(1);
     let Some(parsed) = get_function_args(cursor, b'-', evaluate, false, false) else {
         return Some(false);
@@ -2706,13 +2686,14 @@ pub(super) fn get_lambda_tv(
     if cursor.peek() != b'>' {
         return Some(false);
     }
-    if evaluate {
-        // SAFETY: as above.
-        unsafe { *fn_host::local_usage() = uses_locals.as_ptr() };
-    }
+    // The body of a lambda inside this one notes its names for that one only.
+    let outer = evaluate.then(|| super::retired::note_locals_for(Some(false)));
     cursor.advance_white(1);
     let start = *cursor;
-    if !super::skip_expression(&super::EvaluatorFrame::new(), cursor) {
+    let skipped = super::skip_expression(&super::EvaluatorFrame::new(), cursor);
+    let uses_locals =
+        outer.is_some_and(|outer| super::retired::note_locals_for(outer) == Some(true));
+    if !skipped {
         return Some(false);
     }
     let body = cursor.since(start);
@@ -2722,7 +2703,7 @@ pub(super) fn get_lambda_tv(
         return Some(false);
     }
     cursor.advance(1);
-    if evaluate && let Some(function) = new_lambda(parsed.args, body, uses_locals.get()) {
+    if evaluate && let Some(function) = new_lambda(parsed.args, body, uses_locals) {
         *result = Partial::new(function).into();
     }
     Some(true)
@@ -3390,9 +3371,9 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
                     break 'define;
                 };
                 TypvalMut::from_mut(value).clear();
-                value.set_payload(TypedPayload::Func(
-                    OwnedXString::from_bytes(key_bytes).into_raw(),
-                ));
+                value.set_payload(TypedPayload::Func(crate::value::duplicate_bytes(
+                    cstr_prefix_before_nul(key_bytes),
+                )));
                 flags |= FC_DICT;
             }
             if reovim_base::editor_globals::sandbox() != 0 {

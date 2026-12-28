@@ -41,23 +41,13 @@ macro_rules! e {
     };
 }
 
-/// Boxes a `CompiledBody` for the state-side handle; null when the call is too deep.
+/// Starts a compiled function body; `None` when the call is too deep.
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V {
-    match cm::commandline::CompiledBody::begin(level, aborts) {
-        Some(body) => Box::into_raw(body).cast(),
-        None => core::ptr::null_mut(),
-    }
-}
-
-/// `CompiledBody::leave_try` with a boxed (or null) pending state, consumed here.
-fn body_leave_try(body: V, pending: V, resume: B) -> B {
-    // SAFETY: `body` came from `body_begin`; non-null `pending` from `body_enter_finally`.
-    unsafe {
-        let pending = (!pending.is_null())
-            .then(|| *Box::from_raw(pending.cast::<cm::commandline::PendingTry>()));
-        (*body.cast::<cm::commandline::CompiledBody>()).leave_try(pending, resume)
-    }
+pub fn reovim_upcall_l4e_cmd_body_begin(
+    level: N,
+    aborts: B,
+) -> Option<Box<dyn crate::value::expr_types::BodyShell>> {
+    cm::commandline::CompiledBody::begin(level, aborts).map(|body| body as Box<_>)
 }
 
 // Moved with `command`/`arglist` from the L4 shims in reovim-state (upcall_exports_l4.rs).
@@ -310,10 +300,3 @@ pub fn reovim_upcall_l4e_cmd_changedir_func(new_dir: Option<&CStr>, scope: N) ->
 pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(name: &CStr, mode: N) -> N {
     cm::ex_docmd_retired::vim_mkdir_emsg(name, mode)
 }
-e!(reovim_upcall_l4e_cmd_body_run_pre, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).run_pre());
-e!(reovim_upcall_l4e_cmd_body_run_post, (a: V, b: U) -> B, (*a.cast::<cm::commandline::CompiledBody>()).run_post(core::ffi::CStr::from_ptr(b.cast())));
-e!(reovim_upcall_l4e_cmd_body_enter_try, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).enter_try());
-e!(reovim_upcall_l4e_cmd_body_enter_finally, (a: V) -> V, Box::into_raw(Box::new((*a.cast::<cm::commandline::CompiledBody>()).enter_finally())).cast());
-e_safe!(reovim_upcall_l4e_cmd_body_leave_try, (a: V, b: V, c: B) -> B, body_leave_try(a, b, c));
-e!(reovim_upcall_l4e_cmd_body_pending_free, (a: V), drop(Box::from_raw(a.cast::<cm::commandline::PendingTry>())));
-e!(reovim_upcall_l4e_cmd_body_end, (a: V), Box::from_raw(a.cast::<cm::commandline::CompiledBody>()).end());
