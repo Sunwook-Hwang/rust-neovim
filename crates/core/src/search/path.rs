@@ -5,7 +5,7 @@ use super::retired::{
 };
 use super::*;
 use crate::regex::{Match, Program};
-use crate::upcalls_l5_input as input;
+use crate::upcalls_l5_input;
 use core::ffi::CStr;
 use reovim_base::option_text::{OptionTextRef, StringOption};
 use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveWindow, buf, win};
@@ -181,7 +181,7 @@ pub fn find_pattern_in_path(
     let mut matched = Match::default();
     let mut include = Match::default();
     let mut define = Match::default();
-    if kind != 3 && kind != 2 && !input::reovim_upcall_l5i_compl_status_sol() {
+    if kind != 3 && kind != 2 && !upcalls_l5_input::reovim_upcall_l5i_compl_status_sol() {
         let pattern = build_path_pattern(pattern, whole);
         let pattern = rest(&pattern, 0);
         matched.ic = ignorecase_opt(
@@ -342,7 +342,7 @@ pub fn find_pattern_in_path(
                 let mut start = 0;
                 let mut hit = false;
                 if define.prog.is_none() || defined {
-                    if defined || input::reovim_upcall_l5i_compl_status_sol() {
+                    if defined || upcalls_l5_input::reovim_upcall_l5i_compl_status_sol() {
                         start = super::skip_ascii_blanks(&line, p);
                         hit = super::compare_prefix(
                             reovim_base::option_values::IGNORECASE.get(),
@@ -393,8 +393,8 @@ pub fn find_pattern_in_path(
                     found = true;
                     p = start;
                     'completion: {
-                        let adding = input::reovim_upcall_l5i_compl_status_adding();
-                        let compl_len = input::reovim_upcall_l5i_compl_len() as usize;
+                        let adding = upcalls_l5_input::reovim_upcall_l5i_compl_status_adding();
+                        let compl_len = upcalls_l5_input::reovim_upcall_l5i_compl_len() as usize;
                         if adding && rest(&line, p).count_bytes() >= compl_len {
                             p += compl_len;
                             if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
@@ -402,12 +402,13 @@ pub fn find_pattern_in_path(
                             ) {
                                 break 'completion;
                             }
-                            p += input::reovim_upcall_l5i_compl_find_word_start(
+                            p += upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(
                                 rest(&line, p).to_bytes(),
                             );
                         }
-                        p +=
-                            input::reovim_upcall_l5i_compl_find_word_end(rest(&line, p).to_bytes());
+                        p += upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(
+                            rest(&line, p).to_bytes(),
+                        );
                         let mut continuation = false;
                         let mut joined: Vec<u8> = Vec::new();
                         let mut text = &line[start..p];
@@ -432,10 +433,10 @@ pub fn find_pattern_in_path(
                             already = true;
                             let next = super::skip_ascii_blanks(&line, 0);
                             p = next;
-                            p += input::reovim_upcall_l5i_compl_find_word_start(
+                            p += upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(
                                 rest(&line, p).to_bytes(),
                             );
-                            p += input::reovim_upcall_l5i_compl_find_word_end(
+                            p += upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(
                                 rest(&line, p).to_bytes(),
                             );
                             if p > next {
@@ -447,7 +448,7 @@ pub fn find_pattern_in_path(
                                 break 'completion;
                             }
                         }
-                        let result = input::reovim_upcall_l5i_compl_add_infercase(
+                        let result = upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
                             text,
                             reovim_base::option_values::IGNORECASE.get(),
                             active.last().map(|file| file.name.to_bytes()),
@@ -582,7 +583,7 @@ pub fn find_pattern_in_path(
                 }
                 if define.prog.is_some()
                     || action != 5
-                    || input::reovim_upcall_l5i_compl_status_sol()
+                    || upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
                     || byte(&line, start) == 0
                     || byte(
                         &line,
@@ -595,9 +596,11 @@ pub fn find_pattern_in_path(
         }
         super::line_breakcheck();
         if action == 5 {
-            input::reovim_upcall_l5i_compl_check_keys(30, false);
+            upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
         }
-        if reovim_base::editor_globals::got_int() || input::reovim_upcall_l5i_compl_interrupted() {
+        if reovim_base::editor_globals::got_int()
+            || upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
+        {
             break;
         }
         while !already && let Some(last) = active.last_mut() {
@@ -636,7 +639,9 @@ pub fn find_pattern_in_path(
             });
         }
     } else if !found && action != 5 && !silent {
-        if reovim_base::editor_globals::got_int() || input::reovim_upcall_l5i_compl_interrupted() {
+        if reovim_base::editor_globals::got_int()
+            || upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
+        {
             super::search_error(super::SearchErrorKind::Interrupted);
         } else {
             emit(if kind == 2 {

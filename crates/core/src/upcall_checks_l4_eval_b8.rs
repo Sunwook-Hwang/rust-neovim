@@ -96,12 +96,7 @@ r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::
 c!(reovim_upcall_l4e_skip_cmd_arg, (*mut u8, B) -> *mut u8);
 c!(reovim_upcall_l4e_undo_cmdmod, (V));
 c!(reovim_upcall_l4e_write_secure, () -> B);
-const _: fn(
-    &core::ffi::CStr,
-    Option<&core::ffi::CStr>,
-    Option<&core::ffi::CStr>,
-    B,
-) -> std::ffi::CString = crate::upcalls_l4_eval::reovim_upcall_l4e_filter_command;
+r!(reovim_upcall_l4e_filter_command, (&core::ffi::CStr, Option<&core::ffi::CStr>, Option<&core::ffi::CStr>, B) -> std::ffi::CString);
 c!(reovim_upcall_l4e_cmd_autowrite_all, ());
 r!(reovim_upcall_l4e_eval_filename, (&core::ffi::CStr, B) -> Result<reovim_base::ex_scan::SpecialName, &'static core::ffi::CStr>);
 c!(reovim_upcall_l4e_cmd_is_loclist, (N) -> B);
