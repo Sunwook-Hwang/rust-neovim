@@ -94,7 +94,7 @@ pub fn reovim_env_init() {
 }
 
 /// Safe Rust environment variable unset helper.
-pub(crate) fn unsetenv_cstr(name: &CStr) -> bool {
+pub fn os_unsetenv(name: &CStr) -> bool {
     if name.to_bytes().is_empty() {
         return false;
     }
@@ -105,12 +105,6 @@ pub(crate) fn unsetenv_cstr(name: &CStr) -> bool {
         return false;
     }
     true
-}
-
-pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
-    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
-    if unsetenv_cstr(name_cstr) { 0 } else { -1 }
 }
 
 /// Sets the environment variable `name`, one that is there only with `overwrite`. The log says why when
@@ -128,7 +122,7 @@ pub fn os_setenv(name: &CStr, value: &CStr, overwrite: bool) -> bool {
                 return true;
             }
             if value.is_empty() {
-                return reovim_os_unsetenv(name_ptr) == 0;
+                return os_unsetenv(name);
             }
             if ["LC_ALL", "LANGUAGE", "LANG", "LC_MESSAGES"]
                 .iter()
@@ -169,7 +163,7 @@ pub unsafe extern "C" fn reovim_os_setenv(
 
 /// Removes `name` from the environment; `$VIM` and `$VIMRUNTIME` are found anew after that.
 pub fn vim_unsetenv(name: &CStr) {
-    unsetenv_cstr(name);
+    os_unsetenv(name);
     if name.to_bytes().eq_ignore_ascii_case(b"VIM") {
         reovim_base::editor_globals::set_didset_vim(false);
     } else if name.to_bytes().eq_ignore_ascii_case(b"VIMRUNTIME") {
@@ -210,9 +204,6 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
         }
     }
 }
-
-pub(crate) use reovim_os_getenv as os_getenv;
-pub(crate) use reovim_os_unsetenv as os_unsetenv;
 
 #[cfg(test)]
 mod tests {

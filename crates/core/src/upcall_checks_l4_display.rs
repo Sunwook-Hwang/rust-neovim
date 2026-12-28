@@ -1,7 +1,7 @@
 //! Compile-time signature verification for L4 `reovim-display` upcalls.
 use crate::upcalls_l4_display as decls;
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBufferMut;
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow};
 use reovim_display::upcall_exports as defs;
 
 type V = *mut c_void;
@@ -70,7 +70,7 @@ c!(
     (reovim_base::typed_refs::LiveBuffer<'_>)
 );
 c!(reovim_upcall_l4d_diff_invalidate, (V));
-c!(reovim_upcall_l4d_diff_win_options, (V, B));
+c!(reovim_upcall_l4d_diff_win_options, (LiveWindow<'_>, B));
 c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
 c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);

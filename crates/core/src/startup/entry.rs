@@ -49,10 +49,9 @@ use crate::{
     upcalls_l8_l9::reovim_upcall_l8_shada_read_everything as shada_read_everything,
     value::window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
 };
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use reovim_base::typed_refs::win;
-
-type Argv = *mut *mut c_char;
+use std::{ffi::CString, rc::Rc};
 
 use crate::options::option_retired::{c_set_init_2 as set_init_2, c_set_init_3 as set_init_3};
 use crate::upcalls_l2::reovim_upcall_l2_shorten_fnames as shorten_fnames;
@@ -129,158 +128,113 @@ fn can_prespawn_tui_server(args: &[&[u8]]) -> bool {
     true
 }
 
-unsafe fn prespawn_tui_server(params: &Params) -> bool {
-    // SAFETY: Caller passes `params` with valid OS `argv[0..argc]` C strings on the main thread.
-    unsafe {
-        if !host::entry_has_terminal() {
-            return false;
+fn prespawn_tui_server(args: &[CString]) -> bool {
+    let Some((name, rest)) = args.split_first() else {
+        return false;
+    };
+    let options: Vec<&[u8]> = rest.iter().map(|arg| arg.to_bytes()).collect();
+    if !host::entry_has_terminal() || !can_prespawn_tui_server(&options) {
+        return false;
+    }
+    let exepath = early::resolve_exepath(name);
+    reovim_base::editor_globals::set_ui_client_forward_stdin(
+        !reovim_base::editor_globals::stdin_isatty(),
+    );
+    let channel = ui_client_start_server(&exepath, args);
+    if channel == 0 {
+        return false;
+    }
+    reovim_base::editor_globals::set_ui_client_channel_id(channel);
+    host::startup_time_msg(c"ui client server spawned");
+    true
+}
+
+fn initialize(params: &mut Params) {
+    let args = Rc::clone(&params.args);
+    let arguments_from =
+        |first: usize| -> Vec<&CStr> { args[first..].iter().map(CString::as_c_str).collect() };
+    if !appname_is_valid() {
+        host::entry_stderr_text(c"$NVIM_APPNAME must be a name or relative path.\n");
+        std::process::exit(1);
+    }
+    if let Some(option) = args.get(1)
+        && option.to_bytes().eq_ignore_ascii_case(b"-ll")
+    {
+        if args.len() == 2 {
+            host::entry_missing_lua_arg(Some(option));
+            std::process::exit(1);
         }
-        let argc = params.argc as usize;
-        if argc == 0 || params.argv.is_null() {
-            return false;
-        }
-        let mut arg_slices: Vec<&[u8]> = Vec::with_capacity(argc.saturating_sub(1));
-        for idx in 1..argc {
-            let p = *params.argv.add(idx);
-            if p.is_null() {
-                return false;
-            }
-            arg_slices.push(CStr::from_ptr(p).to_bytes());
-        }
-        if !can_prespawn_tui_server(&arg_slices) {
-            return false;
-        }
-        let argv0 = *params.argv;
-        let exename = if argv0.is_null() {
-            c"nvim"
-        } else {
-            CStr::from_ptr(argv0)
-        };
-        let mut exepath = [0 as c_char; host::MAXPATHL];
-        early::resolve_exepath(exename, &mut exepath, true);
+        reovim_lua_run_script(&arguments_from(2));
+    }
+    super::init_startuptime(&args);
+    params.clean = args
+        .iter()
+        .skip(1)
+        .any(|arg| arg.to_bytes().eq_ignore_ascii_case(b"--clean"));
+    host::event_init();
+    super::check_and_set_isatty();
+    let prespawned = prespawn_tui_server(&args);
+    host::early_init(Some(params));
+    set_argv_var(&args);
+    scan::command_line_scan(params);
+    early::set_argf_var();
+    if !prespawned {
+        reovim_lua_init(&match params.lua_script {
+            Some((_, script)) => arguments_from(script),
+            None => Vec::new(),
+        });
+        host::startup_time_msg(c"init lua interpreter");
+    }
+}
+
+fn connect(params: &mut Params) -> bool {
+    if reovim_base::editor_globals::embedded_mode() && !host::entry_stdio_channel() {
+        std::process::abort();
+    }
+    let has_fname = host::entry_has_files() && early::get_fname().is_some();
+    if reovim_base::editor_globals::recoverymode() && !has_fname {
+        reovim_base::editor_globals::set_headless_mode(true);
+    }
+    let builtin = host::entry_has_terminal()
+        && !reovim_base::editor_globals::headless_mode()
+        && !reovim_base::editor_globals::embedded_mode()
+        && !reovim_base::editor_globals::silent_mode();
+    if let Some(index) = params.remote {
+        remote::remote_request(params, index, builtin);
+    }
+    if builtin && reovim_base::editor_globals::ui_client_channel_id() == 0 {
         reovim_base::editor_globals::set_ui_client_forward_stdin(
             !reovim_base::editor_globals::stdin_isatty(),
         );
-        let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, params.argv.cast());
+        let channel = ui_client_start_server(&host::entry_program_path(), &params.args);
         if channel == 0 {
-            return false;
+            host::entry_stderr_text(c"Failed to start Nvim server!\n");
+            host::os_exit(1);
         }
         reovim_base::editor_globals::set_ui_client_channel_id(channel);
-        host::startup_time_msg(c"ui client server spawned");
-        true
     }
-}
-
-unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
-    // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
-    unsafe {
-        let arguments_from = |first: i32| -> Vec<&CStr> {
-            (first..argc)
-                .map(|index| CStr::from_ptr(*argv.add(index as usize)))
-                .collect()
-        };
-        if !appname_is_valid() {
-            host::entry_stderr_text(c"$NVIM_APPNAME must be a name or relative path.\n");
-            std::process::exit(1);
-        }
-        if argc > 1
-            && CStr::from_ptr(*argv.add(1))
-                .to_bytes()
-                .eq_ignore_ascii_case(b"-ll")
-        {
-            if argc == 2 {
-                let arg1 = *argv.add(1);
-                host::entry_missing_lua_arg((!arg1.is_null()).then(|| CStr::from_ptr(arg1)));
-                std::process::exit(1);
-            }
-            reovim_lua_run_script(&arguments_from(2));
-        }
-        early::init_params(params, argc, argv);
-        super::init_startuptime(params.argc, params.argv.cast());
-        for i in 1..params.argc {
-            if CStr::from_ptr(*params.argv.add(i as usize))
-                .to_bytes()
-                .eq_ignore_ascii_case(b"--clean")
-            {
-                params.clean = true;
-                break;
-            }
-        }
-        host::event_init();
-        super::check_and_set_isatty();
-        let prespawned = prespawn_tui_server(params);
-        host::early_init(Some(params));
-        set_argv_var(argv.cast(), argc);
-        scan::command_line_scan(params);
-        early::set_argf_var();
-        if !prespawned {
-            reovim_lua_init(&match params.lua_arg0 {
-                first @ 1.. => arguments_from(first - 1),
-                _ => Vec::new(),
-            });
-            host::startup_time_msg(c"init lua interpreter");
-        }
+    if reovim_base::editor_globals::ui_client_channel_id() != 0 {
+        ui_client_run();
     }
-}
-
-unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> bool {
-    // SAFETY: Caller passes valid OS `argc`/`argv` and scanned `StartupParams` on the main thread.
-    unsafe {
-        if reovim_base::editor_globals::embedded_mode() && !host::entry_stdio_channel() {
-            std::process::abort();
-        }
-        let has_fname = host::entry_has_files() && early::get_fname().is_some();
-        if reovim_base::editor_globals::recoverymode() && !has_fname {
-            reovim_base::editor_globals::set_headless_mode(true);
-        }
-        let builtin = host::entry_has_terminal()
-            && !reovim_base::editor_globals::headless_mode()
-            && !reovim_base::editor_globals::embedded_mode()
-            && !reovim_base::editor_globals::silent_mode();
-        if params.remote != 0 {
-            let remote_idx = params.remote;
-            let server_addr = params.server_addr;
-            remote::remote_request(params, remote_idx, server_addr, argc, argv, builtin);
-        }
-        if builtin && reovim_base::editor_globals::ui_client_channel_id() == 0 {
-            reovim_base::editor_globals::set_ui_client_forward_stdin(
-                !reovim_base::editor_globals::stdin_isatty(),
-            );
-            let channel = ui_client_start_server(
-                host::entry_program_path().as_ptr().cast(),
-                params.argc as usize,
-                params.argv.cast(),
-            );
-            if channel == 0 {
-                host::entry_stderr_text(c"Failed to start Nvim server!\n");
-                host::os_exit(1);
-            }
-            reovim_base::editor_globals::set_ui_client_channel_id(channel);
-        }
-        if reovim_base::editor_globals::ui_client_channel_id() != 0 {
-            ui_client_run();
-        }
-        debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);
-        let address = params.listen_addr;
-        if let Err(error) = server::init((!address.is_null()).then(|| CStr::from_ptr(address))) {
-            diagnostics::mainerr(&error, None, None);
-        }
-        host::startup_time_msg(c"expanding arguments");
-        has_fname
+    debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);
+    if let Err(error) = server::init(params.listen_addr.as_deref()) {
+        diagnostics::mainerr(&error, None, None);
     }
+    host::startup_time_msg(c"expanding arguments");
+    has_fname
 }
 
 fn prepare_screen(params: &mut Params) -> bool {
     // SAFETY: Runs on the editor main thread during startup screen initialization.
     unsafe {
-        if params.diff_mode != 0 && params.window_count == -1 {
+        if params.diff_mode && params.window_count == -1 {
             params.window_count = 0;
         }
         reovim_base::editor_globals::adjust_redrawing_disabled(1);
         host::entry_unbuffer_stdout();
         reovim_base::editor_globals::set_full_screen(!reovim_base::editor_globals::silent_mode());
         win_init_size();
-        if params.diff_mode != 0 {
+        if params.diff_mode {
             host::entry_diff_first_window();
         }
         host::entry_set_message_row();
@@ -316,166 +270,152 @@ fn prepare_screen(params: &mut Params) -> bool {
     }
 }
 
-unsafe fn configure(params: &mut Params, has_fname: bool) {
-    // SAFETY: Caller passes scanned `StartupParams` on the main thread.
-    unsafe {
-        if super::edit_stdin_params(params) {
-            params.edit_type = EDIT_STDIN;
-        }
-        if !params.scriptin.is_null() && !open_scriptin(params.scriptin.cast()) {
+fn configure(params: &mut Params, has_fname: bool) {
+    if super::edit_stdin_params(params) {
+        params.edit_type = EDIT_STDIN;
+    }
+    if params
+        .scriptin
+        .as_deref()
+        .is_some_and(|name| !open_scriptin(name))
+    {
+        host::os_exit(2);
+    }
+    if let Some(scriptout) = &params.scriptout {
+        if !host::entry_open_script_output(scriptout, params.scriptout_append) {
+            host::entry_script_output_error(scriptout);
             host::os_exit(2);
         }
-        if !params.scriptout.is_null() {
-            let scriptout = CStr::from_ptr(params.scriptout);
-            if !host::entry_open_script_output(scriptout, params.scriptout_append) {
-                host::entry_script_output_error(scriptout);
-                host::os_exit(2);
-            }
-        }
-        reovim_lua_init_defaults();
-        host::startup_time_msg(c"init default mappings & autocommands");
-        let use_vimrc = (!params.use_vimrc.is_null()).then(|| CStr::from_ptr(params.use_vimrc));
-        let none = use_vimrc == Some(c"NONE");
-        if none {
-            reovim_base::option_values::LOADPLUGINS.set(params.clean);
-        }
-        commands::exe_pre_commands(params);
-        if !none || params.clean {
-            filetype_plugin_enable();
-        }
-        config::source_startup_scripts(use_vimrc);
-        if !none || params.clean {
-            filetype_maybe_enable();
-            syn_maybe_enable();
-        }
-        host::entry_mark_init();
-        load_plugins();
-        params.window_layout =
-            super::set_window_layout(params.diff_mode != 0, params.window_layout);
-        if reovim_base::editor_globals::recoverymode() && !has_fname {
-            host::entry_list_swap_files();
-            host::os_exit(0);
-        }
-        set_init_3();
-        host::startup_time_msg(c"inits 3");
-        if params.no_swap_file != 0 {
-            reovim_base::option_values::UPDATECOUNT.set(0);
-        }
-        if reovim_base::editor_globals::silent_mode() {
-            reovim_base::option_values::UPDATETIME.set(1);
-        }
-        if reovim_base::option_values::SHADA.first_byte() != 0 {
-            shada_read_everything(None, false, true);
-            host::startup_time_msg(c"reading ShaDa");
-        }
-        if host::entry_oldfiles_missing() {
-            host::entry_init_oldfiles();
-        }
-        buffers::handle_quickfix(
-            params.edit_type,
-            (!params.use_ef.is_null()).then(|| CStr::from_ptr(params.use_ef)),
-        );
     }
+    reovim_lua_init_defaults();
+    host::startup_time_msg(c"init default mappings & autocommands");
+    let use_vimrc = params.use_vimrc.clone();
+    let none = use_vimrc.as_deref() == Some(c"NONE");
+    if none {
+        reovim_base::option_values::LOADPLUGINS.set(params.clean);
+    }
+    commands::exe_pre_commands(params);
+    if !none || params.clean {
+        filetype_plugin_enable();
+    }
+    config::source_startup_scripts(use_vimrc.as_deref());
+    if !none || params.clean {
+        filetype_maybe_enable();
+        syn_maybe_enable();
+    }
+    host::entry_mark_init();
+    load_plugins();
+    params.window_layout = super::set_window_layout(params.diff_mode, params.window_layout);
+    if reovim_base::editor_globals::recoverymode() && !has_fname {
+        host::entry_list_swap_files();
+        host::os_exit(0);
+    }
+    set_init_3();
+    host::startup_time_msg(c"inits 3");
+    if params.no_swap_file {
+        reovim_base::option_values::UPDATECOUNT.set(0);
+    }
+    if reovim_base::editor_globals::silent_mode() {
+        reovim_base::option_values::UPDATETIME.set(1);
+    }
+    if reovim_base::option_values::SHADA.first_byte() != 0 {
+        shada_read_everything(None, false, true);
+        host::startup_time_msg(c"reading ShaDa");
+    }
+    if host::entry_oldfiles_missing() {
+        host::entry_init_oldfiles();
+    }
+    buffers::handle_quickfix(params.edit_type, params.use_ef.as_deref());
 }
 
-fn open_buffers(params: &mut Params, tag: Option<&CStr>) {
-    // SAFETY: Runs on the main thread during startup buffer open with a live window list.
-    unsafe {
-        reovim_base::editor_globals::set_starting(NO_BUFFERS);
-        reovim_base::editor_globals::set_no_wait_return(0);
-        if !reovim_base::editor_globals::exmode_active() {
-            reovim_base::editor_globals::set_msg_scroll(0);
-        }
-        if params.edit_type == EDIT_STDIN && !reovim_base::editor_globals::recoverymode() {
-            buffers::read_stdin();
-        }
-        setmouse();
-        host::entry_redraw_window();
-        reovim_base::editor_globals::set_no_wait_return(1);
-        windows::create_windows(params);
-        host::startup_time_msg(c"opening buffers");
-        host::entry_clear_swap_command();
-        if reovim_base::editor_globals::exmode_active() {
-            host::entry_last_line();
-        }
-        host::entry_buf_enter();
-        host::startup_time_msg(c"BufEnter autocommands");
-        setpcmark();
-        if params.edit_type == EDIT_QF {
-            host::entry_first_error();
-            host::startup_time_msg(c"jump to first error");
-        }
-        windows::edit_buffers(params);
-        if params.diff_mode != 0 {
-            for win_ref in reovim_base::live_state::windows() {
-                if win_ref.read(win::ARG_IDX_INVALID) == 0 {
-                    diff_win_options(win_ref.as_ptr(), true);
-                }
+fn open_buffers(params: &mut Params) {
+    reovim_base::editor_globals::set_starting(NO_BUFFERS);
+    reovim_base::editor_globals::set_no_wait_return(0);
+    if !reovim_base::editor_globals::exmode_active() {
+        reovim_base::editor_globals::set_msg_scroll(0);
+    }
+    if params.edit_type == EDIT_STDIN && !reovim_base::editor_globals::recoverymode() {
+        buffers::read_stdin();
+    }
+    setmouse();
+    host::entry_redraw_window();
+    reovim_base::editor_globals::set_no_wait_return(1);
+    windows::create_windows(params);
+    host::startup_time_msg(c"opening buffers");
+    host::entry_clear_swap_command();
+    if reovim_base::editor_globals::exmode_active() {
+        host::entry_last_line();
+    }
+    host::entry_buf_enter();
+    host::startup_time_msg(c"BufEnter autocommands");
+    setpcmark();
+    if params.edit_type == EDIT_QF {
+        host::entry_first_error();
+        host::startup_time_msg(c"jump to first error");
+    }
+    windows::edit_buffers(params);
+    if params.diff_mode {
+        for win_ref in reovim_base::live_state::windows() {
+            if win_ref.read(win::ARG_IDX_INVALID) == 0 {
+                diff_win_options(win_ref, true);
             }
         }
-        shorten_fnames(0);
-        buffers::handle_tag(tag);
-        if params.n_commands > 0 {
-            commands::exe_commands(params);
-        }
+    }
+    shorten_fnames(0);
+    buffers::handle_tag(params.tagname.as_deref());
+    if !params.commands.is_empty() {
+        commands::exe_commands(params);
     }
 }
 
 fn enter(luaf: Option<&CStr>, remote: bool) {
-    // SAFETY: Runs on the main thread entering the editor main loop.
-    unsafe {
-        reovim_base::editor_globals::set_starting(0);
-        reovim_base::editor_globals::set_redrawing_disabled(0);
-        host::entry_redraw_all();
-        reovim_base::editor_globals::set_no_wait_return(0);
-        do_autochdir();
-        host::entry_vim_enter();
-        host::startup_time_msg(c"VimEnter autocommands");
-        crate::allocation::release_startup_heap();
-        if remote {
-            do_autocmd_uienter_all();
-            host::startup_time_msg(c"UIEnter autocommands");
+    reovim_base::editor_globals::set_starting(0);
+    reovim_base::editor_globals::set_redrawing_disabled(0);
+    host::entry_redraw_all();
+    reovim_base::editor_globals::set_no_wait_return(0);
+    do_autochdir();
+    host::entry_vim_enter();
+    host::startup_time_msg(c"VimEnter autocommands");
+    crate::allocation::release_startup_heap();
+    if remote {
+        do_autocmd_uienter_all();
+        host::startup_time_msg(c"UIEnter autocommands");
+    }
+    set_reg_var(get_default_register_name());
+    if host::entry_scrollbound_diff() {
+        if let Some(curwin) = crate::value::window::host::curwin_live() {
+            update_topline(curwin);
         }
-        set_reg_var(get_default_register_name());
-        if host::entry_scrollbound_diff() {
-            if let Some(curwin) = crate::value::window::host::curwin_live() {
-                update_topline(curwin);
-            }
-            check_scrollbind(0, 0);
-            host::startup_time_msg(c"diff scrollbinding");
+        check_scrollbind(0, 0);
+        host::startup_time_msg(c"diff scrollbinding");
+    }
+    if reovim_base::editor_globals::restart_edit() != 0 {
+        host::entry_stuff_nop();
+    }
+    if host::entry_unnamed_clipboard() {
+        eval_has_provider(c"clipboard", false);
+    }
+    if let Some(luaf) = luaf {
+        reovim_base::editor_globals::set_msg_scroll(1);
+        let ok = reovim_lua_exec_file(luaf);
+        host::startup_time_msg(c"executing Lua -l script");
+        if reovim_base::editor_globals::msg_didout() {
+            crate::message::msg_putchar(i32::from(b'\n'));
+            reovim_base::editor_globals::set_msg_didout(false);
         }
-        if reovim_base::editor_globals::restart_edit() != 0 {
-            host::entry_stuff_nop();
-        }
-        if host::entry_unnamed_clipboard() {
-            eval_has_provider(c"clipboard".as_ptr().cast(), false);
-        }
-        if let Some(luaf) = luaf {
-            reovim_base::editor_globals::set_msg_scroll(1);
-            let ok = reovim_lua_exec_file(luaf);
-            host::startup_time_msg(c"executing Lua -l script");
-            if reovim_base::editor_globals::msg_didout() {
-                crate::message::msg_putchar(i32::from(b'\n'));
-                reovim_base::editor_globals::set_msg_didout(false);
-            }
-            super::getout(i32::from(!ok));
-        }
+        super::getout(i32::from(!ok));
     }
 }
 
-pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: &mut Params) {
+pub(super) fn main_entry(args: Rc<[CString]>) {
     crate::allocation::configure_startup_allocator();
-    // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
-    unsafe {
-        initialize(argc, argv, params);
-        let has_fname = connect(argc, argv, params);
-        let remote = prepare_screen(params);
-        configure(params, has_fname);
-        let tag = (!params.tagname.is_null()).then(|| CStr::from_ptr(params.tagname));
-        let luaf = (!params.luaf.is_null()).then(|| CStr::from_ptr(params.luaf));
-        open_buffers(params, tag);
-        enter(luaf, remote);
-    }
+    let mut params = Params::new(args);
+    initialize(&mut params);
+    let has_fname = connect(&mut params);
+    let remote = prepare_screen(&mut params);
+    configure(&mut params, has_fname);
+    open_buffers(&mut params);
+    enter(params.lua_script.as_ref().map(|(file, _)| &**file), remote);
 }
 
 #[cfg(test)]

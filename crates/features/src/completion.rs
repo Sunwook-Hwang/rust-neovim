@@ -5544,7 +5544,7 @@ safe_export!(reovim_command_line_handle_key, (line:&CommandLine,state:*mut c_voi
                 return reovim_command_line_not_changed(line,state);
             }
             10 => { return reovim_command_line_not_changed(line,state); }
-            11 => { reovim_cmdline_paste(if crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(c"clipboard".as_ptr().cast(),false) { b'*' as i32 } else { 0 },true,true);redraw_command_line(line);return reovim_command_line_changed(line,state); }
+            11 => { reovim_cmdline_paste(if crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(c"clipboard",false) { b'*' as i32 } else { 0 },true,true);redraw_command_line(line);return reovim_command_line_changed(line,state); }
             12..=14 => {
                 if action==12 && state_load::<bool>(state,10) { return reovim_command_line_not_changed(line,state); }
                 if action!=14 && line.mouse_used.get().is_some() && reovim_base::editor_globals::mouse_row()<reovim_base::editor_globals::cmdline_row() { line.mouse_used.set(Some(true));return 0; }

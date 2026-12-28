@@ -10,7 +10,7 @@ pub mod runtime;
 pub mod stdpaths;
 #[cfg(windows)]
 pub use access::reovim_restore_env_var;
-pub use access::{reovim_env_init, reovim_os_unsetenv};
+pub use access::{os_unsetenv, reovim_env_init};
 pub use access::{reovim_os_env_exists, reovim_os_getenv};
 pub use expand::reovim_expand_env;
 pub use identity::reovim_os_get_pid;

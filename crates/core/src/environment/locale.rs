@@ -96,10 +96,6 @@ use crate::ffi::libc_ext::setlocale;
 
 use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
 
-fn time_msg(mesg: &CStr, start: Option<u64>) {
-    crate::upcalls_features::reovim_upcall_feat_prof_time_msg(mesg, start);
-}
-
 pub(crate) fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
     // SAFETY: Querying `setlocale(category, NULL)` on the main thread has no memory preconditions
     // and returns null or a valid NUL-terminated C string that remains live while `f` runs.
@@ -183,7 +179,7 @@ pub fn init_locale() {
     unsafe { setlocale(LC_ALL, c"".as_ptr().cast()) };
     numeric_c();
     if reovim_base::editor_globals::startup_is_timed() {
-        time_msg(c"locale set", None);
+        crate::upcalls_features::reovim_upcall_feat_prof_time_msg(c"locale set", None);
     }
 }
 

@@ -237,7 +237,7 @@ pub use super::{
         reovim_diff_redraw as diff_redraw, reovim_diff_update_line as diff_update_line,
     },
     update::reovim_ex_diffupdate as update_diffs,
-    windows::{reovim_diff_win_options as diff_win_options, reovim_ex_diffsplit as ex_diffsplit},
+    windows::{diff_win_options, reovim_ex_diffsplit as ex_diffsplit},
 };
 
 pub use windows::reovim_ex_diffthis as ex_diffthis;

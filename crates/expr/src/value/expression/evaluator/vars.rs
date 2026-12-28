@@ -702,7 +702,7 @@ fn init_start_reason(index: i32) {
         set_vim_string(index, Some(reason));
     }
     // SAFETY: the name is a literal, and no other thread runs yet.
-    unsafe { crate::environment::reovim_os_unsetenv(c"__NVIM_STARTREASON".as_ptr().cast()) };
+    crate::environment::os_unsetenv(c"__NVIM_STARTREASON");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

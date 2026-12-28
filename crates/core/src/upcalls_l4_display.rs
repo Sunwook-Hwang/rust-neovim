@@ -2,7 +2,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use core::ffi::c_void;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow};
 
 type V = *mut c_void;
 type N = i32;
@@ -12,7 +12,7 @@ type B = bool;
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_diff_buf_add(buf: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l4d_diff_invalidate(buf: V);
-    pub fn reovim_upcall_l4d_diff_win_options(wp: V, addbuf: B);
+    pub safe fn reovim_upcall_l4d_diff_win_options(wp: LiveWindow<'_>, addbuf: B);
     pub safe fn reovim_upcall_l4d_diff_internal() -> N;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
@@ -141,7 +141,7 @@ mod link_test_stubs {
         reovim_upcall_l2_diff_xdiff_out(N, N, N, N, V) -> N;
         reovim_upcall_l4d_diff_buf_add(LiveBuffer<'_>);
         reovim_upcall_l4d_diff_invalidate(V);
-        reovim_upcall_l4d_diff_win_options(V, B);
+        reovim_upcall_l4d_diff_win_options(LiveWindow<'_>, B);
         reovim_upcall_l4d_diff_internal() -> N;
         reovim_upcall_l4d_diff_update_line(N);
         reovim_upcall_l4d_diff_infold(V, N) -> B;

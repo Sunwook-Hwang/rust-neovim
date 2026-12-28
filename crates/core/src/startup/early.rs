@@ -1,19 +1,17 @@
 //! Process, option and argument-list initialization.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{main_retired as host, params::StartupParams};
+use super::main_retired as host;
 use crate::{
-    allocation::xfree,
     environment::{
-        access::{os_getenv, os_unsetenv},
+        access::{getenv_bytes, os_unsetenv},
         home::init_homedir,
         identity::os_hint_priority,
         locale::{init_locale, set_lang_var},
     },
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
-    paths::{native::path_tail_slice, retired::entry_path_guess_exepath},
-    text::xstrlcpy,
+    paths::{native::path_tail_slice, retired::guess_exepath},
     upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
     upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
     upcalls_l4_eval::{
@@ -22,9 +20,9 @@ use crate::{
         reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
         reovim_upcall_l4e_v_set_text as set_vim_var_text,
     },
-    value::{headers::reovim_header_list_lock, window::frame::direct::win_alloc_first},
+    value::window::frame::direct::win_alloc_first,
 };
-use core::ffi::{c_char, c_int};
+use core::ffi::CStr;
 
 use crate::logging::file::log_init;
 use crate::options::option_retired::c_set_init_1 as set_init_1;
@@ -33,7 +31,7 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_norma
 use reovim_base::arglist::Args;
 use std::ffi::CString;
 
-pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
+pub(super) fn early_init(clean: bool, argv0: Option<&CStr>) {
     os_hint_priority();
     crate::value::execution_stack::push(crate::value::execution_stack::Kind::Top, None, 0);
     eval_init();
@@ -55,39 +53,27 @@ pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
     qf_init_stack();
 }
 
-pub(super) fn resolve_exepath(
-    exename: &core::ffi::CStr,
-    exepath: &mut [c_char; host::MAXPATHL],
-    unset_launcher: bool,
-) {
-    // SAFETY: `exename` is a valid NUL-terminated CStr; `exepath` is a writable `MAXPATHL` buffer.
-    unsafe {
-        let path = exepath.as_mut_ptr();
-        let capacity = exepath.len();
-        let key = c"REOVIM_PORTABLE_LAUNCHER";
-        let launcher = os_getenv(key.as_ptr().cast());
-        if !launcher.is_null() && *launcher != 0 {
-            xstrlcpy(path.cast(), launcher, capacity);
-            if unset_launcher {
-                os_unsetenv(key.as_ptr().cast());
-            }
-        } else if let Ok(found) = crate::runtime_rs::uv::os::exepath() {
-            let found = found.iter().take(capacity - 1).chain(&[0]);
-            for (to, from) in exepath.iter_mut().zip(found) {
-                *to = *from as c_char;
-            }
-        } else {
-            entry_path_guess_exepath(exename.as_ptr().cast(), path.cast(), capacity);
-        }
-        xfree(launcher.cast());
-    }
+/// The path of this program, which was started as `exename`.
+pub(super) fn resolve_exepath(exename: &CStr) -> CString {
+    let launcher = getenv_bytes(c"REOVIM_PORTABLE_LAUNCHER");
+    let mut path = if let Some(launcher) = launcher {
+        os_unsetenv(c"REOVIM_PORTABLE_LAUNCHER");
+        launcher
+    } else if let Ok(found) = crate::runtime_rs::uv::os::exepath() {
+        found
+    } else {
+        let mut guess = [0; host::MAXPATHL];
+        guess_exepath(exename, &mut guess);
+        guess.to_vec()
+    };
+    let end = path.iter().position(|&b| b == 0).unwrap_or(path.len());
+    path.truncate(end.min(host::MAXPATHL - 1));
+    CString::new(path).unwrap_or_default()
 }
 
-fn init_path(exename: &core::ffi::CStr) {
-    let mut exepath = [0 as c_char; host::MAXPATHL];
-    resolve_exepath(exename, &mut exepath, true);
-    let exepath = exepath.map(|byte| byte as u8);
-    set_vim_var_text(host::VV_PROGPATH, Some(&exepath));
+fn init_path(exename: &CStr) {
+    let exepath = resolve_exepath(exename);
+    set_vim_var_text(host::VV_PROGPATH, Some(exepath.to_bytes()));
     set_vim_var_text(host::VV_PROGNAME, Some(path_tail_slice(exename.to_bytes())));
 }
 
@@ -97,21 +83,11 @@ pub(super) fn get_fname() -> Option<CString> {
 }
 
 pub(super) fn set_argf_var() {
-    let list = crate::value::List::alloc_new(-3);
+    let mut list = crate::value::owned::OwnedList::new();
     for argument in Args::global().arguments().iter() {
         let name = crate::paths::native::full_name_text(&argument.shown_name(), false);
         list.append_text(Some(&name));
     }
-    // SAFETY: the list is new and only this function has it.
-    unsafe {
-        reovim_header_list_lock(core::ptr::from_mut(list).cast(), 2, false);
-        set_vim_var(
-            host::VV_ARGF,
-            crate::value::owned::OwnedList::share(list).into(),
-        );
-    }
-}
-
-pub(super) fn init_params(params: &mut StartupParams, argc: c_int, argv: *mut *mut c_char) {
-    *params = StartupParams::for_argv(argc, argv);
+    list.lock = 2;
+    set_vim_var(host::VV_ARGF, list.into());
 }

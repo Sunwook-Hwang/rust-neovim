@@ -2,7 +2,6 @@
 
 use crate::storage::upcall_exports as defs;
 use crate::upcalls_l2_storage as decls;
-use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
@@ -140,10 +139,7 @@ check_upcall_l2s!(
     reovim_upcall_l2s_ml_loads_again,
     extern "C-unwind" fn(&mut LiveBufferMut<'_>)
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_recover_names,
-    unsafe fn(*mut u8, bool, *mut List, i32, *mut *mut u8) -> i32
-);
+check_upcall_l2s!(reovim_upcall_l2s_list_swap_files, fn());
 check_upcall_l2s!(
     reovim_upcall_l2s_append_line_bytes,
     fn(LiveBuffer<'_>, i32, &mut Vec<u8>)

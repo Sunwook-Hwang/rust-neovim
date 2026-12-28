@@ -136,10 +136,12 @@ check_upcall_ev!(
     reovim_upcall_ev_ch_job_start_native,
     (*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void
 );
-check_upcall_ev!(reovim_upcall_ev_ch_from_stdio_native, (bool, Reader, *mut *const u8) -> u64);
+const _: fn(bool, Reader) -> Result<u64, &'static core::ffi::CStr> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_from_stdio_native;
 check_upcall_ev!(reovim_upcall_ev_ch_info_native, (u64, Option<&mut Arena>) -> ApiDict);
 check_upcall_ev!(reovim_upcall_ev_ch_all_info_native, (Option<&mut Arena>) -> Array);
-check_upcall_ev!(reovim_upcall_ev_ch_connect, (bool, *const u8, bool, Reader, i32, *mut *const u8) -> u64);
+const _: fn(bool, &core::ffi::CStr, bool, Reader, i32) -> Result<u64, &'static core::ffi::CStr> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_connect;
 check_upcall_ev!(reovim_upcall_ev_rpc_send_event, (u64, *const u8, Array) -> bool);
 check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject);
 const _: fn(u64, std::rc::Rc<Vec<u8>>) -> bool =

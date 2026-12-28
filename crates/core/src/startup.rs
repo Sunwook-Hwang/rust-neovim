@@ -15,9 +15,12 @@ mod scan;
 mod windows;
 
 pub(crate) use crate::event::lifecycle::leave::getout;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_time_init as time_init, reovim_upcall_l4e_time_start as time_start,
+};
 
-use core::ffi::{c_char, c_int};
-use core::slice;
+use core::ffi::c_int;
+use std::ffi::CString;
 
 fn parse_number_arg(bytes: &[u8], index: &mut usize, default: c_int) -> c_int {
     let start = *index;
@@ -47,7 +50,7 @@ fn edit_stdin(
     text: bool,
     tty: bool,
     edit_type: c_int,
-    scriptin: *const c_char,
+    scriptin: bool,
 ) -> bool {
     explicit
         || (!headless
@@ -55,7 +58,7 @@ fn edit_stdin(
             && (!exmode || text)
             && !tty
             && edit_type <= 2
-            && scriptin.is_null())
+            && !scriptin)
 }
 
 fn edit_stdin_params(p: &params::StartupParams) -> bool {
@@ -68,7 +71,7 @@ fn edit_stdin_params(p: &params::StartupParams) -> bool {
         p.input_istext,
         reovim_base::editor_globals::stdin_isatty(),
         p.edit_type,
-        p.scriptin,
+        p.scriptin.is_some(),
     )
 }
 
@@ -84,33 +87,22 @@ fn set_window_layout(diff: bool, layout: c_int) -> c_int {
     }
 }
 
-unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
-    if argc < 3 {
+fn init_startuptime(args: &[CString]) {
+    if args.len() < 3 {
         return;
     }
-    // SAFETY: Caller passes valid OS `argv[0..argc]` NUL-terminated C strings.
-    unsafe {
-        let args = slice::from_raw_parts(argv.add(1), argc as usize - 1);
-        // Both upstream scans omit the final argument, even for --embed.
-        let mut options = args.windows(2);
-        let embedded = options.clone().any(|pair| {
-            core::ffi::CStr::from_ptr(pair[0])
-                .to_bytes()
-                .eq_ignore_ascii_case(b"--embed")
-        });
-        if let Some(pair) = options.find(|pair| {
-            core::ffi::CStr::from_ptr(pair[0])
-                .to_bytes()
-                .eq_ignore_ascii_case(b"--startuptime")
-        }) {
-            let role = if embedded {
-                c"Embedded"
-            } else {
-                c"Primary (or UI client)"
-            };
-            main_retired::time_init(core::ffi::CStr::from_ptr(pair[1]), role);
-            main_retired::time_start(c"--- NVIM STARTING ---");
-        }
+    let is = |arg: &CString, name: &[u8]| arg.to_bytes().eq_ignore_ascii_case(name);
+    // Both upstream scans omit the final argument, even for --embed.
+    let mut options = args[1..].windows(2);
+    let embedded = options.clone().any(|pair| is(&pair[0], b"--embed"));
+    if let Some(pair) = options.find(|pair| is(&pair[0], b"--startuptime")) {
+        let role = if embedded {
+            c"Embedded"
+        } else {
+            c"Primary (or UI client)"
+        };
+        time_init(&pair[1], role);
+        time_start(c"--- NVIM STARTING ---");
     }
 }
 
@@ -124,7 +116,6 @@ fn check_and_set_isatty() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ptr;
 
     #[test]
     fn window_counts_leave_the_next_option_letter_unconsumed() {
@@ -146,21 +137,21 @@ mod tests {
                 explicit, false, embedded, fd, false, false, tty, edit_type, script,
             )
         };
-        assert!(decision(true, true, -1, true, 4, c"-".as_ptr()));
-        assert!(decision(false, true, 1, false, 2, ptr::null()));
-        assert!(!decision(false, true, 0, false, 2, ptr::null()));
-        assert!(!decision(false, false, -1, true, 2, ptr::null()));
-        assert!(!decision(false, false, -1, false, 3, ptr::null()));
-        assert!(!decision(false, false, -1, false, 2, c"-".as_ptr()));
+        assert!(decision(true, true, -1, true, 4, true));
+        assert!(decision(false, true, 1, false, 2, false));
+        assert!(!decision(false, true, 0, false, 2, false));
+        assert!(!decision(false, false, -1, true, 2, false));
+        assert!(!decision(false, false, -1, false, 3, false));
+        assert!(!decision(false, false, -1, false, 2, true));
     }
 
     #[test]
     fn startup_params_shortmess_and_remote_keys_are_safe() {
-        let params = params::StartupParams::for_argv(3, ptr::null_mut());
-        assert_eq!(params.argc, 3);
+        let params = params::StartupParams::new([c"rvim".to_owned()].into());
+        assert_eq!(params.args.len(), 1);
         assert_eq!(params.use_debug_break_level, -1);
         assert_eq!(params.window_count, -1);
-        assert_eq!(params.lua_arg0, -1);
+        assert!(params.lua_script.is_none());
         assert!(!params.clean);
 
         assert_eq!(

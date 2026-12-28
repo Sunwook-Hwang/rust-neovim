@@ -3,7 +3,7 @@ use super::socket::{ADDRESS_SIZE, Listener};
 use crate::runtime_rs::uv::legacy::StreamHandle;
 use crate::{
     environment::{
-        access::{env_exists, getenv_bytes, unsetenv_cstr},
+        access::{env_exists, getenv_bytes, os_unsetenv},
         identity::os_get_pid,
         stdpaths,
     },
@@ -259,7 +259,7 @@ pub(crate) fn init(endpoint: Option<&CStr>) -> Result<(), CString> {
         ))
     };
     if env_exists(c"NVIM_LISTEN_ADDRESS", false) {
-        let _ = unsetenv_cstr(c"NVIM_LISTEN_ADDRESS");
+        let _ = os_unsetenv(c"NVIM_LISTEN_ADDRESS");
     }
     answer
 }

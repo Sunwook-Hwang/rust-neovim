@@ -16,6 +16,19 @@ use reovim_base::typed_refs::LiveBuffer;
 
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Opens the channel of the standard input and output.
+    pub safe fn reovim_upcall_ev_ch_from_stdio_native(
+        rpc_mode: bool,
+        out: Reader,
+    ) -> Result<u64, &'static core::ffi::CStr>;
+    /// Opens a channel to the server at `address`, within `timeout` milliseconds.
+    pub safe fn reovim_upcall_ev_ch_connect(
+        tcp: bool,
+        address: &core::ffi::CStr,
+        rpc: bool,
+        on_output: Reader,
+        timeout: i32,
+    ) -> Result<u64, &'static core::ffi::CStr>;
     pub safe fn reovim_autocmd_fire(request: AutoEvent<'_>) -> bool;
     pub safe fn reovim_autocmd_fire_command(
         request: AutoEvent<'_>,
@@ -160,21 +173,8 @@ unsafe extern "C-unwind" {
         env: crate::value::DictHandle,
         status: *mut i64,
     ) -> *mut c_void;
-    pub fn reovim_upcall_ev_ch_from_stdio_native(
-        rpc_mode: bool,
-        out: Reader,
-        error: *mut *const u8,
-    ) -> u64;
     pub safe fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict;
     pub safe fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array;
-    pub fn reovim_upcall_ev_ch_connect(
-        tcp: bool,
-        address: *const u8,
-        rpc: bool,
-        on_output: Reader,
-        timeout: i32,
-        error: *mut *const u8,
-    ) -> u64;
     pub fn reovim_upcall_ev_rpc_send_event(id: u64, name: *const u8, args: Array) -> bool;
     pub fn reovim_upcall_ev_rpc_send_call(
         id: u64,
@@ -247,6 +247,21 @@ unsafe extern "Rust" {
 mod test_stubs {
     use super::*;
     use core::ptr;
+    pub fn reovim_upcall_ev_ch_from_stdio_native(
+        _: bool,
+        _: Reader,
+    ) -> Result<u64, &'static core::ffi::CStr> {
+        Err(c"")
+    }
+    pub fn reovim_upcall_ev_ch_connect(
+        _: bool,
+        _: &core::ffi::CStr,
+        _: bool,
+        _: Reader,
+        _: i32,
+    ) -> Result<u64, &'static core::ffi::CStr> {
+        Err(c"")
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_has_autocmd(
@@ -384,10 +399,8 @@ mod test_stubs {
         reovim_upcall_ev_ch_terminal_alloc_native(*mut c_void, *mut c_void);
         reovim_upcall_ev_ch_send_native(u64, *mut u8, usize, bool, *mut *const u8) -> usize;
         reovim_upcall_ev_ch_job_start_native(*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void;
-        reovim_upcall_ev_ch_from_stdio_native(bool, Reader, *mut *const u8) -> u64;
         reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
         reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
-        reovim_upcall_ev_ch_connect(bool, *const u8, bool, Reader, i32, *mut *const u8) -> u64;
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
         reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject;
     }

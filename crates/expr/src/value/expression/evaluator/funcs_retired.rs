@@ -104,7 +104,7 @@ pub mod native {
     pub(crate) use crate::storage::memline::native::ml_get;
     pub(crate) use crate::storage::memline::native::ml_get_len;
     pub(crate) use crate::storage::memline::native::ml_get_pos;
-    pub(crate) use crate::storage::memline::native::recover_names;
+    pub(crate) use crate::storage::memline::native::swap_files;
     pub(crate) use crate::storage::memline::native::swapfile_dict;
     pub(crate) use crate::text::case_compare::strcasecmp;
     pub(crate) use crate::text::case_compare::strncasecmp;

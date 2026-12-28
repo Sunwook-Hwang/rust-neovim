@@ -14,19 +14,16 @@ pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mu
     super::eval_to_owned_string(&super::EvaluatorFrame::new(), source, join, simple)
 }
 
-pub(crate) fn set_argv_var(argv: &[*mut u8]) {
-    // SAFETY: `argv` contains valid NUL-terminated C strings on the editor main thread.
-    unsafe {
-        let mut list = crate::value::owned::OwnedList::with_capacity(argv.len() as isize);
-        list.lock = 2;
-        for (at, &arg) in argv.iter().enumerate() {
-            list.append_text((!arg.is_null()).then(|| core::ffi::CStr::from_ptr(arg.cast())));
-            if let Some(value) = list.items.get_mut(at) {
-                value.lock = 2;
-            }
+pub(crate) fn set_argv_var(args: &[std::ffi::CString]) {
+    let mut list = crate::value::owned::OwnedList::with_capacity(args.len() as isize);
+    list.lock = 2;
+    for (at, arg) in args.iter().enumerate() {
+        list.append_text(Some(arg));
+        if let Some(value) = list.items.get_mut(at) {
+            value.lock = 2;
         }
-        set_vim_var(ARGV_INDEX, list.into());
     }
+    set_vim_var(ARGV_INDEX, list.into());
 }
 
 pub(crate) fn is_luafunc(partial: *mut Partial) -> bool {

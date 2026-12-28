@@ -286,9 +286,15 @@ pub mod direct {
         }
     }
 
-    pub unsafe fn eval_has_provider(feature: *const u8, throw_fast: bool) -> bool {
-        // SAFETY: Caller satisfies `reovim_provider_has` main-thread contract.
-        unsafe { reovim_provider_has(crate::host_tables::provider(), feature, throw_fast) }
+    pub fn eval_has_provider(feature: &core::ffi::CStr, throw_fast: bool) -> bool {
+        // SAFETY: the host table is a constant and `feature` a C string.
+        unsafe {
+            reovim_provider_has(
+                crate::host_tables::provider(),
+                feature.as_ptr().cast(),
+                throw_fast,
+            )
+        }
     }
 }
 

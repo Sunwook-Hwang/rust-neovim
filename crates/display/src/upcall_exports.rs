@@ -4,7 +4,7 @@
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use core::ffi::c_void;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow};
 
 type V = *mut c_void;
 type CV = *const c_void;
@@ -54,7 +54,7 @@ e!(reovim_upcall_l2_diff_xdiff_out, (sa: N, ca: N, sb: N, cb: N, priv_: V) -> N,
 // L4 display (`diff`) upcall exports.
 e!(safe reovim_upcall_l4d_diff_buf_add, (buf: LiveBuffer<'_>), crate::diff::retired::diff_buf_add(buf));
 e!(safe reovim_upcall_l4d_diff_invalidate, (buf: V), crate::diff::retired::diff_invalidate(buf));
-e!(reovim_upcall_l4d_diff_win_options, (wp: V, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
+e!(safe reovim_upcall_l4d_diff_win_options, (wp: LiveWindow<'_>, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
 e!(safe reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());
 e!(safe reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
 e!(reovim_upcall_l4d_diff_infold, (wp: V, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));

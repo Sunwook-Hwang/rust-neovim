@@ -670,7 +670,7 @@ const _: () = {
     check_upcall_l6_ui!(
         reovim_upcall_l6u_cl_start_server,
         l6u,
-        unsafe extern "C-unwind" fn(*const u8, usize, *const *const u8) -> u64
+        fn(&core::ffi::CStr, &[std::ffi::CString]) -> u64
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6u_cl_event_raw_line,

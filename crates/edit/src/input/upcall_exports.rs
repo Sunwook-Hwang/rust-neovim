@@ -286,7 +286,10 @@ e!(safe
 e!(reovim_upcall_l5i_edit_buf_prompt_text, (a: CV) -> *mut u8, ier::entry_buf_prompt_text(a));
 e!(safe reovim_upcall_l5i_edit_cursor_down_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_down(a, b, c));
 e!(safe reovim_upcall_l5i_edit_cursor_up_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_up(a, b, c));
-e!(reovim_upcall_l5i_buf_open_scriptin, (a: *mut u8) -> B, ib::reovim_open_scriptin(core::ffi::CStr::from_ptr(a.cast())));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_buf_open_scriptin(name: &core::ffi::CStr) -> B {
+    ib::reovim_open_scriptin(name)
+}
 e!(
     safe reovim_upcall_l5i_buf_close_all_scripts,
     (),

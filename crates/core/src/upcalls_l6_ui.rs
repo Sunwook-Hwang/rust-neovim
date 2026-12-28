@@ -29,6 +29,13 @@ pub fn ui_has_messages() -> bool {
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Starts `exepath` as the server of this UI, with `args` and `--embed`; 0 when that fails.
+    pub safe fn reovim_upcall_l6u_cl_start_server(
+        exepath: &core::ffi::CStr,
+        args: &[std::ffi::CString],
+    ) -> u64;
+    pub safe fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>);
+    pub safe fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>);
     /// The modes of the menu command `command`, by its prefix.
     pub safe fn reovim_upcall_l6u_menu_get_cmd_modes(command: &core::ffi::CStr, force: bool)
     -> i32;
@@ -115,7 +122,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_c_msg_showcmd(a: A);
     pub fn reovim_upcall_l6u_c_option_set(a: S, b: O);
     pub fn reovim_upcall_l6u_c_restart(a: S);
-    pub fn reovim_upcall_l6u_c_set_title(a: S);
     pub safe fn reovim_upcall_l6u_c_stop();
     pub safe fn reovim_upcall_l6u_c_suspend();
     pub safe fn reovim_upcall_l6u_c_win_close(a: I);
@@ -123,7 +129,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_cmdline_block_hide();
     pub safe fn reovim_upcall_l6u_c_cmdline_hide(a: I, b: B);
     pub fn reovim_upcall_l6u_c_cmdline_special_char(a: S, b: B, c: I);
-    pub fn reovim_upcall_l6u_c_set_icon(a: S);
     /// `d` is the screen character of the line above the messages.
     pub safe fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: u32, e: I, f: I);
     pub safe fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
@@ -157,7 +162,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6u_cl_run() -> !;
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_cl_start_server(a: U, b: usize, c: *const U) -> u64;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
     #[cfg(not(test))]
@@ -279,11 +283,9 @@ mod ui_client_test_stubs {
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
         unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_start_server(
-        _: U,
-        _: usize,
-        _: *const U,
-    ) -> u64 {
+    pub fn reovim_upcall_l6u_c_set_title(_: Option<&core::ffi::CStr>) {}
+    pub fn reovim_upcall_l6u_c_set_icon(_: Option<&core::ffi::CStr>) {}
+    pub fn reovim_upcall_l6u_cl_start_server(_: &core::ffi::CStr, _: &[std::ffi::CString]) -> u64 {
         0
     }
     pub fn reovim_upcall_l6u_cl_event_raw_line(_: &GridEvent) {}
@@ -343,8 +345,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_msg_showcmd(A);
         reovim_upcall_l6u_c_option_set(S, O);
         reovim_upcall_l6u_c_restart(S);
-        reovim_upcall_l6u_c_set_icon(S);
-        reovim_upcall_l6u_c_set_title(S);
         reovim_upcall_l6u_c_stop();
         reovim_upcall_l6u_c_suspend();
         reovim_upcall_l6u_c_win_close(I);

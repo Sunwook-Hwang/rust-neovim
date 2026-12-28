@@ -118,7 +118,10 @@ e!(raw reovim_upcall_l6u_c_hl_attr_define, (id: N, attrs: HlAttrs), ur::ui_call_
 e!(raw reovim_upcall_l6u_c_msg_showcmd, (c: A), ur::ui_call_msg_showcmd(c));
 e!(raw reovim_upcall_l6u_c_option_set, (n: S, v: O), ur::ui_call_option_set(n, v));
 e!(raw reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));
-e!(raw reovim_upcall_l6u_c_set_title, (t: S), ur::ui_call_set_title(t));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>) {
+    ur::ui_call_set_title(title);
+}
 e!(safe reovim_upcall_l6u_c_stop, (), ur::ui_call_stop());
 e!(safe reovim_upcall_l6u_c_suspend, (), ur::ui_call_suspend());
 e!(safe reovim_upcall_l6u_c_win_close, (g: I), ur::ui_call_win_close(g));
@@ -130,7 +133,10 @@ e!(
 );
 e!(safe reovim_upcall_l6u_c_cmdline_hide, (lv: I, ab: B), ur::ui_call_cmdline_hide(lv, ab));
 e!(raw reovim_upcall_l6u_c_cmdline_special_char, (c: S, sh: B, lv: I), ur::ui_call_cmdline_special_char(c, sh, lv));
-e!(raw reovim_upcall_l6u_c_set_icon, (ic: S), ur::ui_call_set_icon(ic));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>) {
+    ur::ui_call_set_icon(icon);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_msg_history_show(entries: &[HistoryEntry], previous_command: B) {
     with_scratch_arena(|arena| {

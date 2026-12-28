@@ -48,12 +48,8 @@ pub(super) fn builtin_debugbreak_windows(pid: i32) -> bool {
         true
     }
 }
-/// `recover_names(NULL, false, list, 0, NULL)`.
 pub(super) fn reovim_builtin_swap_names(list: &mut ListMut<'_>) {
-    // SAFETY: `list` is a live `list_T` on the editor main thread.
-    unsafe {
-        recover_names(ptr::null_mut(), false, list.as_ptr(), 0, ptr::null_mut());
-    }
+    swap_files(Some(&mut *list));
 }
 /// `tv_get_buf(arg, diff)`.
 pub(super) fn reovim_builtin_find_buffer<'a>(

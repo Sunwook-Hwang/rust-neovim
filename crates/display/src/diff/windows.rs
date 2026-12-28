@@ -108,8 +108,10 @@ fn restore_text(win: *mut c_void, current: usize, saved: usize, default: &CStr) 
     }
 }
 
-pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool) {
-    // SAFETY: Caller passes a live `win_T` pointer on the main editor thread.
+/// Sets the options of `window` for diff mode, and adds its buffer when `add_buffer` is set.
+pub fn diff_win_options(window: LiveWindow<'_>, add_buffer: bool) {
+    let win = window.as_ptr();
+    // SAFETY: `win` is a live window, of which the fields are read and written one at a time.
     unsafe {
         let h = diff_window_host();
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
@@ -193,9 +195,8 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
 }
 
 pub fn reovim_ex_diffthis() {
-    // SAFETY: Main-thread `:diffthis` on `curwin`.
-    unsafe {
-        reovim_diff_win_options(reovim_base::live_state::current_window_ptr(), true);
+    if let Some(window) = reovim_base::live_state::current_window() {
+        diff_win_options(window, true);
     }
 }
 
@@ -328,9 +329,11 @@ pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
         if reovim_base::live_state::current_window_ptr() == old {
             return;
         }
-        reovim_diff_win_options(reovim_base::live_state::current_window_ptr(), true);
-        if in_this_tab(old_window) {
-            reovim_diff_win_options(old, true);
+        if let Some(window) = reovim_base::live_state::current_window() {
+            diff_win_options(window, true);
+        }
+        if let Some(window) = open_window(old_window).filter(|_| in_this_tab(old_window)) {
+            diff_win_options(window, true);
             if let Some(old_buffer) = old_buffer.get()
                 && in_this_tab(old_window)
             {
@@ -363,12 +366,12 @@ pub(super) fn open_patch(e: &mut ExCommand<'_>, old: *mut c_void, path: &CStr) -
             return false;
         }
         let old_window = LiveWindow::from_raw(old).and_then(LiveWindow::id);
-        reovim_diff_win_options(reovim_base::live_state::current_window_ptr(), true);
-        if in_this_tab(old_window) {
-            reovim_diff_win_options(old, true);
+        if let Some(window) = reovim_base::live_state::current_window() {
+            diff_win_options(window, true);
+        }
+        if let Some(window) = open_window(old_window).filter(|_| in_this_tab(old_window)) {
+            diff_win_options(window, true);
         }
         true
     }
 }
-
-pub(crate) use reovim_diff_win_options as diff_win_options;

@@ -4,7 +4,6 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l2_storage`.
 
-use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
@@ -91,6 +90,8 @@ unsafe extern "Rust" {
         xtra: i32,
         do_buf_event: bool,
     );
+    /// Shows the names of the swap files.
+    pub safe fn reovim_upcall_l2s_list_swap_files();
     pub safe fn reovim_upcall_l2s_ml_append_current(n: i32, line: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2s_ml_replace_current(n: i32, text: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2s_ml_replace_buf(
@@ -104,11 +105,4 @@ unsafe extern "Rust" {
         line: i32,
         text: &mut Vec<u8>,
     );
-    pub fn reovim_upcall_l2s_recover_names(
-        fname: *mut u8,
-        do_list: bool,
-        ret_list: *mut List,
-        nr: i32,
-        fname_out: *mut *mut u8,
-    ) -> i32;
 }

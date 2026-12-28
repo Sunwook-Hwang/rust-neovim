@@ -182,12 +182,13 @@ i32::from(resolve::full_directory(
 )));
 entry!("path_is_absolute", entry_path_is_absolute, (fname: *const u8) -> bool,
     is_absolute_bytes(CStr::from_ptr(fname.cast()).to_bytes(), PLATFORM));
-entry!("path_guess_exepath", entry_path_guess_exepath,
-(argv0: *const u8, buf: *mut u8, bufsize: usize) -> (),
-expand::guess_executable(
-    CStr::from_ptr(argv0.cast()),
-    core::slice::from_raw_parts_mut(buf, bufsize),
-    getenv_bytes(c"PATH").as_deref(),
-    ENV_SEPCHAR,
-    PLATFORM,
-));
+/// The path of the program that was started as `argv0`, by $PATH.
+pub fn guess_exepath(argv0: &CStr, buf: &mut [u8]) {
+    expand::guess_executable(
+        argv0,
+        buf,
+        getenv_bytes(c"PATH").as_deref(),
+        ENV_SEPCHAR,
+        PLATFORM,
+    );
+}

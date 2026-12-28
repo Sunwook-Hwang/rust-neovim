@@ -1,6 +1,5 @@
 //! L2 (`storage` core modules) link-time downcall shims for L1 (`upcalls_l2_storage.rs`).
 
-use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
@@ -151,7 +150,11 @@ pub(crate) fn reovim_upcall_l2s_append_line_bytes(
 ) {
     super::memline::with_buf_line(buffer, line, |bytes| text.extend_from_slice(bytes));
 }
-upcall_export!("Rust" reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
+/// Shows the names of the swap files.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_list_swap_files() {
+    super::memline::native::swap_files(None);
+}
 #[unsafe(no_mangle)]
 pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(
     buffer: &mut LiveBufferMut<'_>,

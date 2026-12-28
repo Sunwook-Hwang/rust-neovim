@@ -11,8 +11,9 @@ use crate::{
         api_own::OwnedObject,
     },
 };
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::{ptr, slice};
+use std::ffi::CString;
 use std::io::{self, Write};
 
 const OBJ_BOOLEAN: i32 = 1;
@@ -49,9 +50,9 @@ impl RemoteReplyKey {
     }
 }
 
-fn server_connect(address: Option<&CStr>) -> Result<u64, *const c_char> {
+fn server_connect(address: Option<&CStr>) -> Result<u64, &'static CStr> {
     let Some(address) = address else {
-        return Err(c"no address specified".as_ptr());
+        return Err(c"no address specified");
     };
     let tcp = is_tcp_address(address.to_bytes());
     host::startup_connect(tcp, address, true, 500)
@@ -74,10 +75,10 @@ fn remote_lua(
     id: u64,
     address: Option<&CStr>,
     error: Option<&CStr>,
-    args: &[Option<&CStr>],
+    args: &[CString],
     err: &mut ApiError,
 ) -> OwnedObject {
-    let mut items: Vec<ApiObject> = args.iter().map(|&arg| string_object(arg)).collect();
+    let mut items: Vec<ApiObject> = args.iter().map(|arg| string_object(Some(arg))).collect();
     let list = ApiArray {
         size: items.len(),
         capacity: items.capacity(),
@@ -100,37 +101,24 @@ fn remote_lua(
     Call::new(&arguments, Keep::First).chunk(b"return vim._cs_remote(...)", err)
 }
 
-pub(super) unsafe fn remote_request(
-    params: &mut StartupParams,
-    index: i32,
-    address: *mut c_char,
-    argc: i32,
-    argv: *mut *mut c_char,
-    ui_only: bool,
-) {
-    // SAFETY: `argv[index..argc]` are valid NUL-terminated OS arguments and `address` is NULL or a C string.
+pub(super) fn remote_request(params: &mut StartupParams, index: usize, ui_only: bool) {
+    // SAFETY: the texts and the dictionary are those of `result`, which lives until they are read.
     unsafe {
         let mut stdout = io::stdout();
         let mut stderr = io::stderr();
-        let raw_args = slice::from_raw_parts(argv.add(index as usize), (argc - index) as usize);
-        let ui = CStr::from_ptr(raw_args[0]) == c"--remote-ui";
+        let ui = params.args[index].as_c_str() == c"--remote-ui";
         if ui_only && !ui {
             return;
         }
-        let addr_cstr = (!address.is_null()).then(|| CStr::from_ptr(address));
+        let addr_cstr = params.server_addr.as_deref();
         let (id, error) = match server_connect(addr_cstr) {
-            Ok(id) => (id, ptr::null()),
-            Err(err) => (0, err),
+            Ok(id) => (id, None),
+            Err(err) => (0, Some(err)),
         };
         if ui {
             if id == 0 {
-                let err_bytes = if error.is_null() {
-                    b"".as_slice()
-                } else {
-                    CStr::from_ptr(error).to_bytes()
-                };
                 let _ = stderr.write_all(b"Remote ui failed to start: ");
-                let _ = stderr.write_all(err_bytes);
+                let _ = stderr.write_all(error.unwrap_or_default().to_bytes());
                 let _ = stderr.write_all(b"\n");
                 host::os_exit(1);
             }
@@ -148,12 +136,7 @@ pub(super) unsafe fn remote_request(
             kind: ERR_NONE,
             message: ptr::null_mut(),
         };
-        let args: Vec<Option<&CStr>> = raw_args
-            .iter()
-            .map(|&p| (!p.is_null()).then(|| CStr::from_ptr(p)))
-            .collect();
-        let err_cstr = (!error.is_null()).then(|| CStr::from_ptr(error));
-        let result = remote_lua(id, addr_cstr, err_cstr, &args, &mut err);
+        let result = remote_lua(id, addr_cstr, error, &params.args[index..], &mut err);
         if err.kind != ERR_NONE {
             if !err.message.is_null() {
                 let _ = stderr.write_all(CStr::from_ptr(err.message.cast()).to_bytes());
@@ -218,7 +201,7 @@ pub(super) unsafe fn remote_request(
             host::os_exit(0);
         }
         if tabbed {
-            params.window_count = argc - index - 1;
+            params.window_count = (params.args.len() - index - 1) as i32;
             params.window_layout = 3;
         }
     }

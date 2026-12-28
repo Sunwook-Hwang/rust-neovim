@@ -121,7 +121,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_edit_buf_prompt_text(a: CV) -> *mut u8;
     pub safe fn reovim_upcall_l5i_edit_cursor_down_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
     pub safe fn reovim_upcall_l5i_edit_cursor_up_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
-    pub fn reovim_upcall_l5i_buf_open_scriptin(a: *mut u8) -> B;
     pub safe fn reovim_upcall_l5i_buf_close_all_scripts();
     pub safe fn reovim_upcall_l5i_os_input_start();
     // B6: last L1-L4 -> L5 input/normal_mode/state refs (defined in `reovim_edit::upcall_exports`).
@@ -134,6 +133,8 @@ unsafe extern "C-unwind" {
 // The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Reads typed characters from the file `name`; false when it cannot be opened.
+    pub safe fn reovim_upcall_l5i_buf_open_scriptin(name: &core::ffi::CStr) -> B;
     /// Gives `mode` one key after the other until it ends.
     pub safe fn reovim_upcall_l5i_st_enter(mode: &mut dyn reovim_base::input_mode::InputMode);
     /// Asks the question until the answer is `y` or `n`.
@@ -220,6 +221,10 @@ pub fn reovim_upcall_l5i_buf_insert_typeahead(
 #[cfg(test)]
 pub fn reovim_upcall_l5i_buf_command_key_line() -> Option<reovim_base::line_source::SourceLine> {
     None
+}
+#[cfg(test)]
+pub fn reovim_upcall_l5i_buf_open_scriptin(_: &CStr) -> B {
+    false
 }
 #[cfg(test)]
 pub fn reovim_upcall_l5i_dig_put(_: &[u8]) {}

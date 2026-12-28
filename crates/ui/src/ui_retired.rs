@@ -597,13 +597,19 @@ pub fn ui_call_suspend() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Suspend);
 }
 
-pub fn ui_call_set_title(title: ApiString) {
+pub fn ui_call_set_title(title: Option<&core::ffi::CStr>) {
+    let title = title.map_or_else(crate::script::api_object::empty_string, |text| {
+        crate::script::api_object::lent(text.to_bytes())
+    });
     broadcast_remote_ui(UiBroadcastTarget::All, c"set_title", |ui| {
         remote_ui::push_event(ui, c"set_title", &mut [api_str(title)]);
     });
 }
 
-pub fn ui_call_set_icon(icon: ApiString) {
+pub fn ui_call_set_icon(icon: Option<&core::ffi::CStr>) {
+    let icon = icon.map_or_else(crate::script::api_object::empty_string, |text| {
+        crate::script::api_object::lent(text.to_bytes())
+    });
     broadcast_remote_ui(UiBroadcastTarget::All, c"set_icon", |ui| {
         remote_ui::push_event(ui, c"set_icon", &mut [api_str(icon)]);
     });

@@ -123,12 +123,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
     pub fn reovim_upcall_l4e_e_eval_foldexpr(a: CV, b: V) -> N;
     pub fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);
-    pub fn reovim_upcall_l4e_e_eval_has_provider(a: U, b: B) -> B;
     pub safe fn reovim_upcall_l4e_e_eval_init();
     pub fn reovim_upcall_l4e_e_eval_to_string(a: V, b: B, c: B) -> V;
     pub safe fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
     pub safe fn reovim_upcall_l4e_e_last_set_msg(a: ScriptContext);
-    pub fn reovim_upcall_l4e_e_set_argv_var(a: V, b: N);
     pub safe fn reovim_upcall_l4e_e_timer_teardown();
     pub safe fn reovim_upcall_l4e_e_gc_collect(a: B) -> B;
     pub safe fn reovim_upcall_l4e_e_set_reg_var(a: N);
@@ -290,7 +288,6 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_v_get_text(index: N) -> std::ffi::CString;
     /// Copies `value` into the `v:` variable at `index`.
     pub safe fn reovim_upcall_l4e_v_set_tv(index: N, value: &Tv);
-    pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     /// Reads the here-document whose marker is at byte `at` of the argument of `command`; `None`
     /// when it is wrong.
     pub safe fn reovim_upcall_l4e_v_heredoc(
@@ -302,6 +299,12 @@ unsafe extern "Rust" {
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
     /// Puts `value` into the `v:` variable at `index`.
     pub safe fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv);
+    pub safe fn reovim_upcall_l4e_e_set_argv_var(args: &[std::ffi::CString]);
+    pub safe fn reovim_upcall_l4e_e_eval_has_provider(
+        feature: &core::ffi::CStr,
+        throw_fast: B,
+    ) -> B;
+    pub safe fn reovim_upcall_l4e_v_get_list(index: N) -> *mut crate::value::List;
     /// Gives back what a function has besides its record: the scope around it and script references.
     pub safe fn reovim_upcall_l4e_x_clear_function(function: &Function);
     /// `call_func()` with the first `count` of `args`, which has one place more.
@@ -644,6 +647,20 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_set_vim_var(_: N, _: Tv) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_time_init(_: &core::ffi::CStr, _: &core::ffi::CStr) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_time_start(_: &core::ffi::CStr) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_set_argv_var(_: &[std::ffi::CString]) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_eval_has_provider(_: &core::ffi::CStr, _: B) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_get_list(_: N) -> *mut crate::value::List {
+        core::ptr::null_mut()
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_ref(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
@@ -749,7 +766,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
         reovim_upcall_l4e_v_charconvert(U, U, U, U) -> N;
         reovim_upcall_l4e_v_diff(U, U, U);
-        reovim_upcall_l4e_v_get_list(N) -> *mut crate::value::List;
         reovim_upcall_l4e_v_get_nr(N) -> i64;
         reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;
         reovim_upcall_l4e_v_internal_str(U, *mut u8);

@@ -1546,30 +1546,25 @@ fn own_socket(live: LiveChannel<'_>, socket: StreamId) {
 }
 pub(crate) fn connect(
     tcp: bool,
-    address: *const u8,
+    address: &CStr,
     rpc_mode: bool,
     out: Reader,
     timeout: i32,
-    error: *mut *const u8,
-) -> u64 {
-    // SAFETY: Caller obeys the Neovim `channel_connect` C ABI.
+) -> Result<u64, &'static CStr> {
+    // SAFETY: `ch` is a new channel of this thread.
     unsafe {
         let ch;
-        if !tcp && rpc_mode && server::owns(CStr::from_ptr(address.cast())) {
+        if !tcp && rpc_mode && server::owns(address) {
             ch = alloc(StreamKind::Internal as i32);
             (*ch.cast::<ChannelRepr>()).set_internal_cb(NO_REF);
             rpc::start(ch);
         } else {
             ch = alloc(StreamKind::Socket as i32);
-            let address = CStr::from_ptr(address.cast());
             let socket = match socket::connect(tcp, address, timeout) {
                 Ok(socket) => socket,
                 Err(message) => {
-                    if let Some(error) = error.as_mut() {
-                        *error = message.as_ptr().cast();
-                    }
                     decref(ch);
-                    return 0;
+                    return Err(message);
                 }
             };
             let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
@@ -1583,8 +1578,8 @@ pub(crate) fn connect(
                 read_into(ch, Some(socket), ReaderSlot::Data);
             }
         }
-        create_event(ch, address);
-        (*ch.cast::<ChannelRepr>()).id
+        create_event(ch, address.as_ptr().cast());
+        Ok((*ch.cast::<ChannelRepr>()).id)
     }
 }
 /// Makes a channel of the client that waits at `server`.
@@ -1636,18 +1631,16 @@ fn setup_stdio_fds() -> (i32, i32) {
     }
     (input, output)
 }
-pub(crate) fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64 {
-    // SAFETY: Main thread; `error` is a valid out-pointer and `out` transfers ownership on success.
+pub(crate) fn from_stdio(rpc_mode: bool, out: Reader) -> Result<u64, &'static CStr> {
+    // SAFETY: `ch` is a new channel of this thread.
     unsafe {
         if !reovim_base::editor_globals::headless_mode()
             && !reovim_base::editor_globals::embedded_mode()
         {
-            *error = c"can only be opened in headless mode".as_ptr().cast();
-            return 0;
+            return Err(c"can only be opened in headless mode");
         }
         if channel_hf::did_stdio() {
-            *error = c"channel was already open".as_ptr().cast();
-            return 0;
+            return Err(c"channel was already open");
         }
         channel_hf::set_did_stdio(true);
         let ch = alloc(StreamKind::Stdio as i32);
@@ -1667,7 +1660,7 @@ pub(crate) fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> 
             reader_start(data_reader, c"stdin");
             read_into(ch, stdio_in, ReaderSlot::Data);
         }
-        (*ch.cast::<ChannelRepr>()).id
+        Ok((*ch.cast::<ChannelRepr>()).id)
     }
 }
 #[cfg(test)]

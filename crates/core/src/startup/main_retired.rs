@@ -15,7 +15,7 @@ use crate::event::lifecycle::{
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
 use crate::value::abi_types::CallbackReader;
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int};
 use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
@@ -105,10 +105,6 @@ pub(super) fn diffopt_horizontal() -> bool {
     crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal()
 }
 
-pub(super) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_time_init as time_init, reovim_upcall_l4e_time_start as time_start,
-};
-
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffcharReadbuff;
 
 #[cfg(unix)]
@@ -139,16 +135,6 @@ fn write_stderr_parts(parts: &[&[u8]]) {
     let mut out = std::io::stderr();
     for part in parts {
         let _ = out.write_all(part);
-    }
-}
-
-fn api_string_from_cstr(text: Option<&CStr>) -> crate::script::api_object::ApiString {
-    match text {
-        Some(cstr) => crate::script::api_object::ApiString {
-            data: cstr.as_ptr().cast_mut().cast(),
-            size: cstr.to_bytes().len(),
-        },
-        None => crate::script::api_object::empty_string(),
     }
 }
 
@@ -277,20 +263,14 @@ pub(super) fn startup_connect(
     address: &CStr,
     rpc: bool,
     timeout: c_int,
-) -> Result<u64, *const c_char> {
-    let mut error: *const c_char = ptr::null();
-    // SAFETY: `address` is a valid NUL-terminated CStr and `error` is a local writable out-pointer.
-    let id = unsafe {
-        crate::event::channel::retired::channel_connect(
-            tcp,
-            address.as_ptr().cast_mut().cast(),
-            rpc,
-            callback_reader_init(),
-            timeout,
-            core::ptr::from_mut(&mut error).cast(),
-        )
-    };
-    if error.is_null() { Ok(id) } else { Err(error) }
+) -> Result<u64, &'static CStr> {
+    crate::event::channel::retired::channel_connect(
+        tcp,
+        address,
+        rpc,
+        callback_reader_init(),
+        timeout,
+    )
 }
 
 pub(super) fn startup_set_shortmess(value: &CStr) {
@@ -390,12 +370,7 @@ pub(super) fn entry_stderr_text(message: &CStr) {
 }
 
 pub(super) fn entry_stdio_channel() -> bool {
-    // SAFETY: Opens the stdio channel on the main thread with an initialized `CallbackReader`.
-    unsafe {
-        let mut error: *const u8 = ptr::null();
-        crate::event::channel::retired::channel_from_stdio(true, callback_reader_init(), &mut error)
-            != 0
-    }
+    crate::event::channel::retired::channel_from_stdio(true, callback_reader_init()).is_ok()
 }
 
 pub(super) fn entry_has_files() -> bool {
@@ -450,16 +425,7 @@ pub(super) fn entry_mark_init() {
 }
 
 pub(super) fn entry_list_swap_files() {
-    // SAFETY: `recover_names` accepts NULL pointers when listing swap files with `list=true`.
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_recover_names(
-            ptr::null_mut(),
-            true,
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-        );
-    }
+    crate::upcalls_l2_storage::reovim_upcall_l2s_list_swap_files();
 }
 
 // Direct Rust owners for helpers retired from the C side.
@@ -474,10 +440,6 @@ fn set_vim_var_number(idx: c_int, val: i64) {
 fn apply_curbuf_autocmd(event: c_int) {
     crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
 }
-fn get_vim_var_list(idx: c_int) -> *mut c_void {
-    // SAFETY: `idx` is a valid list vim variable index on the main thread.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(idx).cast() }
-}
 fn init_oldfiles_list() {
     let none = crate::value::owned::OwnedList::new();
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(VV_OLDFILES, none.into());
@@ -485,7 +447,7 @@ fn init_oldfiles_list() {
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 
 pub(super) fn entry_oldfiles_missing() -> bool {
-    get_vim_var_list(VV_OLDFILES).is_null()
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(VV_OLDFILES).is_null()
 }
 
 pub(super) fn entry_init_oldfiles() {
@@ -523,12 +485,8 @@ pub(super) fn entry_first_error() {
 }
 
 pub(super) fn entry_diff_first_window() {
-    let Some(firstwin) = crate::value::window::host::firstwin_live() else {
-        return;
-    };
-    // SAFETY: `firstwin` is a live `win_T*` on the main thread.
-    unsafe {
-        diff_win_options(firstwin.as_ptr(), false);
+    if let Some(firstwin) = crate::value::window::host::firstwin_live() {
+        diff_win_options(firstwin, false);
     }
 }
 
@@ -575,17 +533,17 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     reovim_base::main_stack::begin();
     crate::upcalls_features::reovim_upcall_core_install_completion_names();
     crate::upcalls_features::reovim_upcall_core_install_commands();
-    // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable when non-null.
-    unsafe {
-        if !argv.is_null() && !(*argv).is_null() {
-            let _ = ARGV0_STORAGE.set(CStr::from_ptr(*argv).to_owned());
-        }
-        let mut params = StartupParams::default();
-        entry::main_entry(argc, argv, &mut params);
-        startup_time_msg(c"before starting main loop");
-        normal_enter(false, false);
-        0
+    let args: std::rc::Rc<[std::ffi::CString]> = (0..argc as usize)
+        // SAFETY: the system passes `argc` NUL-terminated arguments in `argv`.
+        .map(|index| unsafe { CStr::from_ptr(*argv.add(index)) }.to_owned())
+        .collect();
+    if let Some(name) = args.first() {
+        let _ = ARGV0_STORAGE.set(name.clone());
     }
+    entry::main_entry(args);
+    startup_time_msg(c"before starting main loop");
+    normal_enter(false, false);
+    0
 }
 
 pub(super) fn exit_process(r: c_int) -> ! {
@@ -651,10 +609,7 @@ pub(crate) fn exit_restore_title() {
     let title = reovim_base::option_values::TITLEOLD
         .is_initialized()
         .then_some(&*titleold);
-    // SAFETY: `titleold` holds the text while the UI copies it.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(api_string_from_cstr(title));
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(title);
 }
 
 pub(crate) fn exit_stderr(message: &CStr) {
@@ -696,20 +651,12 @@ mod tests {
     }
 
     #[test]
-    fn format_cstr_parts_and_api_string_helpers() {
+    fn format_cstr_parts_makes_one_text() {
         assert_eq!(
             format_cstr_parts(&[b"E282: Cannot read from \"", b"init.lua", b"\""]).as_deref(),
             Some(c"E282: Cannot read from \"init.lua\"")
         );
         assert_eq!(format_cstr_parts(&[b"bad\0part"]), None);
-
-        let empty = api_string_from_cstr(None);
-        assert!(empty.data.is_null());
-        assert_eq!(empty.size, 0);
-
-        let title = api_string_from_cstr(Some(c"nvim"));
-        assert!(!title.data.is_null());
-        assert_eq!(title.size, 4);
     }
 
     #[test]

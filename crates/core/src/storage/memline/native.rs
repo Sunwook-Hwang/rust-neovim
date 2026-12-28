@@ -462,6 +462,11 @@ pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
 pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> bool {
     has_autocmd(EVENT_SWAPEXISTS, name, Some(buffer))
 }
+/// Adds the names of the swap files in 'directory' to `list`, or shows them.
+pub fn swap_files(list: Option<&mut List>) {
+    let show = list.is_none();
+    reovim_storage_find_recovery(None, show, list, 0, &mut None);
+}
 pub(super) fn home_name(name: &core::ffi::CStr) -> CString {
     CString::new(crate::environment::home_replaced(name.to_bytes())).unwrap_or_default()
 }
@@ -839,22 +844,6 @@ safe_entry! {
 }
 entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
-    "recover_names" fn recover_names(
-        fname: *mut u8,
-        do_list: bool,
-        ret_list: *mut List,
-        nr: i32,
-        fname_out: *mut *mut u8
-    ) -> i32 = {
-        let fname = (!fname.is_null()).then(|| core::ffi::CStr::from_ptr(fname.cast()));
-        let mut chosen = None;
-        let count =
-            reovim_storage_find_recovery(fname, do_list, ret_list.as_mut(), nr, &mut chosen);
-        if let Some(chosen) = chosen {
-            *fname_out = crate::allocation::reovim_xstrdup(chosen.as_ptr().cast());
-        }
-        count
-    };
     "make_percent_swname" fn make_percent_swname(
         dir: *mut u8,
         dir_end: *mut u8,

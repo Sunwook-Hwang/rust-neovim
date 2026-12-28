@@ -306,7 +306,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     let opts = args.get(2).map_or(ptr::null_mut(), Value::dict_ptr);
     let mut reader = empty_callback_reader();
     // SAFETY: `address` is NUL-terminated; `opts` is null or a live `Dict` on the main thread.
-    let (id, err_msg) = unsafe {
+    let opened = unsafe {
         let mut rpc = false;
         if let Some(dict) = opts.as_mut() {
             rpc = dict.number(b"rpc").unwrap_or(0) != 0;
@@ -319,22 +319,12 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
                 reader.dict = crate::value::DictHandle::new(dict);
             }
         }
-        let mut error = ptr::null();
-        let id = funcs_retired::native::channel_connect(
-            sock_mode.is_tcp(),
-            address.as_ptr().cast(),
-            rpc,
-            reader,
-            50,
-            &mut error,
-        );
-        let err_msg = (!error.is_null()).then(|| CStr::from_ptr(error.cast()));
-        (id, err_msg)
+        funcs_retired::native::channel_connect(sock_mode.is_tcp(), address, rpc, reader, 50)
     };
-    if let Some(msg) = err_msg {
+    if let Err(msg) = opened {
         safe_tv::emit_string_error(c"connection failed: %s", msg);
     }
-    ValueMut::from_value(ret).set_number(id as i64);
+    ValueMut::from_value(ret).set_number(opened.unwrap_or(0) as i64);
 }
 
 pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
@@ -345,7 +335,7 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     let mut reader = empty_callback_reader();
     let opts = arg0.dict_ptr();
     // SAFETY: `opts` (when non-null) is a live `Dict` on the main thread.
-    let (id, err_msg) = unsafe {
+    let opened = unsafe {
         let mut rpc = false;
         set_print_callback(Callback::None);
         if let Some(dict) = opts.as_mut() {
@@ -363,21 +353,12 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
                 reader.dict = crate::value::DictHandle::new(dict);
             }
         }
-        let mut error = ptr::null();
-        let id = funcs_retired::native::reovim_channel_from_stdio_native(rpc, reader, &mut error);
-        let err_msg = (id == 0).then(|| {
-            if !error.is_null() {
-                CStr::from_ptr(error.cast())
-            } else {
-                c""
-            }
-        });
-        (id, err_msg)
+        funcs_retired::native::reovim_channel_from_stdio_native(rpc, reader)
     };
-    if let Some(msg) = err_msg {
+    if let Err(msg) = opened {
         safe_tv::emit_string_error(c"E905: Couldn't open stdio channel: %s", msg);
     }
-    ValueMut::from_value(ret).set_number(id as i64);
+    ValueMut::from_value(ret).set_number(opened.unwrap_or(0) as i64);
 }
 
 /// Runs the events of a channel; the ones that come next wait in `parent`.

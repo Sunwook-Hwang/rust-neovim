@@ -2,7 +2,7 @@
 use super::{engine, hunk};
 use crate::{
     allocation::xstrdup,
-    environment::{reovim_os_env_exists as os_env_exists, reovim_os_unsetenv as os_unsetenv},
+    environment::{os_unsetenv, reovim_os_env_exists as os_env_exists},
     fileio::vim_fgets,
     filesystem::{operations::os_remove, reovim_os_fopen as os_fopen},
     linematch::File,
@@ -162,7 +162,7 @@ pub(super) fn reovim_diff_file(io: &mut Io, h: &Files) -> bool {
         }
         let path = |p: *const u8| CStr::from_ptr(p.cast()).to_bytes();
         if os_env_exists(c"DIFF_OPTIONS".as_ptr().cast(), true) {
-            os_unsetenv(c"DIFF_OPTIONS".as_ptr().cast());
+            os_unsetenv(c"DIFF_OPTIONS");
         }
         let mut cmd = build_diff_command_buf(
             path(a),

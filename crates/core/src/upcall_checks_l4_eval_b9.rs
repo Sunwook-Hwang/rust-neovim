@@ -103,7 +103,7 @@ r!(reovim_upcall_l4e_t_strcase_save, (&[u8], B) -> Vec<u8>);
 r!(reovim_upcall_l4e_t_transstr, (&[u8], B) -> Vec<u8>);
 c!(reovim_upcall_l4e_v_get_nr, (N) -> i64);
 r!(reovim_upcall_l4e_v_get_text, (N) -> std::ffi::CString);
-c!("Rust" reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);
+r!(reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);
 c!(reovim_upcall_l4e_v_set_nr, (N, i64));
 r!(reovim_upcall_l4e_v_set_text, (N, Option<&[u8]>));
 c!(reovim_upcall_l4e_v_set_type, (N, N));
@@ -146,13 +146,13 @@ r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 c!(reovim_upcall_l4e_e_eval_foldexpr, (CV, V) -> N);
 c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));
-c!(reovim_upcall_l4e_e_eval_has_provider, (U, B) -> B);
+r!(reovim_upcall_l4e_e_eval_has_provider, (&core::ffi::CStr, B) -> B);
 c!(reovim_upcall_l4e_e_eval_init, ());
 c!(reovim_upcall_l4e_e_eval_to_string, (V, B, B) -> V);
 r!(reovim_upcall_l4e_e_eval_to_string_safe, (&core::ffi::CStr, B, B) -> Option<std::ffi::CString>);
 c!(reovim_upcall_l4e_e_get_echo_hl_id, () -> N);
 c!(reovim_upcall_l4e_e_last_set_msg, (ScriptContext));
-c!(reovim_upcall_l4e_e_set_argv_var, (V, N));
+r!(reovim_upcall_l4e_e_set_argv_var, (&[std::ffi::CString]));
 r!(
     reovim_upcall_l4e_e_set_context_for_expr,
     (&reovim_base::expand::Expand, &core::ffi::CStr, N)

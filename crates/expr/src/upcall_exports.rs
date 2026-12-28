@@ -237,7 +237,10 @@ mod c6b {
     }
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
-    e!("Rust" reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_get_list(index: N) -> *mut crate::value::List {
+        ev::get_vim_var_list(index)
+    }
     e!(safe reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_set_text(index: N, text: Option<&[u8]>) {
@@ -351,7 +354,10 @@ mod c6b {
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ep2::reovim_eval_foldexpr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
-    e!(reovim_upcall_l4e_e_eval_has_provider, (a: U, b: B) -> B, ee::provider::direct::eval_has_provider(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_eval_has_provider(feature: &core::ffi::CStr, throw_fast: B) -> B {
+        ee::provider::direct::eval_has_provider(feature, throw_fast)
+    }
     e!(
         safe reovim_upcall_l4e_e_eval_init,
         (),
@@ -368,7 +374,10 @@ mod c6b {
     }
     e!(safe reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::message::get_echo_hl_id());
     e!(safe reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::message::last_set_msg(a));
-    e!(reovim_upcall_l4e_e_set_argv_var, (a: V, b: N), ee::lifecycle::set_argv_var(if a.is_null() || b <= 0 { &[] } else { core::slice::from_raw_parts(a.cast::<*mut u8>(), b as usize) }));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_set_argv_var(args: &[std::ffi::CString]) {
+        ee::lifecycle::set_argv_var(args);
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_set_context_for_expr(
         xp: &reovim_base::expand::Expand,

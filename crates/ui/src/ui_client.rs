@@ -306,40 +306,32 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
         crate::profile::startup::show_message(c"nvim_set_client_info", None);
     }
 }
-/// # Safety
-/// `exepath` is a NUL-terminated executable path and `argv` holds `argc >= 1` NUL-terminated strings.
-pub unsafe extern "C" fn reovim_ui_client_start_server(
-    exepath: *const u8,
-    argc: usize,
-    argv: *const *const u8,
-) -> u64 {
-    // SAFETY: Caller supplies valid `exepath` and `argc` C-string entries in `argv`.
-    unsafe {
-        let args =
-            reovim_base::allocation::ops::malloc((2 + argc) * core::mem::size_of::<*mut u8>())
-                .cast::<*mut u8>();
-        *args = crate::allocation::reovim_xstrdup(*argv);
-        *args.add(1) = crate::allocation::reovim_xstrdup(c"--embed".as_ptr().cast());
-        for i in 1..argc {
-            *args.add(i + 1) = crate::allocation::reovim_xstrdup(*argv.add(i));
-        }
-        *args.add(argc + 1) = ptr::null_mut();
-        let channel = retired::reovim_ui_client_start_job(args, exepath);
-        if channel == 0 {
-            return 0;
-        }
-        OWN_SERVER.store(true, Relaxed);
-        if reovim_base::editor_globals::ui_client_forward_stdin() {
-            retired::reovim_ui_client_replace_stdin(
-                if reovim_base::editor_globals::stderr_isatty() {
-                    2
-                } else {
-                    1
-                },
-            );
-        }
-        channel
+pub fn reovim_ui_client_start_server(exepath: &CStr, args: &[CString]) -> u64 {
+    let Some((name, rest)) = args.split_first() else {
+        return 0;
+    };
+    let mut owned: Vec<*mut u8> = core::iter::once(name.to_bytes())
+        .chain([b"--embed".as_slice()])
+        .chain(rest.iter().map(|arg| arg.to_bytes()))
+        .map(crate::value::duplicate_bytes)
+        .collect();
+    owned.push(ptr::null_mut());
+    // SAFETY: the job takes over the array and its texts, which come from the allocator of the editor.
+    let channel = unsafe {
+        let list = reovim_base::allocation::ops::malloc(core::mem::size_of_val(&owned[..]))
+            .cast::<*mut u8>();
+        ptr::copy_nonoverlapping(owned.as_ptr(), list, owned.len());
+        retired::reovim_ui_client_start_job(list, exepath.as_ptr().cast())
+    };
+    if channel == 0 {
+        return 0;
     }
+    OWN_SERVER.store(true, Relaxed);
+    if reovim_base::editor_globals::ui_client_forward_stdin() {
+        let tty = reovim_base::editor_globals::stderr_isatty();
+        retired::reovim_ui_client_replace_stdin(if tty { 2 } else { 1 });
+    }
+    channel
 }
 fn resize(args: ApiArray) {
     let Some((width, height)) = grid_size(&args) else {
@@ -395,62 +387,52 @@ fn text_of(bytes: &[u8]) -> &[u8] {
     bytes.split(|&b| b == 0).next().unwrap_or_default()
 }
 /// Connects to the server at `address`, a text with its NUL.
-fn connect_event(mut address: Vec<u8>) {
-    let tcp = crate::event::socket::is_tcp_address(text_of(&address));
-    let address = address.as_mut_ptr();
-    // SAFETY: The text ends with a NUL and lives until the end of this function.
-    unsafe {
-        let mut err = c"".as_ptr().cast();
-        let reader = empty_callback_reader();
-        let channel = crate::event::channel::retired::channel_connect(
-            tcp, address, true, reader, 50, &mut err,
-        );
-        if *err != 0 {
-            retired::reovim_ui_client_log(
-                1,
-                Some(&crate::logging::cstr_lossy(address)),
-                Some(&crate::logging::cstr_lossy(err)),
-                0,
-            );
+fn connect_event(address: Vec<u8>) {
+    match connect_to(text_of(&address)) {
+        Ok(channel) => use_channel(channel, 3),
+        Err(error) => {
+            log_connect_error(1, text_of(&address), error);
             reovim_base::editor_globals::set_ui_client_exit_status(1);
             retired::os_exit(1);
         }
-        reovim_base::editor_globals::set_ui_client_channel_id(channel);
-        let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
-        attach(width, height, Some(&term), rgb);
-        retired::reovim_ui_client_log(3, None, None, channel);
     }
+}
+fn connect_to(address: &[u8]) -> Result<u64, &'static CStr> {
+    crate::event::channel::retired::channel_connect(
+        crate::event::socket::is_tcp_address(address),
+        &CString::new(address).unwrap_or_default(),
+        true,
+        empty_callback_reader(),
+        50,
+    )
+}
+fn log_connect_error(kind: i32, address: &[u8], error: &CStr) {
+    retired::reovim_ui_client_log(
+        kind,
+        Some(&String::from_utf8_lossy(address)),
+        Some(&error.to_string_lossy()),
+        0,
+    );
+}
+/// Attaches the UI to the server of `channel`; `kind` is the message of the log.
+fn use_channel(channel: u64, kind: i32) {
+    reovim_base::editor_globals::set_ui_client_channel_id(channel);
+    let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
+    attach(width, height, Some(&term), rgb);
+    retired::reovim_ui_client_log(kind, None, None, channel);
 }
 fn restart() {
     let Some(args) = with_client_state(|state| state.pending_restart.take()) else {
         return;
     };
-    // SAFETY: `args` is a valid copied `ApiArray` owned by `UiClientState`, and channel services are live.
-    unsafe {
-        if let Some(text) = leading_text(args.get()) {
-            let address = text.data;
-            let tcp = crate::event::socket::is_tcp_address(text_of(string_bytes(text)));
-            let mut err = c"".as_ptr().cast();
-            let reader = empty_callback_reader();
-            let channel = crate::event::channel::retired::channel_connect(
-                tcp, address, true, reader, 50, &mut err,
-            );
-            if *err != 0 {
-                retired::reovim_ui_client_log(
-                    2,
-                    Some(&crate::logging::cstr_lossy(address)),
-                    Some(&crate::logging::cstr_lossy(err)),
-                    0,
-                );
-            } else {
-                reovim_base::editor_globals::set_ui_client_channel_id(channel);
-                let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
-                attach(width, height, Some(&term), rgb);
-                retired::reovim_ui_client_log(4, None, None, channel);
-            }
-        } else {
-            retired::reovim_ui_client_log(0, Some("restart"), None, 0);
+    if let Some(text) = leading_text(args.get()) {
+        let address = text_of(string_bytes(text));
+        match connect_to(address) {
+            Ok(channel) => use_channel(channel, 4),
+            Err(error) => log_connect_error(2, address, error),
         }
+    } else {
+        retired::reovim_ui_client_log(0, Some("restart"), None, 0);
     }
 }
 fn send_rpc_event(name: &'static CStr, args: &mut [ApiObject]) {

@@ -16,30 +16,10 @@ use core::{
 };
 use reovim_base::typed_refs::{BufferTypeKind, LiveBuffer};
 
-use crate::decoration::ApiString;
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_set_icon as ui_call_set_icon,
     reovim_upcall_l6u_c_set_title as ui_call_set_title,
 };
-
-#[inline]
-fn bytes_as_api_string(bytes: &[u8]) -> ApiString {
-    ApiString {
-        data: bytes.as_ptr().cast_mut(),
-        size: bytes.len(),
-    }
-}
-
-/// `cstr_as_string()`
-fn cstr_as_string(text: Option<&core::ffi::CStr>) -> ApiString {
-    match text {
-        None => ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        },
-        Some(cstr) => bytes_as_api_string(cstr.to_bytes()),
-    }
-}
 
 #[inline]
 fn no_write_error_text(kind: i32) -> Option<&'static core::ffi::CStr> {
@@ -80,17 +60,11 @@ pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
 
 /// `ui_call_set_icon(cstr_as_string(text))`
 pub(super) fn storage_icon(text: Option<&core::ffi::CStr>) {
-    // SAFETY: Main-thread UI title/icon update with validated optional CStr.
-    unsafe {
-        ui_call_set_icon(cstr_as_string(text));
-    }
+    ui_call_set_icon(text);
 }
 /// `ui_call_set_title(cstr_as_string(text))`
 pub(super) fn storage_title(text: Option<&core::ffi::CStr>) {
-    // SAFETY: Main-thread UI title/icon update with validated optional CStr.
-    unsafe {
-        ui_call_set_title(cstr_as_string(text));
-    }
+    ui_call_set_title(text);
 }
 /// `reovim_storage_no_write_error`: `emsg(_(e_...))` for the four `kind`s.
 pub(super) fn storage_no_write_error(kind: i32) {
@@ -153,17 +127,6 @@ pub use frame::{
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bytes_as_api_string_preserves_slice_ptr_and_len() {
-        let empty = bytes_as_api_string(b"");
-        assert_eq!(empty.size, 0);
-
-        let title = b"rvim - notes.md";
-        let api = bytes_as_api_string(title);
-        assert_eq!(api.size, title.len());
-        assert_eq!(api.data, title.as_ptr().cast_mut());
-    }
 
     #[test]
     fn no_write_error_text_covers_all_four_kinds_and_rejects_unknown() {

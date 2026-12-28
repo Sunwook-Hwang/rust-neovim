@@ -166,7 +166,7 @@ fn maybe_emit_rvim_migration_hint() {
 
 fn do_user_initialization() -> bool {
     let initial = exrc_enabled();
-    if commands::execute_env(c"VIMINIT") == 1 {
+    if commands::execute_env(c"VIMINIT") {
         return exrc_enabled();
     }
     let user_candidates = InitKind::ORDER.map(|kind| InitCandidate {
@@ -186,7 +186,7 @@ fn do_user_initialization() -> bool {
     }) {
         return exrc;
     }
-    if commands::execute_env(c"EXINIT") == 1 {
+    if commands::execute_env(c"EXINIT") {
         exrc_enabled()
     } else {
         maybe_emit_rvim_migration_hint();

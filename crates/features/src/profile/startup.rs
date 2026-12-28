@@ -1,9 +1,7 @@
 //! Startup report timing, buffer ownership and cleanup remain on the editor thread.
 use super::*;
-use crate::ffi::libc_ext::fprintf;
 use crate::profile_retired::{
-    g_prev_time, g_start_time, os_hrtime, reovim_profile_stderr, reovim_text_gettext,
-    set_g_prev_time, set_g_start_time,
+    g_prev_time, g_start_time, os_hrtime, set_g_prev_time, set_g_start_time,
 };
 use core::cell::RefCell;
 use core::ffi::CStr;
@@ -109,23 +107,21 @@ pub(crate) fn reovim_startup_start(message: &CStr) {
     }
 }
 
-/// Opens the report `path` of the process `process`.
+/// `time_init()`: opens the report at `path` for the process `process`.
 pub(crate) fn reovim_startup_init(path: &CStr, process: &CStr) {
     if init_startup_log(path.to_bytes(), process.to_bytes()) {
         reovim_base::editor_globals::set_startup_is_timed(true);
-        return;
-    }
-    // SAFETY: the message is a NUL-terminated format for one text, and `path` is one.
-    unsafe {
-        fprintf(
-            reovim_profile_stderr(),
-            reovim_text_gettext(reovim_base::errors::E_NOTOPEN.as_ptr().cast()),
-            path.as_ptr(),
-        );
+    } else {
+        // The messages have no translation yet: the locale is set later.
+        let mut text = reovim_base::errors::E_NOTOPEN.to_bytes().to_vec();
+        if let Some(at) = text.windows(2).position(|pair| pair == b"%s") {
+            text.splice(at..at + 2, path.to_bytes().iter().copied());
+        }
+        let _ = std::io::stderr().write_all(&text);
     }
 }
 
-/// Flushes and closes the `--startuptime` log installed by `reovim_startup_init`.
+/// Flushes and closes the `--startuptime` log that `reovim_startup_init` opened.
 pub extern "C" fn reovim_startup_finish() {
     if STARTUP_LOG.with(|cell| cell.borrow().is_none()) {
         return;
