@@ -76,10 +76,24 @@ pub struct Lines {
     /// Byte offsets of the lines; made by the first change and `None` again once chunks are
     /// disabled.
     pub chunks: Option<Box<ChunkIndex>>,
-    /// Owned NUL-terminated buffer backing `text` when `CacheFlags::OWNED` is set.
-    /// Occupies the 8-byte tail slot of `memline_T` so `size_of::<Lines>()` and all prior
-    /// field offsets stay identical to C `memline_T`.
-    owned: Option<Box<Vec<u8>>>,
+    /// What backs `text` when `CacheFlags::OWNED` is set. A box, because it has the 8 bytes at the
+    /// end of C's `memline_T`: the size and the places of all fields before it stay the same.
+    owned: Option<Box<OwnedLine>>,
+}
+
+/// A line that was changed and is not in its block yet, with the NUL that ends it.
+pub(super) struct OwnedLine(pub(super) Vec<u8>);
+
+impl OwnedLine {
+    /// `parts` one behind the other.
+    pub(super) fn concat(parts: &[&[u8]]) -> Box<Self> {
+        let mut text = Vec::with_capacity(parts.iter().map(|part| part.len()).sum::<usize>() + 1);
+        for part in parts {
+            text.extend_from_slice(part);
+        }
+        text.push(0);
+        Box::new(Self(text))
+    }
 }
 
 impl Lines {
@@ -133,20 +147,20 @@ impl Lines {
 
     /// Takes the owned line buffer out for in-place mutation (preserving its `Box` allocation).
     #[inline]
-    pub(super) fn take_owned_buf(&mut self) -> Option<Box<Vec<u8>>> {
+    pub(super) fn take_owned_buf(&mut self) -> Option<Box<OwnedLine>> {
         self.owned.take()
     }
 
     /// Borrows the owned line buffer mutably when present.
     #[inline]
     pub(super) fn owned_mut(&mut self) -> Option<&mut [u8]> {
-        self.owned.as_deref_mut().map(Vec::as_mut_slice)
+        self.owned.as_deref_mut().map(|line| line.0.as_mut_slice())
     }
 
     /// Installs `buf` as the owned backing buffer for `self.text`.
     #[inline]
-    pub(super) fn set_owned_buf(&mut self, mut buf: Box<Vec<u8>>) {
-        self.text = buf.as_mut_ptr();
+    pub(super) fn set_owned_buf(&mut self, mut buf: Box<OwnedLine>) {
+        self.text = buf.0.as_mut_ptr();
         self.owned = Some(buf);
     }
 

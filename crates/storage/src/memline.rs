@@ -23,6 +23,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 mod lines;
+use lines::OwnedLine;
 pub use lines::{CacheFlags, Lines};
 pub(crate) mod text_blocks;
 
@@ -155,14 +156,6 @@ fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]
 /// An owned copy of the cached line.
 fn dup_cached(buf: &mut LiveBufferMut<'_>) -> HeapText {
     HeapText::copy_of(lines_mut(buf).cached_text())
-}
-
-/// Copies `text` (without NUL) into a NUL-terminated owned line buffer.
-fn owned_line_buf(text: &[u8]) -> Box<Vec<u8>> {
-    let mut buf = Vec::with_capacity(text.len() + 1);
-    buf.extend_from_slice(text);
-    buf.push(0);
-    Box::new(buf)
 }
 
 /// Reads the `N` bytes at `at` of a header.
@@ -733,8 +726,8 @@ impl Lines {
     }
 
     /// The cache takes over `buf` (ending in NUL) as the dirty owned text of line `n`.
-    fn take_owned_line(&mut self, n: i32, buf: Box<Vec<u8>>) {
-        let len_with_nul = int_length(buf.len());
+    fn take_owned_line(&mut self, n: i32, buf: Box<OwnedLine>) {
+        let len_with_nul = int_length(buf.0.len());
         self.set_owned_buf(buf);
         self.text_length = len_with_nul;
         self.number = n;
@@ -762,7 +755,8 @@ impl Lines {
     fn splice_cached(&mut self, n: i32, range: Range<usize>, with: &[u8]) {
         let exists = n <= self.count() && self.file.is_some();
         let owned = exists && self.number == n && self.cache_is(CacheFlags::OWNED);
-        if owned && let Some(mut buf) = self.take_owned_buf() {
+        if owned && let Some(mut line) = self.take_owned_buf() {
+            let buf = &mut line.0;
             let len = (self.text_length as usize)
                 .saturating_sub(1)
                 .min(buf.len().saturating_sub(1));
@@ -771,9 +765,9 @@ impl Lines {
             if new_len + 1 > buf.len() {
                 buf.resize(new_len + 1, 0);
             }
-            splice_in_place(&mut buf, len, range, with);
+            splice_in_place(buf, len, range, with);
             buf.truncate(new_len + 1);
-            self.take_owned_line(n, buf);
+            self.take_owned_line(n, line);
             return;
         }
         let old = match (exists, owned) {
@@ -781,15 +775,9 @@ impl Lines {
             (true, false) => line_text(self.cached_text()),
             (true, true) => self.cached_text(),
         };
-        let len = old.len();
-        let range = range_in(len, range);
-        let new_len = len - range.len() + with.len();
-        let mut buf = Vec::with_capacity(new_len + 1);
-        buf.extend_from_slice(&old[..range.start]);
-        buf.extend_from_slice(with);
-        buf.extend_from_slice(&old[range.end..]);
-        buf.push(0);
-        self.take_owned_line(n, Box::new(buf));
+        let range = range_in(old.len(), range);
+        let line = OwnedLine::concat(&[&old[..range.start], with, &old[range.end..]]);
+        self.take_owned_line(n, line);
     }
 
     /// Borrows the valid cached bytes of `self.text`.
@@ -1550,7 +1538,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 !l.cache_is(CacheFlags::OWNED)
             };
             if need_dup {
-                let duped = owned_line_buf(lines_mut(buf).cached_text());
+                let duped = OwnedLine::concat(&[lines_mut(buf).cached_text()]);
                 lines_mut(buf).set_owned_buf(duped);
             }
             lines_mut(buf).set_cache(CacheFlags::OWNED | CacheFlags::BLOCK_CHANGED);
@@ -1612,7 +1600,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         ml_deleted_cached_line(buf);
     }
     if allocate_lines() && !lines_mut(buf).cache_is(CacheFlags::OWNED) {
-        let duped = owned_line_buf(lines_mut(buf).cached_text());
+        let duped = OwnedLine::concat(&[lines_mut(buf).cached_text()]);
         let l = lines_mut(buf);
         l.set_owned_buf(duped);
         l.set_cache(CacheFlags::ALLOCATED);
@@ -2002,7 +1990,7 @@ pub(crate) fn count_edited_line(buf: &mut LiveBufferMut<'_>) -> bool {
 }
 
 /// Second half of a replacement that `ml_begin_replace` started: the cache takes `text` over.
-fn ml_replace_finish_owned(buf: &mut LiveBufferMut<'_>, n: i32, text: Box<Vec<u8>>) -> i32 {
+fn ml_replace_finish_owned(buf: &mut LiveBufferMut<'_>, n: i32, text: Box<OwnedLine>) -> i32 {
     lines_mut(buf).take_owned_line(n, text);
     bump_edit_generation();
     1
@@ -2383,7 +2371,7 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8]) -> i
     {
         return 1;
     }
-    ml_replace_finish_owned(buf, n, owned_line_buf(bytes))
+    ml_replace_finish_owned(buf, n, OwnedLine::concat(&[bytes]))
 }
 
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -4214,7 +4202,7 @@ mod tests {
     fn owned_line_splice_reuses_and_tracks_nul() {
         let mut lines = cached_lines(1, 1, true);
         let mut want: Vec<u8> = b"hello".to_vec();
-        lines.take_owned_line(1, super::owned_line_buf(&want));
+        lines.take_owned_line(1, super::OwnedLine::concat(&[&want]));
         for (start, end, with) in [
             (5, 5, b" world".as_slice()),
             (0, 5, b"hi"),
