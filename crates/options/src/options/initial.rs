@@ -36,7 +36,7 @@ pub extern "C" fn reovim_csh_like_shell() -> i32 {
 pub extern "C" fn reovim_fish_like_shell() -> bool {
     shell_contains(b"fish")
 }
-option_cb!(reovim_is_tty_option,(name:*const u8)->bool,{!reovim_find_tty_option_end(name).is_null()});
+option_cb!(reovim_is_tty_option,(name:*const u8)->bool,{find_tty_option_end_offset(bytes(name)).is_some()});
 option_cb!(reovim_did_set_shellslash,()->*const u8,{
     // buf_adjust / alist_adjust / scripts_adjust (BACKSLASH_IN_FILENAME) were `NULL` host
     // entries: Windows is not built, so this is never reached (as before).

@@ -1803,8 +1803,10 @@ pub mod buf {
     pub const OPTIONS_INITIALIZED: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_OPTIONS_INITIALIZED);
     pub const READONLY: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READONLY);
-    pub const SCRIPT_CONTEXTS: FieldOffset<BufferTag, oc::OptionContext> =
-        FieldOffset::new(oc::BUFFER_SCRIPT_CONTEXTS);
+    pub const SCRIPT_CONTEXTS: FieldOffset<
+        BufferTag,
+        [oc::OptionContext; oc::BUFFER_OPTION_COUNT],
+    > = FieldOffset::new(oc::BUFFER_SCRIPT_CONTEXTS);
     pub const SEARCH_MODE: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SEARCH_MODE);
     pub const SHIFTWIDTH: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SHIFTWIDTH);
     pub const SOFT_TABSTOPS: FieldOffset<BufferTag, crate::columns::Columns> =
@@ -2247,8 +2249,10 @@ pub mod win {
 
     pub const ALL_OPTIONS: FieldOffset<WindowTag, c_void> =
         FieldOffset::new(window::WIN_ALLBUF_OPTIONS);
-    pub const ALL_SCRIPT_CONTEXTS: FieldOffset<WindowTag, oc::OptionContext> =
-        FieldOffset::new(oc::WINDOW_ALL_SCRIPT_CONTEXTS);
+    pub const ALL_SCRIPT_CONTEXTS: FieldOffset<
+        WindowTag,
+        [oc::OptionContext; oc::WINDOW_OPTION_COUNT],
+    > = FieldOffset::new(oc::WINDOW_ALL_SCRIPT_CONTEXTS);
     pub const BLEND: FieldOffset<WindowTag, i64> = FieldOffset::new(oc::WINDOW_BLEND);
     pub const BRIOPT: FieldOffset<WindowTag, StringOption> = FieldOffset::new(oc::WINDOW_BRIOPT);
     pub const BRIOPT_LIST: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_BRIOPT_LIST);
@@ -2343,8 +2347,10 @@ pub mod win {
     pub(crate) const ALL_CONTEXTS: FieldOffset<WindowTag, [oc::OptionContext; 51]> =
         FieldOffset::new(oc::WINDOW_SCRIPT_CONTEXTS);
     pub const PREVIEW: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_PREVIEW);
-    pub const SCRIPT_CONTEXTS: FieldOffset<WindowTag, oc::OptionContext> =
-        FieldOffset::new(oc::WINDOW_SCRIPT_CONTEXTS);
+    pub const SCRIPT_CONTEXTS: FieldOffset<
+        WindowTag,
+        [oc::OptionContext; oc::WINDOW_OPTION_COUNT],
+    > = FieldOffset::new(oc::WINDOW_SCRIPT_CONTEXTS);
     pub const SCROLLBIND: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_SCROLLBIND);
     pub const SCROLLBIND_POS: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_SCROLLBIND_POS);

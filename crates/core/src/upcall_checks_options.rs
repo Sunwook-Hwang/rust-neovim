@@ -56,9 +56,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8)
 check_upcall_opt!(reovim_upcall_opt_check_stl_option, (SharedSlice<'_, u8>, ErrorRoom<'_>) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_string_option, (*mut *mut u8));
 check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_did_set_cedit, (&mut OptionSet<'_>) -> *const u8);
-check_upcall_opt!(reovim_upcall_opt_reovim_do_set, (*mut u8, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_find_option_end, (*const u8, *mut i32) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_all_vimoptions, (Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat, (*const c_void) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat_force, (*const c_void, *const c_void) -> i32);
@@ -121,6 +118,11 @@ check_rust_upcall_opt!(
 check_rust_upcall_opt!(
     reovim_upcall_opt_set_value,
     fn(i32, GivenValue<'_>, i32) -> Option<std::ffi::CString>
+);
+check_rust_upcall_opt!(reovim_upcall_opt_do_set, fn(&core::ffi::CStr, i32) -> bool);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_find_option_end,
+    fn(&[u8]) -> Option<(usize, i32)>
 );
 check_rust_upcall_opt!(
     reovim_upcall_opt_set_value_or_report,

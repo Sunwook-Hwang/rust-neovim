@@ -290,10 +290,6 @@ unsafe extern "C-unwind" {
         cmod: *const c_void,
         quote: bool,
     ) -> usize;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_did_set_cedit(
-        args: &mut crate::options::OptionSet<'_>,
-    ) -> *const u8;
     pub safe fn reovim_upcall_feat_fold_has_any_folding(
         win: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
@@ -354,12 +350,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_os_signal_stop();
     pub safe fn reovim_upcall_feat_os_signal_reject_deadly();
     pub safe fn reovim_upcall_feat_os_signal_accept_deadly();
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn did_set_cedit(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
-    // SAFETY: Caller obeys `options_table.rs` callback ABI.
-    unsafe { reovim_upcall_feat_cmp_did_set_cedit(args) }
 }
 
 #[cfg(test)]
@@ -588,7 +578,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;
-        reovim_upcall_feat_cmp_did_set_cedit(&mut crate::options::OptionSet<'_>) -> *const u8;
     }
 
     stub_zero! {

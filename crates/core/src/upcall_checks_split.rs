@@ -93,11 +93,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_curbuf_locked
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_did_set_cedit,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_did_set_cedit,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_did_set_cedit
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_escape_text,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_escape_text,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_escape_text
@@ -486,11 +481,6 @@ check_upcall_same!(
     reovim_upcall_l4e_check_opt_wim,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim,
     reovim_features::upcall_exports::reovim_upcall_l4e_check_opt_wim
-);
-check_upcall_same!(
-    reovim_upcall_l4e_cmdline_edit_key,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key,
-    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_edit_key
 );
 check_upcall_same!(
     reovim_upcall_l4e_cmdline_last_prompt_id,

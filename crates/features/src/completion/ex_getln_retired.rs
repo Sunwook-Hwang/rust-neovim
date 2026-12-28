@@ -21,7 +21,6 @@ pub(crate) use super::{
     reovim_text_or_buf_locked as c_text_or_buf_locked,
     reovim_ui_ext_cmdline_block_append as c_ui_ext_cmdline_block_append,
 };
-pub use crate::options::reovim_did_set_cedit as did_set_cedit;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     decoration::{ApiArray, ApiString},
@@ -69,7 +68,6 @@ struct ExGetlnState {
     new_cmdpos: Cell<i32>,
     cmdline_block: UnsafeCell<ApiArray>,
     getln_interrupted_highlight: Cell<bool>,
-    cedit_key: Cell<i32>,
     cmdpreview_bufnr: Cell<i32>,
     cmdpreview_ns: Cell<i32>,
 }
@@ -85,7 +83,6 @@ thread_local! {
                 items: ptr::null_mut(),
             }),
             getln_interrupted_highlight: Cell::new(false),
-            cedit_key: Cell::new(-1),
             cmdpreview_bufnr: Cell::new(0),
             cmdpreview_ns: Cell::new(0),
         }
@@ -187,11 +184,6 @@ pub fn c_reovim_cmdline_special_ui(character: i32, shift: bool, level: i32) {
     };
     // SAFETY: `text` is a stack buffer valid for the duration of the UI call.
     unsafe { ui_call_cmdline_special_char(s, shift, i64::from(level)) }
-}
-
-/// Returns the editor-thread `cedit_key` slot pointer.
-pub fn c_reovim_cmdline_edit_key() -> *mut i32 {
-    EX_GETLN_STATE.with(|s| s.cedit_key.as_ptr())
 }
 
 /// Returns the static `incsearch_state_T` field offset table.
@@ -308,7 +300,6 @@ mod state_tests {
         assert_eq!(cmdpreview_bufnr(), 0);
         assert_eq!(cmdpreview_ns(), 0);
         assert_eq!(c_reovim_cmdpreview_namespace(), 0);
-        assert!(!c_reovim_cmdline_edit_key().is_null());
         assert!(!c_reovim_cmdline_block().is_null());
         assert!(!c_reovim_search_incstate_fields().is_null());
         assert!(!c_reovim_cmdline_enter_layout().is_null());

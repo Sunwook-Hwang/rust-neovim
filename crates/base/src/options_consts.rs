@@ -443,6 +443,10 @@ pub const BUFFER_FILETYPE: usize = 10416;
 pub const BUFFER_FORMATLIST: usize = 10432;
 /// `offsetof(buf_T,b_flags)`
 pub const BUFFER_FLAGS: usize = 140;
+/// How many options a buffer has.
+pub const BUFFER_OPTION_COUNT: usize = 92;
+/// How many options a window has.
+pub const WINDOW_OPTION_COUNT: usize = 51;
 /// `offsetof(win_T,w_p_script_ctx)`
 pub const WINDOW_SCRIPT_CONTEXTS: usize = 1224;
 /// `offsetof(win_T,w_allbuf_opt.wo_script_ctx)`

@@ -203,24 +203,12 @@ pub mod upcall_exports {
         };
     }
 
-    macro_rules! cmp_e {
-        ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
-            #[allow(clippy::too_many_arguments, unused_unsafe)]
-            #[unsafe(export_name = stringify!($n))]
-            pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
-                // SAFETY: Completion link-time upcall shim; caller satisfies editor invariants.
-                unsafe { $body }
-            }
-        };
-    }
-
     // Moved directly from upcall_exports_l4.rs (zero double-hop):
     cmp_e_safe!(reovim_upcall_l4e_compl_use_pum, (a: bool) -> bool, cob::reovim_cmdline_compl_use_pum(a));
     cmp_e_safe!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32, cob::reovim_get_cmdline_last_prompt_id());
     cmp_e_safe!(reovim_upcall_l4e_init_incsearch, (a: *mut c_void), cob::reovim_init_incsearch_state(a));
     cmp_e_safe!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a));
     cmp_e_safe!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim());
-    cmp_e_safe!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut i32, cog::c_reovim_cmdline_edit_key());
     #[unsafe(export_name = "reovim_upcall_l4e_globpath")]
     pub fn reovim_upcall_l4e_globpath(
         path: &[u8],
@@ -405,7 +393,6 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
 
     // Table entry shims for options_table.rs:
-    cmp_e!(reovim_upcall_feat_cmp_did_set_cedit, (args: &mut crate::options::OptionSet<'_>) -> *const u8, cog::did_set_cedit(args));
 }
 
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_expr")]

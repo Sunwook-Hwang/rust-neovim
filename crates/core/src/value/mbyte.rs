@@ -252,7 +252,7 @@ pub unsafe extern "C" fn reovim_mb_off_next(base: *const u8, p: *const u8) -> i3
 }
 
 /// Passes line `lnum` of `buf` to `f`, which must not read or change another buffer line.
-fn with_buf_line<R>(
+pub(crate) fn with_buf_line<R>(
     buf: reovim_base::typed_refs::LiveBuffer<'_>,
     lnum: i32,
     f: impl FnOnce(&[u8]) -> R,

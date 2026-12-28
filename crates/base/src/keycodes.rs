@@ -541,6 +541,22 @@ pub unsafe fn reovim_trans_special(
     }
 }
 
+/// The key and the modifiers that the `<...>` at the start of `src` names (`find_special_key()`).
+pub fn special_key_and_modifiers(src: &[u8], flags: i32) -> Option<(i32, i32)> {
+    let (key, modifiers, _, _) = find_special_key_slice(
+        src,
+        flags,
+        cluster_len_default,
+        |tail| {
+            let mut value = 0;
+            let length = number(tail, &mut value);
+            (length != 0).then_some((length as usize, value))
+        },
+        || retired::host::message(c"E474: Invalid argument"),
+    )?;
+    Some((key, modifiers))
+}
+
 /// The length of the `<...>` at the start of `src`, if it names a key.
 pub fn special_key_slice(src: &[u8], flags: i32) -> Option<usize> {
     let (key, _, after, _) = find_special_key_slice(

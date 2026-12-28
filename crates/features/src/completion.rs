@@ -5428,7 +5428,7 @@ safe_export!(extern "C" reovim_command_line_execute, (state:*mut c_void,key:i32)
         }
     }
     key=state_load(state,3);
-    if key== *crate::completion::ex_getln_retired::c_reovim_cmdline_edit_key() || key==keys[20] {
+    if key==reovim_base::editor_globals::cedit_key() || key==keys[20] {
         if (key==keys[20] || reovim_base::editor_globals::ex_normal_busy()==0) && !reovim_base::editor_globals::got_int() {
             *state_field::<i32>(state,3)=reovim_open_cmdwin();*state_field::<bool>(state,4)=true;
         }

@@ -1362,7 +1362,7 @@ fn find_modeline_start(text: &[u8], vim_version: i64) -> Option<usize> {
 }
 
 /// Pure Safe Rust modeline option splitter: unescapes `\:` and extracts NUL-terminated `:set` arguments.
-fn extract_modeline_commands(tail: &[u8]) -> Vec<Vec<u8>> {
+fn extract_modeline_commands(tail: &[u8]) -> Vec<std::ffi::CString> {
     let mut commands = Vec::new();
     let mut pos = 0;
     let mut done = false;
@@ -1403,10 +1403,7 @@ fn extract_modeline_commands(tail: &[u8]) -> Vec<Vec<u8>> {
             &segment[..]
         };
         if !cmd.is_empty() {
-            let mut nul_terminated = Vec::with_capacity(cmd.len() + 1);
-            nul_terminated.extend_from_slice(cmd);
-            nul_terminated.push(0);
-            commands.push(nul_terminated);
+            commands.push(std::ffi::CString::new(cmd).expect("the text ends before its NUL"));
         }
     }
     commands
@@ -1416,42 +1413,37 @@ fn chk_modeline(line_number: i32, flags: i32) -> i32 {
     let Some(cur_buf) = super::host::curbuf_live() else {
         return 1;
     };
-    // SAFETY: Reads a live `curbuf` line and executes modeline `:set` commands on the main thread.
-    unsafe {
-        let vim_version = i64::from(super::host::vim_version());
-        let line = eval_retired::reovim_buffer_get_line(cur_buf.as_ptr(), line_number);
-        let line_len =
-            eval_retired::reovim_buffer_get_line_len(cur_buf.as_ptr(), line_number) as usize;
-        // Copy owned commands before option callbacks can invalidate memline pointers.
-        let full_line = core::slice::from_raw_parts(line, line_len);
-        let text = full_line.split(|&b| b == 0).next().unwrap_or(full_line);
-        let Some(start) = find_modeline_start(text, vim_version) else {
-            return 1;
-        };
-        let tail = &full_line[start..];
-        let commands = extract_modeline_commands(tail);
-        super::host::modeline_push(line_number);
-        let mut status = 1;
-        for mut cmd in commands {
-            let secure = reovim_base::editor_globals::secure();
-            let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(crate::value::abi_types::ScriptContext {
+    let vim_version = i64::from(super::host::vim_version());
+    // Owned commands: the callback of an option can change the line.
+    let commands = crate::value::mbyte::with_buf_line(cur_buf, line_number, |text| {
+        find_modeline_start(text, vim_version)
+            .map(|start| extract_modeline_commands(&text[start..]))
+    });
+    let Some(commands) = commands else {
+        return 1;
+    };
+    super::host::modeline_push(line_number);
+    let mut status = true;
+    for command in commands {
+        let secure = reovim_base::editor_globals::secure();
+        let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(
+            crate::value::abi_types::ScriptContext {
                 id: super::MODELINE_SID,
                 sequence: 0,
                 line: line_number,
                 ..reovim_base::editor_globals::CURRENT_SCRIPT.get()
-            });
-            reovim_base::editor_globals::set_secure(1);
-            status =
-                super::host::modeline_do_set(cmd.as_mut_ptr(), super::MODELINE_SET_FLAGS | flags);
-            reovim_base::editor_globals::set_secure(secure);
-            drop(script);
-            if status == 0 {
-                break;
-            }
+            },
+        );
+        reovim_base::editor_globals::set_secure(1);
+        status = crate::options::do_set(&command, super::MODELINE_SET_FLAGS | flags);
+        reovim_base::editor_globals::set_secure(secure);
+        drop(script);
+        if !status {
+            break;
         }
-        super::host::modeline_pop();
-        status
     }
+    super::host::modeline_pop();
+    i32::from(status)
 }
 export!(safe reovim_chk_modeline,chk_modeline,(line_number:i32,flags:i32)->i32);
 pub fn col_print_slice(dst: &mut [u8], col: i32, virtual_col: i32) -> usize {
@@ -4586,15 +4578,15 @@ mod buffer_layout_tests {
 
         assert_eq!(
             extract_modeline_commands(b"ts=4:sw=4:et"),
-            vec![b"ts=4\0".to_vec(), b"sw=4\0".to_vec(), b"et\0".to_vec()]
+            [c"ts=4", c"sw=4", c"et"].map(core::ffi::CStr::to_owned)
         );
         assert_eq!(
             extract_modeline_commands(b" set ts=4 sw=4: ignored"),
-            vec![b"ts=4 sw=4\0".to_vec()]
+            [c"ts=4 sw=4".to_owned()]
         );
         assert_eq!(
             extract_modeline_commands(b" se fmr=\\:,\\:: ignored"),
-            vec![b"fmr=:,:\0".to_vec()]
+            [c"fmr=:,:".to_owned()]
         );
         // `set ` without terminating `:` stops without emitting.
         assert!(extract_modeline_commands(b" set ts=4").is_empty());

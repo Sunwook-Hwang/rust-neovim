@@ -19,7 +19,6 @@ cf!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32);
 cf!(reovim_upcall_l4e_init_incsearch, (V));
 cf!(reovim_upcall_l4e_ui_ext_cmdline_hide, (B));
 cf!(reovim_upcall_l4e_check_opt_wim, () -> N);
-cf!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut N);
 /// A downcall both sides declare as a safe Rust function.
 macro_rules! rf {
     ($n:ident, ($($t:ty),*)) => {

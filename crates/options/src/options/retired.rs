@@ -608,6 +608,7 @@ pub(crate) use super::reovim_did_set_backupext_or_patchmode as did_set_backupext
 pub(crate) use super::reovim_did_set_breakat as did_set_breakat;
 pub(crate) use super::reovim_did_set_breakindentopt as did_set_breakindentopt;
 pub(crate) use super::reovim_did_set_buftype as did_set_buftype;
+pub(crate) use super::reovim_did_set_cedit as did_set_cedit;
 pub(crate) use super::reovim_did_set_chars_option as did_set_chars_option;
 pub(crate) use super::reovim_did_set_comments as did_set_comments;
 pub(crate) use super::reovim_did_set_commentstring as did_set_commentstring;
@@ -740,8 +741,8 @@ pub(super) mod host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn sandbox_error() -> *const u8 {
-        c"E48: Not allowed in sandbox".as_ptr().cast()
+    pub(crate) fn sandbox_error() -> &'static CStr {
+        c"E48: Not allowed in sandbox"
     }
 
     #[inline(always)]
@@ -769,8 +770,8 @@ pub(super) mod host_fns {
         c"E523: Not allowed here".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn unknown_option_error() -> *const u8 {
-        c"E518: Unknown option".as_ptr().cast()
+    pub(crate) fn unknown_option_error() -> &'static CStr {
+        c"E518: Unknown option"
     }
 
     #[inline(always)]
@@ -790,8 +791,8 @@ pub(super) mod host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn option_trailing_error() -> *const u8 {
-        c"E488: Trailing characters".as_ptr().cast()
+    pub(crate) fn option_trailing_error() -> &'static CStr {
+        c"E488: Trailing characters"
     }
     #[inline(always)]
     pub fn completion_too_many() -> *const u8 {

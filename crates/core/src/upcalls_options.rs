@@ -46,12 +46,6 @@ unsafe extern "C-unwind" {
     ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8);
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
-    pub fn reovim_upcall_opt_reovim_did_set_cedit(_arguments: &mut OptionSet<'_>) -> *const u8;
-    pub fn reovim_upcall_opt_reovim_do_set(argument: *mut u8, flags: i32) -> i32;
-    pub fn reovim_upcall_opt_reovim_find_option_end(
-        argument: *const u8,
-        index: *mut i32,
-    ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_get_all_vimoptions(
         arena: Option<&mut crate::allocation::Arena>,
     ) -> crate::script::api_object::ApiDict;
@@ -131,6 +125,11 @@ unsafe extern "Rust" {
         index: i32,
         flags: i32,
     ) -> bool;
+    /// `:set` with `argument`; false when an error was reported.
+    pub safe fn reovim_upcall_opt_do_set(argument: &core::ffi::CStr, flags: i32) -> bool;
+    /// The end of the option name at the start of `text` and the index of the option: -1 for a
+    /// terminal key and for a name that no option has.
+    pub safe fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)>;
     /// Sets an option as `:set` does; the error message when that is refused.
     pub safe fn reovim_upcall_opt_set_value(
         index: i32,
@@ -184,6 +183,14 @@ unsafe extern "Rust" {
 #[cfg(test)]
 mod link_test_stubs_split {
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_do_set(_: &core::ffi::CStr, _: i32) -> bool {
+        true
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_find_option_end(_: &[u8]) -> Option<(usize, i32)> {
+        None
+    }
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_opt_set_value(
         _: i32,
         _: GivenValue<'_>,
@@ -208,7 +215,6 @@ mod link_test_stubs_split {
         reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
         reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_buf_copy_options(*mut c_void, i32, *const c_void);
-        reovim_upcall_opt_reovim_do_set(*mut u8, i32, *const c_void) -> i32;
         reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
         reovim_upcall_opt_didset_window_options(&mut LiveWindowMut<'_>, bool);
         reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);

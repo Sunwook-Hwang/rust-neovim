@@ -42,14 +42,12 @@ pub(super) mod host_fns {
         c"E590: A preview window already exists".as_ptr().cast()
     }
     #[inline]
-    pub fn modeline_error() -> *const u8 {
-        c"E520: Not allowed in a modeline".as_ptr().cast()
+    pub fn modeline_error() -> &'static CStr {
+        c"E520: Not allowed in a modeline"
     }
     #[inline]
-    pub fn modeline_expression_error() -> *const u8 {
+    pub fn modeline_expression_error() -> &'static CStr {
         c"E992: Not allowed in a modeline when 'modelineexpr' is off"
-            .as_ptr()
-            .cast()
     }
     #[inline]
     pub fn quickfix_min_error() -> *const u8 {
@@ -64,8 +62,8 @@ pub(super) mod host_fns {
             .cast()
     }
     #[inline]
-    pub fn number_required_error() -> *const u8 {
-        c"E521: Number required after =".as_ptr().cast()
+    pub fn number_required_error() -> &'static CStr {
+        c"E521: Number required after ="
     }
     #[inline]
     pub fn cmdwin_changed_error() -> *const u8 {
@@ -159,6 +157,18 @@ pub(super) mod host_fns {
             )
         }
     });
+    /// The length of the character with its composing characters at the start of `text`.
+    pub fn first_cluster_length(text: &[u8]) -> usize {
+        match text {
+            [] | [0, ..] => 0,
+            [first, rest @ ..] if first.is_ascii() && rest.first().is_none_or(u8::is_ascii) => 1,
+            _ => reovim_base::grapheme::cluster_len_slice::<false>(
+                text,
+                reovim_base::live_state::arabic_shaping(),
+                |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+            ),
+        }
+    }
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells as char_cells;
     host_forward!(call menu_separator(name: *const u8) -> bool => {
         reovim_base::text::menu_is_separator_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes())

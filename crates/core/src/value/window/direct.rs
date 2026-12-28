@@ -732,7 +732,6 @@ pub mod host_fns {
     pub(crate) fn shortmessage_readonly() -> bool {
         reovim_base::option_values::shortmess(b'r')
     }
-    pub(crate) use crate::options::reovim_do_set as modeline_do_set;
     pub(crate) use crate::options::reovim_get_fileformat_force as write_file_format;
 
     pub(crate) use crate::options::read_winhighlight;

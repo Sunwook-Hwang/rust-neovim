@@ -409,6 +409,14 @@ pub fn set_edit_submode(part: EditSubmode, text: Option<&core::ffi::CStr>) {
     EDIT_SUBMODE_TEXT.with_borrow_mut(|parts| parts[part as usize] = text.map(Into::into));
 }
 
+/// `cedit_key`: the key of 'cedit' that opens the command-line window, -1 for none.
+static CEDIT_KEY: AtomicI32 = AtomicI32::new(-1);
+pub fn cedit_key() -> i32 {
+    CEDIT_KEY.load(Ordering::Relaxed)
+}
+pub fn set_cedit_key(key: i32) {
+    CEDIT_KEY.store(key, Ordering::Relaxed);
+}
 static CHDIR_BY_AUTOCHDIR: AtomicBool = AtomicBool::new(false);
 
 /// Why the current directory last changed outside a `:cd`-family command

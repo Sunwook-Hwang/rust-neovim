@@ -698,13 +698,7 @@ pub(super) fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName
     let (skip, scope) = parse_option_scope_prefix(end.bytes());
     end.advance(skip);
     let start = end;
-    let first = start.rest().to_bytes_with_nul().as_ptr();
-    let mut index = 0;
-    // SAFETY: `first` starts a NUL-terminated string; the end found is NULL or inside it.
-    let len = unsafe {
-        let last = crate::options::reovim_find_option_end(first, &mut index);
-        (!last.is_null()).then(|| last.offset_from(first) as usize)
-    }?;
+    let (len, index) = crate::options::find_option_end(start.bytes())?;
     end.advance(len);
     *cursor = end;
     Some(OptionName {
