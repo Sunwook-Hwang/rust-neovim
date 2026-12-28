@@ -4,17 +4,19 @@
 //! libuv is done with it (`held`), and each method call or callback takes one more. So the data
 //! outlives a callback that closes the handle and runs the loop again.
 
-use super::native::{self as uv, Fresh, Handle, Kind, Loop, Native, OnEvent, Open, Stream, Text};
+use super::native::{
+    self as uv, Closed, Fresh, Handle, HandleStorage, Initialized, Kind, Loop, Native, OnEvent,
+    Open, Stream, Text,
+};
 use super::{
-    CallbackSlot, Ctx, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, OwnedUvStorage, REFNIL,
-    RawHandle, SafeMethod,
+    CallbackSlot, Ctx, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, REFNIL, RawHandle, SafeMethod,
 };
 use core::{
     ffi::CStr,
     marker::PhantomData,
     ops::Deref,
-    ptr::{self, NonNull},
-    sync::atomic::{AtomicI32, AtomicPtr, Ordering::Relaxed},
+    ptr,
+    sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed},
 };
 
 use super::REGISTRY;
@@ -50,18 +52,76 @@ pub(super) enum HandleExtra {
 pub(super) struct HandleData {
     reference: AtomicI32,
     callbacks: [AtomicI32; 2],
-    ctx: AtomicPtr<LuvCtx<'static>>,
+    ctx: AtomicUsize,
     pub(super) extra: HandleExtra,
     // Lua can invoke __gc while the registry still owns the userdata.
     rooted_userdata: LuaRef,
-    own: Allocated,
+    own: HandleStorage,
     /// The handle that has the requests made after close(). `None` in the cell: the close callback
     /// ran, and none is made any more.
-    stand_in: OnceLock<Option<Allocated>>,
+    stand_in: OnceLock<Option<HandleStorage>>,
     /// The datagrams that libuv takes after close() and never sends.
     unsent: RwLock<Vec<Unsent>>,
-    /// Reusable read/recv buffer owned by this handle (eliminates per-read libc malloc/free).
-    read_buf: RwLock<Vec<u8>>,
+    /// Reusable read/recv buffer pool: `spare` is lent to `lent` during active reads so nested
+    /// `uv.run('nowait')` callbacks (e.g. `UDP_MMSG_CHUNK`) allocate an isolated buffer instead of
+    /// overwriting still-pending chunks.
+    read_bufs: RwLock<ReadBufPool>,
+}
+
+#[derive(Default)]
+struct ReadBufPool {
+    spare: Vec<u8>,
+    lent: Vec<Vec<u8>>,
+}
+
+impl ReadBufPool {
+    fn allocate(&mut self, size: usize) -> Buffer {
+        if size == 0 {
+            return Buffer::new(ptr::null_mut(), 0);
+        }
+        let mut buf = core::mem::take(&mut self.spare);
+        if buf.len() < size {
+            buf.resize(size, 0);
+        }
+        self.lent.push(buf);
+        let ptr = self
+            .lent
+            .last_mut()
+            .expect("just pushed buffer")
+            .as_mut_ptr();
+        Buffer::new(ptr, size)
+    }
+
+    fn slice_for(&self, buffer: Option<&Buffer>, len: usize) -> &[u8] {
+        let Some(buffer) = buffer.filter(|b| !b.base.is_null() && len > 0) else {
+            return &[];
+        };
+        let addr = buffer.base.addr();
+        for buf in self.lent.iter().rev() {
+            if let Some(offset) = addr.checked_sub(buf.as_ptr().addr())
+                && let Some(end) = offset.checked_add(len)
+                && let Some(slice) = buf.get(offset..end)
+            {
+                return slice;
+            }
+        }
+        &[]
+    }
+
+    fn release(&mut self, buffer: Option<&Buffer>) {
+        let Some(addr) = buffer.filter(|b| !b.base.is_null()).map(|b| b.base.addr()) else {
+            return;
+        };
+        if let Some(pos) = self.lent.iter().rposition(|buf| {
+            let start = buf.as_ptr().addr();
+            addr >= start && addr < start.saturating_add(buf.len())
+        }) {
+            let buf = self.lent.swap_remove(pos);
+            if self.spare.capacity() < buf.capacity() {
+                self.spare = buf;
+            }
+        }
+    }
 }
 
 struct Unsent {
@@ -69,22 +129,6 @@ struct Unsent {
     req: LuaRef,
     status: i32,
     size: usize,
-}
-
-/// The storage of an initialized handle, of the type of the `Live` that made it.
-struct Allocated {
-    /// The start of `_storage`.
-    raw: AtomicPtr<core::ffi::c_void>,
-    _storage: OwnedUvStorage,
-}
-
-impl From<OwnedUvStorage> for Allocated {
-    fn from(mut storage: OwnedUvStorage) -> Self {
-        Self {
-            raw: AtomicPtr::new(storage.as_non_null().as_ptr()),
-            _storage: storage,
-        }
-    }
 }
 
 /// A handle of type `K` whose storage lives as long as this value.
@@ -98,21 +142,14 @@ impl<K> Deref for Live<K> {
     }
 }
 
-impl<K> Live<K> {
+impl<K: Kind> Live<K> {
     pub(super) fn native(&self) -> Native<'_, K> {
-        self.in_storage(&self.own)
-    }
-
-    fn in_storage<'a>(&'a self, handle: &'a Allocated) -> Native<'a, K> {
-        let raw = NonNull::new(handle.raw.load(Relaxed)).expect("a handle has storage");
-        // SAFETY: only `setup` and `narrow` make a `Live<K>`, for an initialized `K` handle, and
-        // `submit` initializes its stand-in as one; the borrowed `Arc` owns the storage of both.
-        unsafe { Native::from_raw(raw) }
+        self.own.as_native::<K>()
     }
 
     fn stand_in(&self) -> Option<Native<'_, K>> {
         let stand_in = self.stand_in.get()?.as_ref()?;
-        Some(self.in_storage(stand_in))
+        Some(stand_in.as_native::<K>())
     }
 
     /// The handle that has the requests: this one, unless it got some after close().
@@ -128,23 +165,23 @@ impl<K> Live<K> {
 
 /// A type of handle on which a request can be made after close().
 pub(super) trait Submits: Checked {
-    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32;
+    fn init<'h>(loop_: Loop, handle: Fresh<'h, Self>) -> Initialized<'h>;
 }
 
 impl Submits for uv::Pipe {
-    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32 {
+    fn init<'h>(loop_: Loop, handle: Fresh<'h, Self>) -> Initialized<'h> {
         uv::uv_pipe_init(loop_, handle, 0)
     }
 }
 
 impl Submits for uv::Tcp {
-    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32 {
+    fn init<'h>(loop_: Loop, handle: Fresh<'h, Self>) -> Initialized<'h> {
         uv::uv_tcp_init(loop_, handle)
     }
 }
 
 impl Submits for uv::Udp {
-    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32 {
+    fn init<'h>(loop_: Loop, handle: Fresh<'h, Self>) -> Initialized<'h> {
         uv::uv_udp_init_ex(loop_, handle, 0)
     }
 }
@@ -194,18 +231,14 @@ impl<K: Submits> Live<K> {
         )
     }
 
-    fn new_stand_in(&self) -> Option<Allocated> {
-        let size = crate::ffi::libuv::uv_handle_size(K::KIND as i32);
-        let mut storage = OwnedUvStorage::new_zeroed(size);
-        if K::init(self.ctx().loop_?, Fresh::new(&mut storage)) < 0 {
-            return None;
-        }
-        let made = Allocated::from(storage);
-        uv::uv_handle_set_data(self.in_storage(&made).any(), self.address());
+    fn new_stand_in(&self) -> Option<HandleStorage> {
+        let loop_ = self.ctx().loop_?;
+        let made = HandleStorage::init::<K>(|fresh| K::init(loop_, fresh)).ok()?;
+        uv::uv_handle_set_data(made.as_native::<Handle>(), self.address());
         live_handles()
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(made.raw.load(Relaxed).addr(), Arc::clone(&self.0));
+            .insert(made.as_ptr().addr(), Arc::clone(&self.0));
         Some(made)
     }
 }
@@ -252,39 +285,32 @@ pub(super) fn is_buffer_size_query(value: i32) -> bool {
     value == 0
 }
 
-/// Push the userdata of a new `K` handle and return the handle's storage.
+/// Register the initialized handle in `storage`, pushing its userdata onto the top of the stack.
 #[inline(never)]
-fn alloc<K: Kind>(s: LuvStack) -> OwnedUvStorage {
-    let mut storage = OwnedUvStorage::new_zeroed(crate::ffi::libuv::uv_handle_size(K::KIND as i32));
-    s.inner()
-        .push_copy_userdata::<RawHandle>(storage.as_non_null().as_ptr());
-    storage
-}
-
-/// Register the initialized handle in `storage`, whose userdata is on the top of the stack.
-#[inline(never)]
-fn setup<K: Kind>(s: LuvStack, ctx: Ctx, storage: OwnedUvStorage, extra: HandleExtra) -> Live<K> {
+fn setup<K: Kind>(s: LuvStack, ctx: Ctx, storage: HandleStorage, extra: HandleExtra) -> Live<K> {
+    s.inner().push_copy_userdata::<RawHandle>(storage.as_ptr());
     s.get_registry_field(K::KIND.metatable());
     s.set_metatable(-2);
     s.push_value(-1);
     let reference = s.ref_registry();
+    let own_addr = storage.as_ptr().addr();
     let data = Arc::new(HandleData {
         reference: AtomicI32::new(reference),
         callbacks: [const { AtomicI32::new(NOREF) }; 2],
-        ctx: AtomicPtr::new(ctx.0),
+        ctx: AtomicUsize::new(ctx.addr()),
         extra,
         rooted_userdata: reference,
-        own: storage.into(),
+        own: storage,
         stand_in: OnceLock::new(),
         unsent: RwLock::default(),
-        read_buf: RwLock::default(),
+        read_bufs: RwLock::default(),
     });
     let live = Live::<K>(Arc::clone(&data), PhantomData);
     uv::uv_handle_set_data(live.native().any(), live.address());
     live_handles()
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(live.own.raw.load(Relaxed).addr(), data);
+        .insert(own_addr, data);
     s.get_registry_field(c"LUV_HANDLES");
     s.inner().push_lightuserdata(live.address());
     s.push_bool(true);
@@ -305,43 +331,37 @@ impl HandleData {
         Some(Live(data, PhantomData))
     }
 
-    /// Gives libuv's `on_alloc` callback a slice of this handle's reusable read buffer.
+    /// Gives libuv's `on_alloc` callback a lent buffer from this handle's reusable pool.
     pub(super) fn allocate_read_buf(&self, size: usize, buffer: &mut Buffer) {
-        if size == 0 {
-            *buffer = Buffer::new(ptr::null_mut(), 0);
-            return;
-        }
-        let mut buf = self
-            .read_buf
+        let mut pool = self
+            .read_bufs
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        if buf.len() < size {
-            buf.resize(size, 0);
-        }
-        *buffer = Buffer::new(buf.as_mut_ptr(), size);
+        *buffer = pool.allocate(size);
     }
 
-    /// Borrows the filled slice inside this handle's read buffer (supporting `UDP_MMSG_CHUNK`
-    /// sub-slices at an offset inside the shared buffer). Drops the lock before returning.
+    /// Borrows the filled slice inside whichever lent buffer holds `buffer.base` (supporting
+    /// `UDP_MMSG_CHUNK` sub-slices and nested `uv.run` reads). Drops the lock before returning.
     pub(super) fn with_read_slice(
         &self,
         buffer: Option<&Buffer>,
         len: usize,
         f: impl FnOnce(&[u8]),
     ) {
-        let Some(buffer) = buffer.filter(|b| !b.base.is_null() && len > 0) else {
-            f(&[]);
-            return;
-        };
-        let buf = self.read_buf.read().unwrap_or_else(PoisonError::into_inner);
-        let slice = buffer
-            .base
-            .addr()
-            .checked_sub(buf.as_ptr().addr())
-            .and_then(|offset| offset.checked_add(len).map(|end| (offset, end)))
-            .and_then(|(offset, end)| buf.get(offset..end))
-            .unwrap_or(&[]);
-        f(slice);
+        let pool = self
+            .read_bufs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        f(pool.slice_for(buffer, len));
+    }
+
+    /// Returns the lent buffer holding `buffer.base` to the reusable spare slot.
+    pub(super) fn release_read_buf(&self, buffer: Option<&Buffer>) {
+        let mut pool = self
+            .read_bufs
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        pool.release(buffer);
     }
 
     /// The value of libuv's data slot, and the key in `LUV_HANDLES`.
@@ -351,6 +371,13 @@ impl HandleData {
 
     fn ctx(&self) -> LuvCtx<'static> {
         Ctx(self.ctx.load(Relaxed)).get()
+    }
+
+    fn mark_closed(&self, closed: Closed<'_>) {
+        self.own.mark_closed(closed);
+        if let Some(Some(stand_in)) = self.stand_in.get() {
+            stand_in.mark_closed(closed);
+        }
     }
 
     /// The Lua state that runs the callbacks of this handle.
@@ -393,7 +420,7 @@ impl HandleData {
             // Early __gc leaves the userdata rooted, so methods can still close it.
             // Clear the slot as its native allocation is actually being freed.
             s.raw_geti(REGISTRY, self.rooted_userdata);
-            let raw = self.own.raw.load(Relaxed);
+            let raw = self.own.as_ptr();
             if s.type_at(-1) == 7 && s.inner().read_copy_userdata::<RawHandle>(-1) == Some(raw) {
                 clear_slot(s, -1);
             }
@@ -404,12 +431,12 @@ impl HandleData {
         s.push_nil();
         s.raw_set(-3);
         s.pop(1);
-        let own_addr = self.own.raw.load(Relaxed).addr();
+        let own_addr = self.own.as_ptr().addr();
         let stand_in_addr = self
             .stand_in
             .get()
             .and_then(Option::as_ref)
-            .map(|s| s.raw.load(Relaxed).addr());
+            .map(|s| s.as_ptr().addr());
         let removed = {
             let mut live = live_handles()
                 .write()
@@ -512,10 +539,12 @@ pub(super) fn set_callback(s: LuvStack, data: &HandleData, slot: CallbackSlot, i
     callback.store(s.ref_registry(), Relaxed);
 }
 
-pub(super) extern "C-unwind" fn close_cb(handle: Native<'_>) {
+pub(super) extern "C-unwind" fn close_cb(closed: Closed<'_>) {
+    let handle = closed.native();
     let Some(data) = HandleData::of(handle) else {
         return;
     };
+    data.mark_closed(closed);
     if !data.requests_ended(handle, close_cb) {
         return;
     }
@@ -530,11 +559,13 @@ pub(super) extern "C-unwind" fn close_cb(handle: Native<'_>) {
     }
 }
 
-extern "C-unwind" fn free_cb(handle: Native<'_>) {
-    if let Some(data) = HandleData::of(handle)
-        && data.requests_ended(handle, free_cb)
-    {
-        data.free();
+extern "C-unwind" fn free_cb(closed: Closed<'_>) {
+    let handle = closed.native();
+    if let Some(data) = HandleData::of(handle) {
+        data.mark_closed(closed);
+        if data.requests_ended(handle, free_cb) {
+            data.free();
+        }
     }
 }
 
@@ -545,7 +576,7 @@ impl Live {
         if !is_stand_in(handle)
             && let Some(stand_in) = self.stand_in.get_or_init(|| None)
         {
-            return !close_native(self.in_storage(stand_in), on_close);
+            return !close_native(stand_in.as_native::<Handle>(), on_close);
         }
         let unsent = {
             let mut unsent = self.unsent.write().unwrap_or_else(PoisonError::into_inner);
@@ -567,8 +598,7 @@ pub(super) fn close_native(handle: Native<'_>, on_close: uv::OnClose) -> bool {
     let Some(handle) = handle.open() else {
         return false;
     };
-    // SAFETY: the handle is not closing, and is freed by nothing but the close callback.
-    unsafe { uv::uv_close(handle, on_close) };
+    uv::uv_close(handle, on_close);
     true
 }
 
@@ -751,26 +781,16 @@ pub(super) extern "C-unwind" fn simple_event_cb<K>(handle: Native<'_, K>) {
 pub(super) fn create<K: Kind>(
     s: LuvStack,
     extra: HandleExtra,
-    init: impl FnOnce(Loop, Fresh<'_, K>) -> i32,
+    init: impl for<'h> FnOnce(Loop, Fresh<'h, K>) -> Initialized<'h>,
 ) -> Result<Live<K>, i32> {
     let ctx = super::context(s);
     let loop_ = ctx.get().open_loop(s);
-    let mut storage = alloc::<K>(s);
-    let status = init(loop_, Fresh::new(&mut storage));
-    if status < 0 {
-        s.pop(1);
-        return Err(status);
-    }
+    let storage = HandleStorage::init::<K>(|fresh| init(loop_, fresh))?;
     Ok(setup(s, ctx, storage, extra))
 }
 
-/// Create a process handle for `uv_spawn`, which initializes the rest of it.
-pub(super) fn new_process(s: LuvStack) -> Live<uv::Process> {
-    let mut storage = alloc::<uv::Process>(s);
-    storage.write_i32_at(
-        crate::runtime_rs::uv::luv_process::HANDLE_TYPE_OFFSET,
-        crate::runtime_rs::uv::luv_process::UV_PROCESS_KIND,
-    );
+/// Register a process handle already passed to `uv_spawn`, pushing its userdata onto the stack.
+pub(super) fn register_process(s: LuvStack, storage: HandleStorage) -> Live<uv::Process> {
     setup(s, super::context(s), storage, HandleExtra::None)
 }
 
@@ -785,20 +805,23 @@ pub(super) fn created<K>(s: LuvStack, handle: Result<Live<K>, i32>) -> i32 {
 /// `create` for a handle without state of its own.
 pub(super) fn new<K: Kind>(
     s: LuvStack,
-    init: extern "C-unwind" fn(Loop, Fresh<'_, K>) -> i32,
+    init: for<'h> extern "C-unwind" fn(Loop, Fresh<'h, K>) -> Initialized<'h>,
 ) -> i32 {
     new_with(s, |loop_, handle| init(loop_, handle))
 }
 
 /// `new` for an `init` that takes more values.
-pub(super) fn new_with<K: Kind>(s: LuvStack, init: impl FnOnce(Loop, Fresh<'_, K>) -> i32) -> i32 {
+pub(super) fn new_with<K: Kind>(
+    s: LuvStack,
+    init: impl for<'h> FnOnce(Loop, Fresh<'h, K>) -> Initialized<'h>,
+) -> i32 {
     created(s, create(s, HandleExtra::None, init))
 }
 
 /// `new` for a handle whose callback runs at every turn of the loop.
 pub(super) fn new_turn<K: Kind>(
     s: LuvStack,
-    init: extern "C-unwind" fn(Loop, Fresh<'_, K>) -> i32,
+    init: for<'h> extern "C-unwind" fn(Loop, Fresh<'h, K>) -> Initialized<'h>,
 ) -> i32 {
     let extra = HandleExtra::SeesTurns(RwLock::new(Some(TurnsAreSeen::begin())));
     created(s, create(s, extra, |loop_, handle| init(loop_, handle)))
@@ -961,6 +984,41 @@ mod handle_safe_tests {
         assert!(HandleKind::Stream.is_abstract());
         assert!(!HandleKind::Udp.is_abstract());
         assert!(!HandleKind::Tcp.is_abstract());
+    }
+
+    #[test]
+    fn nested_read_buf_allocations_do_not_clobber_lent_mmsg_chunks() {
+        use super::{Buffer, ReadBufPool};
+
+        let mut pool = ReadBufPool::default();
+        // Outer mmsg batch of two 16-byte chunks.
+        let outer = pool.allocate(32);
+        assert_eq!(pool.lent.len(), 1);
+        pool.lent[0][..5].copy_from_slice(b"first");
+        pool.lent[0][16..22].copy_from_slice(b"second");
+        let chunk0 = Buffer::new(outer.base, 16);
+        let chunk1 = Buffer::new(outer.base.wrapping_add(16), 16);
+        assert_eq!(pool.slice_for(Some(&chunk0), 5), b"first");
+
+        // Nested uv.run('nowait') allocates while outer batch is still lent.
+        let inner = pool.allocate(32);
+        assert_eq!(pool.lent.len(), 2);
+        assert_ne!(inner.base, outer.base);
+        pool.lent[1][..6].copy_from_slice(b"nested");
+        assert_eq!(pool.slice_for(Some(&inner), 6), b"nested");
+        pool.release(Some(&inner));
+        assert_eq!(pool.lent.len(), 1);
+
+        // Outer chunk 1 must still hold its original bytes untouched.
+        assert_eq!(pool.slice_for(Some(&chunk1), 6), b"second");
+        pool.release(Some(&outer));
+        assert!(pool.lent.is_empty());
+
+        // Subsequent non-nested allocation reuses the spare buffer without reallocating.
+        let reused = pool.allocate(32);
+        assert!(reused.base == outer.base || reused.base == inner.base);
+        pool.release(Some(&reused));
+        assert!(pool.lent.is_empty());
     }
 }
 

@@ -231,8 +231,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
     let Some(open) = tcp.native().open() else {
         return s.push_error(-libc::EBADF);
     };
-    // SAFETY: the handle is not closing, and is freed by nothing but the close callback.
-    let status = unsafe { uv::uv_tcp_close_reset(open, handle::close_cb) };
+    let status = uv::uv_tcp_close_reset(open, handle::close_cb);
     if status >= 0 && has_cb {
         handle::set_callback(s, &tcp, CallbackSlot::Close, 2);
     }

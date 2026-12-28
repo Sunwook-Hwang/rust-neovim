@@ -1,7 +1,7 @@
 //! Lua process arguments, stream inheritance, and child exit notifications.
 
 use super::handle::HandleData;
-use super::native::{self, Native, Process, Stream};
+use super::native::{self, HandleStorage, Native, OnExit, Process, Stream};
 use super::{CallbackSlot, LuvStack, SafeMethod, context, handle, signal};
 use crate::runtime_rs::uv::luv_process as uv;
 use core::{
@@ -31,7 +31,7 @@ struct SpawnArgErr {
 }
 
 struct ParsedSpawnOptions {
-    opts: uv::Options<Exit>,
+    opts: uv::Options<OnExit>,
     _args: Vec<*const c_char>,
     _env: Option<Vec<*const c_char>>,
     _stdio: Vec<uv::Stdio>,
@@ -119,10 +119,8 @@ fn collect_stdio(s: LuvStack, source: i32) -> Result<Vec<uv::Stdio>, SpawnArgErr
     Ok(entries)
 }
 
-type Exit = extern "C-unwind" fn(Native<'_, Process>, i64, i32);
-
 fn parse_options(s: LuvStack, file: *const c_char) -> Result<ParsedSpawnOptions, SpawnArgErr> {
-    let mut opts = uv::Options::for_lua(file, exit_cb as Exit);
+    let mut opts = uv::Options::for_lua(file, exit_cb as OnExit);
     s.get_field(2, c"args");
     if !matches!(s.type_at(-1), NIL | TABLE) {
         return Err(SpawnArgErr {
@@ -249,16 +247,19 @@ fn spawn(s: LuvStack) -> i32 {
         }
     }
     let loop_ = context(s).get().open_loop(s);
-    let process = handle::new_process(s);
-    if has_cb {
-        handle::set_callback(s, &process, CallbackSlot::Event, 3);
-    }
-    // SAFETY: `parsed` owns what the options point to, and the storage is that of a process.
-    let status = unsafe { uv::spawn(loop_.as_ptr(), process.native().as_ptr(), &parsed.opts) };
+    // SAFETY: `parsed` owns every pointer inside `parsed.opts` (`file`, `args`, `env`, `cwd`, `stdio`)
+    // for the duration of `uv_spawn`.
+    let (storage, status) = HandleStorage::init_process(|fresh| unsafe {
+        native::uv_spawn(loop_, fresh, &parsed.opts)
+    });
+    let process = handle::register_process(s, storage);
     let pid_or_err = if status < 0 {
         handle::close_native(process.native().any(), handle::close_cb);
         Err(status)
     } else {
+        if has_cb {
+            handle::set_callback(s, &process, CallbackSlot::Event, 3);
+        }
         Ok(native::uv_process_get_pid(process.native()) as isize)
     };
     drop(parsed);

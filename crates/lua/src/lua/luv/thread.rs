@@ -2,21 +2,23 @@
 
 use core::ffi::c_void;
 use core::ptr;
-use std::sync::{Condvar, Mutex};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock};
 
-use crate::ffi::libuv;
-use crate::lua::converter::State;
 use crate::runtime_rs::uv::native::thread as native_thread;
 
+use super::native::{self as uv, Async, Closed, HandleStorage, Native};
 use super::posix as libc;
 use super::thread_arg::{
-    ThreadArg, capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
+    capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
 };
 use super::work::dump_lua_function;
-use super::{HandleKind, LuaRef, LuvStack, NOREF, OwnedUvStorage, REGISTRY, SafeMethod};
+use super::{Ctx, LuaRef, LuvStack, NOREF, REGISTRY, SafeMethod};
 
 const THREAD_MT: &core::ffi::CStr = c"uv_thread";
 const SEM_MT: &core::ffi::CStr = c"uv_sem";
+const EDEADLK: i32 = if cfg!(target_os = "macos") { 11 } else { 35 };
 
 /// Pure Safe Rust validation for `thread_getaffinity` requested cpumask size.
 pub(super) fn validate_cpumask_size(
@@ -100,92 +102,134 @@ pub(super) fn register(s: LuvStack) {
 
 use native_thread::ThreadOptions;
 
-struct ThreadStart {
-    code: Vec<u8>,
-    args: Vec<ThreadArg>,
-    notify: *mut c_void,
+struct ThreadSlot {
+    tid: AtomicUsize,
+    join_handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct ThreadHandle {
-    tid: usize,
+impl ThreadSlot {
+    fn spawned(tid: usize, handle: std::thread::JoinHandle<()>) -> Arc<Self> {
+        Arc::new(Self {
+            tid: AtomicUsize::new(tid),
+            join_handle: Mutex::new(Some(handle)),
+        })
+    }
+
+    fn current(tid: usize) -> Arc<Self> {
+        Arc::new(Self {
+            tid: AtomicUsize::new(tid),
+            join_handle: Mutex::new(None),
+        })
+    }
+
+    fn tid(&self) -> usize {
+        self.tid.load(Ordering::Acquire)
+    }
+
+    fn finish(&self, detach: bool) -> Result<(), i32> {
+        let tid = self.tid();
+        if tid == 0 {
+            return Err(-libc::ESRCH);
+        }
+        if !detach && tid == native_thread::uv_thread_self() {
+            return Err(-EDEADLK);
+        }
+        let handle = {
+            let mut guard = self
+                .join_handle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(handle) = guard.take() else {
+                return Err(-libc::ESRCH);
+            };
+            self.tid.store(0, Ordering::Release);
+            handle
+        };
+        if detach {
+            drop(handle);
+        } else {
+            let _ = handle.join();
+        }
+        Ok(())
+    }
+}
+
+static NEXT_THREAD_ID: AtomicU64 = AtomicU64::new(1);
+static THREAD_HANDLES: OnceLock<RwLock<BTreeMap<u64, Arc<ThreadSlot>>>> = OnceLock::new();
+
+fn thread_handles() -> &'static RwLock<BTreeMap<u64, Arc<ThreadSlot>>> {
+    THREAD_HANDLES.get_or_init(|| RwLock::new(BTreeMap::new()))
 }
 
 struct ThreadNotify {
     handle: usize,
-    thread: *mut ThreadHandle,
-    owner_l: *mut State,
+    thread: Option<Arc<ThreadSlot>>,
+    owner_ctx: Ctx,
     thread_ref: LuaRef,
     parent_refs: Vec<LuaRef>,
-    _storage: OwnedUvStorage,
+    storage: Arc<HandleStorage>,
 }
-
-// SAFETY: Only the owner loop accesses the Lua userdata and its registry refs.
-// thread_ref roots the userdata until the notification closes.
-unsafe impl Send for ThreadNotify {}
 
 static NOTIFICATIONS: Mutex<Vec<ThreadNotify>> = Mutex::new(Vec::new());
 
 pub(super) fn is_notification(raw: *mut c_void) -> bool {
     NOTIFICATIONS
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .any(|entry| entry.handle == raw.addr())
 }
 
-unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
-    // SAFETY: `raw` is backed by `ThreadNotify::_storage` from `luv_new_thread` and runs on `owner_l`'s loop.
-    unsafe {
-        let entry = {
-            let mut notifications = NOTIFICATIONS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let found = notifications
-                .iter()
-                .position(|entry| entry.handle == raw.addr());
-            found.map(|index| notifications.swap_remove(index))
-        };
-        if let Some(n) = entry {
-            if !n.thread.is_null() && (*n.thread).tid != 0 {
-                native_thread::uv_thread_join((*n.thread).tid);
-                (*n.thread).tid = 0;
-            }
-            let s = LuvStack::from_lua(crate::lua::stack::LuaStack::from_raw(n.owner_l));
-            release_parent_refs(s, &n.parent_refs);
-            if n.thread_ref != NOREF {
-                s.inner().unref_registry(REGISTRY, n.thread_ref);
-            }
+extern "C-unwind" fn thread_notify_close_cb(closed: Closed<'_>) {
+    let entry = {
+        let mut notifications = NOTIFICATIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = notifications
+            .iter()
+            .position(|entry| entry.handle == closed.as_ptr().addr());
+        found.map(|index| notifications.swap_remove(index))
+    };
+    if let Some(n) = entry {
+        n.storage.mark_closed(closed);
+        if let Some(thread) = &n.thread {
+            let _ = thread.finish(false);
+        }
+        let s = n.owner_ctx.get().state;
+        release_parent_refs(s, &n.parent_refs);
+        if n.thread_ref != NOREF {
+            s.inner().unref_registry(REGISTRY, n.thread_ref);
         }
     }
 }
 
-unsafe extern "C" fn thread_exit_cb(raw: *mut c_void) {
-    // SAFETY: `raw` is an initialized `uv_async_t` notify handle; closing triggers `thread_notify_close_cb`.
-    unsafe {
-        if libuv::uv_is_closing(raw) == 0 {
-            libuv::uv_close(raw, Some(thread_notify_close_cb));
-        }
+extern "C-unwind" fn thread_exit_cb(handle: Native<'_, Async>) {
+    if let Some(open) = handle.any().open() {
+        uv::uv_close(open, thread_notify_close_cb);
     }
 }
 
-fn check_thread(s: LuvStack, index: i32) -> *mut ThreadHandle {
-    s.inner().check_udata(index, THREAD_MT).cast()
+fn check_thread_id(s: LuvStack, index: i32) -> u64 {
+    let _ = s.inner().check_udata(index, THREAD_MT);
+    s.inner().read_copy_userdata::<u64>(index).unwrap_or(0)
+}
+
+fn check_thread_slot(s: LuvStack, index: i32) -> Option<Arc<ThreadSlot>> {
+    let id = check_thread_id(s, index);
+    thread_handles()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&id)
+        .cloned()
 }
 
 fn check_thread_tid(s: LuvStack, index: i32) -> usize {
-    let _ = check_thread(s, index);
-    s.inner()
-        .read_copy_userdata::<ThreadHandle>(index)
-        .map_or(0, |th| th.tid)
+    check_thread_slot(s, index).map_or(0, |slot| slot.tid())
 }
 
-/// Returns the thread handle at `index`, or raises `ESRCH` once its native ID was released.
+/// Returns the thread ID at `index`, or raises `ESRCH` once its native ID was released.
 ///
 /// `join`, `detach`, and the exit notification clear `tid` to 0. Passing that 0 (or the
-/// stale ID) to `pthread_join`/`pthread_detach`/`pthread_*sched*`/`pthread_*affinity_np` is
-/// undefined: macOS returns `ESRCH`, glibc dereferences the descriptor and faults.
+/// stale ID) to `pthread_*sched*`/`pthread_*affinity_np` is undefined: macOS returns `ESRCH`,
+/// glibc dereferences the descriptor and faults.
 fn check_live_thread_tid(s: LuvStack, index: i32) -> Result<usize, i32> {
     let tid = check_thread_tid(s, index);
     if tid == 0 {
@@ -194,16 +238,15 @@ fn check_live_thread_tid(s: LuvStack, index: i32) -> Result<usize, i32> {
     Ok(tid)
 }
 
-fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
-    let _ = check_live_thread_tid(s, index)?;
-    Ok(check_thread(s, index))
-}
-
-fn new_thread_userdata(s: LuvStack, id: usize) -> *mut ThreadHandle {
-    let thread = s.inner().push_copy_userdata(ThreadHandle { tid: id });
+fn new_thread_userdata(s: LuvStack, slot: Arc<ThreadSlot>) {
+    let id = NEXT_THREAD_ID.fetch_add(1, Ordering::Relaxed);
+    thread_handles()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(id, slot);
+    let _ = s.inner().push_copy_userdata(id);
     s.get_registry_field(THREAD_MT);
     s.set_metatable(-2);
-    thread
 }
 
 fn luv_thread_tostring(s: LuvStack) -> i32 {
@@ -214,31 +257,22 @@ fn luv_thread_tostring(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_gc(s: LuvStack) -> i32 {
-    let _ = check_thread(s, 1);
+    let id = check_thread_id(s, 1);
+    thread_handles()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&id);
     0
 }
 
-unsafe extern "C" fn run_thread(start: *mut c_void) {
-    // SAFETY: Successful uv_thread_create_ex transfers the Box to this thread.
-    // The owner loop keeps the notify handle alive until this worker signals it.
-    unsafe {
-        let start = Box::from_raw(start.cast::<ThreadStart>());
-        let vm = super::hooks::WorkerVm::acquire();
-        if let Some(vm) = vm.as_ref() {
-            let s = LuvStack::from_lua(vm.stack());
-            if s.inner().load_buffer(&start.code, c"=thread") == 0 {
-                let (nargs, cloned) = push_args(s, &start.args);
-                if let Some(pcall) = super::with_ctx(s, |ctx| ctx.thread_pcall) {
-                    pcall(s.inner(), nargs, 0, 0);
-                }
-                clear_pushed_userdata(s, &cloned);
-            } else {
-                let message = String::from_utf8_lossy(s.bytes_at(-1));
-                eprintln!("Uncaught Error in thread: {message}");
-            }
-        }
-        libuv::uv_async_send(start.notify);
+fn requested_stack_size(opts: &ThreadOptions) -> usize {
+    if (opts.flags & 1) == 0 || opts.stack_size == 0 {
+        return 0;
     }
+    const PAGE_SIZE: usize = 16384;
+    const MIN_STACK: usize = 65536;
+    let rounded = opts.stack_size.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    rounded.max(MIN_STACK)
 }
 
 fn parse_thread_options(s: LuvStack) -> (i32, ThreadOptions) {
@@ -272,75 +306,107 @@ fn luv_new_thread(s: LuvStack) -> i32 {
             raise_arg_error(s, ty, pos);
         }
     };
-    let (loop_, owner_l) = super::with_ctx(s, |ctx| (ctx.open_loop(s).as_ptr(), ctx.state.raw()));
-    let thread = new_thread_userdata(s, 0);
-    let mut notify_storage =
-        OwnedUvStorage::new_zeroed(libuv::uv_handle_size(HandleKind::Async as i32));
-    let notify_raw = notify_storage.as_mut_ptr();
-    // SAFETY: `loop_` is live, `thread` is the freshly pushed `ThreadHandle` userdata,
-    // `notify_raw` is backed by `notify_storage`, and `args` transfers to `run_thread` on success.
-    let spawn_result: Result<OwnedUvStorage, i32> = unsafe {
-        let init_rc = libuv::uv_async_init(loop_, notify_raw, thread_exit_cb);
-        if init_rc < 0 {
-            Err(init_rc)
-        } else {
-            // Leave libuv handle data NULL so `loop_gc` walk can safely close/free without `HandleData`.
-            libuv::uv_handle_set_data(notify_raw, ptr::null_mut());
-            let args = Box::into_raw(Box::new(ThreadStart {
-                code,
-                args: captured.args,
-                notify: notify_raw,
-            }));
-            match native_thread::uv_thread_create_ex(Some(&options), run_thread, args.cast()) {
-                Ok(tid) => {
-                    (*thread).tid = tid;
-                    Ok(notify_storage)
+    let owner_ctx = super::context(s);
+    let loop_ = owner_ctx.get().open_loop(s);
+    let notify_storage =
+        match HandleStorage::init::<Async>(|fresh| uv::uv_async_init(loop_, fresh, thread_exit_cb))
+        {
+            Ok(storage) => Arc::new(storage),
+            Err(status) => {
+                release_parent_refs(s, &captured.parent_refs);
+                return s.push_error(status);
+            }
+        };
+    // Leave libuv handle data NULL so `loop_gc` walk can safely close/free without `HandleData`.
+    uv::uv_handle_set_data(notify_storage.as_native::<Async>().any(), ptr::null_mut());
+    let notify_addr = notify_storage.as_ptr().addr();
+
+    let tid_ready = Arc::new((Mutex::new(None::<usize>), Condvar::new()));
+    let worker_tid = Arc::clone(&tid_ready);
+    let worker_notify = Arc::clone(&notify_storage);
+    let worker_args = captured.args;
+
+    let mut builder = std::thread::Builder::new();
+    let stack_size = requested_stack_size(&options);
+    if stack_size != 0 {
+        builder = builder.stack_size(stack_size);
+    }
+    let join_handle = match builder.spawn(move || {
+        let tid = native_thread::uv_thread_self();
+        {
+            let (lock, cv) = &*worker_tid;
+            *lock.lock().unwrap_or_else(PoisonError::into_inner) = Some(tid);
+            cv.notify_one();
+        }
+        let vm = super::hooks::WorkerVm::acquire();
+        if let Some(vm) = vm.as_ref() {
+            let s = LuvStack::from_lua(vm.stack());
+            if s.inner().load_buffer(&code, c"=thread") == 0 {
+                let (nargs, cloned) = push_args(s, &worker_args);
+                if let Some(pcall) = super::with_ctx(s, |ctx| ctx.thread_pcall) {
+                    pcall(s.inner(), nargs, 0, 0);
                 }
-                Err(status) => {
-                    drop(Box::from_raw(args));
-                    NOTIFICATIONS
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(ThreadNotify {
-                            handle: notify_raw.addr(),
-                            thread: ptr::null_mut(),
-                            owner_l,
-                            thread_ref: NOREF,
-                            parent_refs: Vec::new(),
-                            _storage: notify_storage,
-                        });
-                    libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
-                    Err(status)
-                }
+                clear_pushed_userdata(s, &cloned);
+            } else {
+                let message = String::from_utf8_lossy(s.bytes_at(-1));
+                eprintln!("Uncaught Error in thread: {message}");
             }
         }
-    };
-    let notify_storage = match spawn_result {
-        Ok(storage) => storage,
-        Err(status) => {
+        uv::uv_async_send(worker_notify.as_native::<Async>());
+    }) {
+        Ok(handle) => handle,
+        Err(err) => {
+            let status = err.raw_os_error().map_or(-libc::ENOMEM, |e| -e);
+            let close_target = Arc::clone(&notify_storage);
+            NOTIFICATIONS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(ThreadNotify {
+                    handle: notify_addr,
+                    thread: None,
+                    owner_ctx,
+                    thread_ref: NOREF,
+                    parent_refs: Vec::new(),
+                    storage: notify_storage,
+                });
+            if let Some(open) = close_target.as_native::<Async>().any().open() {
+                uv::uv_close(open, thread_notify_close_cb);
+            }
             release_parent_refs(s, &captured.parent_refs);
             return s.push_error(status);
         }
     };
+
+    let tid = {
+        let (lock, cv) = &*tid_ready;
+        let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while guard.is_none() {
+            guard = cv.wait(guard).unwrap_or_else(PoisonError::into_inner);
+        }
+        guard.unwrap_or(0)
+    };
+
+    let slot = ThreadSlot::spawned(tid, join_handle);
+    new_thread_userdata(s, Arc::clone(&slot));
     s.push_value(-1);
     let thread_ref = s.ref_registry();
 
     NOTIFICATIONS
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .push(ThreadNotify {
-            handle: notify_raw.addr(),
-            thread,
-            owner_l,
+            handle: notify_addr,
+            thread: Some(slot),
+            owner_ctx,
             thread_ref,
             parent_refs: captured.parent_refs,
-            _storage: notify_storage,
+            storage: notify_storage,
         });
     1
 }
 
 fn luv_thread_self(s: LuvStack) -> i32 {
-    new_thread_userdata(s, native_thread::uv_thread_self());
+    new_thread_userdata(s, ThreadSlot::current(native_thread::uv_thread_self()));
     1
 }
 
@@ -352,22 +418,11 @@ fn luv_thread_equal(s: LuvStack) -> i32 {
 }
 
 fn finish_thread(s: LuvStack, detach: bool) -> i32 {
-    let th = match check_live_thread(s, 1) {
-        Ok(th) => th,
-        Err(ret) => return ret,
+    let Some(slot) = check_thread_slot(s, 1) else {
+        return s.push_error(-libc::ESRCH);
     };
-    // SAFETY: Lua checks the `ThreadHandle`; `check_live_thread` rejects a released ID
-    // before it reaches `pthread_join`/`pthread_detach`.
-    unsafe {
-        let status = if detach {
-            native_thread::uv_thread_detach((*th).tid)
-        } else {
-            native_thread::uv_thread_join((*th).tid)
-        };
-        if status < 0 {
-            return s.push_error(status);
-        }
-        (*th).tid = 0;
+    if let Err(status) = slot.finish(detach) {
+        return s.push_error(status);
     }
     s.push_bool(true);
     1

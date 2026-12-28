@@ -3,7 +3,6 @@
 //! The Lua interface and registry conventions follow luv 1.52.1-0, licensed
 //! under Apache-2.0 by the Luvit Authors.
 
-use crate::lua::converter::State;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -84,20 +83,10 @@ impl OwnedUvStorage {
         Self(vec![Aligned16([0u8; 16]); chunks])
     }
 
-    /// Returns a stable raw mutable pointer to the underlying 16-byte aligned storage.
-    #[inline]
-    pub(super) fn as_mut_ptr(&mut self) -> *mut c_void {
-        self.0.as_mut_ptr().cast()
-    }
-
     /// The address of the storage. It does not change when this value moves.
     #[inline]
     fn as_non_null(&mut self) -> ptr::NonNull<c_void> {
         ptr::NonNull::from(self.0.as_mut_slice()).cast()
-    }
-
-    pub(super) fn byte_len(&self) -> usize {
-        self.0.len() * 16
     }
 
     /// Writes a native-endian `i32` at an aligned byte offset within one 16-byte chunk.
@@ -135,7 +124,7 @@ pub(super) enum CallbackSlot {
     Event,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub(super) enum HandleKind {
     Async = 1,
@@ -230,14 +219,48 @@ struct LuvCtx<'l> {
     extra: *mut c_void,
 }
 
-/// The address of the context of a VM, which owns it for as long as it runs.
-#[derive(Clone, Copy)]
-struct Ctx(*mut LuvCtx<'static>);
+/// Address-keyed handle to the VM's registry-owned `LuvCtx` on its owning thread.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ctx(usize);
+
+thread_local! {
+    /// Owning `LuvStack` per initialized `luv_context` userdata address on this thread.
+    static VM_STACKS: core::cell::RefCell<std::collections::BTreeMap<usize, LuvStack<'static>>> =
+        const { core::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+fn record_ctx_state(addr: usize, state: LuvStack<'static>) {
+    let _ = VM_STACKS.try_with(|map| {
+        if let Ok(mut map) = map.try_borrow_mut() {
+            map.insert(addr, state);
+        }
+    });
+}
 
 impl Ctx {
+    #[cfg(test)]
+    const fn empty() -> Self {
+        Self(0)
+    }
+
+    fn addr(self) -> usize {
+        self.0
+    }
+
     fn get(self) -> LuvCtx<'static> {
-        // SAFETY: only `context` makes the address: it is the VM's registry-owned `LuvCtx`.
-        unsafe { self.0.read() }
+        let state = VM_STACKS
+            .try_with(|map| map.borrow().get(&self.0).copied())
+            .ok()
+            .flatten()
+            .expect("initialized luv context on owning thread");
+        state.push_cstr(c"luv_context");
+        state.raw_get(REGISTRY);
+        let ctx = state
+            .inner()
+            .read_copy_userdata::<LuvCtx<'static>>(-1)
+            .expect("initialized luv_context");
+        state.pop(1);
+        ctx
     }
 }
 
@@ -260,9 +283,10 @@ impl LuvCtx<'_> {
 fn context(s: LuvStack) -> Ctx {
     s.push_cstr(c"luv_context");
     s.raw_get(REGISTRY);
-    let ctx = if s.type_at(-1) == NIL {
+    let addr = if s.type_at(-1) == NIL {
+        s.pop(1);
         s.push_cstr(c"luv_context");
-        let ctx = s.inner().push_copy_userdata(LuvCtx {
+        let raw = s.inner().push_copy_userdata(LuvCtx {
             loop_: None,
             state: s,
             event_pcall: None,
@@ -271,20 +295,32 @@ fn context(s: LuvStack) -> Ctx {
             mode: 0,
             extra: ptr::null_mut(),
         });
+        let stored = s
+            .inner()
+            .read_copy_userdata::<LuvCtx<'static>>(-1)
+            .expect("freshly pushed luv_context");
         s.raw_set(REGISTRY);
         s.create_table(0, 0);
         s.set_field(REGISTRY, c"LUV_HANDLES");
-        ctx
+        let addr = raw.addr();
+        record_ctx_state(addr, stored.state);
+        addr
     } else {
-        s.inner().to_userdata(-1).cast::<LuvCtx>()
+        let addr = s.inner().to_userdata(-1).addr();
+        let stored = s
+            .inner()
+            .read_copy_userdata::<LuvCtx<'static>>(-1)
+            .expect("initialized luv_context");
+        s.pop(1);
+        record_ctx_state(addr, stored.state);
+        addr
     };
-    s.pop(1);
-    Ctx(ctx.cast())
+    Ctx(addr)
 }
 
 /// Borrow the VM's registry-owned `LuvCtx` mutably by copying it out of the userdata and writing it back.
 fn with_ctx_mut<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&mut LuvCtx<'l>) -> R) -> R {
-    let _ = context(s);
+    let ctx_handle = context(s);
     s.push_cstr(c"luv_context");
     s.raw_get(REGISTRY);
     let mut ctx = s
@@ -296,7 +332,12 @@ fn with_ctx_mut<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&mut LuvCtx<'l>) -> R) ->
     s.push_cstr(c"luv_context");
     s.raw_get(REGISTRY);
     s.inner().write_copy_userdata(-1, ctx);
+    let stored = s
+        .inner()
+        .read_copy_userdata::<LuvCtx<'static>>(-1)
+        .expect("updated luv_context");
     s.pop(1);
+    record_ctx_state(ctx_handle.addr(), stored.state);
     result
 }
 

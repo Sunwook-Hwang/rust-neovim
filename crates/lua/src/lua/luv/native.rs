@@ -12,9 +12,11 @@ pub(super) use super::request::{Done, Req};
 use crate::filesystem::{Stat, operations::Owner};
 use crate::runtime_rs::uv::luv_stream::Buffer;
 use core::{
+    cell::Cell,
     ffi::{CStr, c_char, c_void},
     marker::PhantomData,
     ptr::{self, NonNull},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// The libuv type of a handle, known at compile time.
@@ -45,12 +47,6 @@ impl<K> Clone for Native<'_, K> {
 impl<K> Copy for Native<'_, K> {}
 
 impl<'h, K> Native<'h, K> {
-    /// # Safety
-    /// `raw` was initialized by libuv as a handle of type `K` and is not freed before `'h` ends.
-    pub(super) unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData, PhantomData)
-    }
-
     pub(super) fn any(self) -> Native<'h> {
         Native(self.0, PhantomData, PhantomData)
     }
@@ -72,6 +68,147 @@ impl<'h, K> Native<'h, K> {
     }
 }
 
+/// Ties a [`Fresh`] handle and the [`Initialized`] status returned by `uv_*_init` together.
+type Brand<'h> = PhantomData<Cell<&'h ()>>;
+
+/// The status returned by a libuv `uv_*_init` / `uv_spawn` call on a [`Fresh`] handle.
+#[repr(transparent)]
+pub(super) struct Initialized<'h>(i32, Brand<'h>);
+
+/// A handle that libuv has finished closing. Only libuv's close callback produces one.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(super) struct Closed<'h>(NonNull<c_void>, PhantomData<&'h c_void>);
+
+impl<'h> Closed<'h> {
+    pub(super) fn as_ptr(self) -> *mut c_void {
+        self.0.as_ptr()
+    }
+
+    /// Borrow the handle address as a [`Native`] while inside the close callback.
+    pub(super) fn native(self) -> Native<'h> {
+        Native(self.0, PhantomData, PhantomData)
+    }
+}
+
+/// Owning storage for an initialized libuv handle.
+///
+/// Frees its backing allocation on drop only after libuv passes it to the close callback
+/// ([`HandleStorage::mark_closed`]); otherwise leaks the allocation so libuv never sees
+/// freed memory.
+pub(super) struct HandleStorage {
+    raw: NonNull<c_void>,
+    storage: Option<super::OwnedUvStorage>,
+    closed: AtomicBool,
+    kind: HandleKind,
+}
+
+// SAFETY: `HandleStorage` owns its heap allocation; cross-thread access only occurs via
+// libuv's thread-safe `uv_async_send` and the atomic `closed` flag.
+unsafe impl Send for HandleStorage {}
+unsafe impl Sync for HandleStorage {}
+
+impl Drop for HandleStorage {
+    fn drop(&mut self) {
+        if !self.closed.load(Ordering::Acquire) {
+            core::mem::forget(self.storage.take());
+        }
+    }
+}
+
+impl HandleStorage {
+    /// Allocates and initializes a `K` handle through a libuv `uv_*_init` call.
+    pub(super) fn init<K: Kind>(
+        op: impl for<'h> FnOnce(Fresh<'h, K>) -> Initialized<'h>,
+    ) -> Result<Self, i32> {
+        let size = crate::ffi::libuv::uv_handle_size(K::KIND as i32);
+        let mut storage = super::OwnedUvStorage::new_zeroed(size);
+        let raw = storage.as_non_null();
+        let Initialized(status, _) = op(Fresh(raw, PhantomData, PhantomData));
+        if status < 0 {
+            return Err(status);
+        }
+        Ok(Self {
+            raw,
+            storage: Some(storage),
+            closed: AtomicBool::new(false),
+            kind: K::KIND,
+        })
+    }
+
+    /// Allocates a `Process` handle and runs `uv_spawn`; libuv registers the handle on the
+    /// loop even when `uv_spawn` fails, so the caller always receives the storage to close.
+    pub(super) fn init_process(
+        op: impl for<'h> FnOnce(Fresh<'h, Process>) -> Initialized<'h>,
+    ) -> (Self, i32) {
+        let size = crate::ffi::libuv::uv_handle_size(Process::KIND as i32);
+        let mut storage = super::OwnedUvStorage::new_zeroed(size);
+        storage.write_i32_at(
+            crate::runtime_rs::uv::luv_process::HANDLE_TYPE_OFFSET,
+            crate::runtime_rs::uv::luv_process::UV_PROCESS_KIND,
+        );
+        let raw = storage.as_non_null();
+        let Initialized(status, _) = op(Fresh(raw, PhantomData, PhantomData));
+        (
+            Self {
+                raw,
+                storage: Some(storage),
+                closed: AtomicBool::new(false),
+                kind: Process::KIND,
+            },
+            status,
+        )
+    }
+
+    pub(super) fn as_ptr(&self) -> *mut c_void {
+        self.raw.as_ptr()
+    }
+
+    /// Borrows this storage as a typed `Native<'_, K>` after verifying the handle kind matches.
+    pub(super) fn as_native<K: Kind>(&self) -> Native<'_, K> {
+        assert!(
+            K::KIND == HandleKind::Handle
+                || self.kind == K::KIND
+                || (K::KIND == HandleKind::Stream
+                    && matches!(
+                        self.kind,
+                        HandleKind::Pipe | HandleKind::Tcp | HandleKind::Tty
+                    )),
+            "handle kind mismatch: expected {:?}, got {:?}",
+            K::KIND,
+            self.kind,
+        );
+        Native(self.raw, PhantomData, PhantomData)
+    }
+
+    /// Marks this handle closed using the witness libuv passed to its close callback.
+    pub(super) fn mark_closed(&self, closed: Closed<'_>) {
+        if closed.as_ptr() == self.raw.as_ptr() {
+            self.closed.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// Layout of libuv's `uv_metrics_t` (3 `u64` counters + 13 reserved pointers).
+#[repr(C)]
+pub(super) struct UvMetrics {
+    pub(super) loop_count: u64,
+    pub(super) events: u64,
+    pub(super) events_waiting: u64,
+    pub(super) reserved: [*mut c_void; 13],
+}
+
+impl Default for UvMetrics {
+    fn default() -> Self {
+        Self {
+            loop_count: 0,
+            events: 0,
+            events_waiting: 0,
+            reserved: [ptr::null_mut(); 13],
+        }
+    }
+}
+
 /// A handle that is not closing. Pass it to libuv at once: only [`Native::open`] makes one, and
 /// no Lua code runs between that and the call.
 #[repr(transparent)]
@@ -89,14 +226,7 @@ pub(super) fn closing_udp_is_connected(udp: Native<'_, Udp>) -> bool {
 
 /// Zeroed storage of the size of a `K` handle, that no libuv call has seen.
 #[repr(transparent)]
-pub(super) struct Fresh<'h, K>(NonNull<c_void>, PhantomData<&'h mut c_void>, PhantomData<K>);
-
-impl<'h, K: Kind> Fresh<'h, K> {
-    pub(super) fn new(storage: &'h mut super::OwnedUvStorage) -> Self {
-        debug_assert!(storage.byte_len() >= crate::ffi::libuv::uv_handle_size(K::KIND as i32));
-        Self(storage.as_non_null(), PhantomData, PhantomData)
-    }
-}
+pub(super) struct Fresh<'h, K>(NonNull<c_void>, Brand<'h>, PhantomData<K>);
 
 /// A loop that libuv initialized and that is not closed.
 #[repr(transparent)]
@@ -157,7 +287,7 @@ impl Address<'_> {
     }
 }
 
-pub(super) type OnClose = extern "C-unwind" fn(Native<'_>);
+pub(super) type OnClose = extern "C-unwind" fn(Closed<'_>);
 pub(super) type OnEvent<K> = extern "C-unwind" fn(Native<'_, K>);
 pub(super) type OnStatus<K> = extern "C-unwind" fn(Native<'_, K>, i32);
 pub(super) type OnPoll = extern "C-unwind" fn(Native<'_, Poll>, i32, i32);
@@ -165,6 +295,9 @@ pub(super) type OnFsEvent = extern "C-unwind" fn(Native<'_, FsEvent>, Option<Tex
 pub(super) type OnFsPoll =
     extern "C-unwind" fn(Native<'_, FsPoll>, i32, Option<&Stat>, Option<&Stat>);
 pub(super) type OnDone = extern "C-unwind" fn(Done<'_>, i32);
+pub(super) type OnWork = extern "C-unwind" fn(Req<'_>);
+pub(super) type OnAfterWork = extern "C-unwind" fn(Done<'_>, i32);
+pub(super) type OnExit = extern "C-unwind" fn(Native<'_, Process>, i64, i32);
 pub(super) type OnAddresses = extern "C-unwind" fn(Done<'_>, i32, Option<AddressList>);
 pub(super) type OnAlloc<K> = extern "C-unwind" fn(Native<'_, K>, usize, &mut Buffer);
 pub(super) type OnWalk = extern "C-unwind" fn(Native<'_>, super::LuvStack);
@@ -191,10 +324,9 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_fileno(handle: Native<'_>, fd: &mut i32) -> i32;
     #[cfg(windows)]
     pub(super) safe fn uv_fileno(handle: Native<'_>, fd: &mut isize) -> i32;
-    /// The handle must not be closing.
-    pub(super) fn uv_close(handle: Open<'_>, on_close: OnClose);
+    pub(super) safe fn uv_close(handle: Open<'_>, on_close: OnClose);
 
-    pub(super) safe fn uv_timer_init(l: Loop, timer: Fresh<'_, Timer>) -> i32;
+    pub(super) safe fn uv_timer_init<'h>(l: Loop, timer: Fresh<'h, Timer>) -> Initialized<'h>;
     pub(super) safe fn uv_timer_start(
         timer: Native<'_, Timer>,
         callback: OnEvent<Timer>,
@@ -207,27 +339,28 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_timer_get_repeat(timer: Native<'_, Timer>) -> u64;
     pub(super) safe fn uv_timer_get_due_in(timer: Native<'_, Timer>) -> u64;
 
-    pub(super) safe fn uv_idle_init(l: Loop, idle: Fresh<'_, Idle>) -> i32;
+    pub(super) safe fn uv_idle_init<'h>(l: Loop, idle: Fresh<'h, Idle>) -> Initialized<'h>;
     pub(super) safe fn uv_idle_start(idle: Open<'_, Idle>, callback: OnEvent<Idle>) -> i32;
     pub(super) safe fn uv_idle_stop(idle: Native<'_, Idle>) -> i32;
-    pub(super) safe fn uv_check_init(l: Loop, check: Fresh<'_, Check>) -> i32;
+    pub(super) safe fn uv_check_init<'h>(l: Loop, check: Fresh<'h, Check>) -> Initialized<'h>;
     pub(super) safe fn uv_check_start(check: Open<'_, Check>, callback: OnEvent<Check>) -> i32;
     pub(super) safe fn uv_check_stop(check: Native<'_, Check>) -> i32;
-    pub(super) safe fn uv_prepare_init(l: Loop, prepare: Fresh<'_, Prepare>) -> i32;
+    pub(super) safe fn uv_prepare_init<'h>(l: Loop, prepare: Fresh<'h, Prepare>)
+    -> Initialized<'h>;
     pub(super) safe fn uv_prepare_start(
         prepare: Open<'_, Prepare>,
         callback: OnEvent<Prepare>,
     ) -> i32;
     pub(super) safe fn uv_prepare_stop(prepare: Native<'_, Prepare>) -> i32;
 
-    pub(super) safe fn uv_async_init(
+    pub(super) safe fn uv_async_init<'h>(
         l: Loop,
-        handle: Fresh<'_, Async>,
+        handle: Fresh<'h, Async>,
         callback: OnEvent<Async>,
-    ) -> i32;
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_async_send(handle: Native<'_, Async>) -> i32;
 
-    pub(super) safe fn uv_signal_init(l: Loop, signal: Fresh<'_, Signal>) -> i32;
+    pub(super) safe fn uv_signal_init<'h>(l: Loop, signal: Fresh<'h, Signal>) -> Initialized<'h>;
     pub(super) safe fn uv_signal_start(
         signal: Open<'_, Signal>,
         callback: OnStatus<Signal>,
@@ -240,12 +373,20 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub(super) safe fn uv_signal_stop(signal: Open<'_, Signal>) -> i32;
 
-    pub(super) safe fn uv_poll_init(l: Loop, poll: Fresh<'_, Poll>, fd: i32) -> i32;
-    pub(super) safe fn uv_poll_init_socket(l: Loop, poll: Fresh<'_, Poll>, socket: i32) -> i32;
+    pub(super) safe fn uv_poll_init<'h>(l: Loop, poll: Fresh<'h, Poll>, fd: i32)
+    -> Initialized<'h>;
+    pub(super) safe fn uv_poll_init_socket<'h>(
+        l: Loop,
+        poll: Fresh<'h, Poll>,
+        socket: i32,
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_poll_start(poll: Open<'_, Poll>, events: i32, callback: OnPoll) -> i32;
     pub(super) safe fn uv_poll_stop(poll: Open<'_, Poll>) -> i32;
 
-    pub(super) safe fn uv_fs_event_init(l: Loop, watcher: Fresh<'_, FsEvent>) -> i32;
+    pub(super) safe fn uv_fs_event_init<'h>(
+        l: Loop,
+        watcher: Fresh<'h, FsEvent>,
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_fs_event_start(
         watcher: Open<'_, FsEvent>,
         callback: OnFsEvent,
@@ -255,7 +396,7 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_fs_event_stop(watcher: Native<'_, FsEvent>) -> i32;
     pub(super) fn uv_fs_event_getpath(h: Native<'_, FsEvent>, out: *mut u8, len: &mut usize)
     -> i32;
-    pub(super) safe fn uv_fs_poll_init(l: Loop, watcher: Fresh<'_, FsPoll>) -> i32;
+    pub(super) safe fn uv_fs_poll_init<'h>(l: Loop, watcher: Fresh<'h, FsPoll>) -> Initialized<'h>;
     pub(super) safe fn uv_fs_poll_start(
         watcher: Open<'_, FsPoll>,
         callback: OnFsPoll,
@@ -313,7 +454,11 @@ unsafe extern "C-unwind" {
         send: Native<'_, Stream>,
     ) -> i32;
 
-    pub(super) safe fn uv_pipe_init(l: Loop, pipe: Fresh<'_, Pipe>, ipc: i32) -> i32;
+    pub(super) safe fn uv_pipe_init<'h>(
+        l: Loop,
+        pipe: Fresh<'h, Pipe>,
+        ipc: i32,
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_pipe_open(pipe: Open<'_, Pipe>, fd: i32) -> i32;
     pub(super) safe fn uv_pipe_bind(pipe: Native<'_, Pipe>, name: Text<'_>) -> i32;
     pub(super) fn uv_pipe_bind2(
@@ -343,7 +488,12 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_pipe_pending_type(pipe: Native<'_, Pipe>) -> i32;
     pub(super) safe fn uv_pipe_chmod(pipe: Native<'_, Pipe>, flags: i32) -> i32;
 
-    pub(super) safe fn uv_tty_init(l: Loop, tty: Fresh<'_, Tty>, fd: i32, readable: i32) -> i32;
+    pub(super) safe fn uv_tty_init<'h>(
+        l: Loop,
+        tty: Fresh<'h, Tty>,
+        fd: i32,
+        readable: i32,
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_tty_set_mode(tty: Native<'_, Tty>, mode: i32) -> i32;
     pub(super) safe fn uv_tty_get_winsize(
         tty: Native<'_, Tty>,
@@ -351,8 +501,12 @@ unsafe extern "C-unwind" {
         height: &mut i32,
     ) -> i32;
 
-    pub(super) safe fn uv_tcp_init(l: Loop, tcp: Fresh<'_, Tcp>) -> i32;
-    pub(super) safe fn uv_tcp_init_ex(l: Loop, tcp: Fresh<'_, Tcp>, flags: u32) -> i32;
+    pub(super) safe fn uv_tcp_init<'h>(l: Loop, tcp: Fresh<'h, Tcp>) -> Initialized<'h>;
+    pub(super) safe fn uv_tcp_init_ex<'h>(
+        l: Loop,
+        tcp: Fresh<'h, Tcp>,
+        flags: u32,
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_tcp_open(tcp: Open<'_, Tcp>, socket: i32) -> i32;
     pub(super) safe fn uv_tcp_nodelay(tcp: Native<'_, Tcp>, enable: i32) -> i32;
     pub(super) safe fn uv_tcp_keepalive(tcp: Native<'_, Tcp>, enable: i32, delay: u32) -> i32;
@@ -368,8 +522,7 @@ unsafe extern "C-unwind" {
         address: &libc::sockaddr_storage,
         callback: OnDone,
     ) -> Submitted<'r>;
-    /// The handle must not be closing.
-    pub(super) fn uv_tcp_close_reset(tcp: Open<'_, Tcp>, on_close: OnClose) -> i32;
+    pub(super) safe fn uv_tcp_close_reset(tcp: Open<'_, Tcp>, on_close: OnClose) -> i32;
     pub(super) fn uv_tcp_getsockname(
         h: Native<'_, Tcp>,
         out: &mut libc::sockaddr_storage,
@@ -381,7 +534,11 @@ unsafe extern "C-unwind" {
         len: &mut i32,
     ) -> i32;
 
-    pub(super) safe fn uv_udp_init_ex(l: Loop, udp: Fresh<'_, Udp>, flags: u32) -> i32;
+    pub(super) safe fn uv_udp_init_ex<'h>(
+        l: Loop,
+        udp: Fresh<'h, Udp>,
+        flags: u32,
+    ) -> Initialized<'h>;
     pub(super) safe fn uv_udp_open_ex(udp: Open<'_, Udp>, socket: i32, flags: u32) -> i32;
     pub(super) safe fn uv_udp_using_recvmmsg(udp: Native<'_, Udp>) -> i32;
     pub(super) safe fn uv_udp_bind(
@@ -758,6 +915,19 @@ unsafe extern "C-unwind" {
         flags: i32,
     ) -> Submitted<'r>;
     pub(super) safe fn uv_cancel(r: Req<'_>) -> i32;
+    pub(super) safe fn uv_queue_work<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        work_cb: OnWork,
+        after_work_cb: OnAfterWork,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_metrics_info(l: Loop, metrics: &mut UvMetrics) -> i32;
+    /// All pointers inside `options` (`file`, `args`, `env`, `cwd`, `stdio`) must stay valid.
+    pub(super) fn uv_spawn<'h>(
+        l: Loop,
+        process: Fresh<'h, Process>,
+        options: &crate::runtime_rs::uv::luv_process::Options<OnExit>,
+    ) -> Initialized<'h>;
 }
 
 /// `uv_fs_event_getpath` and the calls of the same form.

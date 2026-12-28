@@ -94,6 +94,7 @@ extern "C-unwind" fn on_read(stream: Native<'_, Stream>, nread: isize, buffer: &
         s.push_nil();
         data.with_read_slice(Some(buffer), len, |bytes| s.push_bytes(bytes));
     }
+    data.release_read_buf(Some(buffer));
     let nargs = match action {
         ReadAction::Ignore => return,
         ReadAction::Eof => 0,

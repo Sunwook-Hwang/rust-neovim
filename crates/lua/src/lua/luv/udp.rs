@@ -112,12 +112,13 @@ extern "C-unwind" fn udp_recv_cb(
     address: Option<Address<'_>>,
     flags: u32,
 ) {
-    if flags & UDP_MMSG_FREE != 0 {
-        return;
-    }
     let Some(data) = HandleData::of(udp) else {
         return;
     };
+    if flags & UDP_MMSG_FREE != 0 {
+        data.release_read_buf(buffer);
+        return;
+    }
     let len = usize::try_from(nread).unwrap_or(0);
     let s = data.stack();
     s.push_status(if nread < 0 { nread as i32 } else { 0 });
@@ -125,6 +126,9 @@ extern "C-unwind" fn udp_recv_cb(
         s.push_nil();
     } else {
         data.with_read_slice(buffer, len, |bytes| s.push_bytes(bytes));
+    }
+    if flags & UDP_MMSG_CHUNK == 0 {
+        data.release_read_buf(buffer);
     }
     match address {
         Some(address) => _ = push_sockaddr(s, &address.to_storage()),

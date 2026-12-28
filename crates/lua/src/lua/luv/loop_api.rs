@@ -221,22 +221,9 @@ fn luv_metrics_idle_time(s: LuvStack) -> i32 {
 fn luv_metrics_info(s: LuvStack) -> i32 {
     // It tells the number of turns.
     core::mem::forget(crate::event::loop_state::TurnsAreSeen::begin());
-    #[repr(C)]
-    struct UvMetrics {
-        loop_count: u64,
-        events: u64,
-        events_waiting: u64,
-        reserved: [*mut c_void; 13],
-    }
-    let mut m = UvMetrics {
-        loop_count: 0,
-        events: 0,
-        events_waiting: 0,
-        reserved: [core::ptr::null_mut(); 13],
-    };
-    let loop_ = super::context(s).get().open_loop(s).as_ptr();
-    // SAFETY: `UvMetrics` matches libuv's `uv_metrics_t` layout (3 u64 + 13 ptrs).
-    let ret = unsafe { libuv::uv_metrics_info(loop_, (&raw mut m).cast()) };
+    let mut m = uv::UvMetrics::default();
+    let loop_ = super::context(s).get().open_loop(s);
+    let ret = uv::uv_metrics_info(loop_, &mut m);
     if ret < 0 {
         return s.push_error(ret);
     }

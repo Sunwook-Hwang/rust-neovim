@@ -311,11 +311,10 @@ pub(super) fn register_metatables(s: LuvStack, scandir_gc: SafeLuaFn) {
 #[cfg(test)]
 mod req_safe_tests {
     use super::{Ctx, NOREF, ReqData, ReqKind, ReqPayload, Slot};
-    use core::ptr;
     use std::rc::Rc;
 
     fn empty_req_data() -> Rc<ReqData> {
-        ReqData::new(Ctx(ptr::null_mut()), ReqKind::Write, NOREF, NOREF)
+        ReqData::new(Ctx::empty(), ReqKind::Write, NOREF, NOREF)
     }
 
     #[test]

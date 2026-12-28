@@ -26,7 +26,8 @@ fn context_has_the_pinned_c_layout() {
 
 fn push_context(s: LuvStack) -> i32 {
     let ctx = context(s);
-    s.inner().push_lightuserdata(ctx.0.cast());
+    s.inner()
+        .push_lightuserdata(ptr::without_provenance_mut(ctx.addr()));
     1
 }
 
@@ -37,10 +38,10 @@ fn context_is_stack_neutral_and_shared_by_coroutines() {
     let s = LuvStack::from_lua(vm.stack());
     s.push_integer(17);
     let initial_height = s.get_top();
-    let l = s.raw();
+    let l = s.inner().as_ptr();
     let ctx = context(s);
-    assert!(!ctx.0.is_null());
-    assert!(ptr::eq(context(s).0, ctx.0));
+    assert_ne!(ctx.addr(), 0);
+    assert_eq!(context(s).addr(), ctx.addr());
     assert_eq!(s.get_top(), initial_height);
     with_ctx(s, |c| {
         assert!(c.loop_.is_none());
@@ -49,7 +50,7 @@ fn context_is_stack_neutral_and_shared_by_coroutines() {
 
     set_loop_stack(s, None);
     with_ctx(s, |c| {
-        assert!(ptr::eq(c.state.raw(), l));
+        assert!(ptr::eq(c.state.inner().as_ptr(), l));
         assert_eq!(c.mode, -1);
     });
 

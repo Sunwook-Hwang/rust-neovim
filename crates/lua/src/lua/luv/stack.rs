@@ -6,7 +6,6 @@
 use core::ffi::CStr;
 
 use super::{REGISTRY, SafeMethod};
-use crate::lua::converter::State;
 use crate::lua::stack::LuaStack;
 use crate::runtime_rs::uv::error::UvError;
 
@@ -24,11 +23,6 @@ impl<'l> LuvStack<'l> {
     #[inline]
     pub(super) fn inner(self) -> LuaStack<'l> {
         self.0
-    }
-
-    #[inline]
-    pub(super) fn raw(self) -> *mut State {
-        self.0.as_ptr()
     }
 
     #[inline]

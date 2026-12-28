@@ -35,8 +35,9 @@ extern "C-unwind" fn async_cb(handle: Native<'_, Async>) {
 fn luv_new_async(s: LuvStack) -> i32 {
     s.check_type(1, 6); // LUA_TFUNCTION
     let extra = HandleExtra::AsyncArgs(Mutex::default());
-    let init = |loop_, handle: Fresh<'_, Async>| uv::uv_async_init(loop_, handle, async_cb);
-    let handle = handle::create(s, extra, init);
+    let handle = handle::create(s, extra, |loop_, handle: Fresh<'_, Async>| {
+        uv::uv_async_init(loop_, handle, async_cb)
+    });
     if let Ok(handle) = &handle {
         handle::set_callback(s, handle, CallbackSlot::Event, 1);
     }

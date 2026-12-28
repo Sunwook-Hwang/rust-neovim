@@ -1,6 +1,6 @@
 //! Protected Lua calls and worker VM hooks for the native binding.
 
-use super::{CfCpcall, CfPcall, FUNCTION, LuvStack, NIL, STRING, State, with_ctx_mut};
+use super::{CfCpcall, CfPcall, FUNCTION, LuvStack, NIL, STRING, with_ctx_mut};
 use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
 use core::ffi::c_void;
 use std::sync::Mutex;
@@ -47,10 +47,6 @@ impl WorkerVm {
 
     pub(super) fn stack(&self) -> LuaStack<'_> {
         self.0.stack()
-    }
-
-    pub(super) fn state(&self) -> *mut State {
-        self.0.stack().as_ptr()
     }
 }
 
