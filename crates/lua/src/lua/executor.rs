@@ -249,14 +249,27 @@ fn thread_call(lua: LuaStack, nargs: i32, nresults: i32, flags: i32, place: LuvP
     let before = lua.get_top();
     let status = lua.pcall(nargs, nresults, 0);
     if status == 0 {
+        if matches!(place, LuvPlace::Thread) && crate::lua::luv::is_thread_ended() {
+            crate::lua::luv::clear_thread_ended(lua);
+        }
         return if nresults == -1 {
             lua.get_top() - before + nargs + 1
         } else {
             nresults
         };
     }
+    if crate::lua::luv::is_thread_ended() {
+        if matches!(place, LuvPlace::Thread) {
+            crate::lua::luv::clear_thread_ended(lua);
+        }
+        lua.pop(1);
+        return -retired::LUA_ERRMEM;
+    }
     if status == retired::LUA_ERRMEM && flags & retired::LUVF_CALLBACK_NOEXIT == 0 {
         eprintln!("{}", reovim_base::errors::E_OUTOFMEM.to_string_lossy());
+        if !matches!(place, LuvPlace::Thread) {
+            crate::lua::luv::mark_thread_ended(lua);
+        }
         lua.pop(1);
         return -status;
     }

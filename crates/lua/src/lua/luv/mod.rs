@@ -238,6 +238,45 @@ thread_local! {
     /// Cached `LuvCtx` snapshots per initialized `luv_context` userdata address on this thread.
     static VM_CTXS: core::cell::RefCell<Vec<(usize, LuvCtx<'static>)>> =
         const { core::cell::RefCell::new(Vec::new()) };
+    /// Set when a worker thread hits `LUA_ERRMEM` so no subsequent callback or Lua statement runs.
+    static THREAD_ENDED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+extern "C-unwind" fn thread_ended_hook(
+    lua: crate::lua::stack::LuaStack<'_>,
+    _: &crate::lua::stack::HookDebug,
+) {
+    if is_thread_ended() {
+        raise_thread_ended(lua);
+    }
+}
+
+/// Whether the current worker thread was ended by an out-of-memory error in a callback.
+#[inline]
+pub(in crate::lua) fn is_thread_ended() -> bool {
+    THREAD_ENDED
+        .try_with(core::cell::Cell::get)
+        .unwrap_or(false)
+}
+
+/// Mark the current worker thread as ended and install an abort hook on every Lua event/instruction
+/// so even `pcall`/`xpcall` around `uv.run()` cannot resume the thread function.
+pub(in crate::lua) fn mark_thread_ended(lua: crate::lua::stack::LuaStack<'_>) {
+    let _ = THREAD_ENDED.try_with(|ended| ended.set(true));
+    lua.set_abort_hook(thread_ended_hook);
+}
+
+/// Clear the worker-ended flag and remove the abort hook before closing the worker VM.
+pub(in crate::lua) fn clear_thread_ended(lua: crate::lua::stack::LuaStack<'_>) {
+    let _ = THREAD_ENDED.try_with(|ended| ended.set(false));
+    lua.clear_hook();
+}
+
+/// Unwind out of a C function or debug hook without allocating a Lua error message.
+pub(super) fn raise_thread_ended(lua: crate::lua::stack::LuaStack<'_>) -> ! {
+    lua.push_nil();
+    lua.rethrow_error();
+    unreachable!("lua_error never returns")
 }
 
 fn record_ctx(addr: usize, ctx: LuvCtx<'static>) {
@@ -332,8 +371,16 @@ impl LuvCtx<'_> {
 
     /// Run the function below the `nargs` values on the top of the stack as an event callback.
     fn call_event(&self, nargs: i32) {
+        if is_thread_ended() {
+            self.state.pop(nargs + 1);
+            if let Some(loop_) = self.loop_ {
+                native::uv_stop(loop_);
+            }
+            return;
+        }
         let pcall = self.event_pcall.expect("initialized luv callback hook");
-        if pcall(self.state.inner(), nargs, 0, 0) == -hooks::MEMORY_ERROR
+        let status = pcall(self.state.inner(), nargs, 0, 0);
+        if (status == -hooks::MEMORY_ERROR || is_thread_ended())
             && let Some(loop_) = self.loop_
         {
             native::uv_stop(loop_);

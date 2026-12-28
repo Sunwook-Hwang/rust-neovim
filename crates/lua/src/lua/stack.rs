@@ -15,7 +15,7 @@ use native::{
     lua_gettop, lua_insert, lua_isnumber, lua_newuserdata, lua_next, lua_objlen, lua_pcall,
     lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring,
     lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset,
-    lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable,
+    lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_sethook, lua_setmetatable,
     lua_settable, lua_settop, lua_toboolean, lua_tocfunction, lua_tointeger, lua_tolstring,
     lua_tonumber, lua_topointer, lua_touserdata, lua_type, luaL_argerror, luaL_checkinteger,
     luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_checkudata, luaL_getmetafield,
@@ -180,6 +180,11 @@ struct DebugInfo<'l> {
     call: i32,
 }
 const _: () = assert!(size_of::<DebugInfo<'_>>() == 120);
+
+/// Opaque `lua_Debug` passed to a Lua debug hook (LuaJIT only initializes `event`, `currentline`,
+/// and `i_ci` before invoking the hook).
+#[repr(C)]
+pub(crate) struct HookDebug([core::mem::MaybeUninit<u8>; size_of::<DebugInfo<'static>>()]);
 
 impl DebugInfo<'_> {
     const EMPTY: Self = Self {
@@ -748,6 +753,18 @@ impl<'l> LuaStack<'l> {
         self.assert_holds(1);
         // SAFETY: The error is on the top.
         unsafe { lua_error(self) }
+    }
+
+    /// Installs a Lua debug hook (`lua_sethook`) on every instruction, call, return, and line.
+    pub(crate) fn set_abort_hook(self, hook: extern "C-unwind" fn(LuaStack<'_>, &HookDebug)) {
+        // LUA_MASKCALL (1) | LUA_MASKRET (2) | LUA_MASKLINE (4) | LUA_MASKCOUNT (8)
+        const ALL_EVENTS: i32 = 1 | 2 | 4 | 8;
+        lua_sethook(self, Some(hook), ALL_EVENTS, 1);
+    }
+
+    /// Removes any active Lua debug hook (`lua_sethook(L, NULL, 0, 0)`).
+    pub(crate) fn clear_hook(self) {
+        lua_sethook(self, None, 0, 0);
     }
 
     #[inline]

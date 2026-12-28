@@ -115,6 +115,9 @@ fn luv_run(s: LuvStack) -> i32 {
         return 2;
     };
     let ret = uv::uv_run(loop_, mode);
+    if super::is_thread_ended() {
+        super::raise_thread_ended(s.inner());
+    }
     super::with_ctx_mut(s, |ctx| ctx.mode = -1);
     if ret < 0 {
         return s.push_error(ret);
@@ -187,6 +190,9 @@ fn luv_update_time(s: LuvStack) -> i32 {
 }
 
 extern "C-unwind" fn walk_cb(handle: Native<'_>, s: LuvStack) {
+    if super::is_thread_ended() {
+        return;
+    }
     s.inner().push_lightuserdata(uv::uv_handle_get_data(handle));
     s.raw_get(2);
     let registered = s.type_at(-1) != NIL;
@@ -210,6 +216,9 @@ fn luv_walk(s: LuvStack) -> i32 {
     s.set_top(1);
     s.get_registry_field(c"LUV_HANDLES");
     uv::uv_walk(super::context(s).get().open_loop(s), walk_cb, s);
+    if super::is_thread_ended() {
+        super::raise_thread_ended(s.inner());
+    }
     0
 }
 

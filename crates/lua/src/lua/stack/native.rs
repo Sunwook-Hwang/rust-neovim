@@ -7,7 +7,7 @@
 //! values above the frame of the caller, or a pointer with its length, and stays unsafe.
 //!
 //! LuaJIT grows the stack itself in every function that pushes.
-use super::{Argument, ClosingLuaState, DebugInfo, Height, LuaStack, SafeLuaFn, Slot};
+use super::{Argument, ClosingLuaState, DebugInfo, Height, HookDebug, LuaStack, SafeLuaFn, Slot};
 use core::ffi::c_void;
 use reovim_base::cstr_arg::CStrArg;
 
@@ -21,6 +21,9 @@ pub(super) enum Collect {
 /// Takes one piece of a dumped function: its address and length, and what `lua_dump` was given.
 pub(super) type DumpWriter =
     unsafe extern "C" fn(LuaStack<'_>, *const c_void, usize, *mut c_void) -> i32;
+
+/// Debug hook callback passed to [`lua_sethook`].
+pub(super) type LuaHook = extern "C-unwind" fn(LuaStack<'_>, &HookDebug);
 
 #[cfg_attr(test, link(name = "luajit-5.1"))]
 unsafe extern "C-unwind" {
@@ -75,6 +78,12 @@ unsafe extern "C-unwind" {
     pub(super) safe fn luaL_argerror(lua: LuaStack<'_>, argument: i32, text: CStrArg<'_>) -> i32;
 
     pub(super) safe fn lua_gc(lua: LuaStack<'_>, what: Collect, data: i32) -> i32;
+    pub(super) safe fn lua_sethook(
+        lua: LuaStack<'_>,
+        func: Option<LuaHook>,
+        mask: i32,
+        count: i32,
+    ) -> i32;
     pub(super) safe fn lua_getstack(lua: LuaStack<'_>, level: i32, info: &mut DebugInfo<'_>)
     -> i32;
 

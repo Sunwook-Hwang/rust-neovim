@@ -354,6 +354,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
                 if let Some(pcall) = super::with_ctx(s, |ctx| ctx.thread_pcall) {
                     pcall(s.inner(), nargs, 0, 0);
                 }
+                super::clear_thread_ended(s.inner());
                 clear_pushed_userdata(s, &cloned);
             } else {
                 let message = String::from_utf8_lossy(s.bytes_at(-1));
