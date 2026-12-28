@@ -343,7 +343,7 @@ unsafe extern "Rust" {
         expression: &core::ffi::CStr,
         join: bool,
         simple: bool,
-    ) -> Option<std::ffi::CString>;
+    ) -> Option<reovim_base::heap_text::HeapText>;
     /// What the shell writes for `cmd`; `None`, and the user knows why, when it did not run.
     pub safe fn reovim_upcall_l2_path_get_cmd_output(
         cmd: &core::ffi::CStr,

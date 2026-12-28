@@ -85,7 +85,7 @@ fn backtick_output(pattern: &[u8], expand: i32) -> Option<Vec<u8>> {
     if let Some(expression) = command.strip_prefix(b"=") {
         let expression = CString::new(expression).ok()?;
         return crate::upcalls::reovim_upcall_l4e_e_eval_to_string(&expression, true, false)
-            .map(CString::into_bytes);
+            .map(|text| text.to_bytes().to_vec());
     }
     let flags = if expand & EW_SILENT != 0 {
         K_SHELL_OPT_SILENT

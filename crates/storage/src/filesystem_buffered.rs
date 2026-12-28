@@ -9,7 +9,7 @@ use crate::upcalls::{
     reovim_upcall_l2_fs_os_file_mkdir as os_file_mkdir,
     reovim_upcall_l2_mf_os_fsync as reovim_os_fsync_fd,
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 
 #[cfg(unix)]
 const UV_EINVAL: i32 = -22;
@@ -95,12 +95,6 @@ pub extern "C" fn errno_ptr() -> *mut i32 {
 }
 
 pub use reovim_base::errno::current_errno;
-
-/// Reads and resets the current thread's `errno` value safely.
-pub(crate) fn take_errno() -> i32 {
-    // SAFETY: `errno_ptr()` always returns a valid pointer to the thread-local `errno`.
-    unsafe { ptr::replace(errno_ptr(), 0) }
-}
 
 /// Translates Neovim `kFile*` open flags into native OS `open(2)` flags.
 fn translate_open_flags(flags: i32, o_excl: i32, o_nofollow: i32) -> i32 {

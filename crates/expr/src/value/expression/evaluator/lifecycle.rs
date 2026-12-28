@@ -10,11 +10,10 @@ pub(crate) fn eval_init() {
     vars::init();
 }
 
-/// Evaluates `source` and returns its value as a text, `None` on failure.
-pub fn eval_to_text(source: &CStr, join: bool, simple: bool) -> Option<std::ffi::CString> {
+/// Evaluates `source` and returns its value as owned editor-heap text, `None` on failure.
+pub fn eval_to_text(source: &CStr, join: bool, simple: bool) -> Option<HeapText> {
     let frame = super::EvaluatorFrame::new();
-    let text = super::eval_to_owned_string(&frame, source, join, simple)?;
-    Some((*text).to_owned())
+    super::eval_to_owned_string(&frame, source, join, simple)
 }
 
 /// Evaluates `source` and returns its value as an owned string, NULL on failure.

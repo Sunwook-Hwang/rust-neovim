@@ -6078,13 +6078,10 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
 }
 
 fn step_position(pos: &mut crate::value::mbyte::Position, forward: bool) {
-    // SAFETY: `pos` is a valid mutable `Position` on the editor thread.
-    unsafe {
-        if forward {
-            crate::options::host::cmdline_position_increase(pos);
-        } else {
-            crate::options::host::cmdline_position_decrease(pos);
-        }
+    if forward {
+        crate::options::host::cmdline_position_increase(pos);
+    } else {
+        crate::options::host::cmdline_position_decrease(pos);
     }
 }
 

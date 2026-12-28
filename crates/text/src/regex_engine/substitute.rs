@@ -299,11 +299,27 @@ fn append_template(
     Ok(())
 }
 
+/// Owned evaluated replacement text, edited in place without copying when coming from `\=`.
+enum EvaluatedText {
+    Heap(reovim_base::heap_text::HeapText),
+    Owned(Vec<u8>),
+}
+
+impl EvaluatedText {
+    #[inline]
+    fn as_bytes_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Heap(text) => text.as_bytes_mut(),
+            Self::Owned(bytes) => bytes.as_mut_slice(),
+        }
+    }
+}
+
 /// Appends what `evaluate` returns: owned bytes, or `None` for nothing.
 /// `submatch()` reads the match of `submatch` meanwhile.
 fn append_evaluated(
     submatch: super::SubMatch,
-    evaluate: impl FnOnce() -> Option<Vec<u8>>,
+    evaluate: impl FnOnce() -> Option<EvaluatedText>,
     escape: bool,
     out: &mut Vec<u8>,
 ) {
@@ -315,10 +331,11 @@ fn append_evaluated(
     }) else {
         return;
     };
-    if normalize_eval_sub_bytes(&mut text, linebreak) && escape {
-        out.extend(super::escape_backslash_bytes(&text, arabic_enabled()));
+    let bytes = text.as_bytes_mut();
+    if normalize_eval_sub_bytes(bytes, linebreak) && escape {
+        out.extend(super::escape_backslash_bytes(bytes, arabic_enabled()));
     } else {
-        out.extend_from_slice(&text);
+        out.extend_from_slice(bytes);
     }
 }
 
@@ -419,7 +436,7 @@ pub fn append_replacement(
                 build_submatch(),
                 || {
                     crate::upcalls::reovim_upcall_l4e_e_eval_to_string(expr, true, false)
-                        .map(CString::into_bytes)
+                        .map(EvaluatedText::Heap)
                 },
                 options.escape,
                 out,
@@ -434,7 +451,13 @@ pub fn append_replacement(
             let is_text = matches!(&quoted, Quoted::Text(_));
             append_evaluated(
                 build_submatch(),
-                || if is_text { callback() } else { None },
+                || {
+                    if is_text {
+                        callback().map(EvaluatedText::Owned)
+                    } else {
+                        None
+                    }
+                },
                 options.escape,
                 out,
             );

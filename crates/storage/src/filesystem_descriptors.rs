@@ -99,7 +99,7 @@ unsafe extern "system" {
     fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
 }
 
-use crate::filesystem_buffered::{errno_ptr, take_errno};
+use crate::filesystem_buffered::{current_errno, errno_ptr};
 
 /// Translates a stdio `fopen` mode string (`"r"`, `"w+"`, `"rb"`, etc.) to native open flags.
 fn parse_fopen_flags(bytes: &[u8]) -> i32 {
@@ -209,7 +209,7 @@ pub fn reovim_os_fopen(path: &CStr, flags: &CStr) -> *mut c_void {
 }
 
 fn take_uv_errno() -> i32 {
-    uv_from_sys_error(take_errno())
+    uv_from_sys_error(current_errno())
 }
 
 fn reovim_os_dup(fd: i32) -> i32 {

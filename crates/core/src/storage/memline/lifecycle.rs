@@ -312,7 +312,7 @@ pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
     l.number = 0;
     l.byte_offset = 0;
     l.chunks = None;
-    l.chunk_count = 0;
+    l.enable_chunks();
     if is_swap_forbidden() {
         buf_mut.write(buf::SWAPFILE, 0);
     }

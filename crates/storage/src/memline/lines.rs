@@ -50,6 +50,8 @@ impl BitOr for CacheFlags {
 
 /// `ML_EMPTY`: the buffer has no lines, its one empty line only stands in for them.
 const NO_LINES: i32 = 1;
+/// Byte-offset chunk tracking is disabled after an uncounted bulk edit or large-file flush.
+const CHUNKS_DISABLED: i32 = 32;
 
 /// The line count and the "no lines" flag are private: they change together, in the methods below,
 /// and a buffer without lines always has the count 1.
@@ -71,12 +73,13 @@ pub struct Lines {
     pub low: i32,
     pub high: i32,
     pub added: i32,
-    /// Byte offsets of the lines; made by the first change and `None` again once `chunk_count`
-    /// is -1.
+    /// Byte offsets of the lines; made by the first change and `None` again once chunks are
+    /// disabled.
     pub chunks: Option<Box<ChunkIndex>>,
-    pub chunk_capacity: i32,
-    /// -1 when byte offsets are not kept any more, otherwise 0.
-    pub chunk_count: i32,
+    /// Owned NUL-terminated buffer backing `text` when `CacheFlags::OWNED` is set.
+    /// Occupies the 8-byte tail slot of `memline_T` so `size_of::<Lines>()` and all prior
+    /// field offsets stay identical to C `memline_T`.
+    owned: Option<Box<Vec<u8>>>,
 }
 
 impl Lines {
@@ -102,6 +105,55 @@ impl Lines {
             self.flags &= !NO_LINES;
         }
         was
+    }
+
+    /// Whether byte-offset chunk tracking has been permanently disabled for this buffer.
+    #[inline]
+    pub fn chunks_disabled(&self) -> bool {
+        self.flags & CHUNKS_DISABLED != 0
+    }
+
+    /// Disables byte-offset chunk tracking for this buffer.
+    #[inline]
+    pub fn disable_chunks(&mut self) {
+        self.flags |= CHUNKS_DISABLED;
+    }
+
+    /// Re-enables byte-offset chunk tracking for a freshly opened or bulk-loaded buffer.
+    #[inline]
+    pub fn enable_chunks(&mut self) {
+        self.flags &= !CHUNKS_DISABLED;
+    }
+
+    /// Whether the cache currently owns a heap buffer for the cached line.
+    #[inline]
+    pub(super) fn has_owned(&self) -> bool {
+        self.owned.is_some()
+    }
+
+    /// Takes the owned line buffer out for in-place mutation (preserving its `Box` allocation).
+    #[inline]
+    pub(super) fn take_owned_buf(&mut self) -> Option<Box<Vec<u8>>> {
+        self.owned.take()
+    }
+
+    /// Borrows the owned line buffer mutably when present.
+    #[inline]
+    pub(super) fn owned_mut(&mut self) -> Option<&mut [u8]> {
+        self.owned.as_deref_mut().map(Vec::as_mut_slice)
+    }
+
+    /// Installs `buf` as the owned backing buffer for `self.text`.
+    #[inline]
+    pub(super) fn set_owned_buf(&mut self, mut buf: Box<Vec<u8>>) {
+        self.text = buf.as_mut_ptr();
+        self.owned = Some(buf);
+    }
+
+    /// Releases any owned line buffer without modifying `self.text`.
+    #[inline]
+    pub(super) fn drop_owned(&mut self) {
+        self.owned = None;
     }
 
     #[inline]
@@ -193,8 +245,7 @@ impl Lines {
             high: 0,
             added: 0,
             chunks: None,
-            chunk_capacity: 0,
-            chunk_count: 0,
+            owned: None,
         }
     }
 }

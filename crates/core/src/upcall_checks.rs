@@ -467,8 +467,10 @@ const _: () = {
     ) -> Option<reovim_base::Position>;
     let _: MarkPosition = reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
     let _: MarkPosition = crate::upcall_exports_l3::reovim_upcall_l3_regex_mark_position;
-    let _: fn(&core::ffi::CStr, bool, bool) -> Option<std::ffi::CString> =
+    let _: fn(&core::ffi::CStr, bool, bool) -> Option<reovim_base::heap_text::HeapText> =
         reovim_text::upcalls::reovim_upcall_l4e_e_eval_to_string;
+    let _: fn(&core::ffi::CStr, bool, bool) -> Option<reovim_base::heap_text::HeapText> =
+        reovim_storage::upcalls::reovim_upcall_l4e_e_eval_to_string;
     let _: fn(reovim_base::typed_refs::LiveWindow<'_>, i32, &[u8], i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l5c_text_cells;
     let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &mut reovim_base::Position) -> (i32, i32) =

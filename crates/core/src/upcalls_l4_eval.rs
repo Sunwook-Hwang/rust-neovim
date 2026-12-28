@@ -264,7 +264,7 @@ unsafe extern "Rust" {
         expression: &core::ffi::CStr,
         join: B,
         simple: B,
-    ) -> Option<std::ffi::CString>;
+    ) -> Option<reovim_base::heap_text::HeapText>;
     /// The text that `expression` evaluates to, `None` when it fails. Its text is locked, and it
     /// runs in the sandbox when asked for.
     pub safe fn reovim_upcall_l4e_e_eval_to_string_safe(
@@ -783,7 +783,7 @@ mod link_test_stubs {
         _: &core::ffi::CStr,
         _: B,
         _: B,
-    ) -> Option<std::ffi::CString> {
+    ) -> Option<reovim_base::heap_text::HeapText> {
         None
     }
     #[unsafe(no_mangle)]

@@ -412,7 +412,7 @@ mod c6b {
         expression: &CStr,
         join: B,
         simple: B,
-    ) -> Option<std::ffi::CString> {
+    ) -> Option<reovim_base::heap_text::HeapText> {
         ee::lifecycle::eval_to_text(expression, join, simple)
     }
     #[unsafe(no_mangle)]

@@ -131,8 +131,7 @@ fn recovery_patterns(path: &[u8], local: bool) -> Vec<Vec<u8>> {
         Some(dotted) => vec![dotted, plain],
     }
 }
-/// # Safety
-/// Buffer stays live through the SwapExists event; variable services retain Native ownership.
+/// Fires `SwapExists` for swap file `name` of `buffer` and returns the chosen action.
 pub(super) fn reovim_storage_swap_exists(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     name: &core::ffi::CStr,

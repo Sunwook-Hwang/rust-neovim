@@ -5,7 +5,7 @@ use crate::memfile::{Block, BlockId, BlockNr, Dirty, MemFile, SwapError};
 use crate::upcalls::{reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer};
 use reovim_base::{
     Position,
-    allocation::{int_length, reovim_xfree, reovim_xrealloc},
+    allocation::int_length,
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     heap_text::HeapText,
     mbyte::{cluster_len, head_off},
@@ -91,6 +91,11 @@ pub const LINES_OFFSET: usize = 8;
 const _: () = assert!(
     buf::MEMLINE.offset() == LINES_OFFSET
         && buf::ML_LINE_NUMBER.offset() == LINES_OFFSET + mem::offset_of!(Lines, number)
+        && mem::offset_of!(Lines, file) == 8
+        && mem::offset_of!(Lines, text_length) == 36
+        && mem::offset_of!(Lines, text) == 48
+        && mem::offset_of!(Lines, chunks) == 96
+        && mem::size_of::<Lines>() == 112
 );
 /// `offsetof(buf_T, b_prev_line_count)`.
 pub const PREVIOUS_LINES: usize = 12648;
@@ -149,18 +154,15 @@ fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]
 
 /// An owned copy of the cached line.
 fn dup_cached(buf: &mut LiveBufferMut<'_>) -> HeapText {
-    // The allocator may release the blocks of `buf`, so its lines must not be borrowed meanwhile.
-    let text: *const [u8] = lines_mut(buf).cached_text();
-    // SAFETY: the cached line is an allocation or in the locked block; the allocator frees neither.
-    HeapText::copy_of(unsafe { &*text })
+    HeapText::copy_of(lines_mut(buf).cached_text())
 }
 
-#[inline]
-fn free_raw_bytes(ptr: *mut u8) {
-    if !ptr.is_null() {
-        // SAFETY: Caller transfers ownership of a heap-allocated `xmalloc`/`xmemdup` line buffer.
-        unsafe { reovim_xfree(ptr.cast()) };
-    }
+/// Copies `text` (without NUL) into a NUL-terminated owned line buffer.
+fn owned_line_buf(text: &[u8]) -> Box<Vec<u8>> {
+    let mut buf = Vec::with_capacity(text.len() + 1);
+    buf.extend_from_slice(text);
+    buf.push(0);
+    Box::new(buf)
 }
 
 /// Reads the `N` bytes at `at` of a header.
@@ -726,34 +728,54 @@ pub enum NewDataSize {
 impl Lines {
     #[inline]
     fn free_cached_text(&mut self) {
-        free_raw_bytes(self.text);
+        self.drop_owned();
         self.text = ptr::null_mut();
     }
 
-    /// The cache takes the new text of line `n` over, which it owns when `owned`. Every way to
-    /// replace a line ends here: a buffer whose line was replaced has a line, also when the old
-    /// and the new text are both empty, so the empty flag goes with the old cache flags.
-    fn take_replaced_line(&mut self, n: i32, text: *mut u8, len_with_nul: i32, owned: bool) {
+    /// The cache takes over `buf` (ending in NUL) as the dirty owned text of line `n`.
+    fn take_owned_line(&mut self, n: i32, buf: Box<Vec<u8>>) {
+        let len_with_nul = int_length(buf.len());
+        self.set_owned_buf(buf);
+        self.text_length = len_with_nul;
+        self.number = n;
+        self.holds_line();
+        self.clear_cache(CacheFlags::OWNED);
+        self.set_cache(CacheFlags::LINE_DIRTY);
+    }
+
+    /// The cache records a borrowed (non-owned) line `text` in a data block.
+    fn take_borrowed_line(&mut self, n: i32, text: *mut u8, len_with_nul: i32) {
+        self.drop_owned();
         self.text = text;
         self.text_length = len_with_nul;
         self.number = n;
         self.holds_line();
         self.clear_cache(CacheFlags::OWNED);
-        if owned {
-            self.set_cache(CacheFlags::LINE_DIRTY);
-        }
     }
 
     /// Puts `with` in place of the bytes `range` of the cached line `n`, which the cache owns
     /// afterwards. `range` is cut to the line.
     ///
     /// Bound: a line the cache owns already copies `with` and the text behind `range`, and the
-    /// whole line only when it outgrows the size class of its allocation. A line that is still in
-    /// its block, or a line `n` that does not exist (`???`), is copied once, up to a NUL
-    /// ([`line_text`]).
+    /// whole line only when it outgrows its `Vec` capacity. A line that is still in its block, or
+    /// a line `n` that does not exist (`???`), is copied once, up to a NUL ([`line_text`]).
     fn splice_cached(&mut self, n: i32, range: Range<usize>, with: &[u8]) {
         let exists = n <= self.count() && self.file.is_some();
         let owned = exists && self.number == n && self.cache_is(CacheFlags::OWNED);
+        if owned && let Some(mut buf) = self.take_owned_buf() {
+            let len = (self.text_length as usize)
+                .saturating_sub(1)
+                .min(buf.len().saturating_sub(1));
+            let range = range_in(len, range);
+            let new_len = len - range.len() + with.len();
+            if new_len + 1 > buf.len() {
+                buf.resize(new_len + 1, 0);
+            }
+            splice_in_place(&mut buf, len, range, with);
+            buf.truncate(new_len + 1);
+            self.take_owned_line(n, buf);
+            return;
+        }
         let old = match (exists, owned) {
             (false, _) => b"???",
             (true, false) => line_text(self.cached_text()),
@@ -762,27 +784,12 @@ impl Lines {
         let len = old.len();
         let range = range_in(len, range);
         let new_len = len - range.len() + with.len();
-        if !owned {
-            let text = HeapText::concat(&[&old[..range.start], with, &old[range.end..]]).into_raw();
-            if self.cache_is(CacheFlags::OWNED) {
-                self.free_cached_text();
-            }
-            self.take_replaced_line(n, text, int_length(new_len + 1), true);
-            return;
-        }
-        if new_len > len {
-            // SAFETY: The cache owns `text`, so it is an allocation of its own with `len + 1` bytes
-            // in use. It gets `new_len + 1` bytes, and those that are new are set.
-            unsafe {
-                self.text = reovim_xrealloc(self.text.cast(), new_len + 1).cast();
-                self.text.add(len + 1).write_bytes(0, new_len - len);
-            }
-        }
-        // SAFETY: The allocation holds the longer of the old and the new line with its NUL, and
-        // `self` is borrowed for as long as the slice is.
-        let line = unsafe { core::slice::from_raw_parts_mut(self.text, len.max(new_len) + 1) };
-        splice_in_place(line, len, range, with);
-        self.take_replaced_line(n, self.text, int_length(new_len + 1), true);
+        let mut buf = Vec::with_capacity(new_len + 1);
+        buf.extend_from_slice(&old[..range.start]);
+        buf.extend_from_slice(with);
+        buf.extend_from_slice(&old[range.end..]);
+        buf.push(0);
+        self.take_owned_line(n, Box::new(buf));
     }
 
     /// Borrows the valid cached bytes of `self.text`.
@@ -1019,7 +1026,7 @@ impl Lines {
     /// Stops keeping the byte offsets of the lines.
     fn drop_chunks(&mut self) {
         self.chunks = None;
-        self.chunk_count = -1;
+        self.disable_chunks();
     }
 }
 
@@ -1351,9 +1358,15 @@ pub fn ml_line_mut<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> Option<&'a mut
     if !held || text.is_null() || len == 0 {
         return None;
     }
-    // SAFETY: The cache holds line `n`, just made writable, in `text_length` bytes, and `buf` is
-    // borrowed for as long as the slice is.
-    Some(unsafe { core::slice::from_raw_parts_mut(text, len) })
+    if l.has_owned() {
+        return l.owned_mut()?.get_mut(..len);
+    }
+    let handle = l.locked?;
+    let index = (n.max(1) - l.low) as usize;
+    let db = l.data_block(handle)?;
+    let (start, span_len) = db.line_span(index);
+    let rel = start - DATA_HEADER_BYTES;
+    db.body.get_mut(rel..rel + span_len.min(len))
 }
 
 /// The byte offset of the start of line `n`, as the splices of the line give it: 0 when the buffer
@@ -1524,6 +1537,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 return error_line(buf, n);
             };
             let l = lines_mut(buf);
+            l.drop_owned();
             l.text = ptr;
             l.text_length = int_length(len_with_nul);
             l.number = n;
@@ -1536,8 +1550,8 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 !l.cache_is(CacheFlags::OWNED)
             };
             if need_dup {
-                let duped = dup_cached(buf).into_raw();
-                lines_mut(buf).text = duped;
+                let duped = owned_line_buf(lines_mut(buf).cached_text());
+                lines_mut(buf).set_owned_buf(duped);
             }
             lines_mut(buf).set_cache(CacheFlags::OWNED | CacheFlags::BLOCK_CHANGED);
             ml_deleted_cached_line(buf);
@@ -1578,6 +1592,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         }) else {
             return error_line(buf, n);
         };
+        l.drop_owned();
         l.text = text;
         l.text_length = length as i32;
         l.number = n;
@@ -1597,9 +1612,9 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         ml_deleted_cached_line(buf);
     }
     if allocate_lines() && !lines_mut(buf).cache_is(CacheFlags::OWNED) {
-        let duped = dup_cached(buf).into_raw();
+        let duped = owned_line_buf(lines_mut(buf).cached_text());
         let l = lines_mut(buf);
-        l.text = duped;
+        l.set_owned_buf(duped);
         l.set_cache(CacheFlags::ALLOCATED);
         if change {
             l.set_cache(CacheFlags::LINE_DIRTY);
@@ -1876,10 +1891,7 @@ pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
         let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
         buf.write(buf::FLUSH_COUNT, flush_count);
         bump_edit_generation();
-        let (n, text_ptr) = {
-            let l = lines_mut(buf);
-            (l.number, l.text)
-        };
+        let n = lines_mut(buf).number;
         if let Some(handle) = find_in_tree(buf, n, 0x13) {
             if let Some(extra) = lines_mut(buf).store_cached_line(handle) {
                 bump_edit_generation();
@@ -1898,7 +1910,7 @@ pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
             ml_error(6, buf, i64::from(n));
         }
         if !noalloc {
-            free_raw_bytes(text_ptr);
+            lines_mut(buf).free_cached_text();
         }
         set_flushing(false);
     } else if lines_mut(buf).cache_is(CacheFlags::ALLOCATED) {
@@ -1990,17 +2002,8 @@ pub(crate) fn count_edited_line(buf: &mut LiveBufferMut<'_>) -> bool {
 }
 
 /// Second half of a replacement that `ml_begin_replace` started: the cache takes `text` over.
-fn ml_replace_finish_owned(
-    buf: &mut LiveBufferMut<'_>,
-    n: i32,
-    text: *mut u8,
-    len_with_nul: i32,
-) -> i32 {
-    let l = lines_mut(buf);
-    if l.cache_is(CacheFlags::OWNED) {
-        l.free_cached_text();
-    }
-    l.take_replaced_line(n, text, len_with_nul, true);
+fn ml_replace_finish_owned(buf: &mut LiveBufferMut<'_>, n: i32, text: Box<Vec<u8>>) -> i32 {
+    lines_mut(buf).take_owned_line(n, text);
     bump_edit_generation();
     1
 }
@@ -2037,7 +2040,7 @@ fn ml_replace_in_place_commit(
     new_bytes: &[u8],
 ) -> bool {
     let l = lines_mut(buf);
-    if l.chunks.is_none() && l.chunk_count != -1 {
+    if l.chunks.is_none() && !l.chunks_disabled() {
         // The byte offsets start with the first change of the text size that leaves the cache:
         // an edit undone before that leaves none, which line2byte() shows.
         let index = (n - l.low) as usize;
@@ -2055,7 +2058,7 @@ fn ml_replace_in_place_commit(
     buf.write(buf::FLUSH_COUNT, flush_count);
     let new_len = int_length(new_bytes.len() + 1);
     let l = lines_mut(buf);
-    l.take_replaced_line(n, dst, new_len, false);
+    l.take_borrowed_line(n, dst, new_len);
     l.byte_offset = 0;
     if extra != 0 {
         update_chunk(buf, n, extra, 3);
@@ -2354,6 +2357,7 @@ pub fn ml_undone_to_no_lines(buf: &mut LiveBufferMut<'_>) {
 /// The buffer forgets its lines and its memfile, which another buffer owns now.
 pub fn ml_forget_lines(buf: &mut LiveBufferMut<'_>) {
     let l = lines_mut(buf);
+    l.free_cached_text();
     l.file = None;
     l.open_without_lines();
 }
@@ -2379,12 +2383,7 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8]) -> i
     {
         return 1;
     }
-    ml_replace_finish_owned(
-        buf,
-        n,
-        HeapText::copy_of(bytes).into_raw(),
-        int_length(bytes.len() + 1),
-    )
+    ml_replace_finish_owned(buf, n, owned_line_buf(bytes))
 }
 
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -2431,7 +2430,7 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     buf.write(buf::FLUSH_COUNT, flush_count);
     bump_edit_generation();
     let l = lines_mut(&mut buf);
-    l.take_replaced_line(n, old, expected_len, false);
+    l.take_borrowed_line(n, old, expected_len);
     l.set_cache(CacheFlags::BLOCK_CHANGED);
     true
 }
@@ -2895,7 +2894,7 @@ fn collapse_empty_block_ancestors(buf: &mut LiveBufferMut<'_>) -> bool {
 /// (2), both with `len` bytes, or got `len` more bytes (3).
 fn update_chunk(buf: &mut LiveBufferMut<'_>, line: i32, len: i32, kind: i32) {
     let l = lines_mut(buf);
-    if l.chunk_count == -1 || len == 0 {
+    if l.chunks_disabled() || len == 0 {
         return;
     }
     if kind == 3 && l.count() == 1 {
@@ -3161,7 +3160,7 @@ fn update_chunk_delete_block(
     sizes: &[i32],
 ) {
     let l = lines_mut(buf);
-    if l.chunk_count == -1 || total_bytes == 0 {
+    if l.chunks_disabled() || total_bytes == 0 {
         return;
     }
     let Some(chunks) = &mut l.chunks else {
@@ -3260,7 +3259,7 @@ pub fn ml_delete_range_live(
         let inhibit = reovim_base::editor_globals::inhibit_delete_count() != 0;
         let need_straddle_sizes = {
             let l = lines_mut(buf);
-            l.chunk_count != -1
+            !l.chunks_disabled()
                 && l.chunks
                     .as_mut()
                     .is_none_or(|chunks| first + k > chunks.locate(first).next_line())
@@ -3627,7 +3626,7 @@ pub fn ml_append_bulk_current(
     let mut buf = current_live_mut()?;
     {
         let l = lines_mut(&mut buf);
-        if l.file.is_none() || l.count() != 1 || !l.has_no_lines() || l.chunk_count == -1 {
+        if l.file.is_none() || l.count() != 1 || !l.has_no_lines() || l.chunks_disabled() {
             return None;
         }
     }
@@ -3663,7 +3662,7 @@ pub fn ml_append_bulk_current(
         l.filled(0);
         l.high = l.low - 1;
         l.added = -1;
-        l.chunk_count = 0;
+        l.enable_chunks();
         l.chunks = Some(Box::new(ChunkIndex::new(Extent::default())));
         (l.high, l.added)
     };
@@ -4209,6 +4208,31 @@ mod tests {
             line.truncate(want.len() + 1);
             assert_eq!(line.split_last(), Some((&0, &want[..])));
         }
+    }
+
+    #[test]
+    fn owned_line_splice_reuses_and_tracks_nul() {
+        let mut lines = cached_lines(1, 1, true);
+        let mut want: Vec<u8> = b"hello".to_vec();
+        lines.take_owned_line(1, super::owned_line_buf(&want));
+        for (start, end, with) in [
+            (5, 5, b" world".as_slice()),
+            (0, 5, b"hi"),
+            (2, 2, &[b'a'; 128]),
+            (10, 120, b""),
+            (0, usize::MAX, b""),
+            (0, 0, b"end"),
+        ] {
+            let range = super::range_in(want.len(), start..end);
+            want.splice(range, with.iter().copied());
+            lines.splice_cached(1, start..end, with);
+            assert_eq!(lines.cached_text(), want.as_slice());
+            assert_eq!(lines.text_length as usize, want.len() + 1);
+            assert!(lines.has_owned());
+        }
+        lines.free_cached_text();
+        assert!(!lines.has_owned());
+        assert!(lines.text.is_null());
     }
 
     #[test]

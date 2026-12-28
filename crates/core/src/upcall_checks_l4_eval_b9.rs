@@ -161,7 +161,7 @@ r!(reovim_upcall_l4e_e_eval_foldexpr, (crate::typed_refs::LiveWindow<'_>) -> (i3
 r!(reovim_upcall_l4e_e_eval_foldtext, (reovim_base::typed_refs::LiveWindow<'_>) -> Option<crate::script::api_own::OwnedObject>);
 r!(reovim_upcall_l4e_e_eval_has_provider, (&core::ffi::CStr, B) -> B);
 c!(reovim_upcall_l4e_e_eval_init, ());
-r!(reovim_upcall_l4e_e_eval_to_string, (&core::ffi::CStr, B, B) -> Option<std::ffi::CString>);
+r!(reovim_upcall_l4e_e_eval_to_string, (&core::ffi::CStr, B, B) -> Option<reovim_base::heap_text::HeapText>);
 r!(reovim_upcall_l4e_e_eval_to_string_safe, (&core::ffi::CStr, B, B) -> Option<std::ffi::CString>);
 c!(reovim_upcall_l4e_e_get_echo_hl_id, () -> N);
 c!(reovim_upcall_l4e_e_last_set_msg, (ScriptContext));

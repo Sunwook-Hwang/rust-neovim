@@ -22,7 +22,7 @@ unsafe extern "Rust" {
         expression: &core::ffi::CStr,
         join: bool,
         simple: bool,
-    ) -> Option<std::ffi::CString>;
+    ) -> Option<reovim_base::heap_text::HeapText>;
     /// Lends line `lnum` of `buf`, without its NUL, to `read`, which does not read another line.
     pub safe fn reovim_upcall_l2s_ml_with_line(
         buf: reovim_base::typed_refs::LiveBuffer<'_>,

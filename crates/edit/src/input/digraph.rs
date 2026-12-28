@@ -77,6 +77,7 @@ pub(crate) fn evaluate_string(
     simple: bool,
 ) -> Option<std::ffi::CString> {
     crate::value::expression::evaluator::lifecycle::eval_to_text(source, join, simple)
+        .map(|text| (*text).to_owned())
 }
 fn find_digraph_exact(
     first: i32,

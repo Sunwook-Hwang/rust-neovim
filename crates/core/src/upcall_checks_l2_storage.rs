@@ -86,11 +86,11 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_increment_skip,
-    unsafe extern "C-unwind" fn(*mut Position) -> i32
+    unsafe extern "C-unwind" fn(&mut Position) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_decrement_skip,
-    unsafe extern "C-unwind" fn(*mut Position) -> i32
+    unsafe extern "C-unwind" fn(&mut Position) -> i32
 );
 type ReadLine<'a> = &'a mut dyn FnMut(&[u8]);
 check_upcall_l2s!(

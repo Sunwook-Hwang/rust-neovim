@@ -189,13 +189,9 @@ pub unsafe extern "C" fn entry_vim_full_name(
     }
 }
 
-/// # Safety
-/// `fname` is a NUL-terminated path string.
 #[unsafe(export_name = "fix_fname")]
-pub unsafe extern "C" fn entry_fix_fname(fname: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    let name = unsafe { CStr::from_ptr(fname.cast()) };
-    crate::value::duplicate_bytes(native::fix_name_text(name).to_bytes())
+pub extern "C" fn entry_fix_fname(fname: CStrArg<'_>) -> *mut u8 {
+    crate::value::duplicate_bytes(native::fix_name_text(fname.text()).to_bytes())
 }
 entry!("path_fix_case", entry_path_fix_case, (name: *mut u8) -> (), {
     if let Some(fixed) = identity::fix_case(CStr::from_ptr(name.cast())) {

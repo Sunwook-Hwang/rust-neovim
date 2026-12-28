@@ -13,26 +13,6 @@ macro_rules! upcall_export {
             $body
         }
     };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        upcall_export!("C-unwind" $name, ($($arg: $ty),*) -> $ret, $body);
-    };
-    // The Rust ABI is for a function that names a Rust type without a fixed layout, like `List`.
-    ($abi:tt $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern $abi fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys target L2 storage ABI contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: Caller obeys target L2 storage ABI contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
 }
 
 // --- buffer & buffer_retired ---
@@ -84,11 +64,11 @@ upcall_export!(safe reovim_upcall_l2s_inserted_bytes, (lnum: i32, start_col: i32
 
 // --- memline & memfile ---
 upcall_export!(safe reovim_upcall_l2s_ml_get, (n: i32) -> *mut u8, super::memline::reovim_ml_get(n));
-upcall_export!(reovim_upcall_l2s_ml_get_buf, (buf: *mut c_void, lnum: i32) -> *mut u8, super::memline::native::ml_get_buf(buf, lnum));
-upcall_export!(reovim_upcall_l2s_ml_get_buf_len, (buf: *mut c_void, lnum: i32) -> i32, super::memline::native::ml_get_buf_len(buf, lnum));
+upcall_export!(safe reovim_upcall_l2s_ml_get_buf, (buf: *mut c_void, lnum: i32) -> *mut u8, super::memline::native::ml_get_buf(buf, lnum));
+upcall_export!(safe reovim_upcall_l2s_ml_get_buf_len, (buf: *mut c_void, lnum: i32) -> i32, super::memline::native::ml_get_buf_len(buf, lnum));
 upcall_export!(safe reovim_upcall_l2s_ml_delete_current, (n: i32, flags: i32) -> i32, super::memline::reovim_ml_delete_current(n, flags));
-upcall_export!(reovim_upcall_l2s_ml_increment_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_increment_skip(&mut *p));
-upcall_export!(reovim_upcall_l2s_ml_decrement_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_decrement_skip(&mut *p));
+upcall_export!(safe reovim_upcall_l2s_ml_increment_skip, (p: &mut Position) -> i32, super::memline::reovim_ml_increment_skip(p));
+upcall_export!(safe reovim_upcall_l2s_ml_decrement_skip, (p: &mut Position) -> i32, super::memline::reovim_ml_decrement_skip(p));
 
 /// Lends line `lnum` of `buf`, without its NUL, to `read`, which does not read another line.
 #[unsafe(no_mangle)]
