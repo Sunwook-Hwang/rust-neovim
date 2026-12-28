@@ -92,18 +92,18 @@ impl Tui {
     }
 
     fn query_kitty_keyboard(&mut self) {
-        self.input.primary_device_attr_cb = Some(set_key_encoding_cb);
+        self.input.on_primary_attributes(set_key_encoding_cb);
         self.out(b"\x1b[?u\x1b[c");
     }
     fn set_key_encoding(&mut self) {
-        match self.input.key_encoding {
+        match self.input.key_encoding() {
             1 => self.out(b"\x1b[>3u"),
             2 => self.out(b"\x1b[>4;2m"),
             _ => {}
         }
     }
     fn reset_key_encoding(&mut self) {
-        match self.input.key_encoding {
+        match self.input.key_encoding() {
             1 => self.out(b"\x1b[<u"),
             2 => self.out(b"\x1b[>4;0m"),
             _ => {}
@@ -142,6 +142,6 @@ impl Tui {
     }
 }
 
-extern "C" fn set_key_encoding_cb(_: *mut c_void) {
+fn set_key_encoding_cb() {
     with_active(Tui::set_key_encoding);
 }

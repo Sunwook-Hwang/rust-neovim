@@ -2,7 +2,8 @@
 #[path = "ui_client_retired.rs"]
 pub(crate) mod retired;
 use crate::event::unpacker::GridEvent;
-use crate::event::{channel, rpc_channel, socket};
+use crate::event::{channel, packer::Item, socket};
+use crate::input::tui::stream::send;
 use crate::script::api_own::ApiOwned;
 use crate::{
     api::helpers::{array_items, dict_pairs, string_bytes},
@@ -103,186 +104,91 @@ pub(crate) fn ascii_runs_negotiated() -> bool {
     ASCII_RUNS.load(Relaxed)
 }
 pub use crate::value::abi_types::UiClientHandler as Handler;
-fn integer(n: i64) -> ApiObject {
-    ApiObject {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-fn boolean(n: bool) -> ApiObject {
-    ApiObject {
-        kind: 1,
-        data: ApiData { boolean: n },
-    }
-}
-fn array(n: ApiArray) -> ApiObject {
-    ApiObject {
-        kind: 5,
-        data: ApiData { array: n },
-    }
-}
-fn dict(n: ApiDict) -> ApiObject {
-    ApiObject {
-        kind: 6,
-        data: ApiData { dict: n },
-    }
-}
-/// A string object that borrows `text`, which must outlive it.
-const fn text(text: &CStr) -> ApiObject {
-    ApiObject {
-        kind: 4,
-        data: ApiData {
-            string: ApiString {
-                data: text.as_ptr().cast_mut().cast(),
-                size: text.count_bytes(),
-            },
-        },
-    }
-}
-const fn empty_api_string() -> ApiString {
-    ApiString {
-        data: ptr::null_mut(),
-        size: 0,
-    }
-}
-
-const fn empty_api_object() -> ApiObject {
-    ApiObject {
-        kind: 0,
-        data: ApiData { integer: 0 },
-    }
-}
-
-const fn empty_api_pair() -> ApiPair {
-    ApiPair {
-        key: empty_api_string(),
-        value: empty_api_object(),
-    }
-}
-
 fn empty_key_highlight() -> KeyHighlight {
     KeyHighlight::default()
 }
 
-fn push_pair(pairs: &mut [ApiPair], size: &mut usize, key: &'static CStr, value: ApiObject) {
-    pairs[*size] = ApiPair {
-        key: ApiString {
-            data: key.as_ptr().cast_mut().cast(),
-            size: key.to_bytes().len(),
-        },
-        value,
-    };
-    *size += 1;
+/// A value of the version table, which has no lists.
+fn version_item(value: &ApiObject) -> Item<'_> {
+    match ApiValue::decode(value) {
+        Some(ApiValue::Boolean(value)) => Item::Boolean(value),
+        Some(ApiValue::Integer(value)) => Item::Integer(value),
+        Some(ApiValue::String(value)) => Item::Text(string_bytes(value)),
+        _ => Item::Nil,
+    }
 }
 
 fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
-    // SAFETY: the event name is a C string literal, and `args` and `opts` outlive the synchronous
-    // send that reads them.
-    unsafe {
-        let mut opts = [empty_api_pair(); 9];
-        let mut size = 0;
-        push_pair(&mut opts, &mut size, c"rgb", boolean(rgb));
-        push_pair(&mut opts, &mut size, c"ext_linegrid", boolean(true));
-        push_pair(&mut opts, &mut size, c"ext_termcolors", boolean(true));
-        let ascii_runs = OWN_SERVER.load(Relaxed);
-        ASCII_RUNS.store(ascii_runs, Relaxed);
-        if ascii_runs {
-            push_pair(&mut opts, &mut size, c"rvi_ascii_runs", boolean(true));
-        }
-        if let Some(term) = term {
-            push_pair(&mut opts, &mut size, c"term_name", text(term));
-        }
-        push_pair(
-            &mut opts,
-            &mut size,
-            c"term_colors",
-            integer(i64::from(reovim_base::editor_globals::t_colors())),
-        );
-        push_pair(
-            &mut opts,
-            &mut size,
-            c"stdin_tty",
-            boolean(reovim_base::editor_globals::stdin_isatty()),
-        );
-        push_pair(
-            &mut opts,
-            &mut size,
-            c"stdout_tty",
-            boolean(reovim_base::editor_globals::stdout_isatty()),
-        );
-        if reovim_base::editor_globals::ui_client_forward_stdin() {
-            push_pair(&mut opts, &mut size, c"stdin_fd", integer(3));
-            reovim_base::editor_globals::set_ui_client_forward_stdin(false);
-        }
-        let mut args = [
-            integer(i64::from(width)),
-            integer(i64::from(height)),
-            dict(ApiDict {
-                size,
-                capacity: 9,
-                items: opts.as_mut_ptr(),
-            }),
-        ];
-        crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(
-            reovim_base::editor_globals::ui_client_channel_id(),
-            c"nvim_ui_attach".as_ptr().cast(),
-            ApiArray {
-                size: 3,
-                capacity: 3,
-                items: args.as_mut_ptr(),
-            },
-        );
-        reovim_base::editor_globals::set_ui_client_attached(true);
-        crate::profile::startup::show_message(c"nvim_ui_attach", None);
-        let m = crate::api::incoming::reovim_api_direct_api_metadata();
-        let Some(ApiValue::Dict(&version)) = ApiValue::decode(&m)
-            .and_then(|metadata| match metadata {
-                ApiValue::Dict(entries) => dict_pairs(entries)
-                    .iter()
-                    .find(|entry| string_bytes(&entry.key) == b"version"),
-                _ => None,
-            })
-            .and_then(|entry| ApiValue::decode(&entry.value))
-        else {
-            std::process::abort()
-        };
-        let mut info = [empty_api_pair(); 9];
-        let mut size = 0;
-        push_pair(&mut info, &mut size, c"website", text(c"https://neovim.io"));
-        push_pair(&mut info, &mut size, c"license", text(c"Apache 2"));
-        push_pair(
-            &mut info,
-            &mut size,
-            c"pid",
-            integer(std::process::id() as i64),
-        );
-        let empty = ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        let mut args = [
-            text(c"nvim-tui"),
-            dict(version),
-            text(c"ui"),
-            array(empty),
-            dict(ApiDict {
-                size,
-                capacity: 9,
-                items: info.as_mut_ptr(),
-            }),
-        ];
-        crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(
-            reovim_base::editor_globals::ui_client_channel_id(),
-            c"nvim_set_client_info".as_ptr().cast(),
-            ApiArray {
-                size: 5,
-                capacity: 5,
-                items: args.as_mut_ptr(),
-            },
-        );
-        crate::profile::startup::show_message(c"nvim_set_client_info", None);
+    let mut opts: Vec<(&[u8], Item<'_>)> = vec![
+        (b"rgb", Item::Boolean(rgb)),
+        (b"ext_linegrid", Item::Boolean(true)),
+        (b"ext_termcolors", Item::Boolean(true)),
+    ];
+    let ascii_runs = OWN_SERVER.load(Relaxed);
+    ASCII_RUNS.store(ascii_runs, Relaxed);
+    if ascii_runs {
+        opts.push((b"rvi_ascii_runs", Item::Boolean(true)));
     }
+    if let Some(term) = term {
+        opts.push((b"term_name", Item::Text(term.to_bytes())));
+    }
+    opts.extend([
+        (
+            b"term_colors".as_slice(),
+            Item::Integer(editor_globals::t_colors().into()),
+        ),
+        (b"stdin_tty", Item::Boolean(editor_globals::stdin_isatty())),
+        (
+            b"stdout_tty",
+            Item::Boolean(editor_globals::stdout_isatty()),
+        ),
+    ]);
+    if editor_globals::ui_client_forward_stdin() {
+        opts.push((b"stdin_fd", Item::Integer(3)));
+        editor_globals::set_ui_client_forward_stdin(false);
+    }
+    send(
+        c"nvim_ui_attach",
+        &[
+            Item::Integer(width.into()),
+            Item::Integer(height.into()),
+            Item::Map(&opts),
+        ],
+    );
+    editor_globals::set_ui_client_attached(true);
+    crate::profile::startup::show_message(c"nvim_ui_attach", None);
+    let m = crate::api::incoming::reovim_api_direct_api_metadata();
+    let Some(ApiValue::Dict(version)) = ApiValue::decode(&m)
+        .and_then(|metadata| match metadata {
+            ApiValue::Dict(entries) => dict_pairs(entries)
+                .iter()
+                .find(|entry| string_bytes(&entry.key) == b"version"),
+            _ => None,
+        })
+        .and_then(|entry| ApiValue::decode(&entry.value))
+    else {
+        std::process::abort()
+    };
+    let version: Vec<_> = dict_pairs(version)
+        .iter()
+        .map(|pair| (string_bytes(&pair.key), version_item(&pair.value)))
+        .collect();
+    let info = [
+        (b"website".as_slice(), Item::Text(b"https://neovim.io")),
+        (b"license", Item::Text(b"Apache 2")),
+        (b"pid", Item::Integer(std::process::id().into())),
+    ];
+    send(
+        c"nvim_set_client_info",
+        &[
+            Item::Text(b"nvim-tui"),
+            Item::Map(&version),
+            Item::Text(b"ui"),
+            Item::List(&[]),
+            Item::Map(&info),
+        ],
+    );
+    crate::profile::startup::show_message(c"nvim_set_client_info", None);
 }
 pub fn reovim_ui_client_start_server(exepath: &CStr, args: &[CString]) -> u64 {
     let Some((name, rest)) = args.split_first() else {
@@ -395,26 +301,6 @@ fn restart() {
         retired::reovim_ui_client_log(0, Some("restart"), None, 0);
     }
 }
-fn send_rpc_event(name: &'static CStr, args: &mut [ApiObject]) {
-    let array = ApiArray {
-        size: args.len(),
-        capacity: args.len(),
-        items: if args.is_empty() {
-            ptr::null_mut()
-        } else {
-            args.as_mut_ptr()
-        },
-    };
-    // SAFETY: `name` is a static C string literal and `args` outlives the synchronous RPC send.
-    unsafe {
-        rpc_channel::reovim_rpc_channel_rpc_send_event(
-            editor_globals::ui_client_channel_id(),
-            name.as_ptr().cast(),
-            array,
-        );
-    }
-}
-
 fn run() -> ! {
     let crate::tui::Started {
         width,
@@ -446,7 +332,7 @@ pub fn reovim_ui_client_attach(width: i32, height: i32, term: Option<&CStr>, rgb
     attach(width, height, term, rgb);
 }
 pub fn reovim_ui_client_detach() {
-    send_rpc_event(c"nvim_ui_detach", &mut []);
+    send(c"nvim_ui_detach", &[]);
     editor_globals::set_ui_client_attached(false);
 }
 pub fn reovim_ui_client_run() -> ! {
@@ -460,8 +346,8 @@ pub fn reovim_ui_client_stop() {
 }
 pub fn reovim_ui_client_set_size(width: i32, height: i32) {
     if editor_globals::ui_client_attached() {
-        let mut args = [integer(i64::from(width)), integer(i64::from(height))];
-        send_rpc_event(c"nvim_ui_try_resize", &mut args);
+        let args = [Item::Integer(width.into()), Item::Integer(height.into())];
+        send(c"nvim_ui_try_resize", &args);
     }
     with_client_state(|s| s.set_size(width, height));
 }
@@ -528,6 +414,26 @@ pub fn reovim_ui_client_free_all_mem() {
 mod tests {
     use super::*;
 
+    fn integer(n: i64) -> ApiObject {
+        ApiObject {
+            kind: 2,
+            data: ApiData { integer: n },
+        }
+    }
+
+    /// A string object that borrows `text`, which must outlive it.
+    const fn text(text: &CStr) -> ApiObject {
+        ApiObject {
+            kind: 4,
+            data: ApiData {
+                string: ApiString {
+                    data: text.as_ptr().cast_mut().cast(),
+                    size: text.count_bytes(),
+                },
+            },
+        }
+    }
+
     #[test]
     fn ui_client_state_lifecycle() {
         let mut s = UiClientState::new();
@@ -568,17 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn ui_client_safe_pair_and_empty_constructors() {
-        let mut pairs = [super::empty_api_pair(); 4];
-        let mut size = 0;
-        super::push_pair(&mut pairs, &mut size, c"rgb", super::boolean(true));
-        super::push_pair(&mut pairs, &mut size, c"pid", super::integer(123));
-        assert_eq!(size, 2);
-        assert_eq!(pairs[0].key.size, 3);
-        assert_eq!(pairs[0].value.kind, 1);
-        assert_eq!(pairs[1].key.size, 3);
-        assert_eq!(pairs[1].value.kind, 2);
-
+    fn empty_constructors() {
         let key = super::empty_key_highlight();
         assert_eq!(key.present, 0);
         assert!(!key.bold);

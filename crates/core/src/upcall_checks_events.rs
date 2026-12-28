@@ -146,6 +146,8 @@ check_upcall_ev!(reovim_upcall_ev_ch_info_native, (u64, Option<&mut Arena>) -> A
 check_upcall_ev!(reovim_upcall_ev_ch_all_info_native, (Option<&mut Arena>) -> Array);
 const _: fn(bool, &core::ffi::CStr, bool, Reader, i32) -> Result<u64, &'static core::ffi::CStr> =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_connect;
+const _: fn(u64, &core::ffi::CStr, &[reovim_state::event::packer::Item<'_>]) -> bool =
+    reovim_state::upcalls_events::reovim_upcall_ev_rpc_notify;
 check_upcall_ev!(reovim_upcall_ev_rpc_send_event, (u64, *const u8, Array) -> bool);
 check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, &mut Error) -> ApiObject);
 const _: fn(u64, std::rc::Rc<Vec<u8>>) -> bool =

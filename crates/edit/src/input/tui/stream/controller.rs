@@ -1,86 +1,65 @@
 //! Own the terminal read stream, libtermkey decoder, and its escape timeout.
-use super::super::{Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes};
-use super::*;
-use crate::event::{
-    loop_state, runtime,
-    stream::{self, StreamId},
+use super::super::{
+    Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes,
+    termkey::{CANON_DELBS, FLAG_KEEPC0, FLAG_NOSTART, FLAG_UTF8},
 };
+use super::*;
+use crate::event::{loop_state, stream};
 use crate::runtime_rs::uv::timer::{timer_close, timer_new, timer_start, timer_stop};
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
-use std::rc::Rc;
 
-use super::super::termkey::{
-    CANON_DELBS, FLAG_KEEPC0, FLAG_NOSTART, FLAG_UTF8, TermKey, terminfo::KeyStrings,
-};
-
-/// # Safety
-/// `input` and `loop_` point to valid Neovim TUI structures per `tinput_init`.
-pub unsafe fn tinput_init(input: Input, loop_: Input, keys: &KeyStrings<'_>) {
-    unsafe {
-        let h = tinput_layout();
-        let stdin_fd = 0;
-        let timeout = reovim_base::option_values::TTIMEOUT.get();
-        let timeoutlen = reovim_base::option_values::TTIMEOUTLEN.get();
-        write(input, h.loop_, loop_);
-        write(input, h.paste, 0i8);
-        write(input, h.in_fd, stdin_fd);
-        write(input, h.timeout, timeout);
-        write(input, h.timeoutlen, timeoutlen);
-        let mut tk = Box::new(TermKey::new_abstract(
-            FLAG_UTF8 | FLAG_NOSTART | FLAG_KEEPC0,
-        ));
-        tk.set_buffer_size(h.initial_buffer_size);
+impl TermInput {
+    /// `tinput_init()`; only the first call does something. `keys` are the texts of the terminal's keys.
+    pub fn init(&self, keys: &KeyStrings<'_>) {
+        let state = &*self.0;
+        if state.decoder.borrow().is_some() {
+            return;
+        }
+        state.paste.set(0);
+        self.set_timeout(reovim_base::option_values::TTIMEOUT.get());
+        self.set_timeoutlen(reovim_base::option_values::TTIMEOUTLEN.get());
+        let mut tk = TermKey::new_abstract(FLAG_UTF8 | FLAG_NOSTART | FLAG_KEEPC0);
+        tk.set_buffer_size(INITIAL_BUFFER_SIZE);
         tk.start(keys);
         let canon = tk.get_canonflags();
         tk.set_canonflags(canon | CANON_DELBS);
-        write(input, h.tk, Box::into_raw(tk));
-        let input = InputRef::from_raw(input);
-        input.write(STREAM, StreamId::from_fd(stdin_fd).ok());
-        for field in [TIMER, BG_TIMER] {
-            input.write(field, timer_new().ok());
-        }
+        state.decoder.replace(Some(tk));
+        state.stream.set(StreamId::from_fd(0).ok());
+        state.timer.set(timer_new().ok());
+        state.bg_timer.set(timer_new().ok());
     }
-}
 
-pub unsafe extern "C" fn tinput_destroy(input: Input) {
-    unsafe {
-        let h = tinput_layout();
-        let timers = InputRef::from_raw(input);
-        for field in [TIMER, BG_TIMER] {
-            if let Some(timer) = timers.read(field) {
-                timer_close(timer);
-                timers.write(field, None);
-            }
+    /// `tinput_destroy()`
+    pub fn close(&self) {
+        let state = &*self.0;
+        for timer in [state.timer.take(), state.bg_timer.take()]
+            .into_iter()
+            .flatten()
+        {
+            timer_close(timer);
         }
-        stream::may_close(timers.read(STREAM));
-        let tk: *mut TermKey = read(input, h.tk);
-        if !tk.is_null() {
-            drop(Box::from_raw(tk));
-            write(input, h.tk, ptr::null_mut::<TermKey>());
-        }
-        write(input, h.loop_, ptr::null_mut::<c_void>());
+        stream::may_close(state.stream.get());
+        state.decoder.take();
     }
-}
 
-pub unsafe extern "C" fn tinput_start(input: Input) {
-    unsafe {
-        let input = InputRef::from_raw(input);
-        if let Some(stream) = input.read(STREAM) {
+    /// `tinput_start()`
+    pub fn start(&self) {
+        if let Some(stream) = self.0.stream.get() {
+            let input = self.clone();
             stream.start(Some(Rc::new(move |bytes: &[u8], eof| {
-                read_cb(input, bytes, eof)
+                read_cb(&input, bytes, eof)
             })));
         }
     }
-}
 
-pub unsafe extern "C" fn tinput_stop(input: Input) {
-    unsafe {
-        let input = InputRef::from_raw(input);
-        if let Some(stream) = input.read(STREAM) {
+    /// `tinput_stop()`
+    pub fn stop(&self) {
+        let state = &*self.0;
+        if let Some(stream) = state.stream.get() {
             stream.stop();
         }
-        for timer in [input.read(TIMER), input.read(BG_TIMER)]
+        for timer in [state.timer.get(), state.bg_timer.get()]
             .into_iter()
             .flatten()
         {
@@ -89,9 +68,10 @@ pub unsafe extern "C" fn tinput_stop(input: Input) {
     }
 }
 
-fn arm_timeout(input: InputRef, ms: u64) {
-    if let Some(timer) = input.read(TIMER) {
-        let _ = timer_start(timer, ms, 0, move || handle_tui_input_timeout(input));
+fn arm_timeout(input: &TermInput, ms: u64) {
+    if let Some(timer) = input.0.timer.get() {
+        let input = input.clone();
+        let _ = timer_start(timer, ms, 0, move || handle_tui_input_timeout(&input));
     }
 }
 
@@ -103,7 +83,7 @@ fn getkey(tk: &mut TermKey, key: &mut Key, force: bool) -> i32 {
     }
 }
 
-pub(super) fn getkeys(input: InputRef, mut force: bool) {
+pub(super) fn getkeys(input: &TermInput, mut force: bool) {
     let mut key = Key {
         kind: 0,
         code: 0,
@@ -112,10 +92,10 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
         utf8: [0; 7],
     };
     loop {
-        match getkey(tk_mut(input), &mut key, force) {
-            1 => {}
-            3 => {
-                let (timeout, ms) = (input.read(TIMEOUT), input.read(TIMEOUTLEN));
+        match input.decode(|tk| getkey(tk, &mut key, force)) {
+            Some(1) => {}
+            Some(3) => {
+                let (timeout, ms) = (input.0.timeout.get(), input.0.timeoutlen.get());
                 if timeout && ms >= 0 {
                     arm_timeout(input, ms as u64);
                     return;
@@ -132,12 +112,15 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
         match key.kind {
             0..=2 => {
                 let modified = key.kind != 0 || key.modifiers & (1 | 2 | 4 | 8 | 32) != 0;
-                let len = reovim_tui_key_bytes(tk_mut(input), &mut key, modified, &mut buf);
+                let len = input
+                    .decode(|tk| reovim_tui_key_bytes(tk, &mut key, modified, &mut buf))
+                    .unwrap_or(0);
                 reovim_tinput_enqueue(input, &buf[..len]);
             }
             3 => {
-                let (ev, button, row, col) = tk_mut(input)
-                    .interpret_mouse(&key)
+                let (ev, button, row, col) = input
+                    .decode(|tk| tk.interpret_mouse(&key))
+                    .flatten()
                     .map_or((0, 0, 0, 0), |m| (m.event as i32, m.button, m.row, m.col));
                 // libtermkey can omit the button on a drag or release.
                 static LAST_BUTTON: AtomicI32 = AtomicI32::new(0);
@@ -164,22 +147,22 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
     }
 }
 
-fn handle_tui_input_timeout(input: InputRef) {
-    if let Some(stream) = input.read(STREAM) {
+fn handle_tui_input_timeout(input: &TermInput) {
+    if let Some(stream) = input.0.stream.get() {
         stream.consume_unread(|data| reovim_tinput_raw(input, true, data));
     }
     getkeys(input, true);
     reovim_tinput_flush(input);
 }
 
-fn read_cb(input: InputRef, data: &[u8], eof: bool) -> usize {
+fn read_cb(input: &TermInput, data: &[u8], eof: bool) -> usize {
     let consumed = reovim_tinput_raw(input, false, data);
     reovim_tinput_flush(input);
     if eof {
         loop_state::schedule_fast(|| os_exit(1));
     } else if consumed < data.len() {
-        let ms = if input.read(TIMEOUT) {
-            input.read(TIMEOUTLEN).max(0)
+        let ms = if input.0.timeout.get() {
+            input.0.timeoutlen.get().max(0)
         } else {
             0
         };

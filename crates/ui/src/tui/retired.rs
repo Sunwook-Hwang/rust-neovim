@@ -1,123 +1,34 @@
-//! Layout of the input stream state inside the TUI, read by offset from `reovim-edit`.
-use crate::event::stream::StreamId;
-use crate::runtime_rs::uv::timer::TimerId;
-use core::{
-    ffi::{CStr, c_void},
-    mem::offset_of,
-    ptr,
-};
+//! The descriptor that the TUI reads the terminal from.
+use core::ffi::CStr;
 use std::{ffi::CString, sync::OnceLock};
 
-const KEY_BUFFER_SIZE: usize = 0x1000;
+const STDIN: i32 = 0;
 
-#[repr(C)]
-pub(super) struct TermInput {
-    pub(super) in_fd: i32,
-    pub(super) paste: i8,
-    pub(super) key_encoding: i32,
-    pub(super) ttimeout: bool,
-    pub(super) ttimeoutlen: i64,
-    pub(super) tk: *mut c_void,
-    pub(super) bg_query_timer: Option<TimerId>,
-    pub(super) timer_handle: Option<TimerId>,
-    pub(super) loop_: *mut c_void,
-    pub(super) read_stream: Option<StreamId>,
-    pub(super) key_buffer: [u8; KEY_BUFFER_SIZE],
-    pub(super) key_buffer_len: usize,
-    pub(super) tui_data: *mut c_void,
-    pub(super) primary_device_attr_cb: Option<extern "C" fn(*mut c_void)>,
+/// Set whether reads from the terminal block, as other programs sharing it expect.
+pub(super) fn set_blocking(blocking: bool) {
+    // SAFETY: it is the open descriptor that the input stream reads.
+    unsafe { crate::event::stream::set_blocking(STDIN, blocking) };
 }
 
-impl TermInput {
-    pub(super) const fn new() -> Self {
-        Self {
-            in_fd: 0,
-            paste: 0,
-            key_encoding: 0,
-            ttimeout: false,
-            ttimeoutlen: 0,
-            tk: ptr::null_mut(),
-            bg_query_timer: None,
-            timer_handle: None,
-            loop_: ptr::null_mut(),
-            read_stream: None,
-            key_buffer: [0; KEY_BUFFER_SIZE],
-            key_buffer_len: 0,
-            tui_data: ptr::null_mut(),
-            primary_device_attr_cb: None,
+/// The tty's erase character as it was at the first call, or no text when it has none.
+pub(super) fn erase_text() -> &'static CStr {
+    static ERASE: OnceLock<CString> = OnceLock::new();
+    ERASE.get_or_init(|| CString::new([erase_char()]).unwrap_or_default())
+}
+
+fn erase_char() -> u8 {
+    #[cfg(unix)]
+    {
+        #[cfg(target_os = "macos")]
+        const VERASE_OFFSET: usize = 32 + 3;
+        #[cfg(not(target_os = "macos"))]
+        const VERASE_OFFSET: usize = 17 + 2;
+        let mut termios = [0u8; 128];
+        // SAFETY: `termios` is larger than the C struct on every supported system.
+        let code = unsafe { crate::ffi::libc_ext::tcgetattr(STDIN, termios.as_mut_ptr().cast()) };
+        if code != -1 {
+            return termios[VERASE_OFFSET];
         }
     }
-
-    /// Whether the terminal closed its end of the input.
-    pub(super) fn did_eof(&self) -> bool {
-        self.read_stream.is_some_and(StreamId::is_at_end)
-    }
-
-    /// Set whether reads from the terminal block, as other programs sharing it expect.
-    pub(super) fn set_blocking(&self, blocking: bool) {
-        // SAFETY: `in_fd` is the open descriptor the input stream reads.
-        unsafe { crate::event::stream::set_blocking(self.in_fd, blocking) };
-    }
-
-    /// The tty's erase character as it was at the first call, or no text when it has none.
-    pub(super) fn erase_text(&self) -> &'static CStr {
-        static ERASE: OnceLock<CString> = OnceLock::new();
-        ERASE.get_or_init(|| CString::new([self.erase_char()]).unwrap_or_default())
-    }
-
-    fn erase_char(&self) -> u8 {
-        #[cfg(unix)]
-        {
-            #[cfg(target_os = "macos")]
-            const VERASE_OFFSET: usize = 32 + 3;
-            #[cfg(not(target_os = "macos"))]
-            const VERASE_OFFSET: usize = 17 + 2;
-            let mut termios = [0u8; 128];
-            // SAFETY: `termios` is larger than the C struct on every supported system.
-            let code =
-                unsafe { crate::ffi::libc_ext::tcgetattr(self.in_fd, termios.as_mut_ptr().cast()) };
-            if code != -1 {
-                return termios[VERASE_OFFSET];
-            }
-        }
-        0
-    }
+    0
 }
-
-#[repr(C)]
-pub struct TInputLayout {
-    paste: usize,
-    tk: usize,
-    key_buffer: usize,
-    key_buffer_len: usize,
-    key_buffer_size: usize,
-    initial_buffer_size: usize,
-    tui: usize,
-    primary_cb: usize,
-    key_encoding: usize,
-    bg_timer: usize,
-    in_fd: usize,
-    timeout: usize,
-    timeoutlen: usize,
-    timer: usize,
-    loop_: usize,
-    stream: usize,
-}
-pub static REOVIM_TINPUT_LAYOUT: TInputLayout = TInputLayout {
-    paste: offset_of!(TermInput, paste),
-    tk: offset_of!(TermInput, tk),
-    key_buffer: offset_of!(TermInput, key_buffer),
-    key_buffer_len: offset_of!(TermInput, key_buffer_len),
-    key_buffer_size: KEY_BUFFER_SIZE,
-    initial_buffer_size: 256,
-    tui: offset_of!(TermInput, tui_data),
-    primary_cb: offset_of!(TermInput, primary_device_attr_cb),
-    key_encoding: offset_of!(TermInput, key_encoding),
-    bg_timer: offset_of!(TermInput, bg_query_timer),
-    in_fd: offset_of!(TermInput, in_fd),
-    timeout: offset_of!(TermInput, ttimeout),
-    timeoutlen: offset_of!(TermInput, ttimeoutlen),
-    timer: offset_of!(TermInput, timer_handle),
-    loop_: offset_of!(TermInput, loop_),
-    stream: offset_of!(TermInput, read_stream),
-};

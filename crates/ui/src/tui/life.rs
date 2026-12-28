@@ -1,11 +1,10 @@
 //! TUI startup, suspension, shutdown and native event-loop integration.
 use super::{
-    Tui, log,
+    Tui, log, retired,
     state::{activate, deactivate, with_active},
 };
 use crate::{
     event::loop_state as lp,
-    input::tui::stream::{controller::tinput_init, tinput_destroy, tinput_start, tinput_stop},
     runtime_rs::uv::{legacy, signal as uv_signal, timer as uv_timer},
     terminfo::entries::{Cap, TermCaps},
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
@@ -98,23 +97,12 @@ impl Tui {
         }
     }
 
-    fn input_ptr(&mut self) -> *mut c_void {
-        (&raw mut self.input).cast()
-    }
-
     fn terminal_start(&mut self) {
         self.print_attr_id = -1;
         self.terminfo_start();
-        let input = self.input_ptr();
-        let erase = self.input.erase_text();
-        // SAFETY: `input` stays at this address until `tinput_destroy`.
-        unsafe {
-            if self.input.loop_.is_null() {
-                tinput_init(input, main_loop(), &self.ti.key_strings(erase));
-            }
-            self.guess_size();
-            tinput_start(input);
-        }
+        self.input.init(&self.ti.key_strings(retired::erase_text()));
+        self.guess_size();
+        self.input.start();
     }
 
     fn terminal_after_startup(&mut self) {
@@ -154,8 +142,7 @@ impl Tui {
     }
 
     fn terminal_stop(&mut self) {
-        // SAFETY: `tinput_start` ran on this input.
-        unsafe { tinput_stop(self.input_ptr()) };
+        self.input.stop();
         let error_exit = globals::ui_client_error_exit().max(0);
         if globals::ui_client_exit_status() == 0 {
             // The server announced its exit code; this process exits with it.
@@ -178,7 +165,7 @@ impl Tui {
             self.stopped = true;
             return false;
         }
-        self.input.primary_device_attr_cb = Some(stop_cb);
+        self.input.on_primary_attributes(stop_cb);
         self.terminfo_disable();
         true
     }
@@ -186,7 +173,7 @@ impl Tui {
     fn finish_stop(&mut self) {
         self.stopped = true;
         self.terminal_stop();
-        self.input.set_blocking(true);
+        retired::set_blocking(true);
         if let Some(timer) = self.startup_delay_timer.take() {
             uv_timer::timer_close(timer);
         }
@@ -194,10 +181,7 @@ impl Tui {
             let _ = uv_signal::signal_stop(signal);
             uv_signal::signal_close(signal);
         }
-        // SAFETY: `start` initialized the input, and this runs once.
-        unsafe {
-            tinput_destroy(self.input_ptr());
-        }
+        self.input.close();
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -208,14 +192,14 @@ impl Tui {
         if cfg!(unix) {
             reovim_ui_client_detach();
             self.mouse_enabled_save = self.mouse_enabled;
-            self.input.primary_device_attr_cb = Some(suspend_cb);
+            self.input.on_primary_attributes(suspend_cb);
             self.terminfo_disable();
         }
     }
 
     fn stop_and_resume(&mut self) {
         self.terminal_stop();
-        self.input.set_blocking(true);
+        retired::set_blocking(true);
         #[cfg(unix)]
         {
             let _ = uv_os::kill(0, SIGSTOP);
@@ -225,7 +209,7 @@ impl Tui {
         if self.mouse_enabled_save {
             self.mouse_on();
         }
-        self.input.set_blocking(false);
+        retired::set_blocking(false);
         let Started {
             width,
             height,
@@ -239,9 +223,9 @@ impl Tui {
 pub(crate) fn handle_tui_startup_timeout() {
     with_active(Tui::terminal_after_startup);
 }
-extern "C" fn stop_cb(_: *mut c_void) {
+fn stop_cb() {
     with_active(|tui| tui.stopped = true);
 }
-extern "C" fn suspend_cb(_: *mut c_void) {
+fn suspend_cb() {
     with_active(Tui::stop_and_resume);
 }

@@ -240,11 +240,8 @@ impl Tui {
         {
             self.enable_extended_underline();
         }
-        self.input.key_encoding = if is(b"xterm-kitty") || vte != 0 && vte < 5400 {
-            0
-        } else {
-            2
-        };
+        let kitty = is(b"xterm-kitty") || vte != 0 && vte < 5400;
+        self.input.set_key_encoding(if kitty { 0 } else { 2 });
     }
 }
 

@@ -603,11 +603,6 @@ const _: () = {
     }
 
     check_upcall_l6_ui!(
-        reovim_upcall_l6g_tui_tinput_layout,
-        l6g,
-        unsafe extern "C-unwind" fn() -> *const c_void
-    );
-    check_upcall_l6_ui!(
         reovim_upcall_l6g_tui_enable_extended_underline,
         l6g,
         unsafe extern "C-unwind" fn()

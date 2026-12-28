@@ -362,6 +362,26 @@ pub(crate) fn send_event(channel_id: u64, name: *const u8, args: Array) -> bool 
     serialize_request(&[ch], 0, method, args);
     true
 }
+/// [`send_event`] with arguments of this process.
+pub(crate) fn notify(channel_id: u64, method: &CStr, args: &[packer::Item<'_>]) -> bool {
+    let (one, all);
+    let channels: &[Rc<Channel>] = if channel_id == 0 {
+        all = channel::snapshot_rpc();
+        &all
+    } else {
+        let Some(ch) = channel::find_open_rpc(channel_id) else {
+            return false;
+        };
+        one = [ch];
+        &one
+    };
+    if !channels.is_empty() {
+        let mut buffer = request_buffer(channels, 0, Some(method));
+        packer::pack_items(args, &mut buffer);
+        buffer.send();
+    }
+    true
+}
 fn invalid(err: &mut Error, channel_id: u64) {
     let mut msg = Message::new();
     let _ = write!(msg, "Invalid channel: {channel_id}");
@@ -738,12 +758,21 @@ impl Sink for RpcBuffer<'_> {
         self.finish_events();
     }
 }
-fn serialize_request(chans: &[Rc<Channel>], request: u32, method: Option<&CStr>, args: Array) {
+/// The start of a request: all but its arguments.
+fn request_buffer<'a>(
+    chans: &'a [Rc<Channel>],
+    request: u32,
+    method: Option<&CStr>,
+) -> RpcBuffer<'a> {
     let mut buffer = RpcBuffer::new(chans);
     let mut prefix = [0u8; 7];
     let prefix_len = encode_request_prefix(request, &mut prefix);
     packer::pack_raw(&prefix[..prefix_len], &mut buffer);
     packer::pack_str(method.map_or(&[], CStr::to_bytes), &mut buffer);
+    buffer
+}
+fn serialize_request(chans: &[Rc<Channel>], request: u32, method: Option<&CStr>, args: Array) {
+    let mut buffer = request_buffer(chans, request, method);
     packer::pack_array(args, &mut buffer);
     buffer.send();
 }

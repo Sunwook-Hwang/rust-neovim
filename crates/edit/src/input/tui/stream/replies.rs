@@ -10,15 +10,10 @@ use crate::upcalls_l6_grid::{
 };
 use std::io::Write;
 
-type Callback = unsafe extern "C" fn(Input);
-
 fn response(data: &[u8]) {
     send(
         c"nvim_ui_term_event",
-        &mut [
-            string(c"termresponse".as_ptr().cast(), 12),
-            string(data.as_ptr(), data.len()),
-        ],
+        &[Item::Text(b"termresponse"), Item::Text(data)],
     );
 }
 
@@ -31,19 +26,21 @@ fn term_response_marker(kind: i32) -> Option<u8> {
     }
 }
 
-pub(super) fn reovim_tinput_term_response(input: InputRef, key: &Key) {
-    let Some(text) = tk_mut(input).interpret_string(key) else {
-        return;
-    };
+pub(super) fn reovim_tinput_term_response(input: &TermInput, key: &Key) {
     let Some(marker) = term_response_marker(key.kind) else {
         return;
     };
+    let bytes = input.decode(|tk| {
+        tk.interpret_string(key)
+            .map(|text| [&[0x1b, marker], text].concat())
+    });
+    let Some(bytes) = bytes.flatten() else {
+        return;
+    };
+    let text = &bytes[2..];
     if key.kind == 6 && (text.starts_with(b"1$r4:3m") || text.starts_with(b"1$r0;4:3m")) {
         tui_enable_extended_underline();
     }
-    let mut bytes = Vec::with_capacity(2 + text.len());
-    bytes.extend_from_slice(&[0x1b, marker]);
-    bytes.extend_from_slice(text);
     response(&bytes);
 }
 
@@ -67,56 +64,71 @@ fn format_primary_da_response(params: &[CsiParam]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn primary_device_attr(input: InputRef, params: &[CsiParam]) {
-    let h = tinput_layout();
-    // SAFETY: `InputRef` carries a live `TermInput` with valid `primary_cb` and `tui` fields.
-    unsafe {
-        let callback = input
-            .as_ptr()
-            .byte_add(h.primary_cb)
-            .cast::<Option<Callback>>()
-            .replace(None);
-        if let Some(cb) = callback {
-            cb(read(input.as_ptr(), h.tui));
-        }
-    }
-    if let Some(bytes) = format_primary_da_response(params) {
-        response(&bytes);
-    }
-}
-
-pub(super) fn reovim_tinput_modereport(input: InputRef, key: &Key) {
-    if let Some((_initial, mode, value)) = tk_mut(input).interpret_modereport(key) {
+pub(super) fn reovim_tinput_modereport(input: &TermInput, key: &Key) {
+    let report = input.decode(|tk| tk.interpret_modereport(key)).flatten();
+    if let Some((_initial, mode, value)) = report {
         tui_handle_term_mode(mode, value);
     }
 }
 
-pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
-    let Some((params, cmd)) = tk_mut(input).interpret_csi(key) else {
-        return;
-    };
-    let initial = (cmd >> 8) as u8;
-    match (cmd as u8, params.as_slice()) {
-        (b'u', _) if initial == b'?' => input.write(KEY_ENCODING, 1),
-        (b'c', _) if initial == b'?' => primary_device_attr(input, &params),
-        (b't', [id, height, width, _, _]) if argument(id) == Some(48) => {
-            if let (Some(height), Some(width)) = (argument(height), argument(width)) {
-                tui_set_size(width, height);
-            }
+/// What a control sequence that is no key tells.
+enum Reply {
+    KeyEncoding,
+    /// The answer as text, `None` for one without parameters or with one that is no number.
+    PrimaryAttributes(Option<Vec<u8>>),
+    Size {
+        width: i32,
+        height: i32,
+    },
+    Status(i32),
+    ColorScheme,
+}
+
+fn reply(params: &[CsiParam], command: u32) -> Option<Reply> {
+    let initial = (command >> 8) as u8;
+    match (command as u8, params) {
+        (b'u', _) if initial == b'?' => Some(Reply::KeyEncoding),
+        (b'c', _) if initial == b'?' => {
+            Some(Reply::PrimaryAttributes(format_primary_da_response(params)))
         }
-        (b'n', [arg]) => {
-            if let Some(status) = argument(arg) {
-                response(format!("\x1b[{status}n").as_bytes());
-            }
-        }
+        (b't', [id, height, width, _, _]) if argument(id) == Some(48) => Some(Reply::Size {
+            width: argument(width)?,
+            height: argument(height)?,
+        }),
+        (b'n', [status]) => argument(status).map(Reply::Status),
         (b'n', [id, theme]) if argument(id) == Some(997) && argument(theme).is_some() => {
-            if let Some(timer) = input.read(BG_TIMER)
+            Some(Reply::ColorScheme)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn reovim_tinput_unknown_csi(input: &TermInput, key: &Key) {
+    let state = &*input.0;
+    let reply = input.decode(|tk| {
+        tk.interpret_csi(key)
+            .and_then(|(params, command)| reply(params.as_slice(), command))
+    });
+    match reply.flatten() {
+        Some(Reply::KeyEncoding) => state.key_encoding.set(1),
+        Some(Reply::PrimaryAttributes(text)) => {
+            if let Some(call) = state.on_primary_attributes.take() {
+                call();
+            }
+            if let Some(text) = text {
+                response(&text);
+            }
+        }
+        Some(Reply::Size { width, height }) => tui_set_size(width, height),
+        Some(Reply::Status(status)) => response(format!("\x1b[{status}n").as_bytes()),
+        Some(Reply::ColorScheme) => {
+            if let Some(timer) = state.bg_timer.get()
                 && timer_due_in(timer) == 0
             {
                 let _ = timer_start(timer, 100, 0, || tui_query_bg_color());
             }
         }
-        _ => {}
+        None => {}
     }
 }
 

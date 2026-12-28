@@ -1,9 +1,10 @@
 //! Cursor shapes, terminal UI options, and screen capture.
 use super::{Tui, log, uv_message};
 use crate::{
-    decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
+    decoration::{ApiObject, ApiPair},
+    event::packer::Item,
     event_args::Arg,
-    input::tui::stream::{boolean, send, string},
+    input::tui::stream::send,
     runtime_rs::uv::os,
     terminfo::{Param, entries::Cap},
 };
@@ -230,12 +231,12 @@ impl Tui {
                 if reovim_base::editor_globals::ui_client_channel_id() != 0 {
                     send(
                         c"nvim_ui_set_option",
-                        &mut [string(b"rgb".as_ptr(), 3), boolean(rgb)],
+                        &[Item::Text(b"rgb"), Item::Boolean(rgb)],
                     );
                 }
             }
-            (b"ttimeout", &Arg::Bool(on)) => self.input.ttimeout = on,
-            (b"ttimeoutlen", &Arg::Int(ms)) => self.input.ttimeoutlen = ms,
+            (b"ttimeout", &Arg::Bool(on)) => self.input.set_timeout(on),
+            (b"ttimeoutlen", &Arg::Int(ms)) => self.input.set_timeoutlen(ms),
             (b"verbose", &Arg::Int(level)) => self.verbose = level,
             (b"termsync", &Arg::Bool(on)) => self.sync_output = on,
             _ => {}
@@ -245,30 +246,16 @@ impl Tui {
     /// Echo the terminfo in use, as `nvim -V3` does.
     fn show_verbose_terminfo(&self) {
         let text = self.ti.report(&self.term, self.terminfo_found_in_db);
-        let title = string(b"Title".as_ptr(), 5);
-        let banner = b"\n\n--- Terminal info --- {{{\n";
-        let mut first = [string(banner.as_ptr(), banner.len()), title];
-        let mut info = [string(text.as_ptr(), text.len())];
-        let mut end = [string(b"}}}\n".as_ptr(), 4), title];
-        let mut chunks = [array(&mut first), array(&mut info), array(&mut end)];
-        let mut opts = [ApiPair {
-            key: ApiString {
-                data: b"verbose".as_ptr().cast_mut(),
-                size: 7,
-            },
-            value: boolean(true),
-        }];
-        let dict = ApiObject {
-            kind: 6,
-            data: ApiData {
-                dict: ApiDict {
-                    size: 1,
-                    capacity: 1,
-                    items: opts.as_mut_ptr(),
-                },
-            },
-        };
-        send(c"nvim_echo", &mut [array(&mut chunks), boolean(true), dict]);
+        let title = Item::Text(b"Title");
+        let first = [Item::Text(b"\n\n--- Terminal info --- {{{\n"), title];
+        let info = [Item::Text(&text)];
+        let end = [Item::Text(b"}}}\n"), title];
+        let chunks = [Item::List(&first), Item::List(&info), Item::List(&end)];
+        let opts = [(b"verbose".as_slice(), Item::Boolean(true))];
+        send(
+            c"nvim_echo",
+            &[Item::List(&chunks), Item::Boolean(true), Item::Map(&opts)],
+        );
     }
 }
 
@@ -296,19 +283,6 @@ pub(crate) fn chdir(path: &[u8]) {
             c"tui_chdir",
             format_args!("Failed to chdir to {name}: {}", why.message()),
         );
-    }
-}
-
-fn array(parts: &mut [ApiObject]) -> ApiObject {
-    ApiObject {
-        kind: 5,
-        data: ApiData {
-            array: ApiArray {
-                size: parts.len(),
-                capacity: parts.len(),
-                items: parts.as_mut_ptr(),
-            },
-        },
     }
 }
 

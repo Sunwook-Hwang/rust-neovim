@@ -311,6 +311,14 @@ mod upcall_exports {
         ch::connect(tcp, address, rpc, on_output, timeout)
     }
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_notify(
+        id: u64,
+        method: &core::ffi::CStr,
+        args: &[crate::event::packer::Item<'_>],
+    ) -> bool {
+        rpc::notify(id, method, args)
+    }
     safe_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
     safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: &mut Error) -> ApiObject);
     /// The bytes are given away here, so the Rust ABI is used.

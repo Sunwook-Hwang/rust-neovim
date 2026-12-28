@@ -1,10 +1,9 @@
 //! The terminal UI's state: one owned `Tui`, created by `start` and dropped by `free_all_mem`.
-use super::{
-    output::OUTBUF_SIZE, render::events, retired::TermInput, style::CursorShape, tty::Tty,
-};
+use super::{output::OUTBUF_SIZE, render::events, style::CursorShape, tty::Tty};
 use crate::{
     grid::tui::Grid,
     highlight::HlAttrs,
+    input::tui::stream::TermInput,
     runtime_rs::uv::{signal::SignalId, timer::TimerId},
     terminfo::entries::TermCaps,
 };
@@ -90,7 +89,7 @@ impl Tui {
             loop_,
             winch_signal: None,
             startup_delay_timer: None,
-            input: TermInput::new(),
+            input: TermInput::default(),
             tty: Tty::new(),
             attrs: vec![events::DEFAULT_HL_ATTRS],
             clear_attrs: HlAttrs {

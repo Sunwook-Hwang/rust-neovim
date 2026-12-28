@@ -223,6 +223,12 @@ pub use test_stubs::*;
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Sends the notification `method` to channel `id`. `false` when there is no such channel.
+    pub safe fn reovim_upcall_ev_rpc_notify(
+        id: u64,
+        method: &core::ffi::CStr,
+        args: &[crate::event::packer::Item<'_>],
+    ) -> bool;
     /// Writes `bytes` to a channel as they are. False when it is closed or refuses them.
     pub safe fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<Vec<u8>>) -> bool;
     /// `has_autocmd()`: whether an autocommand of `event` is for the file `short` or for `buffer`.
@@ -453,6 +459,14 @@ mod test_stubs {
         reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, &mut Error) -> ApiObject;
     }
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_notify(
+        _: u64,
+        _: &core::ffi::CStr,
+        _: &[crate::event::packer::Item<'_>],
+    ) -> bool {
+        unreachable!("events is not linked")
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_set_context_in_autocmd(
         _: &reovim_base::expand::Expand,

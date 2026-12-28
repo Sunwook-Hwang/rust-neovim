@@ -169,7 +169,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_terminal_enter() -> bool;
     pub safe fn reovim_upcall_l6g_terminal_check_refresh();
     #[cfg(not(test))]
-    pub safe fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_tui_enable_extended_underline();
     #[cfg(not(test))]
@@ -271,9 +270,6 @@ mod tui_test_stubs {
     pub fn reovim_upcall_l6g_terminal_paste(_: i32, _: &[&[u8]]) {}
     pub fn reovim_upcall_l6g_grid_line_text(_: i32, _: &[u8], _: i32) -> i32 {
         0
-    }
-    pub extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
-        core::ptr::null()
     }
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline() {}
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(_: i32, _: i32) {}

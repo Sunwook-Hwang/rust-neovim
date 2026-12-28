@@ -419,6 +419,46 @@ pub fn pack_raw(bytes: &[u8], sink: &mut impl Sink) {
     PackWriter { sink }.write_raw(bytes);
 }
 
+/// An argument that this process sends, over the texts and lists of the caller.
+#[derive(Clone, Copy, Debug)]
+pub enum Item<'a> {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Text(&'a [u8]),
+    List(&'a [Item<'a>]),
+    Map(&'a [(&'a [u8], Item<'a>)]),
+}
+
+fn write_item(item: &Item<'_>, writer: &mut PackWriter<'_, impl Sink>) {
+    writer.ensure_room();
+    match *item {
+        Item::Nil => writer.write_byte(0xc0),
+        Item::Boolean(value) => writer.write_byte(0xc2 | u8::from(value)),
+        Item::Integer(value) => writer.write_integer(value),
+        Item::Text(text) => writer.write_str(text),
+        Item::List(items) => {
+            writer.write_container_header(items.len() as u32, false);
+            for item in items {
+                write_item(item, writer);
+            }
+        }
+        Item::Map(pairs) => {
+            writer.write_container_header(pairs.len() as u32, true);
+            for (key, item) in pairs {
+                writer.ensure_room();
+                writer.write_str(key);
+                write_item(item, writer);
+            }
+        }
+    }
+}
+
+/// Packs the list of the arguments of a request.
+pub fn pack_items(items: &[Item<'_>], sink: &mut impl Sink) {
+    write_item(&Item::List(items), &mut PackWriter { sink });
+}
+
 /// Packs a text.
 pub fn pack_str(text: &[u8], sink: &mut impl Sink) {
     PackWriter { sink }.write_str(text);

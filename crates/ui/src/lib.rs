@@ -55,10 +55,6 @@ pub mod upcall_exports {
     use crate::value::abi_types::UiClientHandler;
     use core::ffi::c_void;
 
-    #[unsafe(export_name = "reovim_upcall_l6g_tui_tinput_layout")]
-    pub extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
-        (&raw const tuir::REOVIM_TINPUT_LAYOUT).cast()
-    }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_enable_extended_underline")]
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline() {
         with_active(|tui| tui.enable_extended_underline());

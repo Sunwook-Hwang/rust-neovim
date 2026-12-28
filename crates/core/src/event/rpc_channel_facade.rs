@@ -9,7 +9,7 @@
 use crate::upcalls_events as ue;
 
 pub use ue::{
-    reovim_upcall_ev_rpc_send_event as reovim_rpc_channel_rpc_send_event,
+    reovim_upcall_ev_rpc_notify as notify,
     reovim_upcall_ev_rpc_set_client_info as reovim_rpc_channel_rpc_set_client_info,
     reovim_upcall_ev_rpc_write_raw as reovim_rpc_channel_rpc_write_raw,
 };
