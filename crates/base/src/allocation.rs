@@ -26,9 +26,11 @@ const ARENA_OVERSIZE_THRESHOLD: usize = ARENA_BLOCK_SIZE >> 1;
 const REUSE_MAX: usize = 4;
 
 std::thread_local! {
-    /// Free `Box<Chain>` entries (each holding a 4 KiB `head` slab and an empty `rest`) kept for
-    /// the next arena on this thread (Neovim's `REUSE_MAX = 4`).
-    static REUSE_POOL: RefCell<Vec<Box<Chain>>> = const { RefCell::new(Vec::new()) };
+    /// The chains kept for the next arena on this thread (Neovim's `REUSE_MAX = 4`), each with its
+    /// 4 KiB `head` slab and an empty `rest`. A thread that ends can drop an arena behind the pool:
+    /// whoever asks for the pool has to do without it then.
+    static REUSE_POOL: RefCell<[Option<Box<Chain>>; REUSE_MAX]> =
+        const { RefCell::new([const { None }; REUSE_MAX]) };
 }
 
 fn alloc_arena_words(words: usize) -> ArenaBlock {
@@ -43,25 +45,23 @@ fn block_base_ptr(block: &ArenaBlock) -> *mut u8 {
 }
 
 fn pop_reuse_chain() -> Option<Box<Chain>> {
-    REUSE_POOL.with(|pool| pool.borrow_mut().pop())
+    let kept = |pool: &RefCell<[_; REUSE_MAX]>| pool.borrow_mut().iter_mut().find_map(Option::take);
+    REUSE_POOL.try_with(kept).ok().flatten()
 }
 
+/// Keeps `chain` for the next arena, or frees it when there are enough.
 fn push_reuse_chain(chain: Box<Chain>) {
-    let overflow = REUSE_POOL.with(|pool| {
-        let mut pool = pool.borrow_mut();
-        if pool.len() < REUSE_MAX {
-            pool.push(chain);
-            None
-        } else {
-            Some(chain)
+    let mut chain = Some(chain);
+    let _ = REUSE_POOL.try_with(|pool| {
+        if let Some(slot) = pool.borrow_mut().iter_mut().find(|slot| slot.is_none()) {
+            *slot = chain.take();
         }
     });
-    drop(overflow);
 }
 
 #[cfg(test)]
 fn reuse_pool_count() -> usize {
-    REUSE_POOL.with(|pool| pool.borrow().len())
+    REUSE_POOL.with(|pool| pool.borrow().iter().flatten().count())
 }
 
 /// Memory for values that go together: owned 8-byte-aligned slabs, of which `head` is being
@@ -554,8 +554,8 @@ fn try_bump_place(
 
 /// Frees all cached reusable arena blocks on the current thread.
 pub fn reovim_arena_free_reuse_blks() {
-    let blocks = REUSE_POOL.with(|pool| core::mem::take(&mut *pool.borrow_mut()));
-    drop(blocks);
+    let chains = REUSE_POOL.with(|pool| core::mem::take(&mut *pool.borrow_mut()));
+    drop(chains);
 }
 /// Releases scrollback, memfiles, and arena reuse blocks under re-entrancy guard.
 #[cold]
@@ -802,6 +802,19 @@ mod tests {
         assert_eq!(*OOM_EVENTS.lock().unwrap(), vec!["scrollback", "memfiles"]);
         assert!(!ops::MOCK_STATE.trying.load(Ordering::SeqCst));
         assert_eq!(reuse_pool_count(), 0);
+    }
+
+    #[test]
+    fn an_arena_outlives_the_pool_at_the_end_of_its_thread() {
+        std::thread_local! {
+            static LATE: RefCell<Arena> = const { RefCell::new(Arena::new()) };
+        }
+        // The first use of a thread-local value decides when it is dropped: LATE goes after the pool.
+        let ended = std::thread::spawn(|| {
+            LATE.with(|late| late.borrow_mut().copy_text(b"kept").len());
+            Arena::new().copy_text(b"goes to the pool");
+        });
+        assert!(ended.join().is_ok());
     }
 
     #[test]
