@@ -10,23 +10,12 @@ fn save_capture(item: &mut RegItem, z: bool, end: bool, n: usize) {
     // SAFETY: `n` is an in-bounds capture index and `rex()` holds editor-thread pointers.
     unsafe {
         let r = super::super::rex();
-        if (*r).single.is_null() {
-            if z {
-                let cur = Pos {
-                    line: (*r).line_number,
-                    col: (*r).column(),
-                };
-                item.saved.location.pos = super::super::zsub_swap_pos(end, n, cur);
-            } else {
-                let base = if end { (*r).endpos } else { (*r).startpos };
-                save_se_multi(&mut item.saved.location, &mut *base.add(n));
-            }
-        } else if z {
-            item.saved.location.ptr = super::super::zsub_swap_ptr(end, n, (*r).input);
+        item.saved.pos = if z {
+            super::super::zsub_swap_pos(end, n, (*r).here())
         } else {
-            let base = if end { (*r).endp } else { (*r).startp };
-            save_se_one(&mut item.saved.location, &mut *base.add(n));
-        }
+            let base = if end { (*r).endpos } else { (*r).startpos };
+            core::mem::replace(&mut *base.add(n), (*r).here())
+        };
     }
 }
 /// Reports a stack that outgrew 'maxmempattern'; `pushed` tells whether the item still fitted.
@@ -383,32 +372,19 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 cleanup_subexpr();
                 let n = (op - 100) as usize;
                 let mut bytes = 0;
-                if !multi {
-                    let a = *(*r).startp.add(n);
-                    let b = *(*r).endp.add(n);
-                    if !a.is_null() && !b.is_null() {
-                        bytes = text_distance(a, b);
-                        if cstrncmp(a, (*r).input, &mut bytes) != 0 {
+                let a = *(*r).startpos.add(n);
+                let b = *(*r).endpos.add(n);
+                if a.line >= 0 && b.line >= 0 {
+                    if a.line == (*r).line_number && b.line == (*r).line_number {
+                        bytes = b.col - a.col;
+                        let text = (*r).line.offset(a.col as isize);
+                        if cstrncmp(text, (*r).input, &mut bytes) != 0 {
                             status = NO;
                         }
-                    }
-                } else {
-                    let a = *(*r).startpos.add(n);
-                    let b = *(*r).endpos.add(n);
-                    if a.line >= 0 && b.line >= 0 {
-                        if a.line == (*r).line_number && b.line == (*r).line_number {
-                            bytes = b.col - a.col;
-                            if cstrncmp((*r).line.offset(a.col as isize), (*r).input, &mut bytes)
-                                != 0
-                            {
-                                status = NO;
-                            }
-                        } else {
-                            let result =
-                                match_with_backref(a.line, a.col, b.line, b.col, &mut bytes);
-                            if result != MATCHED {
-                                status = result;
-                            }
+                    } else {
+                        let result = match_with_backref(a.line, a.col, b.line, b.col, &mut bytes);
+                        if result != MATCHED {
+                            status = result;
                         }
                     }
                 }
@@ -584,18 +560,11 @@ fn restore_capture(item: &RegItem) {
         let end = matches!(state, 2 | 4);
         let n = item.no as usize;
         let r = super::super::rex();
-        if (*r).single.is_null() {
-            if z {
-                super::super::zsub_set_pos(end, n, item.saved.location.pos);
-            } else {
-                let base = if end { (*r).endpos } else { (*r).startpos };
-                *base.add(n) = item.saved.location.pos;
-            }
-        } else if z {
-            super::super::zsub_set_ptr(end, n, item.saved.location.ptr);
+        if z {
+            super::super::zsub_set_pos(end, n, item.saved.pos);
         } else {
-            let base = if end { (*r).endp } else { (*r).startp };
-            *base.add(n) = item.saved.location.ptr;
+            let base = if end { (*r).endpos } else { (*r).startpos };
+            *base.add(n) = item.saved.pos;
         }
     }
 }
@@ -752,8 +721,8 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                             let limit = limit(core::slice::from_raw_parts(item.scan.add(3), 4));
                             let mut advance = true;
                             if (*r).single.is_null() {
-                                let mut p = item.saved.location.pos;
-                                let target = cur_behind.location.pos;
+                                let mut p = item.saved.pos;
+                                let target = cur_behind.pos;
                                 let distance = (if p.line < target.line {
                                     garray::string_len((*r).line) as i32
                                 } else {
@@ -766,7 +735,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                         advance = false;
                                     } else {
                                         p.line -= 1;
-                                        item.saved.location.pos = p;
+                                        item.saved.pos = p;
                                         if line(p.line).is_null() {
                                             advance = false;
                                         } else {
@@ -780,16 +749,17 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                     p.col -=
                                         crate::regex_engine::reovim_regex_head_off(text, q) + 1;
                                 }
-                                item.saved.location.pos = p;
+                                item.saved.pos = p;
                             } else {
-                                let p = item.saved.location.ptr;
-                                if p == (*r).line {
+                                let col = item.saved.pos.col;
+                                if col == 0 {
                                     advance = false;
                                 } else {
-                                    let q = back_char(p);
-                                    item.saved.location.ptr = q;
+                                    let q = back_char((*r).line.offset(col as isize));
+                                    item.saved.pos.col = text_distance((*r).line, q);
                                     if limit > 0
-                                        && cur_behind.location.ptr.offset_from(q) as i64 > limit
+                                        && i64::from(cur_behind.pos.col - item.saved.pos.col)
+                                            > limit
                                     {
                                         advance = false;
                                     }

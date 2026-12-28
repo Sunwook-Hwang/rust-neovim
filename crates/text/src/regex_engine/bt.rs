@@ -398,49 +398,26 @@ fn regtry(prog: &BtProgram, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 
             return 0;
         }
         cleanup_subexpr();
-        if (*r).single.is_null() {
-            if (*(*r).startpos).line < 0 {
-                *(*r).startpos = Pos { line: 0, col };
-            }
-            if (*(*r).endpos).line < 0 {
-                *(*r).endpos = Pos {
-                    line: (*r).line_number,
-                    col: (*r).column(),
-                };
-            } else {
-                (*r).line_number = (*(*r).endpos).line;
-            }
+        if (*(*r).startpos).line < 0 {
+            *(*r).startpos = Pos { line: 0, col };
+        }
+        if (*(*r).endpos).line < 0 {
+            *(*r).endpos = (*r).here();
         } else {
-            if (*(*r).startp).is_null() {
-                *(*r).startp = (*r).line.offset(col as isize);
-            }
-            if (*(*r).endp).is_null() {
-                *(*r).endp = (*r).input;
-            }
+            (*r).line_number = (*(*r).endpos).line;
         }
         super::set_ext_out(None);
         if prog.zgroups {
             cleanup_zsubexpr();
             let mut groups = super::ExtMatch::default();
             for i in 0..10 {
-                let (start, len) = if (*r).single.is_null() {
-                    let a = super::zsub_get_pos(false, i);
-                    let b = super::zsub_get_pos(true, i);
-                    if a.line < 0 || b.line != a.line || b.col < a.col {
-                        continue;
-                    }
-                    (
-                        line(a.line).offset(a.col as isize),
-                        (b.col - a.col) as usize,
-                    )
-                } else {
-                    let a = super::zsub_get_ptr(false, i);
-                    let b = super::zsub_get_ptr(true, i);
-                    if a.is_null() || b < a {
-                        continue;
-                    }
-                    (a, b.offset_from(a) as usize)
-                };
+                let a = super::zsub_get_pos(false, i);
+                let b = super::zsub_get_pos(true, i);
+                if a.line < 0 || b.line != a.line || b.col < a.col {
+                    continue;
+                }
+                let start = super::matched_line(a.line).offset(a.col as isize);
+                let len = (b.col - a.col) as usize;
                 groups.set_group(i, core::slice::from_raw_parts(start, len));
             }
             super::set_ext_out(Some(std::rc::Rc::new(groups)));
@@ -467,8 +444,8 @@ pub(super) fn bt_regexec_both(
             (*r).startpos = ptr::addr_of_mut!((*(*r).multi).start).cast();
             (*r).endpos = ptr::addr_of_mut!((*(*r).multi).end).cast();
         } else {
-            (*r).startp = ptr::addr_of_mut!((*(*r).single).start).cast();
-            (*r).endp = ptr::addr_of_mut!((*(*r).single).end).cast();
+            (*r).startpos = ptr::addr_of_mut!((*(*r).single).start).cast();
+            (*r).endpos = ptr::addr_of_mut!((*(*r).single).end).cast();
         }
         let mut result = 0;
         'execute: {
@@ -564,20 +541,14 @@ pub(super) fn bt_regexec_both(
         super::regstack_trim();
         super::backpos_trim();
         if result > 0 {
+            let (start, end) = (*(*r).startpos, *(*r).endpos);
+            if end.line < start.line || (end.line == start.line && end.col < start.col) {
+                *(*r).endpos = start;
+            }
             if (*r).single.is_null() {
-                let m = (*r).multi;
-                let start = (*m).start[0];
-                let end = (*m).end[0];
-                if end.line < start.line || (end.line == start.line && end.col < start.col) {
-                    (*m).end[0] = start;
-                }
-                (*m).col = col;
+                (*(*r).multi).col = col;
             } else {
-                let m = (*r).single;
-                if (*m).end[0] < (*m).start[0] {
-                    (*m).end[0] = (*m).start[0];
-                }
-                (*m).col = col;
+                (*(*r).single).col = col;
             }
         }
         result

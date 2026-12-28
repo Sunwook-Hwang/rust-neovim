@@ -249,13 +249,9 @@ pub(super) fn nfa_regmatch(
         let mut next_line = false;
         'execute: {
             let ok = if top {
-                if (*rex()).single.is_null() {
-                    (*m).normal.positions.multi[0].start_line = (*rex()).line_number;
-                    (*m).normal.positions.multi[0].start_col = (*rex()).column();
-                    (*m).normal.original_col = (*m).normal.positions.multi[0].start_col;
-                } else {
-                    (*m).normal.positions.single[0].start = (*rex()).input;
-                }
+                let here = (*rex()).here();
+                (*m).normal.positions[0].start = here;
+                (*m).normal.original_col = here.col;
                 (*m).normal.used = 1;
                 addstate(
                     &mut lists[0],
@@ -348,15 +344,7 @@ pub(super) fn nfa_regmatch(
                             break;
                         }
                         NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
-                            let end = end_position_get();
-                            if !end.is_null()
-                                && if (*rex()).single.is_null() {
-                                    (*rex()).line_number != (*end).location.pos.line
-                                        || (*rex()).column() != (*end).location.pos.col
-                                } else {
-                                    (*rex()).input != (*end).location.ptr
-                                }
-                            {
+                            if end_position_get().is_some_and(|end| (*rex()).here() != end) {
                                 idx += 1;
                                 continue;
                             }
@@ -413,18 +401,7 @@ pub(super) fn nfa_regmatch(
                             } else {
                                 copy.pim.state = state;
                                 copy.pim.result = 1;
-                                copy.pim.end = if (*rex()).single.is_null() {
-                                    Location {
-                                        pos: Pos {
-                                            line: (*rex()).line_number,
-                                            col: (*rex()).column(),
-                                        },
-                                    }
-                                } else {
-                                    Location {
-                                        ptr: (*rex()).input,
-                                    }
-                                };
+                                copy.pim.end = (*rex()).here();
                                 copy.pim.subs.normal.reset();
                                 copy.pim.subs.syntax.reset();
                                 let local_subs = &mut copy.subs;
@@ -474,14 +451,7 @@ pub(super) fn nfa_regmatch(
                             }
                             if result != 0 {
                                 copy_offsets(&mut this.threads[idx as usize].subs, &*m);
-                                let n = if (*rex()).single.is_null() {
-                                    (*m).normal.positions.multi[0].end_col - (*rex()).column()
-                                } else {
-                                    (*m).normal.positions.single[0]
-                                        .end
-                                        .offset_from((*rex()).input)
-                                        as i32
-                                };
+                                let n = (*m).normal.positions[0].end.col - (*rex()).column();
                                 if n == 0 {
                                     here = true;
                                     add = states[skip].out;
@@ -890,15 +860,10 @@ pub(super) fn nfa_regmatch(
                 }
                 if !finished {
                     let col = (*rex()).column();
-                    let end = end_position_get();
-                    let before_end = !end.is_null()
-                        && if (*rex()).single.is_null() {
-                            (*rex()).line_number < (*end).location.pos.line
-                                || ((*rex()).line_number == (*end).location.pos.line
-                                    && col < (*end).location.pos.col)
-                        } else {
-                            (*rex()).input < (*end).location.ptr
-                        };
+                    let before_end = end_position_get().is_some_and(|end| {
+                        (*rex()).line_number < end.line
+                            || ((*rex()).line_number == end.line && col < end.col)
+                    });
                     if matched_get() == 0
                         && ((top
                             && (*rex()).line_number == 0
@@ -949,15 +914,9 @@ pub(super) fn nfa_regmatch(
                                 if clen != 0 {
                                     next.at = known_at((*rex()).input.offset(clen as isize));
                                 }
-                                if (*rex()).single.is_null() {
-                                    (*m).normal.positions.multi[0].start_col =
-                                        (*rex()).column() + clen;
-                                    (*m).normal.original_col =
-                                        (*m).normal.positions.multi[0].start_col;
-                                } else {
-                                    (*m).normal.positions.single[0].start =
-                                        (*rex()).input.offset(clen as isize);
-                                }
+                                let start_col = (*rex()).column() + clen;
+                                (*m).normal.positions[0].start.col = start_col;
+                                (*m).normal.original_col = start_col;
                                 if !addstate(
                                     next,
                                     states.at(states[start].out),
@@ -978,9 +937,7 @@ pub(super) fn nfa_regmatch(
                 if clen != 0 {
                     (*rex()).input = (*rex()).input.offset(clen as isize);
                 } else if next_line
-                    || (!end_position_get().is_null()
-                        && (*rex()).single.is_null()
-                        && (*rex()).line_number < (*end_position_get()).location.pos.line)
+                    || end_position_get().is_some_and(|end| (*rex()).line_number < end.line)
                 {
                     reg_nextline();
                 } else {

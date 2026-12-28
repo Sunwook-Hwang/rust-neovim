@@ -218,54 +218,30 @@ pub fn mark_position(name: i32) -> Option<Pos> {
     }
 }
 
+/// A place in the text of a match: a line counted from the first one, always 0 in a string, and
+/// the column in it.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pos {
     pub line: i32,
     pub col: i32,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union Location {
-    pub ptr: *mut u8,
-    pub pos: Pos,
+impl Pos {
+    /// The start or the end of a group that did not take part.
+    pub const UNSET: Self = Self { line: -1, col: -1 };
 }
-impl Location {
-    const fn zeroed() -> Self {
-        Self {
-            ptr: ptr::null_mut(),
-        }
-    }
-}
-#[repr(C)]
+/// A place the backtracking engine can return to, and how many back positions there were.
 #[derive(Clone, Copy)]
 pub struct Saved {
-    pub location: Location,
+    pub pos: Pos,
     pub len: i32,
 }
 impl Saved {
     const fn zeroed() -> Self {
         Self {
-            location: Location::zeroed(),
+            pos: Pos { line: 0, col: 0 },
             len: 0,
         }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SaveExpr {
-    pub location: Location,
-}
-impl SaveExpr {
-    pub const fn zeroed() -> Self {
-        Self {
-            location: Location::zeroed(),
-        }
-    }
-}
-impl Default for SaveExpr {
-    fn default() -> Self {
-        Self::zeroed()
     }
 }
 #[repr(C)]
@@ -292,25 +268,23 @@ pub struct Behind {
     pub after: Saved,
     pub behind: Saved,
     pub need_clear: i32,
-    pub start: [SaveExpr; 10],
-    pub end: [SaveExpr; 10],
+    pub start: [Pos; 10],
+    pub end: [Pos; 10],
 }
+/// What a `Behind` counts for 'maxmempattern', which is the size of nvim's `regbehind_T`.
+const BEHIND_BYTES: usize = 200;
+const _: () = assert!(
+    size_of::<RegItem>() == 32,
+    "'maxmempattern' counts nvim's size"
+);
 impl Behind {
     pub const fn zeroed() -> Self {
         Self {
             after: Saved::zeroed(),
             behind: Saved::zeroed(),
             need_clear: 0,
-            start: [SaveExpr {
-                location: Location {
-                    pos: Pos { line: 0, col: 0 },
-                },
-            }; 10],
-            end: [SaveExpr {
-                location: Location {
-                    pos: Pos { line: 0, col: 0 },
-                },
-            }; 10],
+            start: [Pos { line: 0, col: 0 }; 10],
+            end: [Pos { line: 0, col: 0 }; 10],
         }
     }
 }
@@ -431,8 +405,6 @@ impl ExtMatch {
 pub struct Rex {
     pub single: *mut Match,
     pub multi: *mut MultiMatch,
-    pub startp: *mut *mut u8,
-    pub endp: *mut *mut u8,
     pub startpos: *mut Pos,
     pub endpos: *mut Pos,
     pub win: *mut c_void,
@@ -474,13 +446,19 @@ impl Rex {
     fn column(&self) -> i32 {
         text_distance(self.line, self.input)
     }
+    /// The place of the input.
+    #[inline(always)]
+    fn here(&self) -> Pos {
+        Pos {
+            line: self.line_number,
+            col: self.column(),
+        }
+    }
     const UNMEASURED: i32 = -1;
     const fn zeroed() -> Self {
         Self {
             single: ptr::null_mut(),
             multi: ptr::null_mut(),
-            startp: ptr::null_mut(),
-            endp: ptr::null_mut(),
             startpos: ptr::null_mut(),
             endpos: ptr::null_mut(),
             win: ptr::null_mut(),
@@ -547,72 +525,36 @@ pub struct Frag {
     pub start: StateId,
     pub out: states::OpenEnd,
 }
+/// Where a group starts and ends.
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MultiPos {
-    pub start_line: i32,
-    pub end_line: i32,
-    pub start_col: i32,
-    pub end_col: i32,
+#[derive(Clone, Copy, Debug)]
+pub struct Capture {
+    pub start: Pos,
+    /// `Pos::UNSET` in a match that has no such group. In a string a group that starts to be used
+    /// keeps what its thread has here: an end from this execution, or `NOT_ENDED`.
+    pub end: Pos,
 }
-impl MultiPos {
-    const fn zeroed() -> Self {
-        Self {
-            start_line: 0,
-            end_line: 0,
-            start_col: 0,
-            end_col: 0,
-        }
-    }
-}
-impl Default for MultiPos {
-    fn default() -> Self {
-        Self::zeroed()
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct LinePos {
-    pub start: *mut u8,
-    /// Null in a match that has no such group. A group that starts to be used keeps what its
-    /// thread has here: an end from this execution, or `NOT_ENDED`.
-    pub end: *mut u8,
-}
-impl LinePos {
+impl Capture {
+    pub const UNSET: Self = Self {
+        start: Pos::UNSET,
+        end: Pos::UNSET,
+    };
     /// The end of a group in a thread that no group ended in yet. nvim has memory without a value
     /// there, so that a back-reference inside of its own group finds no text that is the same.
-    pub const NOT_ENDED: *mut u8 = ptr::without_provenance_mut(1);
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union Positions {
-    pub multi: [MultiPos; 10],
-    pub single: [LinePos; 10],
-}
-impl Positions {
-    const fn zeroed() -> Self {
-        Self {
-            multi: [MultiPos::zeroed(); 10],
-        }
-    }
-}
-impl Default for Positions {
-    fn default() -> Self {
-        Self::zeroed()
-    }
+    pub const NOT_ENDED: Pos = Pos { line: -2, col: 0 };
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Sub {
     pub used: i32,
-    pub positions: Positions,
+    pub positions: [Capture; 10],
     pub original_col: i32,
 }
 impl Sub {
     const fn zeroed() -> Self {
         Self {
             used: 0,
-            positions: Positions::zeroed(),
+            positions: [Capture::UNSET; 10],
             original_col: 0,
         }
     }
@@ -668,7 +610,7 @@ pub struct Pim {
     pub result: i32,
     pub state: StateId,
     pub subs: Subs,
-    pub end: Location,
+    pub end: Pos,
 }
 impl Pim {
     pub const fn zeroed() -> Self {
@@ -676,7 +618,7 @@ impl Pim {
             result: 0,
             state: StateId::NONE,
             subs: Subs::zeroed(),
-            end: Location::zeroed(),
+            end: Pos { line: 0, col: 0 },
         }
     }
 }
@@ -707,12 +649,12 @@ impl Thread {
     #[cold]
     #[inline(never)]
     fn forget_ends(&mut self) {
-        let unknown = LinePos {
-            start: ptr::null_mut(),
-            end: LinePos::NOT_ENDED,
+        let unknown = Capture {
+            start: Pos::UNSET,
+            end: Capture::NOT_ENDED,
         };
-        self.subs.normal.positions.single = [unknown; 10];
-        self.pim.subs.normal.positions.single = [unknown; 10];
+        self.subs.normal.positions = [unknown; 10];
+        self.pim.subs.normal.positions = [unknown; 10];
     }
 }
 /// Threads of a state list. A `Thread` has room for every capture of three groups of positions,
@@ -1434,7 +1376,7 @@ impl RegStack {
     pub(crate) fn push_behind(&mut self, item: RegItem, behind: Behind, maxmem_kb: i64) -> bool {
         let pushed = self.push(item, maxmem_kb);
         if pushed {
-            self.logical_bytes += size_of::<Behind>();
+            self.logical_bytes += BEHIND_BYTES;
             self.behinds.push(behind);
         }
         pushed
@@ -1482,7 +1424,7 @@ impl RegStack {
             }
             Payload::Behind => {
                 self.behinds.pop();
-                size_of::<Behind>()
+                BEHIND_BYTES
             }
         };
         self.logical_bytes -= size_of::<RegItem>() + payload;
@@ -1538,8 +1480,6 @@ pub(crate) fn class_tab_has(c: i32, flag: i16) -> bool {
 }
 /// Safe Rust storage for `\z(...\)` external submatch capture slots (replaces 4 `SyncCell<[T; 10]>` globals).
 struct ZSubmatches {
-    start_ptr: [*mut u8; 10],
-    end_ptr: [*mut u8; 10],
     start_pos: [Pos; 10],
     end_pos: [Pos; 10],
 }
@@ -1547,22 +1487,14 @@ struct ZSubmatches {
 impl ZSubmatches {
     const fn new() -> Self {
         Self {
-            start_ptr: [ptr::null_mut(); 10],
-            end_ptr: [ptr::null_mut(); 10],
             start_pos: [Pos { line: 0, col: 0 }; 10],
             end_pos: [Pos { line: 0, col: 0 }; 10],
         }
     }
 
-    fn clear_multi(&mut self) {
-        let unset = Pos { line: -1, col: -1 };
-        self.start_pos.fill(unset);
-        self.end_pos.fill(unset);
-    }
-
-    fn clear_single(&mut self) {
-        self.start_ptr.fill(ptr::null_mut());
-        self.end_ptr.fill(ptr::null_mut());
+    fn clear(&mut self) {
+        self.start_pos.fill(Pos::UNSET);
+        self.end_pos.fill(Pos::UNSET);
     }
 
     #[inline]
@@ -1592,49 +1524,15 @@ impl ZSubmatches {
         };
         core::mem::replace(slot, pos)
     }
-
-    #[inline]
-    fn get_ptr(&self, end: bool, idx: usize) -> *mut u8 {
-        if end {
-            self.end_ptr[idx]
-        } else {
-            self.start_ptr[idx]
-        }
-    }
-
-    #[inline]
-    fn set_ptr(&mut self, end: bool, idx: usize, ptr: *mut u8) {
-        if end {
-            self.end_ptr[idx] = ptr;
-        } else {
-            self.start_ptr[idx] = ptr;
-        }
-    }
-
-    #[inline]
-    fn swap_ptr(&mut self, end: bool, idx: usize, ptr: *mut u8) -> *mut u8 {
-        let slot = if end {
-            &mut self.end_ptr[idx]
-        } else {
-            &mut self.start_ptr[idx]
-        };
-        core::mem::replace(slot, ptr)
-    }
 }
-
 thread_local! {
     static Z_SUBMATCHES: core::cell::RefCell<ZSubmatches> =
         const { core::cell::RefCell::new(ZSubmatches::new()) };
 }
 
 #[inline]
-pub(crate) fn zsub_clear_multi() {
-    Z_SUBMATCHES.with(|z| z.borrow_mut().clear_multi());
-}
-
-#[inline]
-pub(crate) fn zsub_clear_single() {
-    Z_SUBMATCHES.with(|z| z.borrow_mut().clear_single());
+pub(crate) fn zsub_clear() {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().clear());
 }
 
 #[inline]
@@ -1652,20 +1550,6 @@ pub(crate) fn zsub_swap_pos(end: bool, idx: usize, pos: Pos) -> Pos {
     Z_SUBMATCHES.with(|z| z.borrow_mut().swap_pos(end, idx, pos))
 }
 
-#[inline]
-pub(crate) fn zsub_get_ptr(end: bool, idx: usize) -> *mut u8 {
-    Z_SUBMATCHES.with(|z| z.borrow().get_ptr(end, idx))
-}
-
-#[inline]
-pub(crate) fn zsub_set_ptr(end: bool, idx: usize, p: *mut u8) {
-    Z_SUBMATCHES.with(|z| z.borrow_mut().set_ptr(end, idx, p));
-}
-
-#[inline]
-pub(crate) fn zsub_swap_ptr(end: bool, idx: usize, p: *mut u8) -> *mut u8 {
-    Z_SUBMATCHES.with(|z| z.borrow_mut().swap_ptr(end, idx, p))
-}
 struct LineCopyBuffer {
     buf: Vec<u8>,
 }
@@ -1775,12 +1659,12 @@ fn advance_breakcheck_atomic() -> bool {
     }
 }
 #[inline(always)]
-pub(crate) fn end_position_get() -> *mut SaveExpr {
-    NFA_ENDP.load(Ordering::Relaxed)
+pub(crate) fn end_position_get() -> Option<Pos> {
+    END_POSITION.get()
 }
 #[inline(always)]
-pub(crate) fn end_position_set(p: *mut SaveExpr) {
-    NFA_ENDP.store(p, Ordering::Relaxed);
+pub(crate) fn end_position_set(end: Option<Pos>) {
+    END_POSITION.set(end);
 }
 /// Sets the `\z(...\)` groups that `\z1`..`\z9` match against.
 pub fn set_ext_in(groups: Option<Rc<ExtMatch>>) {
@@ -1993,6 +1877,8 @@ impl BackposStack {
 thread_local! {
     static BACKPOS_STACK: core::cell::RefCell<BackposStack> =
         const { core::cell::RefCell::new(BackposStack::new()) };
+    /// Where a look-behind has to end.
+    static END_POSITION: core::cell::Cell<Option<Pos>> = const { core::cell::Cell::new(None) };
     static BEHIND_POS_CELL: core::cell::Cell<Saved> =
         const { core::cell::Cell::new(Saved::zeroed()) };
 }
@@ -2691,6 +2577,11 @@ fn line(n: i32) -> *mut u8 {
 fn line_len(n: i32) -> i32 {
     getline_len(n, false)
 }
+/// Line `n` of the text that is matched, which is the only one in a string.
+fn matched_line(n: i32) -> *mut u8 {
+    let r = rex_get();
+    if r.single.is_null() { line(n) } else { r.line }
+}
 /// The length of the line of the buffer that is matched now.
 #[inline]
 fn current_line_len() -> i32 {
@@ -2716,13 +2607,8 @@ safe_kernel!(cleanup_subexpr,()->(), {
     if (*r).clear == 0 {
         return;
     }
-    if (*r).single.is_null() {
-        ptr::write_bytes((*r).startpos, 255, 10);
-        ptr::write_bytes((*r).endpos, 255, 10);
-    } else {
-        ptr::write_bytes((*r).startp, 0, 10);
-        ptr::write_bytes((*r).endp, 0, 10);
-    }
+    (*r).startpos.cast::<[Pos; 10]>().write([Pos::UNSET; 10]);
+    (*r).endpos.cast::<[Pos; 10]>().write([Pos::UNSET; 10]);
     (*r).clear = 0;
 });
 fn cleanup_zsubexpr() {
@@ -2730,11 +2616,7 @@ fn cleanup_zsubexpr() {
     if r.clear_z == 0 {
         return;
     }
-    if r.single.is_null() {
-        zsub_clear_multi();
-    } else {
-        zsub_clear_single();
-    }
+    zsub_clear();
     r.clear_z = 0;
     rex_set(r);
 }
@@ -3291,69 +3173,30 @@ fn coll_get_char() -> i32 {
     }
     n.min(i64::from(i32::MAX)) as i32
 }
-safe_kernel!(reg_save,(s:&mut Saved)->(), {
-    s.location = if (*rex()).single.is_null() {
-        Location {
-            pos: Pos {
-                line: (*rex()).line_number,
-                col: (*rex()).column(),
-            },
-        }
-    } else {
-        Location {
-            ptr: (*rex()).input,
-        }
-    };
+fn reg_save(s: &mut Saved) {
+    s.pos = rex_get().here();
     s.len = backpos_len();
-});
+}
 safe_kernel!(reg_restore,(s:&Saved)->(), {
     let r = rex();
-    if (*r).single.is_null() {
-        if (*r).line_number != s.location.pos.line {
-            (*r).line_number = s.location.pos.line;
-            (*r).line = line((*r).line_number);
-        }
-        (*r).input = (*r).line.offset(s.location.pos.col as isize);
-    } else {
-        (*r).input = s.location.ptr;
+    if (*r).line_number != s.pos.line {
+        (*r).line_number = s.pos.line;
+        (*r).line = line((*r).line_number);
     }
+    (*r).input = (*r).line.offset(s.pos.col as isize);
     backpos_truncate(s.len);
 });
-safe_kernel!(reg_save_equal,(s:&Saved)->bool, {
-    let r = &*rex();
-    if r.single.is_null() {
-        r.line_number == s.location.pos.line
-            && r.input == r.line.offset(s.location.pos.col as isize)
-    } else {
-        r.input == s.location.ptr
-    }
-});
-safe_kernel!(save_se_multi,(s:&mut Location,p:&mut Pos)->(), {
-    s.pos = *p;
-    *p = Pos {
-        line: (*rex()).line_number,
-        col: (*rex()).column(),
-    };
-});
-safe_kernel!(save_se_one,(s:&mut Location,p:&mut *mut u8)->(), {
-    s.ptr = *p;
-    *p = (*rex()).input;
-});
+fn reg_save_equal(s: &Saved) -> bool {
+    rex_get().here() == s.pos
+}
 safe_kernel!(save_subexpr,(s:&mut Behind)->(), {
     let r = rex();
     s.need_clear = (*r).clear;
     if (*r).clear != 0 {
         return;
     }
-    for i in 0..10 {
-        if (*r).single.is_null() {
-            s.start[i].location.pos = *(*r).startpos.add(i);
-            s.end[i].location.pos = *(*r).endpos.add(i);
-        } else {
-            s.start[i].location.ptr = *(*r).startp.add(i);
-            s.end[i].location.ptr = *(*r).endp.add(i);
-        }
-    }
+    s.start = (*r).startpos.cast::<[Pos; 10]>().read();
+    s.end = (*r).endpos.cast::<[Pos; 10]>().read();
 });
 safe_kernel!(restore_subexpr,(s:&Behind)->(), {
     let r = rex();
@@ -3361,15 +3204,8 @@ safe_kernel!(restore_subexpr,(s:&Behind)->(), {
     if (*r).clear != 0 {
         return;
     }
-    for i in 0..10 {
-        if (*r).single.is_null() {
-            *(*r).startpos.add(i) = s.start[i].location.pos;
-            *(*r).endpos.add(i) = s.end[i].location.pos;
-        } else {
-            *(*r).startp.add(i) = s.start[i].location.ptr;
-            *(*r).endp.add(i) = s.end[i].location.ptr;
-        }
-    }
+    (*r).startpos.cast::<[Pos; 10]>().write(s.start);
+    (*r).endpos.cast::<[Pos; 10]>().write(s.end);
 });
 #[inline]
 fn re_num_cmp(value: u32, p: &[u8]) -> i32 {
@@ -3572,124 +3408,48 @@ fn copy_pim(to: &mut Pim, from: &Pim) {
     }
     to.end = from.end;
 }
-safe_kernel!(clear_sub,(s:&mut Sub)->(), {
-    if (*rex()).single.is_null() {
-        ptr::write_bytes(
-            (&raw mut s.positions.multi).cast::<MultiPos>(),
-            255,
-            (*rex()).groups as usize,
-        );
-    } else {
-        ptr::write_bytes(
-            (&raw mut s.positions.single).cast::<LinePos>(),
-            0,
-            (*rex()).groups as usize,
-        );
+/// Copies the groups that `from` uses. The usual numbers of groups are copied without a loop.
+#[inline(always)]
+fn copy_sub(to: &mut Sub, from: &Sub) {
+    fn first<const N: usize>(to: &mut [Capture; 10], from: &[Capture; 10]) {
+        if let (Some(to), Some(from)) = (to.first_chunk_mut::<N>(), from.first_chunk::<N>()) {
+            *to = *from;
+        }
     }
-    s.used = 0;
-});
-safe_kernel!(#[inline(always)] copy_sub,(to:&mut Sub,from:&Sub)->(), {
-    let used = from.used;
-    to.used = used;
-    if used <= 0 || ptr::eq(to, from) {
-        return;
+    to.used = from.used;
+    match from.used {
+        ..=0 => return,
+        1 => first::<1>(&mut to.positions, &from.positions),
+        2 => first::<2>(&mut to.positions, &from.positions),
+        3 => first::<3>(&mut to.positions, &from.positions),
+        4 => first::<4>(&mut to.positions, &from.positions),
+        10 => to.positions = from.positions,
+        used => {
+            let used = used as usize;
+            to.positions[..used].copy_from_slice(&from.positions[..used]);
+        }
     }
-    let multi = (*rex()).single.is_null();
-    if used == 1 {
-        // Both position representations occupy one 16-byte capture slot.
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions).cast::<u8>(),
-            (&raw mut to.positions).cast::<u8>(),
-            size_of::<MultiPos>(),
-        );
-    } else if used == 2 {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions).cast::<u8>(),
-            (&raw mut to.positions).cast::<u8>(),
-            2 * size_of::<MultiPos>(),
-        );
-    } else if used == 3 {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions).cast::<u8>(),
-            (&raw mut to.positions).cast::<u8>(),
-            3 * size_of::<MultiPos>(),
-        );
-    } else if used == 4 {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions).cast::<u8>(),
-            (&raw mut to.positions).cast::<u8>(),
-            4 * size_of::<MultiPos>(),
-        );
-    } else if used == 10 {
-        // The full initialized capture set has a fixed ABI size.
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions).cast::<u8>(),
-            (&raw mut to.positions).cast::<u8>(),
-            10 * size_of::<MultiPos>(),
-        );
-    } else if multi {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions.multi).cast::<MultiPos>(),
-            (&raw mut to.positions.multi).cast::<MultiPos>(),
-            used as usize,
-        );
-    } else {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions.single).cast::<LinePos>(),
-            (&raw mut to.positions.single).cast::<LinePos>(),
-            used as usize,
-        );
-    }
-    if multi {
-        to.original_col = from.original_col;
-    }
-});
+    to.original_col = from.original_col;
+}
 fn copy_sub_off(to: &mut Sub, from: &Sub) {
     to.used = to.used.max(from.used);
-    if from.used <= 1 {
-        return;
-    }
-    let n = (from.used - 1) as usize;
-    let is_multi = size_of::<LinePos>() == size_of::<MultiPos>() || rex_get().single.is_null();
-    // SAFETY: `1..=n` is bounds-checked against the 10 capture slots of the `Positions` union.
-    unsafe {
-        if is_multi {
-            to.positions.multi[1..=n].copy_from_slice(&from.positions.multi[1..=n]);
-        } else {
-            to.positions.single[1..=n].copy_from_slice(&from.positions.single[1..=n]);
-        }
+    if from.used > 1 {
+        let others = 1..from.used as usize;
+        to.positions[others.clone()].copy_from_slice(&from.positions[others]);
     }
 }
-safe_kernel!(copy_ze_off,(to:&mut Sub,from:&Sub)->(), {
-    if (*rex()).zend == 0 {
-        return;
+fn copy_ze_off(to: &mut Sub, from: &Sub) {
+    if rex_get().zend != 0 && from.positions[0].end.line != Pos::UNSET.line {
+        to.positions[0].end = from.positions[0].end;
     }
-    if (*rex()).single.is_null() {
-        if from.positions.multi[0].end_line >= 0 {
-            to.positions.multi[0].end_line = from.positions.multi[0].end_line;
-            to.positions.multi[0].end_col = from.positions.multi[0].end_col;
-        }
-    } else if !from.positions.single[0].end.is_null() {
-        to.positions.single[0].end = from.positions.single[0].end;
-    }
-});
-safe_kernel!(pim_equal,(a:Option<&Pim>,b:Option<&Pim>)->bool, {
+}
+fn pim_equal(a: Option<&Pim>, b: Option<&Pim>) -> bool {
     let Some(a) = a.filter(|p| p.result != 0) else {
         return b.is_none_or(|p| p.result == 0);
     };
-    let Some(b) = b.filter(|p| p.result != 0) else {
-        return false;
-    };
-    if a.state != b.state {
-        return false;
-    }
-    if (*rex()).single.is_null() {
-        a.end.pos.line == b.end.pos.line && a.end.pos.col == b.end.pos.col
-    } else {
-        a.end.ptr == b.end.ptr
-    }
-});
-safe_kernel!(has_state_with_pos,(l:&StateList,state:StateId,subs:&Subs,pim:Option<&Pim>)->bool, {
+    b.is_some_and(|b| b.result != 0 && a.state == b.state && a.end == b.end)
+}
+fn has_state_with_pos(l: &StateList, state: StateId, subs: &Subs, pim: Option<&Pim>) -> bool {
     // Empty lists must not dereference the optional query state or captures.
     if l.threads.is_empty() {
         return false;
@@ -3697,7 +3457,7 @@ safe_kernel!(has_state_with_pos,(l:&StateList,state:StateId,subs:&Subs,pim:Optio
     let same_captures = |i: usize, t: &Thread| {
         l.current == Some(i)
             || nfa::sub_equal(&t.subs.normal, &subs.normal)
-                && ((*rex()).zgroups == 0 || nfa::sub_equal(&t.subs.syntax, &subs.syntax))
+                && (rex_get().zgroups == 0 || nfa::sub_equal(&t.subs.syntax, &subs.syntax))
     };
     // An active query rejects inactive or different Pim before copying through
     // capture slots. Keep the original order for the common inactive query.
@@ -3715,7 +3475,7 @@ safe_kernel!(has_state_with_pos,(l:&StateList,state:StateId,subs:&Subs,pim:Optio
         }
     }
     false
-});
+}
 fn state_in_list(l: &StateList, state: StateRef<'_>, subs: &Subs) -> bool {
     state.last[nfa_ll_index_get() as usize].get() == l.id
         && (rex_get().backref == 0 || has_state_with_pos(l, state.id(), subs, None))
@@ -4542,14 +4302,12 @@ mod layout_tests {
     fn regex_struct_invariants() {
         assert_eq!(offset_of!(Pos, line), 0);
         assert!(offset_of!(Pos, col) >= size_of::<i32>());
-        assert_eq!(offset_of!(Saved, location), 0);
-        assert_eq!(offset_of!(SaveExpr, location), 0);
+        assert_eq!(offset_of!(Saved, pos), 0);
         assert_eq!(offset_of!(RegItem, state), 0);
         assert_eq!(offset_of!(Behind, after), 0);
         assert_eq!(offset_of!(Rex, single), 0);
         assert_eq!(offset_of!(SubMatch, single), 0);
-        assert_eq!(offset_of!(MultiPos, start_line), 0);
-        assert_eq!(offset_of!(LinePos, start), 0);
+        assert_eq!(offset_of!(Capture, start), 0);
         assert_eq!(offset_of!(Sub, used), 0);
         assert_eq!(offset_of!(Subs, normal), 0);
         assert_eq!(offset_of!(Pim, result), 0);
@@ -4818,14 +4576,9 @@ safe_kernel!(find_match_text,(start:&mut i32,p:&NfaProgram,text:&core::ffi::CStr
         return 0;
     };
     cleanup_subexpr();
-    if (*r).single.is_null() {
-        let line = (*r).line_number;
-        *(*r).startpos = Pos { line, col: int_length(*start as usize + match_start) };
-        *(*r).endpos = Pos { line, col: int_length(*start as usize + match_end) };
-    } else {
-        *(*r).startp = from.add(match_start);
-        *(*r).endp = from.add(match_end);
-    }
+    let line = (*r).line_number;
+    *(*r).startpos = Pos { line, col: int_length(*start as usize + match_start) };
+    *(*r).endpos = Pos { line, col: int_length(*start as usize + match_end) };
     *start = int_length(*start as usize + match_start);
     1
 });
@@ -4853,8 +4606,8 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
         line(0)
     } else {
         let m = (*r).single;
-        (*r).startp = (&raw mut (*m).start).cast::<*mut u8>();
-        (*r).endp = (&raw mut (*m).end).cast::<*mut u8>();
+        (*r).startpos = (&raw mut (*m).start).cast::<Pos>();
+        (*r).endpos = (&raw mut (*m).end).cast::<Pos>();
         input
     };
     if input.is_null() {
@@ -4936,19 +4689,12 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
         (*r).listid.max((*r).alt_listid) + 1
     });
     if result > 0 {
-        if (*r).single.is_null() {
-            let m = (*r).multi;
-            let a = (*m).start[0];
-            let b = (*m).end[0];
-            if b.line < a.line || (b.line == a.line && b.col < a.col) {
-                (*m).end[0] = a
-            }
-        } else {
-            let m = (*r).single;
-            if (*m).end[0] < (*m).start[0] {
-                (*m).end[0] = (*m).start[0]
-            }
-            (*m).col = col
+        let (a, b) = (*(*r).startpos, *(*r).endpos);
+        if b.line < a.line || (b.line == a.line && b.col < a.col) {
+            *(*r).endpos = a
+        }
+        if !(*r).single.is_null() {
+            (*(*r).single).col = col
         }
     }
     result
@@ -5312,7 +5058,7 @@ unsafe fn vim_regexec_string(
         return false;
     }
     let _rex_guard = RexGuard::enter();
-    m.text = line.addr();
+    m.text = line;
     let mut result = execute_string(compiled, m, line, col, nl);
     compiled.in_use.set(false);
     if let Some(pattern) = pattern_to_retry(compiled, result) {
@@ -5418,8 +5164,12 @@ fn reg_submatch(no: i32) -> *mut u8 {
         let rsm = rsm();
         if !(*rsm).single.is_null() {
             let m = (*rsm).single;
-            return match (*m).group_len(n, |s| garray::string_len(s)) {
-                Some(len) => duplicate(core::slice::from_raw_parts((*m).start[n], len)),
+            return match (*m).range(n) {
+                Some((start, end)) => {
+                    let s = (*m).text.add(start);
+                    let len = group_len(start, end, || garray::string_len(s));
+                    duplicate(core::slice::from_raw_parts(s, len))
+                }
                 None => ptr::null_mut(),
             };
         }
@@ -5505,11 +5255,12 @@ fn reg_submatch_list(no: i32) -> *mut c_void {
             let m = (*rsm).single;
             let start = (*m).start[n];
             let end = (*m).end[n];
-            if start.is_null() || end.is_null() {
+            if start.line < 0 || end.line < 0 {
                 return ptr::null_mut();
             }
             list = regex_tv_list_alloc(1);
-            regex_tv_list_append_string(list, start, end.offset_from(start));
+            let s = (*m).text.add(start.col as usize).cast_mut();
+            regex_tv_list_append_string(list, s, (end.col - start.col) as isize);
         }
         list
     }
@@ -5738,7 +5489,6 @@ static CLASS_TAB: [i16; 256] = build_class_tab();
 static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
 static NFA_TIMED_OUT: AtomicPtr<i32> = AtomicPtr::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
-static NFA_ENDP: AtomicPtr<SaveExpr> = AtomicPtr::new(ptr::null_mut());
 static NFA_TIME_COUNT: AtomicI32 = AtomicI32::new(0);
 static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
 static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
@@ -6486,15 +6236,11 @@ mod posix_char_class_tests {
         let mut stack = super::BackposStack::new();
         assert_eq!(stack.len(), 0);
         let s1 = super::Saved {
-            location: super::Location {
-                pos: super::Pos { line: 1, col: 2 },
-            },
+            pos: super::Pos { line: 1, col: 2 },
             len: 0,
         };
         let s2 = super::Saved {
-            location: super::Location {
-                pos: super::Pos { line: 3, col: 4 },
-            },
+            pos: super::Pos { line: 3, col: 4 },
             len: 1,
         };
         let key1 = core::ptr::without_provenance_mut::<u8>(0x100);
@@ -6517,7 +6263,7 @@ mod posix_char_class_tests {
         assert_eq!(stack.entries.capacity(), 0);
 
         let mut z = super::ZSubmatches::new();
-        z.clear_multi();
+        z.clear();
         assert_eq!(z.get_pos(false, 0).line, -1);
         assert_eq!(z.get_pos(true, 9).col, -1);
         let prev = z.swap_pos(false, 2, super::Pos { line: 5, col: 7 });
@@ -6526,12 +6272,6 @@ mod posix_char_class_tests {
         assert_eq!(z.get_pos(false, 2).col, 7);
         z.set_pos(false, 2, prev);
         assert_eq!(z.get_pos(false, 2).line, -1);
-        z.clear_single();
-        assert!(z.get_ptr(false, 0).is_null());
-        let old_p = z.swap_ptr(true, 3, key1);
-        assert!(old_p.is_null());
-        assert_eq!(z.get_ptr(true, 3), key1);
-
         super::behind_pos_set(s2);
         assert_eq!(super::behind_pos_get().len, 1);
         super::behind_pos_set(super::Saved::zeroed());
@@ -6577,12 +6317,6 @@ mod posix_char_class_tests {
 
     #[test]
     fn guards_parse_state_and_nfa_defaults_safe() {
-        let mp = super::MultiPos::default();
-        assert_eq!(
-            (mp.start_line, mp.end_line, mp.start_col, mp.end_col),
-            (0, 0, 0, 0)
-        );
-
         let subs = super::Subs::default();
         assert_eq!((subs.normal.used, subs.normal.original_col), (0, 0));
         assert_eq!((subs.syntax.used, subs.syntax.original_col), (0, 0));
@@ -6594,9 +6328,6 @@ mod posix_char_class_tests {
         let sl = super::StateList::default();
         assert!(sl.threads.is_empty());
         assert_eq!((sl.len, sl.id, sl.has_pim), (0, 0, 0));
-
-        let se = super::SaveExpr::default();
-        let _ = se;
 
         let rex_def = super::Rex::default();
         assert!(rex_def.single.is_null());

@@ -5,14 +5,12 @@ use crate::regex_nfa_op as op;
 use core::cell::OnceCell;
 use op::*;
 
-/// Pure Safe Rust comparison of two NFA multi-line capture lists.
-fn multi_pos_equal(a: &[MultiPos], b: &[MultiPos], backref: bool) -> bool {
+/// Whether two lists of groups are the same. Their ends count only for a back-reference.
+fn captures_equal(a: &[Capture], b: &[Capture], backref: bool) -> bool {
+    let same = |x: Pos, y: Pos| x.line == y.line && (x.line == -1 || x.col == y.col);
     let common = a.len().min(b.len());
     for (x, y) in a[..common].iter().zip(&b[..common]) {
-        if x.start_line != y.start_line || (x.start_line != -1 && x.start_col != y.start_col) {
-            return false;
-        }
-        if backref && (x.end_line != y.end_line || (x.end_line != -1 && x.end_col != y.end_col)) {
+        if !same(x.start, y.start) || (backref && !same(x.end, y.end)) {
             return false;
         }
     }
@@ -22,47 +20,16 @@ fn multi_pos_equal(a: &[MultiPos], b: &[MultiPos], backref: bool) -> bool {
         &b[common..]
     };
     tail.iter()
-        .all(|x| x.start_line == -1 && (!backref || x.end_line == -1))
-}
-
-/// Pure Safe Rust comparison of two NFA single-line capture lists.
-fn line_pos_equal(a: &[LinePos], b: &[LinePos], backref: bool) -> bool {
-    let common = a.len().min(b.len());
-    for (x, y) in a[..common].iter().zip(&b[..common]) {
-        if x.start != y.start || (backref && x.end != y.end) {
-            return false;
-        }
-    }
-    let tail = if a.len() > b.len() {
-        &a[common..]
-    } else {
-        &b[common..]
-    };
-    tail.iter()
-        .all(|x| x.start.is_null() && (!backref || x.end.is_null()))
+        .all(|x| x.start.line == -1 && (!backref || x.end.line == -1))
 }
 
 #[inline]
 pub(super) fn sub_equal(a: &Sub, b: &Sub) -> bool {
-    // SAFETY: `rex()` is valid on the editor thread and `a`/`b` have `used` initialized capture slots.
-    unsafe {
-        let a_used = a.used as usize;
-        let b_used = b.used as usize;
-        let backref = (*rex()).backref != 0;
-        if (*rex()).single.is_null() {
-            let a_slice =
-                core::slice::from_raw_parts((&raw const a.positions).cast::<MultiPos>(), a_used);
-            let b_slice =
-                core::slice::from_raw_parts((&raw const b.positions).cast::<MultiPos>(), b_used);
-            multi_pos_equal(a_slice, b_slice, backref)
-        } else {
-            let a_slice =
-                core::slice::from_raw_parts((&raw const a.positions).cast::<LinePos>(), a_used);
-            let b_slice =
-                core::slice::from_raw_parts((&raw const b.positions).cast::<LinePos>(), b_used);
-            line_pos_equal(a_slice, b_slice, backref)
-        }
-    }
+    captures_equal(
+        &a.positions[..a.used as usize],
+        &b.positions[..b.used as usize],
+        rex_get().backref != 0,
+    )
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MatchFollowsAction {
@@ -192,9 +159,7 @@ fn expand_state(
                 if matches!(c, NFA_BOL | NFA_BOF)
                     && (*rex).input > (*rex).line
                     && *(*rex).input != 0
-                    && (end_position_get().is_null()
-                        || !(*rex).single.is_null()
-                        || (*rex).line_number == (*end_position_get()).location.pos.line)
+                    && end_position_get().is_none_or(|end| (*rex).line_number == end.line)
                 {
                     return true;
                 }
@@ -250,38 +215,20 @@ fn expand_state(
                     } else {
                         &mut subs.normal
                     };
-                    let mut save_multi = MultiPos::default();
-                    let mut save_ptr = ptr::null_mut();
+                    let saved = sub.positions[idx];
                     let saved_used = if idx < sub.used as usize {
                         -1
                     } else {
                         sub.used
                     };
+                    if saved_used != -1 {
+                        sub.positions[sub.used as usize..idx].fill(Capture::UNSET);
+                        sub.used = idx as i32 + 1;
+                    }
+                    let group = &mut sub.positions[idx];
+                    group.start = place_after(&*rex, off);
                     if (*rex).single.is_null() {
-                        if saved_used == -1 {
-                            save_multi = sub.positions.multi[idx];
-                        } else {
-                            for i in sub.used as usize..idx {
-                                sub.positions.multi[i].start_line = -1;
-                                sub.positions.multi[i].end_line = -1;
-                            }
-                            sub.used = idx as i32 + 1;
-                        }
-                        let pos = &mut sub.positions.multi[idx];
-                        pos.start_line = (*rex).line_number + i32::from(off == -1);
-                        pos.start_col = if off == -1 { 0 } else { (*rex).column() + off };
-                        pos.end_line = -1;
-                    } else {
-                        if saved_used == -1 {
-                            save_ptr = sub.positions.single[idx].start;
-                        } else {
-                            for i in sub.used as usize..idx {
-                                sub.positions.single[i].start = ptr::null_mut();
-                                sub.positions.single[i].end = ptr::null_mut();
-                            }
-                            sub.used = idx as i32 + 1;
-                        }
-                        sub.positions.single[idx].start = (*rex).input.offset(off as isize);
+                        group.end = Pos::UNSET;
                     }
                     if !expand_state(l, rex, state.at(node.out), subs, pim, off_arg, depth + 1) {
                         return false;
@@ -292,11 +239,7 @@ fn expand_state(
                         &mut subs.normal
                     };
                     if saved_used == -1 {
-                        if (*rex).single.is_null() {
-                            sub.positions.multi[idx] = save_multi;
-                        } else {
-                            sub.positions.single[idx].start = save_ptr;
-                        }
+                        sub.positions[idx] = saved;
                     } else {
                         sub.used = saved_used;
                     }
@@ -308,11 +251,7 @@ fn expand_state(
                 {
                     let preserve = c == NFA_MCLOSE
                         && (*rex).zend != 0
-                        && if (*rex).single.is_null() {
-                            subs.normal.positions.multi[0].end_line >= 0
-                        } else {
-                            !subs.normal.positions.single[0].end.is_null()
-                        };
+                        && subs.normal.positions[0].end.line != Pos::UNSET.line;
                     if preserve {
                         state = state.at(node.out);
                         depth += 1;
@@ -333,17 +272,8 @@ fn expand_state(
                     };
                     let saved_used = sub.used;
                     sub.used = sub.used.max(idx as i32 + 1);
-                    let mut save_multi = MultiPos::default();
-                    let mut save_ptr = ptr::null_mut();
-                    if (*rex).single.is_null() {
-                        save_multi = sub.positions.multi[idx];
-                        let pos = &mut sub.positions.multi[idx];
-                        pos.end_line = (*rex).line_number + i32::from(off == -1);
-                        pos.end_col = if off == -1 { 0 } else { (*rex).column() + off };
-                    } else {
-                        save_ptr = sub.positions.single[idx].end;
-                        sub.positions.single[idx].end = (*rex).input.offset(off as isize);
-                    }
+                    let saved = sub.positions[idx];
+                    sub.positions[idx].end = place_after(&*rex, off);
                     if !expand_state(l, rex, state.at(node.out), subs, pim, off_arg, depth + 1) {
                         return false;
                     }
@@ -352,11 +282,7 @@ fn expand_state(
                     } else {
                         &mut subs.normal
                     };
-                    if (*rex).single.is_null() {
-                        sub.positions.multi[idx] = save_multi;
-                    } else {
-                        sub.positions.single[idx].end = save_ptr;
-                    }
+                    sub.positions[idx] = saved;
                     sub.used = saved_used;
                     return true;
                 }
@@ -392,6 +318,21 @@ pub(super) fn addstate_here(
     *ip = idx - 1;
     true
 }
+/// Where the text goes on `off` bytes after the input, -1 for the start of the next line.
+#[inline(always)]
+fn place_after(rex: &Rex, off: i32) -> Pos {
+    if off == -1 {
+        Pos {
+            line: rex.line_number + 1,
+            col: 0,
+        }
+    } else {
+        Pos {
+            line: rex.line_number,
+            col: rex.column() + off,
+        }
+    }
+}
 fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
     // SAFETY: `rex()` and `sub` capture positions refer to live editor-thread buffer lines.
     unsafe {
@@ -400,39 +341,20 @@ fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
             return 1;
         }
         let idx = idx as usize;
-        let mut len;
-        let start;
-        if (*rex()).single.is_null() {
-            let pos = sub.positions.multi[idx];
-            if pos.start_line < 0 || pos.end_line < 0 {
-                *length = 0;
-                return 1;
-            }
-            if pos.start_line != (*rex()).line_number || pos.end_line != (*rex()).line_number {
-                return i32::from(
-                    match_with_backref(
-                        pos.start_line,
-                        pos.start_col,
-                        pos.end_line,
-                        pos.end_col,
-                        length,
-                    ) == 4,
-                );
-            }
-            len = pos.end_col - pos.start_col;
-            start = (*rex()).line.offset(pos.start_col as isize);
-        } else {
-            let pos = sub.positions.single[idx];
-            if pos.start.is_null() || pos.end.is_null() {
-                *length = 0;
-                return 1;
-            }
-            if pos.end == LinePos::NOT_ENDED {
-                return 0;
-            }
-            len = text_distance(pos.start, pos.end);
-            start = pos.start;
+        let Capture { start, end } = sub.positions[idx];
+        if start.line < 0 || end.line == Pos::UNSET.line {
+            *length = 0;
+            return 1;
         }
+        if end == Capture::NOT_ENDED {
+            return 0;
+        }
+        if start.line != (*rex()).line_number || end.line != (*rex()).line_number {
+            let result = match_with_backref(start.line, start.col, end.line, end.col, length);
+            return i32::from(result == 4);
+        }
+        let mut len = end.col - start.col;
+        let start = (*rex()).line.offset(start.col as isize);
         if cstrncmp(start, (*rex()).input, &mut len) == 0 {
             *length = len;
             1
@@ -469,90 +391,38 @@ pub(super) fn nfa_regtry(prog: &NfaProgram, col: i32, time: *mut u64, timed_out:
         time_count_reset();
         let mut subs = Subs::default();
         let mut m = Subs::default();
-        // Single-line positions and used counts are already zeroed above.
-        // Multi-line positions require the distinct -1 sentinel.
-        if (*rex()).single.is_null() {
-            clear_sub(&mut subs.normal);
-            clear_sub(&mut subs.syntax);
-            clear_sub(&mut m.normal);
-            clear_sub(&mut m.syntax);
-        }
         let result = execution::nfa_regmatch(prog, prog.start, &mut subs, &mut m);
         if result == 0 || result == -1 {
             return result;
         }
         cleanup_subexpr();
-        if (*rex()).single.is_null() {
-            let used = subs.normal.used as usize;
-            for (i, pos) in subs.normal.positions.multi[..used].iter().enumerate() {
-                *(*rex()).startpos.add(i) = Pos {
-                    line: pos.start_line,
-                    col: pos.start_col,
-                };
-                *(*rex()).endpos.add(i) = Pos {
-                    line: pos.end_line,
-                    col: pos.end_col,
-                };
-            }
-            if !(*rex()).multi.is_null() {
-                (*(*rex()).multi).col = subs.normal.original_col;
-            }
-            if (*(*rex()).startpos).line < 0 {
-                *(*rex()).startpos = Pos { line: 0, col };
-            }
-            if (*(*rex()).endpos).line < 0 {
-                *(*rex()).endpos = Pos {
-                    line: (*rex()).line_number,
-                    col: (*rex()).column(),
-                };
-            } else {
-                (*rex()).line_number = (*(*rex()).endpos).line;
-            }
+        let used = subs.normal.used as usize;
+        for (i, group) in subs.normal.positions[..used].iter().enumerate() {
+            *(*rex()).startpos.add(i) = group.start;
+            let ended = group.end != Capture::NOT_ENDED;
+            *(*rex()).endpos.add(i) = if ended { group.end } else { Pos::UNSET };
+        }
+        if !(*rex()).multi.is_null() {
+            (*(*rex()).multi).col = subs.normal.original_col;
+        }
+        if (*(*rex()).startpos).line < 0 {
+            *(*rex()).startpos = Pos { line: 0, col };
+        }
+        if (*(*rex()).endpos).line < 0 {
+            *(*rex()).endpos = (*rex()).here();
         } else {
-            let used = subs.normal.used as usize;
-            for (i, pos) in subs.normal.positions.single[..used].iter().enumerate() {
-                *(*rex()).startp.add(i) = pos.start;
-                let ended = pos.end != LinePos::NOT_ENDED;
-                *(*rex()).endp.add(i) = if ended { pos.end } else { ptr::null_mut() };
-            }
-            if (*(*rex()).startp).is_null() {
-                *(*rex()).startp = (*rex()).line.offset(col as isize);
-            }
-            if (*(*rex()).endp).is_null() {
-                *(*rex()).endp = (*rex()).input;
-            }
+            (*rex()).line_number = (*(*rex()).endpos).line;
         }
         set_ext_out(None);
         if prog.zgroups {
             cleanup_zsubexpr();
             let mut groups = ExtMatch::default();
             for i in 1..subs.syntax.used as usize {
-                if (*rex()).single.is_null() {
-                    let pos = subs.syntax.positions.multi[i];
-                    if pos.start_line >= 0
-                        && pos.start_line == pos.end_line
-                        && pos.end_col >= pos.start_col
-                    {
-                        let line = super::line(pos.start_line);
-                        groups.set_group(
-                            i,
-                            core::slice::from_raw_parts(
-                                line.offset(pos.start_col as isize),
-                                (pos.end_col - pos.start_col) as usize,
-                            ),
-                        );
-                    }
-                } else {
-                    let pos = subs.syntax.positions.single[i];
-                    if !pos.start.is_null() && pos.end >= pos.start {
-                        groups.set_group(
-                            i,
-                            core::slice::from_raw_parts(
-                                pos.start,
-                                pos.end.offset_from(pos.start) as usize,
-                            ),
-                        );
-                    }
+                let Capture { start, end } = subs.syntax.positions[i];
+                if start.line >= 0 && start.line == end.line && end.col >= start.col {
+                    let text = matched_line(start.line).offset(start.col as isize);
+                    let len = (end.col - start.col) as usize;
+                    groups.set_group(i, core::slice::from_raw_parts(text, len));
                 }
             }
             set_ext_out(Some(std::rc::Rc::new(groups)));
@@ -577,14 +447,9 @@ fn recursive_regmatch(
         let listid = (*rex()).listid;
         let saved_end = end_position_get();
         if !pim.is_null() {
-            (*rex()).input = if (*rex()).single.is_null() {
-                (*rex()).line.offset((*pim).end.pos.col as isize)
-            } else {
-                (*pim).end.ptr
-            };
+            (*rex()).input = (*rex()).line.offset((*pim).end.col as isize);
         }
-        let mut end = SaveExpr::default();
-        let mut endp = ptr::null_mut();
+        let mut end = None;
         if matches!(
             prog.states[state].c,
             NFA_START_INVISIBLE_BEFORE
@@ -592,24 +457,11 @@ fn recursive_regmatch(
                 | NFA_START_INVISIBLE_BEFORE_NEG
                 | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
         ) {
-            endp = &mut end;
-            let location = if pim.is_null() {
-                if (*rex()).single.is_null() {
-                    Location {
-                        pos: Pos {
-                            line: (*rex()).line_number,
-                            col: (*rex()).column(),
-                        },
-                    }
-                } else {
-                    Location {
-                        ptr: (*rex()).input,
-                    }
-                }
+            end = Some(if pim.is_null() {
+                (*rex()).here()
             } else {
                 (*pim).end
-            };
-            ptr::write(&raw mut end.location, location);
+            });
             if prog.states[state].val <= 0 {
                 if (*rex()).single.is_null() {
                     (*rex()).line_number -= 1;
@@ -650,7 +502,7 @@ fn recursive_regmatch(
             nfa_ll_index_inc();
             (*rex()).listid = (*rex()).listid.max((*rex()).alt_listid);
         }
-        end_position_set(endp);
+        end_position_set(end);
         let result = execution::nfa_regmatch(prog, prog.states[state].out, submatch, m);
         if restore {
             nfa_restore_listids(prog, ids);
@@ -2097,43 +1949,23 @@ mod nfa_char_class_tests {
     }
 
     #[test]
-    fn multi_pos_and_line_pos_equal_handle_sentinels_and_backrefs() {
-        let m1 = MultiPos {
-            start_line: 1,
-            start_col: 2,
-            end_line: 1,
-            end_col: 5,
+    fn captures_equal_handles_unset_groups_and_backrefs() {
+        let group = |line, start, end| Capture {
+            start: Pos { line, col: start },
+            end: Pos { line, col: end },
         };
-        let m1_diff_end = MultiPos {
-            start_line: 1,
-            start_col: 2,
-            end_line: 1,
-            end_col: 6,
+        let (one, other_end, unset) = (group(1, 2, 5), group(1, 2, 6), group(-1, 99, 99));
+        assert!(captures_equal(&[one], &[one, unset], true));
+        assert!(captures_equal(&[unset], &[Capture::UNSET], true));
+        assert!(captures_equal(&[one], &[other_end], false));
+        assert!(!captures_equal(&[one], &[other_end], true));
+        assert!(!captures_equal(&[one], &[one, one], false));
+        let open = Capture {
+            end: Capture::NOT_ENDED,
+            ..one
         };
-        let m_unset = MultiPos {
-            start_line: -1,
-            start_col: 99,
-            end_line: -1,
-            end_col: 99,
-        };
-        assert!(multi_pos_equal(&[m1], &[m1, m_unset], true));
-        assert!(multi_pos_equal(&[m1], &[m1_diff_end], false));
-        assert!(!multi_pos_equal(&[m1], &[m1_diff_end], true));
-        assert!(!multi_pos_equal(&[m1], &[m1, m1], false));
-
-        let mut buf = *b"ab";
-        let p0 = buf.as_mut_ptr();
-        let p1 = p0.wrapping_add(1);
-        let l1 = LinePos { start: p0, end: p1 };
-        let l1_diff_end = LinePos { start: p0, end: p0 };
-        let l_unset = LinePos {
-            start: core::ptr::null_mut(),
-            end: core::ptr::null_mut(),
-        };
-        assert!(line_pos_equal(&[l1], &[l1, l_unset], true));
-        assert!(line_pos_equal(&[l1], &[l1_diff_end], false));
-        assert!(!line_pos_equal(&[l1], &[l1_diff_end], true));
-        assert!(!line_pos_equal(&[l1], &[l1, l1], false));
+        assert!(captures_equal(&[open], &[open], true));
+        assert!(!captures_equal(&[open], &[one], true));
     }
 
     #[test]

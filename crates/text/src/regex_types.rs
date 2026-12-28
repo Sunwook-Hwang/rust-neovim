@@ -2,16 +2,15 @@
 
 pub use reovim_base::Position;
 
-use crate::regex_engine::Program;
+use crate::regex_engine::{Pos, Program};
 
 /// A pattern and the last match of it in a string.
-#[derive(Default)]
 pub struct Match {
     pub prog: Option<Program>,
-    pub(crate) start: [*mut u8; 10],
-    pub(crate) end: [*mut u8; 10],
-    /// Where the text of the last search was, for the groups to be measured from.
-    pub(crate) text: usize,
+    pub(crate) start: [Pos; 10],
+    pub(crate) end: [Pos; 10],
+    /// The text of the last search, for `submatch()`, which has only the match.
+    pub(crate) text: *const u8,
     pub col: i32,
     pub ic: bool,
 }
@@ -20,9 +19,9 @@ impl Match {
     pub const fn new(prog: Option<Program>, ic: bool) -> Self {
         Self {
             prog,
-            start: [core::ptr::null_mut(); 10],
-            end: [core::ptr::null_mut(); 10],
-            text: 0,
+            start: [Pos::UNSET; 10],
+            end: [Pos::UNSET; 10],
+            text: core::ptr::null(),
             col: 0,
             ic,
         }
@@ -33,12 +32,7 @@ impl Match {
     #[inline]
     pub fn range(&self, n: usize) -> Option<(usize, usize)> {
         let (start, end) = (self.start[n], self.end[n]);
-        (!start.is_null() && !end.is_null()).then(|| {
-            (
-                start.addr().wrapping_sub(self.text),
-                end.addr().wrapping_sub(self.text),
-            )
-        })
+        (start.line >= 0 && end.line >= 0).then_some((start.col as usize, end.col as usize))
     }
 
     /// Capture group `n` of the last match, which was in `text`.
@@ -48,16 +42,11 @@ impl Match {
         let from = text.get(start..)?;
         from.get(..group_len(start, end, || from.len()))
     }
+}
 
-    /// Length of the text of capture group `n`, which begins at `start[n]`, or `None` when the
-    /// group did not take part in the match. `rest` measures from a group's start to its line end.
-    pub(crate) fn group_len(
-        &self,
-        n: usize,
-        rest: impl FnOnce(*const u8) -> usize,
-    ) -> Option<usize> {
-        let (start, end) = self.range(n)?;
-        Some(group_len(start, end, || rest(self.start[n])))
+impl Default for Match {
+    fn default() -> Self {
+        Self::new(None, false)
     }
 }
 
