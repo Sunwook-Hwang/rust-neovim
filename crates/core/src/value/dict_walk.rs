@@ -298,10 +298,17 @@ pub fn extend_dict(to: &Value, from: &Value, action: ExtendAction) {
     let target = dict_of(&mut to);
     if ptr::eq(target, source) {
         // Every key is there, with the same value.
-        if action == ExtendAction::Error
-            && let Some((item, _)) = source.items().next()
-        {
-            key_exists(item.name());
+        for (item, _) in source.items() {
+            if source.scope != 0 && refuse_variable_name(item.name()) {
+                break;
+            }
+            if action == ExtendAction::Error {
+                key_exists(item.name());
+                break;
+            }
+            if source.scope == 0 {
+                break;
+            }
         }
         return;
     }
