@@ -196,30 +196,25 @@ impl TermData {
     }
 
     pub(super) fn pause_reads(&self, pause: bool) {
-        // SAFETY: the owner of the job keeps `data` valid for its callbacks until `close`.
-        unsafe { (self.job.pause)(pause, self.job.data) }
+        self.job.job.pause(pause);
     }
 
     pub(super) fn write_to_job(&self, bytes: &[u8]) {
-        // SAFETY: as in `pause_reads`; the callback reads `bytes` only during the call.
-        unsafe { (self.job.write)(bytes.as_ptr(), bytes.len(), self.job.data) }
+        self.job.job.write(bytes);
     }
 
     pub(super) fn resize_job(&self, width: u16, height: u16) {
-        // SAFETY: as in `pause_reads`.
-        unsafe { (self.job.resize)(width, height, self.job.data) }
+        self.job.job.resize(width, height);
     }
 
     pub(super) fn resume_job(&self) {
-        // SAFETY: as in `pause_reads`.
-        unsafe { (self.job.resume)(self.job.data) }
+        self.job.job.resume();
     }
 
-    /// Tells the job that the terminal ends. The job destroys the terminal inside this call.
+    /// Tells the job that the terminal ends. The job destroys the terminal inside this call or later.
     pub(super) fn close_job(&self) {
         self.destroy.set(true);
-        // SAFETY: as in `pause_reads`; `destroy` lets nobody reach the job after this.
-        unsafe { (self.job.close)(self.job.data) }
+        self.job.job.close();
     }
 }
 
@@ -243,21 +238,18 @@ impl Drop for TermRetainGuard<'_> {
 mod tests {
     use super::*;
 
-    extern "C" fn pause(_: bool, _: *mut core::ffi::c_void) {}
-    extern "C" fn write(_: *const u8, _: usize, _: *mut core::ffi::c_void) {}
-    extern "C" fn resize(_: u16, _: u16, _: *mut core::ffi::c_void) {}
-    extern "C" fn data_only(_: *mut core::ffi::c_void) {}
+    struct NoJob;
+
+    impl crate::event::channel::TerminalJob for NoJob {
+        fn write(&self, _: &[u8]) {}
+        fn close(&self) {}
+    }
 
     fn terminal(buf_handle: i32) -> Rc<TermData> {
         let job = Job {
-            data: core::ptr::null_mut(),
+            job: Rc::new(NoJob),
             width: 8,
             height: 2,
-            pause,
-            write,
-            resize,
-            resume: data_only,
-            close: data_only,
             force_crlf: false,
         };
         TermData::register(job, buf_handle)

@@ -1,10 +1,10 @@
 //! Building and displaying shell argument vectors with Vim's quote rules.
 use crate::{
-    allocation::{xcalloc, xfree, xmemdupz},
     option_values,
     text_unicode::{escape_chars, unquote},
 };
 use core::ffi::CStr;
+use std::ffi::CString;
 
 fn word_length(bytes: &[u8]) -> usize {
     let mut i = 0;
@@ -111,62 +111,12 @@ pub fn shell_argv(command: Option<&CStr>, extra: Option<&CStr>) -> Vec<Vec<u8>> 
     shell_words(command.map(CStr::to_bytes), extra.map(CStr::to_bytes))
 }
 
-/// # Safety
-/// `cmd` and `extra` must be null or valid NUL-terminated strings.
-pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
-    // SAFETY: `cmd`/`extra` are null or NUL-terminated.
-    let (command, extra) = unsafe {
-        let bytes = |p: *const u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
-        (bytes(cmd), bytes(extra))
-    };
-    let words = shell_words(command, extra);
-    debug_assert!(!words.is_empty());
-    // SAFETY: the array has room for every word and its closing NULL; the caller frees all of it
-    // with `reovim_shell_free_argv`.
-    unsafe {
-        let out: *mut *mut u8 = xcalloc(words.len() + 1, size_of::<*mut u8>()).cast();
-        for (i, word) in words.iter().enumerate() {
-            out.add(i).write(xmemdupz(word.as_ptr().cast(), word.len()));
-        }
-        out
-    }
-}
-
-/// # Safety
-/// `argv` must be null or a NUL-terminated array allocated by `reovim_shell_build_argv`.
-pub unsafe fn reovim_shell_free_argv(argv: *mut *mut u8) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: `argv` is a NULL-terminated array of editor-allocated strings.
-    unsafe {
-        let mut p = argv;
-        while !(*p).is_null() {
-            xfree((*p).cast());
-            p = p.add(1);
-        }
-        xfree(argv.cast());
-    }
-}
-
-pub use reovim_shell_build_argv as entry_shell_build_argv;
-pub use reovim_shell_free_argv as entry_shell_free_argv;
-
-/// # Safety
-/// Retains Neovim's `shell_argv_to_str` C entry point contract.
-pub unsafe fn entry_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
-    // SAFETY: `argv` is a NULL-terminated array of NUL-terminated C strings; `out` is a 256-byte editor allocation.
-    unsafe {
-        let mut args = Vec::new();
-        while !(*argv).is_null() {
-            args.push(CStr::from_ptr((*argv).cast()).to_bytes());
-            argv = argv.add(1);
-        }
-        let preview = format_argv_preview(args);
-        let out = xcalloc(256, 1).cast::<u8>();
-        core::slice::from_raw_parts_mut(out, 256).copy_from_slice(&preview);
-        out
-    }
+/// What a message shows of the words of a command.
+pub fn shell_argv_to_str(argv: &[CString]) -> CString {
+    let preview = format_argv_preview(argv.iter().map(|word| word.to_bytes()));
+    CStr::from_bytes_until_nul(&preview)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[cfg(test)]

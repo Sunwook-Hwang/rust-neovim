@@ -45,9 +45,6 @@ pub(crate) fn curbuf() -> *mut c_void {
 pub(crate) fn curwin() -> *mut c_void {
     crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
-pub(crate) use crate::os_shell::argv::entry_shell_argv_to_str as shell_argv_to_str;
-pub(crate) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
-pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
 pub(crate) use crate::os_shell::process::entry_os_system as os_system;
 pub(crate) use crate::storage::buffer_retired::buflist_findnr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
@@ -57,7 +54,6 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
-pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
@@ -211,18 +207,15 @@ pub(crate) fn reovim_system_missing_buffer(number: i64) {
         &[crate::message::FormatArg::Signed(number)],
     );
 }
-pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
-    // SAFETY: Caller supplies a valid NUL-terminated command string on the editor main thread.
-    unsafe {
-        verbose_enter_scroll();
-        crate::message::smsg_fmt(
-            0,
-            c"Executing command: \"%s\"",
-            &[crate::message::FormatArg::from_ptr(text)],
-        );
-        crate::message::msg_puts_bytes(b"\n\n");
-        verbose_leave_scroll();
-    }
+pub(crate) fn reovim_system_verbose_message(text: &core::ffi::CStr) {
+    verbose_enter_scroll();
+    crate::message::smsg_fmt(
+        0,
+        c"Executing command: \"%s\"",
+        &[crate::message::FormatArg::Str(text)],
+    );
+    crate::message::msg_puts_bytes(b"\n\n");
+    verbose_leave_scroll();
 }
 pub(crate) fn reovim_system_shell_error(status: i64) {
     set_vim_var_nr(VV_SHELL_ERROR, status);

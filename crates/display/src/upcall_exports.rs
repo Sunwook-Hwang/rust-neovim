@@ -219,4 +219,7 @@ pub fn reovim_upcall_l4d_os_call_shell(
 ) -> N {
     crate::os_shell::command::reovim_call_shell(command, flags, extra)
 }
-e!(reovim_upcall_l4d_os_system, (argv: *mut *mut u8, input: *const u8, len: usize, output: *mut *mut u8, nread: *mut usize) -> N, crate::os_shell::process::entry_os_system(argv, input, len, output, nread));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_os_system(argv: Vec<std::ffi::CString>, input: Vec<u8>) -> (i32, Vec<u8>) {
+    crate::os_shell::process::os_system(argv, input)
+}

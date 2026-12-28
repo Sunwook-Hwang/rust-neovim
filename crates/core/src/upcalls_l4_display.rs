@@ -66,13 +66,6 @@ unsafe extern "C-unwind" {
         flags: N,
         len: *mut usize,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4d_os_system(
-        argv: *mut *mut u8,
-        input: *const u8,
-        len: usize,
-        output: *mut *mut u8,
-        nread: *mut usize,
-    ) -> N;
 }
 
 unsafe extern "Rust" {
@@ -81,6 +74,11 @@ unsafe extern "Rust" {
         flags: N,
         extra: Option<&core::ffi::CStr>,
     ) -> N;
+    /// Runs `argv` with `input`; gives its exit status and all that it wrote.
+    pub safe fn reovim_upcall_l4d_os_system(
+        argv: Vec<std::ffi::CString>,
+        input: Vec<u8>,
+    ) -> (i32, Vec<u8>);
     pub safe fn reovim_upcall_l4d_hg_syn_name2id(name: &core::ffi::CStr) -> N;
     /// The number of the highlight group `name`, 0 when there is none.
     pub safe fn reovim_upcall_l4d_hg_lookup(name: &[u8]) -> N;
@@ -182,6 +180,5 @@ mod link_test_stubs {
         reovim_upcall_l4d_decor_free_all_mem();
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
-        reovim_upcall_l4d_os_system(*mut *mut u8, *const u8, usize, *mut *mut u8, *mut usize) -> N;
     }
 }

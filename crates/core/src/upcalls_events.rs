@@ -7,11 +7,15 @@ use crate::script::api_object::{
 };
 use crate::value::{
     Callback,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
+    abi_types::{
+        AutoCommandSave, CallbackReader as Reader, ChannelFacts, Commands, Exarg, JobRequest,
+    },
+    owned::OwnedDict,
 };
 use core::ffi::c_void;
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::terminal_id::TerminalId;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 #[cfg(not(test))]
@@ -37,6 +41,37 @@ unsafe extern "Rust" {
         on_output: Reader,
         timeout: i32,
     ) -> Result<u64, &'static core::ffi::CStr>;
+    /// Counts a reference to the channel `id`. False when there is none.
+    pub safe fn reovim_upcall_ev_ch_incref_native(id: u64) -> bool;
+    /// Gives a reference back. The channel goes in an event after the last one.
+    pub safe fn reovim_upcall_ev_ch_decref_native(id: u64);
+    pub safe fn reovim_upcall_ev_ch_facts(id: u64) -> Option<ChannelFacts>;
+    /// Shows `visit` each callback and dictionary of all channels.
+    pub safe fn reovim_upcall_ev_ch_for_each_callback(
+        visit: &mut dyn FnMut(&Callback, Option<&OwnedDict>),
+    );
+    /// Opens a channel for a terminal without a job, whose keys go to the Lua function `callback`.
+    pub safe fn reovim_upcall_ev_ch_open_internal(callback: i32) -> u64;
+    /// The Lua function for the keys of the terminal of an internal channel.
+    pub safe fn reovim_upcall_ev_ch_internal_input(id: u64) -> Option<i32>;
+    pub safe fn reovim_upcall_ev_ch_set_terminal(id: u64, term: TerminalId);
+    /// The terminal of an internal channel closes.
+    pub safe fn reovim_upcall_ev_ch_terminal_closed(id: u64);
+    /// An RPC channel of the standard streams ends the editor or not. False without the channel.
+    pub safe fn reovim_upcall_ev_ch_set_detach(id: u64, detach: bool) -> bool;
+    pub safe fn reovim_upcall_ev_ch_close_native(
+        id: u64,
+        part: i32,
+    ) -> Result<(), &'static core::ffi::CStr>;
+    /// Tells the autocommands of the new channel.
+    pub safe fn reovim_upcall_ev_ch_create_event_native(id: u64);
+    /// Writes `bytes`, and says how many went out.
+    pub safe fn reovim_upcall_ev_ch_send_native(
+        id: u64,
+        bytes: &[u8],
+    ) -> Result<usize, &'static core::ffi::CStr>;
+    /// Starts a job. `Err` has the result of `jobstart()`, after the error message.
+    pub safe fn reovim_upcall_ev_ch_job_start_native(request: JobRequest) -> Result<u64, i64>;
     pub safe fn reovim_autocmd_fire(request: AutoEvent<'_>) -> bool;
     pub safe fn reovim_autocmd_fire_command(
         request: AutoEvent<'_>,
@@ -136,42 +171,7 @@ unsafe extern "C-unwind" {
     // --- F4: event/{channel,rpc_channel} ---
     pub safe fn reovim_upcall_ev_ch_init();
     pub safe fn reovim_upcall_ev_ch_teardown();
-    pub safe fn reovim_upcall_ev_ch_alloc(kind: i32) -> *mut c_void;
-    pub safe fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void;
-    pub fn reovim_upcall_ev_ch_for_each_native(
-        cb: extern "C" fn(*mut c_void, *mut c_void),
-        ctx: *mut c_void,
-    );
-    pub fn reovim_upcall_ev_ch_incref_native(c: *mut c_void);
-    pub fn reovim_upcall_ev_ch_decref_native(c: *mut c_void);
-    pub fn reovim_upcall_ev_ch_close_native(id: u64, part: i32, error: *mut *const u8) -> bool;
-    pub fn reovim_upcall_ev_ch_reader_free_native(r: *mut Reader);
-    pub fn reovim_upcall_ev_ch_create_event_native(c: *mut c_void, source: *const u8);
     pub safe fn reovim_upcall_ev_ch_job_running_native(id: u64) -> bool;
-    pub fn reovim_upcall_ev_ch_send_native(
-        id: u64,
-        data: *mut u8,
-        len: usize,
-        owned: bool,
-        error: *mut *const u8,
-    ) -> usize;
-    pub fn reovim_upcall_ev_ch_job_start_native(
-        argv: *mut *mut u8,
-        exepath: *const u8,
-        out: Reader,
-        err: Reader,
-        on_exit: Callback,
-        pty: bool,
-        rpc_mode: bool,
-        overlapped: bool,
-        detach: bool,
-        stdin: i32,
-        cwd: *const u8,
-        width: u16,
-        height: u16,
-        env: crate::value::DictHandle,
-        status: *mut i64,
-    ) -> *mut c_void;
     pub safe fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict;
     pub safe fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array;
     pub fn reovim_upcall_ev_rpc_send_event(id: u64, name: *const u8, args: Array) -> bool;
@@ -180,7 +180,7 @@ unsafe extern "C-unwind" {
         method_name: *const u8,
         args: Array,
         result_mem: &mut Arena,
-        err: *mut Error,
+        err: &mut Error,
     ) -> ApiObject;
 }
 
@@ -256,6 +256,42 @@ mod test_stubs {
         _: Reader,
     ) -> Result<u64, &'static core::ffi::CStr> {
         Err(c"")
+    }
+    pub fn reovim_upcall_ev_ch_incref_native(_: u64) -> bool {
+        false
+    }
+    pub fn reovim_upcall_ev_ch_decref_native(_: u64) {}
+    pub fn reovim_upcall_ev_ch_facts(_: u64) -> Option<ChannelFacts> {
+        None
+    }
+    pub fn reovim_upcall_ev_ch_for_each_callback(_: &mut dyn FnMut(&Callback, Option<&OwnedDict>)) {
+    }
+    pub fn reovim_upcall_ev_ch_open_internal(_: i32) -> u64 {
+        0
+    }
+    pub fn reovim_upcall_ev_ch_internal_input(_: u64) -> Option<i32> {
+        None
+    }
+    pub fn reovim_upcall_ev_ch_set_terminal(_: u64, _: TerminalId) {}
+    pub fn reovim_upcall_ev_ch_terminal_closed(_: u64) {}
+    pub fn reovim_upcall_ev_ch_set_detach(_: u64, _: bool) -> bool {
+        false
+    }
+    pub fn reovim_upcall_ev_ch_close_native(
+        _: u64,
+        _: i32,
+    ) -> Result<(), &'static core::ffi::CStr> {
+        Ok(())
+    }
+    pub fn reovim_upcall_ev_ch_create_event_native(_: u64) {}
+    pub fn reovim_upcall_ev_ch_send_native(
+        _: u64,
+        _: &[u8],
+    ) -> Result<usize, &'static core::ffi::CStr> {
+        Ok(0)
+    }
+    pub fn reovim_upcall_ev_ch_job_start_native(_: JobRequest) -> Result<u64, i64> {
+        Err(0)
     }
     pub fn reovim_upcall_ev_ch_connect(
         _: bool,
@@ -411,18 +447,10 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_autocmd_focusgained(bool);
         reovim_upcall_ev_ac_do_filetype_autocmd(*mut c_void, bool) -> bool;
         reovim_upcall_ev_ac_do_termresponse_autocmd(ApiString);
-        reovim_upcall_ev_ch_for_each_native(extern "C" fn(*mut c_void, *mut c_void), *mut c_void);
-        reovim_upcall_ev_ch_incref_native(*mut c_void);
-        reovim_upcall_ev_ch_decref_native(*mut c_void);
-        reovim_upcall_ev_ch_close_native(u64, i32, *mut *const u8) -> bool;
-        reovim_upcall_ev_ch_reader_free_native(*mut Reader);
-        reovim_upcall_ev_ch_create_event_native(*mut c_void, *const u8);
-        reovim_upcall_ev_ch_send_native(u64, *mut u8, usize, bool, *mut *const u8) -> usize;
-        reovim_upcall_ev_ch_job_start_native(*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void;
         reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
         reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
-        reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject;
+        reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, &mut Error) -> ApiObject;
     }
 
     #[unsafe(no_mangle)]
@@ -443,7 +471,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_has_event(i32) -> bool;
         reovim_upcall_ev_ch_init();
         reovim_upcall_ev_ch_teardown();
-        reovim_upcall_ev_ch_alloc(i32) -> *mut c_void;
         reovim_upcall_ev_ch_job_running_native(u64) -> bool;
         reovim_upcall_ev_ac_augroup_name(i32) -> *mut u8;
         reovim_upcall_ev_ac_free_all_autocmds();
@@ -453,7 +480,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_event_nr2name(i32) -> *const u8;
         reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
         reovim_upcall_ev_ac_dump_fire_stats();
-        reovim_upcall_ev_ch_find_native(u64) -> *mut c_void;
     }
 
     #[allow(dead_code)]

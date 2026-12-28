@@ -389,14 +389,8 @@ fn client_info(
     rpc_channel::reovim_rpc_channel_rpc_set_client_info(id, ApiOwned::<Dict>::copy_of(&info));
 }
 pub(crate) fn channel_detach(id: u64, detach: bool, err: &mut Error) {
-    // SAFETY: Channel table lookup and detach flag write run on the main thread.
-    unsafe {
-        let ch = channel::find(id);
-        if ch.is_null() {
-            validation(err, reovim_base::errors::E_INVCHAN.to_bytes());
-            return;
-        }
-        ch.byte_add(channel::DETACH).cast::<bool>().write(detach);
+    if !channel::set_detach(id, detach) {
+        validation(err, reovim_base::errors::E_INVCHAN.to_bytes());
     }
 }
 fn channel_info(id: u64, mut chan: i64, arena: Option<&mut Arena>) -> Dict {
@@ -417,13 +411,9 @@ fn channel_send(chan: i64, data: String, err: &mut Error) {
     if data.size == 0 {
         return;
     }
-    // SAFETY: `data.data` is valid for `data.size` bytes; channel send runs on the main thread.
-    unsafe {
-        let mut error = ptr::null();
-        channel::reovim_channel_channel_send(chan as u64, data.data, data.size, false, &mut error);
-        if !error.is_null() {
-            validation(err, helpers::bytes(error));
-        }
+    let bytes = crate::script::api_value::text_bytes(&data);
+    if let Err(message) = channel::reovim_channel_channel_send(chan as u64, bytes) {
+        validation(err, message.to_bytes());
     }
 }
 use helpers::{copy_array as identity_array, copy_dict as identity_dict, copy_object as identity};
@@ -1170,52 +1160,35 @@ fn put_text(lines: Array, type_: String, after: bool, follow: bool, err: &mut Er
     helpers::try_leave(saved, err);
 }
 
-extern "C" fn term_pause(_pause: bool, _data: *mut c_void) {}
-extern "C" fn term_resize(_width: u16, _height: u16, _data: *mut c_void) {}
-extern "C" fn term_resume(_data: *mut c_void) {}
-/// # Safety
-/// `ch` is the live channel of the terminal and `bytes` has `size` readable bytes.
-unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) {
-    // SAFETY: Caller supplies a live channel pointer `ch` and readable `bytes[..size]`.
-    unsafe {
-        let callback = read::<i32>(ch, channel::INTERNAL_CB);
-        if callback == channel::NO_REF {
+/// The internal channel behind a terminal without a job.
+struct InputJob(u64);
+
+impl channel::TerminalJob for InputJob {
+    /// Gives the keys to the Lua function of the terminal.
+    fn write(&self, bytes: &[u8]) {
+        let Some(callback) = channel::internal_input(self.0) else {
             return;
-        }
+        };
+        let term = channel::facts(self.0).and_then(|channel| channel.term);
         let items = [
-            integer(read::<u64>(ch, channel::ID) as i64),
+            integer(self.0 as i64),
             Object {
                 kind: 8,
                 data: ApiData {
-                    integer: read::<Option<TerminalId>>(ch, channel::TERM)
-                        .map_or(0, channel::retired::terminal_buf)
-                        .into(),
+                    integer: term.map_or(0, channel::retired::terminal_buf).into(),
                 },
             },
             string(String {
-                data: bytes.cast_mut(),
-                size,
+                data: bytes.as_ptr().cast_mut(),
+                size: bytes.len(),
             }),
         ];
         let lock = reovim_base::live_state::TextLock::enter();
         Call::named(c"input", &items, Keep::Truth).function(callback, None);
         drop(lock);
     }
-}
-/// # Safety
-/// `ch` is the live channel of the terminal that closes; the terminal uses it no more.
-unsafe extern "C" fn term_close(ch: *mut c_void) {
-    // SAFETY: Caller supplies a live channel pointer `ch` being closed.
-    unsafe {
-        let slot = ch.byte_add(channel::TERM).cast::<Option<TerminalId>>();
-        if (*slot).is_some_and(channel::retired::terminal_destroy) {
-            *slot = None;
-        }
-        executor::reovim_lua_free_ref(read(ch, channel::INTERNAL_CB));
-        ch.byte_add(channel::INTERNAL_CB)
-            .cast::<i32>()
-            .write(channel::NO_REF);
-        channel::reovim_channel_channel_decref(ch);
+    fn close(&self) {
+        channel::terminal_closed(self.0);
     }
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -1684,83 +1657,59 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
         helpers::set_error(err, 0, reovim_base::errors::E_CMDWIN.to_bytes());
         return 0;
     }
-    // SAFETY: `bref` is a live loaded buffer on the main thread; terminal/channel setup runs on main thread.
-    unsafe {
-        let mut may_read = true;
-        if let Some(terminal) = bref.read(buf::TERMINAL) {
-            if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
-                helpers::set_error(
-                    err,
-                    0,
-                    format!(
-                        "Terminal already connected to buffer {}",
-                        bref.read(buf::NUMBER)
-                    )
-                    .as_bytes(),
-                );
-                return 0;
-            }
-            window::buf_close_terminal(Some(bref.to_mut()));
-            may_read = false;
-        }
-        let callback = if opts.present & vim_hf::terminal_bits()[0] != 0 {
-            let cb = opts.on_input;
-            opts.on_input = channel::NO_REF;
-            cb
-        } else {
-            channel::NO_REF
-        };
-        let ch = channel::reovim_channel_channel_alloc(INTERNAL_STREAM_KIND);
-        ch.byte_add(channel::INTERNAL_CB)
-            .cast::<i32>()
-            .write(callback);
-        ch.byte_add(channel::INTERNAL_CLOSED)
-            .cast::<bool>()
-            .write(false);
-        let mut options = channel::TerminalOptions {
-            data: ch,
-            width: 0,
-            height: 0,
-            pause: term_pause,
-            write: term_write,
-            resize: term_resize,
-            resume: term_resume,
-            close: term_close,
-            force_crlf: opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf,
-        };
-        if let Some(cwin) = crate::value::window::host::curwin_live() {
-            options.width =
-                (cwin.view_width() - crate::cursor::viewport::col_off(cwin)).max(0) as u16;
-            options.height = cwin.view_height() as u16;
-        }
-        let mut contents = Vec::new();
-        if may_read {
-            window::read_buffer_into(Some(bref), 1, bref.read(buf::LINES), &mut contents);
-        }
-        channel::reovim_channel_channel_incref(ch);
-        let terminal_slot = ch.byte_add(channel::TERM).cast::<Option<TerminalId>>();
-        let terminal = channel::retired::terminal_alloc(bref.to_mut(), options);
-        *terminal_slot = Some(terminal);
-        crate::terminal::retired::c_terminal_open(terminal);
-        if let Some(terminal) = *terminal_slot {
-            crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
-        }
-        channel::reovim_channel_channel_decref(ch);
-        if !contents.is_empty() {
-            let mut error = ptr::null();
-            channel::reovim_channel_channel_send(
-                read(ch, channel::ID),
-                contents.as_mut_ptr(),
-                contents.len(),
-                false,
-                &mut error,
+    let mut may_read = true;
+    if let Some(terminal) = bref.read(buf::TERMINAL) {
+        if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
+            helpers::set_error(
+                err,
+                0,
+                format!(
+                    "Terminal already connected to buffer {}",
+                    bref.read(buf::NUMBER)
+                )
+                .as_bytes(),
             );
-            if !error.is_null() {
-                validation(err, helpers::bytes(error));
-            }
+            return 0;
         }
-        read::<u64>(ch, channel::ID) as i64
+        window::buf_close_terminal(Some(bref.to_mut()));
+        may_read = false;
     }
+    let callback = if opts.present & vim_hf::terminal_bits()[0] != 0 {
+        let cb = opts.on_input;
+        opts.on_input = channel::NO_REF;
+        cb
+    } else {
+        channel::NO_REF
+    };
+    let id = channel::open_internal(callback);
+    let mut options = channel::TerminalOptions {
+        job: std::rc::Rc::new(InputJob(id)),
+        width: 0,
+        height: 0,
+        force_crlf: opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf,
+    };
+    if let Some(cwin) = crate::value::window::host::curwin_live() {
+        options.width = (cwin.view_width() - crate::cursor::viewport::col_off(cwin)).max(0) as u16;
+        options.height = cwin.view_height() as u16;
+    }
+    let mut contents = Vec::new();
+    if may_read {
+        window::read_buffer_into(Some(bref), 1, bref.read(buf::LINES), &mut contents);
+    }
+    let held = channel::ChannelHold::new(id);
+    let terminal = channel::retired::terminal_alloc(bref.to_mut(), options);
+    channel::set_terminal(id, terminal);
+    crate::terminal::retired::c_terminal_open(terminal);
+    if let Some(terminal) = channel::facts(id).and_then(|channel| channel.term) {
+        crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
+    }
+    drop(held);
+    if !contents.is_empty()
+        && let Err(message) = channel::reovim_channel_channel_send(id, &contents)
+    {
+        validation(err, message.to_bytes());
+    }
+    id as i64
 }
 
 unsafe fn statusline_highlight(

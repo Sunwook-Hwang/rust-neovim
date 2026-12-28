@@ -4,7 +4,7 @@ use super::{
         do_check_cursorbind, getcmdline_prompt, getvcol, gotocmdline, scrolldown_clamp,
         scrollup_clamp,
     },
-    ex_docmd_retired::{directory_native, empty_callback, normal_native, setmouse, update_topline},
+    ex_docmd_retired::{directory_native, normal_native, setmouse, update_topline},
     operations::cursor,
     printing::reovim_print_line_body,
     ranges::{cur_window, live_buffer, live_window},
@@ -136,7 +136,7 @@ impl Question<'_> {
             0,
             EXPAND_NOTHING,
             None,
-            empty_callback(),
+            crate::value::Callback::None,
             reovim_base::expand::PromptKeys::default(),
         );
         if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {

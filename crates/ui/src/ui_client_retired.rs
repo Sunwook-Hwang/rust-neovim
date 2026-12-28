@@ -27,9 +27,6 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-const K_CHANNEL_STDIN_PIPE: i32 = 0;
-
-const CALLBACK_READER_FWD_ERR_OFFSET: usize = 50;
 const LOGLVL_ERR: i32 = 4;
 const HIGHLIGHT_URL_KEY_MASK: u64 = 0x20;
 
@@ -57,20 +54,13 @@ impl UiLogKind {
     }
 }
 
-// The `CallbackReader` layout the retired C initializer wrote by byte offset.
-const _: () = assert!(
-    core::mem::offset_of!(CallbackReader, forward_error) == CALLBACK_READER_FWD_ERR_OFFSET
-        && size_of::<CallbackReader>() == 64
-        && size_of::<Callback>() == 16
-);
 use crate::startup::globals_retired::main_loop;
 
 use crate::api::helpers::dict_to_key;
-use crate::event::channel::{ID as CHANNEL_ID_OFFSET, retired::channel_job_start};
+use crate::event::channel::{JobRequest, retired::channel_job_start};
 #[cfg(windows)]
 use crate::os_win_console::reovim_os_open_conin_fd as os_open_conin_fd;
 pub(super) use crate::startup::main_retired::os_exit;
-use crate::value::{Callback, expression::evaluator::CallbackReader};
 use crate::{
     event_args::{Arg, leading},
     tui::with_active,
@@ -192,36 +182,21 @@ pub(crate) static EVENT_HANDLERS: EventHandlers = EventHandlers([
     },
 ]);
 
-pub(super) unsafe fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *const u8) -> u64 {
-    let on_out = crate::ui_client::empty_callback_reader();
-    let mut on_err = crate::ui_client::empty_callback_reader();
-    on_err.forward_error = true;
-    let on_exit = crate::ui_client::empty_callback();
-    let mut exit_status: i64 = 0;
-    // SAFETY: Caller provides valid NUL-terminated `args` and `exepath` pointers;
-    // any non-null `Channel*` stores its `u64` id at `CHANNEL_ID_OFFSET`.
-    unsafe {
-        let channel = channel_job_start(
-            args,
-            exepath,
-            on_out,
-            on_err,
-            on_exit,
-            false,
-            true,
-            true,
-            true,
-            K_CHANNEL_STDIN_PIPE,
-            ptr::null(),
-            0,
-            0,
-            crate::value::DictHandle::new(ptr::null_mut()),
-            &mut exit_status,
-        );
-        ptr::NonNull::new(channel).map_or(0, |ch| {
-            ch.as_ptr().byte_add(CHANNEL_ID_OFFSET).cast::<u64>().read()
-        })
-    }
+/// Starts the server of the UI client, and gives its channel, 0 after the error message.
+pub(super) fn reovim_ui_client_start_job(
+    argv: Vec<std::ffi::CString>,
+    exepath: std::ffi::CString,
+) -> u64 {
+    let mut request = JobRequest {
+        argv,
+        exepath: Some(exepath),
+        rpc: true,
+        overlapped: true,
+        detach: true,
+        ..JobRequest::default()
+    };
+    request.err.forward_error = true;
+    channel_job_start(request).unwrap_or(0)
 }
 
 pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {

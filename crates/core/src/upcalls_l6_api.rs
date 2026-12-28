@@ -28,6 +28,12 @@ type A = *mut Arena;
 unsafe extern "Rust" {
     /// Runs `call`; the errors and exceptions in it become `error`, and what was thrown or pending
     /// before is so again afterwards.
+    /// Ends the UI of the channel `id`. `error` gets the message when there is none.
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
+        id: u64,
+        error: Option<&mut Error>,
+        error_exit: bool,
+    );
     pub safe fn reovim_upcall_l6a_try_call(error: &mut Error, call: &mut dyn FnMut());
     /// Calls the function `id` of `engine` with `args`.
     pub safe fn reovim_upcall_l6a_call_script_ref(
@@ -119,11 +125,6 @@ unsafe extern "C-unwind" {
         address: *mut u8,
         error: E,
     );
-    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
-        id: u64,
-        error: E,
-        error_exit: bool,
-    );
     pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
         text: String,
@@ -195,6 +196,13 @@ pub use rust_test_stubs::*;
 mod rust_test_stubs {
     use super::*;
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
+        _: u64,
+        _: Option<&mut Error>,
+        _: bool,
+    ) {
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_try_call(_: &mut Error, call: &mut dyn FnMut()) {
         call();
@@ -300,7 +308,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_direct_nvim_command(String, E);
         reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
         reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(u64, *mut u8, E);
-        reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(u64, E, bool);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
         reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(String, A, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);

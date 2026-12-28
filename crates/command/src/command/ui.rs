@@ -104,20 +104,19 @@ fn detach_current_ui() {
             ));
             return;
         }
-        let channel = super::ex_docmd_retired::reovim_channel_find_native(
-            reovim_base::editor_globals::current_ui(),
-        );
-        if channel.is_null() {
+        let channel_id = reovim_base::editor_globals::current_ui();
+        if crate::event::channel::facts(channel_id).is_none() {
             super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::InvalidChannel);
             return;
         }
-        let channel_id = *channel.cast::<u64>();
         let mut error = empty_error();
         native::detach(channel_id, true, &mut error);
         api_clear_error(&mut error);
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
-            channel_id, &mut error, true,
+            channel_id,
+            Some(&mut error),
+            true,
         );
         if error.kind != -1 {
             let msg = if error.message.is_null() {
@@ -129,13 +128,10 @@ fn detach_current_ui() {
             api_clear_error(&mut error);
             return;
         }
-        let mut message = ptr::null();
-        let closed =
-            super::ex_docmd_retired::reovim_channel_close_native(channel_id, id(0), &mut message);
-        if !closed && !message.is_null() {
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
-                CStr::from_ptr(message.cast()),
-            ));
+        if let Err(message) =
+            super::ex_docmd_retired::reovim_channel_close_native(channel_id, id(0))
+        {
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(message));
             return;
         }
         if cfg!(windows) {

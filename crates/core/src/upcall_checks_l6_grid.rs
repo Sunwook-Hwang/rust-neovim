@@ -135,7 +135,7 @@ check_upcall_l6g!(reovim_upcall_l6g_terminal_receive, rust(TerminalId, &[u8]) ->
 check_upcall_l6g!(reovim_upcall_l6g_terminal_set_state, rust(TerminalId, bool) -> ());
 check_upcall_l6g!(
     reovim_upcall_l6g_terminal_alloc,
-    unsafe rust(LiveBufferMut<'_>, TerminalOptions) -> TerminalId
+    rust(LiveBufferMut<'_>, TerminalOptions) -> TerminalId
 );
 check_upcall_l6g!(reovim_upcall_l6g_terminal_enter, () -> bool);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_paste, rust (i32, &[&[u8]]) -> ());

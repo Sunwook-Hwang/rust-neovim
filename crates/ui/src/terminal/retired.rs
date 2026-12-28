@@ -59,10 +59,7 @@ pub use refresh::{
 pub use crate::value::abi_types::TerminalOptions;
 
 /// Makes `buffer` a terminal and returns the name of its terminal.
-///
-/// # Safety
-/// `opts` holds the callbacks of a job with their `data`, which lives until `close` was called.
-pub unsafe fn c_terminal_alloc(buffer: LiveBufferMut<'_>, opts: TerminalOptions) -> TerminalId {
+pub fn c_terminal_alloc(buffer: LiveBufferMut<'_>, opts: TerminalOptions) -> TerminalId {
     owner::alloc(buffer, opts)
 }
 

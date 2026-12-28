@@ -115,9 +115,8 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6g_terminal_close(term: TerminalId, status: i32);
     /// False when the terminal is gone already or an autocommand still holds it.
     pub safe fn reovim_upcall_l6g_terminal_destroy(term: TerminalId) -> bool;
-    /// Makes `buffer` a terminal. The callbacks in `opts` get the `data` that is in it, which has to
-    /// live until `close` was called.
-    pub fn reovim_upcall_l6g_terminal_alloc(
+    /// Makes `buffer` a terminal.
+    pub safe fn reovim_upcall_l6g_terminal_alloc(
         buffer: LiveBufferMut<'_>,
         opts: TerminalOptions,
     ) -> TerminalId;
@@ -292,7 +291,7 @@ mod tui_test_stubs {
     pub fn reovim_upcall_l6g_terminal_destroy(_: TerminalId) -> bool {
         false
     }
-    pub unsafe fn reovim_upcall_l6g_terminal_alloc(
+    pub fn reovim_upcall_l6g_terminal_alloc(
         _: LiveBufferMut<'_>,
         _: TerminalOptions,
     ) -> TerminalId {

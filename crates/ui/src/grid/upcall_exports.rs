@@ -148,15 +148,12 @@ pub fn reovim_upcall_l6g_terminal_close(term: TerminalId, status: i32) {
 pub fn reovim_upcall_l6g_terminal_destroy(term: TerminalId) -> bool {
     term::retired::c_terminal_destroy(term)
 }
-/// # Safety
-/// As [`term::retired::c_terminal_alloc`].
 #[unsafe(no_mangle)]
-pub unsafe fn reovim_upcall_l6g_terminal_alloc(
+pub fn reovim_upcall_l6g_terminal_alloc(
     buffer: LiveBufferMut<'_>,
     opts: TerminalOptions,
 ) -> TerminalId {
-    // SAFETY: the caller's contract.
-    unsafe { term::retired::c_terminal_alloc(buffer, opts) }
+    term::retired::c_terminal_alloc(buffer, opts)
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6g_terminal_receive(term: TerminalId, bytes: &[u8]) {

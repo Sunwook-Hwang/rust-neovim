@@ -186,41 +186,7 @@ pub(super) fn run_system(
     windows::restore(windows);
     result
 }
-pub unsafe extern "C" fn reovim_os_system(
-    argv: *mut *mut u8,
-    input: *const u8,
-    len: usize,
-    output: *mut *mut u8,
-    nread: *mut usize,
-) -> i32 {
-    // SAFETY: Caller passes valid `argv`, optional `input[..len]`, and optional writable `output`/`nread`.
-    unsafe {
-        let input_slice = if input.is_null() || len == 0 {
-            Vec::new()
-        } else {
-            core::slice::from_raw_parts(input, len).to_vec()
-        };
-        if !nread.is_null() {
-            *nread = 0;
-        }
-        let mode = if output.is_null() {
-            OutputMode::Ignore
-        } else {
-            OutputMode::Collect
-        };
-        let (code, buf) = run_system(crate::os_shell::take_argv(argv), input_slice, mode, true);
-        if !output.is_null() {
-            *nread = buf.len();
-            *output = if buf.is_empty() {
-                ptr::null_mut()
-            } else {
-                crate::value::duplicate_bytes(&buf)
-            };
-        }
-        code
-    }
+/// Runs `argv` with `input`; gives its exit status and all that it wrote.
+pub fn os_system(argv: Vec<CString>, input: Vec<u8>) -> (i32, Vec<u8>) {
+    run_system(argv, input, OutputMode::Collect, true)
 }
-
-/// # Safety
-/// Retains Neovim's `os_system` C entry point contract.
-pub use self::reovim_os_system as entry_os_system;

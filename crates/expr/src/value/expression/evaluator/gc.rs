@@ -142,20 +142,10 @@ pub(crate) fn mark_callback(callback: &Callback, id: i32) {
 
 pub type GcHost = u8;
 
-/// `offsetof(Channel, on_data)`, `on_stderr`
-const CHANNEL_READER_OFFSETS: [usize; 2] = reovim_state::event::channel_facade::READERS;
-/// `offsetof(Channel, on_exit)`
-const CHANNEL_EXIT_OFFSET: usize = reovim_state::event::channel_facade::EXIT_CALLBACK;
-
 /// Pure Safe Rust check: two GC copy IDs match iff their upper bits (ignoring bit 0) match.
 #[inline]
 const fn is_unreachable_copy_id(item_copy_id: i32, current_id: i32) -> bool {
     (item_copy_id & !1) != (current_id & !1)
-}
-
-fn mark_callback_reader(reader: &CallbackReader, id: i32) {
-    mark_callback(&reader.callback, id);
-    mark(&Value::new(TypedPayload::Dict(reader.dict.ptr())), id);
 }
 
 pub fn collect(testing: bool) -> bool {
@@ -166,18 +156,6 @@ pub fn collect(testing: bool) -> bool {
 fn mark_scope(scope: Option<OwnedDict>, id: i32) {
     if let Some(scope) = scope {
         mark(&scope.as_value(), id);
-    }
-}
-
-extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
-    // SAFETY: `channel` is a live `Channel` pointer from `ChannelTable` and `ctx` points to GC `id: i32`.
-    unsafe {
-        let id = *ctx.cast::<i32>();
-        let channel = channel.cast::<u8>();
-        for offset in CHANNEL_READER_OFFSETS {
-            mark_callback_reader(&*channel.add(offset).cast::<CallbackReader>(), id);
-        }
-        mark_callback(&*channel.add(CHANNEL_EXIT_OFFSET).cast::<Callback>(), id);
     }
 }
 
@@ -216,10 +194,12 @@ fn gc_collect_inner(testing: bool) -> bool {
     }
     userfunc::mark_running_calls(id);
     userfunc::mark_functions(id);
-    // SAFETY: Iterates live channels on the editor main thread, passing `&id` as callback cookie.
-    unsafe {
-        crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast());
-    }
+    crate::event::channel::for_each_callback(&mut |callback, dict| {
+        mark_callback(callback, id);
+        if let Some(dict) = dict {
+            mark(&dict.as_value(), id);
+        }
+    });
     super::timer::for_each_timer_callback(|callback| mark_callback(callback, id));
     userfunc::mark_exposed_arguments(id);
     if let Some(vim) = VarScope::Vim.dict() {

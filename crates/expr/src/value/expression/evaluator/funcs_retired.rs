@@ -45,7 +45,6 @@ pub mod native {
     pub(crate) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
     use crate::decoration::{ApiDict, ApiError};
     pub(crate) use crate::event::channel::reovim_channel_close_native;
-    pub(crate) use crate::event::channel::reovim_channel_find_native;
     pub(crate) use crate::event::channel::reovim_channel_from_stdio_native;
     pub(crate) use crate::event::channel::reovim_channel_send_native;
     pub(crate) use crate::event::channel::retired::channel_connect;
@@ -146,8 +145,7 @@ pub mod native {
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
 
     pub(crate) use crate::event::channel::{
-        reovim_channel_create_event_native, reovim_channel_decref_native,
-        reovim_channel_incref_native, reovim_channel_job_start_native,
+        reovim_channel_create_event_native, reovim_channel_job_start_native,
         reovim_channel_terminal_alloc_native,
     };
     pub(crate) use crate::message::{
@@ -187,7 +185,6 @@ pub mod native {
     pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
     pub(crate) use crate::filesystem::os_isdir;
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
-    pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
     pub(crate) use crate::profile_retired::profile_msg;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version as has_nvim_version;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;

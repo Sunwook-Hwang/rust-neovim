@@ -44,7 +44,7 @@ pub fn f_rpcstop(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let id = args[0].as_number().unwrap_or(0) as u64;
-    if !retired::find_job(id, false).is_null() {
+    if retired::find_job(id, false).is_some() {
         reovim_f_jobstop(&mut args[..1], ret);
         return;
     }

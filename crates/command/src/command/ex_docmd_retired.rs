@@ -36,30 +36,6 @@ use core::{
 };
 
 #[inline(always)]
-pub(super) const fn empty_callback() -> Callback {
-    Callback::None
-}
-
-#[inline(always)]
-const fn empty_callback_reader() -> CallbackReader {
-    CallbackReader {
-        callback: empty_callback(),
-        dict: crate::value::DictHandle::new(ptr::null_mut()),
-        buffer: GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
-        },
-        eof: false,
-        buffered: false,
-        forward_error: false,
-        kind: ptr::null(),
-    }
-}
-
-#[inline(always)]
 const fn api_object_str(string: ApiString) -> ApiObject {
     ApiObject {
         kind: 4, // kObjectTypeString
@@ -330,16 +306,10 @@ pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpr
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
-fn create_environment(
-    clear_env: bool,
-    is_terminal: bool,
-    is_rpc: bool,
-    pty_name: *const u8,
-) -> *mut c_void {
-    // SAFETY: Main-thread job environment creation with optional dict/pty pointers.
-    unsafe {
-        (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(None, clear_env, is_terminal, is_rpc, pty_name)).into_raw().cast()
-    }
+pub(super) fn reovim_command_restart_environment() -> crate::value::owned::OwnedDict {
+    crate::value::expression::evaluator::job_environment::reovim_job_environment(
+        None, false, false, false, None,
+    )
 }
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave as ui_ext_cmdline_block_leave;
@@ -350,7 +320,6 @@ pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line
 pub(super) use crate::ffi::libc_ext::fclose;
 
 pub(super) use crate::autocmd::retired::check_nomodeline;
-pub(super) use crate::event::channel::reovim_channel_find_native;
 pub(super) use crate::filesystem::operations::os_mkdir;
 pub(super) use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_redirecting as redirecting;
@@ -414,6 +383,8 @@ use crate::message::reovim_emsg_multiline as emsg_multiline;
 pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
+use crate::message::reovim_wait_return as wait_return;
+pub(super) use crate::runtime::retired::c_do_finish as do_finish;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
 use crate::startup::main_retired::getout;
 pub(crate) use crate::storage::buffer_retired::do_bufdel;
@@ -429,10 +400,14 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_list as listdigraphs;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_put as putdigraph;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd as normal_cmd;
+use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno as ask_yesno;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_restart as ui_call_restart;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
+pub(super) use crate::value::expression::evaluator::debugger::reovim_debug_check_breakpoint as dbg_check_breakpoint;
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
+pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_do_return as do_return;
 pub(crate) use crate::value::window::frame::win_float_remove;
 pub(crate) use crate::value::window::retired::close_others;
 pub(crate) use crate::value::window::retired::tabpage_move;
@@ -441,52 +416,6 @@ pub(crate) use crate::value::window::retired::win_goto;
 pub(crate) use crate::value::window::retired::win_split;
 pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_colors};
 pub(crate) use reovim_features::completion::user_context::usercmd_retired::do_ucmd;
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn channel_job_start(
-    argv: *mut *mut u8,
-    exepath: *const u8,
-    on_stdout: CallbackReader,
-    on_stderr: CallbackReader,
-    on_exit: Callback,
-    pty: bool,
-    rpc: bool,
-    overlapped: bool,
-    detach: bool,
-    stdin_mode: i32,
-    cwd: *const u8,
-    pty_width: u16,
-    pty_height: u16,
-    env: *mut c_void,
-    status_out: *mut i64,
-) -> *mut c_void {
-    // SAFETY: Caller passes valid job arguments and callback structs matching C layout.
-    unsafe {
-        crate::event::channel::retired::channel_job_start(
-            argv,
-            exepath,
-            on_stdout,
-            on_stderr,
-            on_exit,
-            pty,
-            rpc,
-            overlapped,
-            detach,
-            stdin_mode,
-            cwd,
-            pty_width,
-            pty_height,
-            crate::value::DictHandle::new(env.cast()),
-            status_out,
-        )
-    }
-}
-use crate::message::reovim_wait_return as wait_return;
-pub(super) use crate::runtime::retired::c_do_finish as do_finish;
-use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno as ask_yesno;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_restart as ui_call_restart;
-pub(super) use crate::value::expression::evaluator::debugger::reovim_debug_check_breakpoint as dbg_check_breakpoint;
-pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_do_return as do_return;
 
 // ---------------------------------------------------------------------------
 // Static callbacks used by the 23 host tables
@@ -723,38 +652,24 @@ pub(super) fn reovim_command_restart_argv() -> *const List {
     get_vim_var_list(VV_ARGV)
 }
 
-pub(super) fn reovim_command_restart_environment() -> *mut c_void {
-    create_environment(false, false, false, ptr::null())
-}
-
-pub(super) extern "C-unwind" fn reovim_command_restart_job(
-    argv: *mut *mut u8,
-    path: *const u8,
-    env: *mut c_void,
+/// Starts the new server of `:restart`. `None` after the error message.
+pub(super) fn reovim_command_restart_job(
+    argv: Vec<std::ffi::CString>,
+    path: std::ffi::CString,
+    env: crate::value::owned::OwnedDict,
     forward: bool,
-    status: *mut i64,
-) -> *mut c_void {
-    let on_out = empty_callback_reader();
-    let mut on_err = empty_callback_reader();
-    on_err.forward_error = forward;
-    let on_exit = empty_callback();
-    channel_job_start(
+) -> Option<u64> {
+    let mut request = crate::event::channel::JobRequest {
         argv,
-        path,
-        on_out,
-        on_err,
-        on_exit,
-        false,
-        true,
-        true,
-        true,
-        0, // kChannelStdinPipe
-        ptr::null(),
-        0,
-        0,
-        env,
-        status,
-    )
+        exepath: Some(path),
+        rpc: true,
+        overlapped: true,
+        detach: true,
+        env: Some(env),
+        ..Default::default()
+    };
+    request.err.forward_error = forward;
+    crate::event::channel::retired::channel_job_start(request).ok()
 }
 
 pub(super) fn reovim_command_execution_ask() -> i32 {
@@ -1311,10 +1226,6 @@ mod tests {
         let mods = empty_native_modifiers();
         assert_eq!(mods.flags, 0);
         assert!(!mods.filter_force);
-
-        let cb = empty_callback_reader();
-        assert!(!cb.eof);
-        assert!(!cb.buffered);
 
         assert_eq!(reovim_parser_skip_flags[3], 1);
         assert_eq!(reovim_parser_skip_flags[555], 1);

@@ -1,21 +1,10 @@
 //! External commands, output and shell expansion (implementation in `reovim-display::os_shell`).
-pub use argv::reovim_shell_free_argv;
 pub use reovim_base::os_shell_argv as argv;
 
-/// The words of an argument array as owned texts, for the record of a process. The array is freed.
-///
-/// # Safety
-/// `argv` is null or a NULL-terminated array of editor-allocated texts.
-pub unsafe fn take_argv(argv: *mut *mut u8) -> Vec<std::ffi::CString> {
-    let mut words = Vec::new();
-    // SAFETY: The caller gives a NULL-terminated array of texts, or null, and it is not used after this.
-    unsafe {
-        while !argv.is_null() && !(*argv.add(words.len())).is_null() {
-            words.push(core::ffi::CStr::from_ptr((*argv.add(words.len())).cast()).to_owned());
-        }
-        reovim_shell_free_argv(argv);
-    }
-    words
+/// A word for a process: `bytes` up to the first NUL.
+pub fn word(bytes: &[u8]) -> std::ffi::CString {
+    let text = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
+    std::ffi::CString::new(text).unwrap_or_default()
 }
 
 pub extern "C" fn reovim_text_gettext(message: *const u8) -> *const u8 {

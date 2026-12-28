@@ -11,7 +11,6 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-pub(super) use crate::filesystem::descriptors::os_write;
 pub(super) use crate::upcalls_l6_grid::{
     reovim_upcall_l6g_terminal_buf as terminal_buf,
     reovim_upcall_l6g_terminal_close as terminal_close,
@@ -72,6 +71,12 @@ pub(super) fn console_noop(_op: i32, _arg: isize) -> isize {
     0
 }
 
+/// Writes `bytes` to the descriptor `fd` and says how many of them went out.
+pub(super) fn write_all(fd: i32, bytes: &[u8]) -> usize {
+    let written = crate::filesystem::descriptors::reovim_os_write(fd, bytes, false);
+    written.max(0) as usize
+}
+
 pub(super) enum ChannelError<'a> {
     PtyDetach,
     JobSpawn { name: Option<&'a CStr>, errno: i32 },
@@ -116,5 +121,12 @@ pub(super) fn log_accept_error(error: i32) {
 // Exported for plugin `ffi.cdef` callers (fzf-lua).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
-    super::close(id, part, error)
+    let closed = super::close(id, part);
+    if let Err(message) = closed {
+        // SAFETY: `error` is null or writable. The message lives as long as the program.
+        if let Some(error) = unsafe { error.as_mut() } {
+            *error = message.as_ptr().cast();
+        }
+    }
+    closed.is_ok()
 }

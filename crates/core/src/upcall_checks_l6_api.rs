@@ -99,10 +99,8 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect,
     (u64, *mut u8, E)
 );
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect,
-    (u64, E, bool)
-);
+const _: fn(u64, Option<&mut reovim_state::script::api_object::ApiError>, bool) =
+    reovim_state::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect;
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data,
     (u64)

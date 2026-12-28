@@ -202,7 +202,9 @@ mod upcall_exports {
     use crate::event::rpc_channel as rpc;
     use crate::script::api_object::{ApiArray as Array, ApiDict, ApiError as Error};
     use crate::script::api_own::ApiOwned;
-    use crate::value::{Dict, abi_types::CallbackReader as Reader};
+    use crate::value::abi_types::{CallbackReader as Reader, ChannelFacts, JobRequest};
+    use crate::value::owned::OwnedDict;
+    use reovim_base::terminal_id::TerminalId;
 
     macro_rules! safe_export {
         (safe $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
@@ -221,23 +223,66 @@ mod upcall_exports {
 
     safe_export!(safe reovim_upcall_ev_ch_init, ch::init, ());
     safe_export!(safe reovim_upcall_ev_ch_teardown, ch::teardown, ());
-    safe_export!(safe reovim_upcall_ev_ch_alloc, ch::alloc, (kind: i32) -> *mut c_void);
-    #[unsafe(export_name = "reovim_upcall_ev_ch_find_native")]
-    pub extern "C-unwind" fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void {
-        ch::find(id)
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_incref_native(id: u64) -> bool {
+        ch::incref(id)
     }
-    #[unsafe(export_name = "reovim_upcall_ev_ch_for_each_native")]
-    pub extern "C-unwind" fn reovim_upcall_ev_ch_for_each_native(
-        cb: extern "C" fn(*mut c_void, *mut c_void),
-        ctx: *mut c_void,
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_decref_native(id: u64) {
+        ch::decref_id(id);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_facts(id: u64) -> Option<ChannelFacts> {
+        ch::facts(id)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_for_each_callback(
+        visit: &mut dyn FnMut(&Callback, Option<&OwnedDict>),
     ) {
-        ch::for_each(cb, ctx);
+        ch::for_each_callback(visit);
     }
-    safe_export!(reovim_upcall_ev_ch_incref_native, ch::incref, (c: *mut c_void));
-    safe_export!(reovim_upcall_ev_ch_decref_native, ch::decref, (c: *mut c_void));
-    safe_export!(reovim_upcall_ev_ch_close_native, ch::close, (id: u64, part: i32, error: *mut *const u8) -> bool);
-    safe_export!(reovim_upcall_ev_ch_reader_free_native, ch::reader_free, (r: *mut Reader));
-    safe_export!(reovim_upcall_ev_ch_create_event_native, ch::create_event, (c: *mut c_void, source: *const u8));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_open_internal(callback: i32) -> u64 {
+        ch::open_internal(callback)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_internal_input(id: u64) -> Option<i32> {
+        ch::internal_input(id)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_set_terminal(id: u64, term: TerminalId) {
+        ch::set_terminal(id, term);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_terminal_closed(id: u64) {
+        ch::terminal_closed(id);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_set_detach(id: u64, detach: bool) -> bool {
+        ch::set_detach(id, detach)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_close_native(
+        id: u64,
+        part: i32,
+    ) -> Result<(), &'static core::ffi::CStr> {
+        ch::close(id, part)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_create_event_native(id: u64) {
+        ch::create_event(id);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_send_native(
+        id: u64,
+        bytes: &[u8],
+    ) -> Result<usize, &'static core::ffi::CStr> {
+        ch::send(id, bytes)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_job_start_native(job: JobRequest) -> Result<u64, i64> {
+        ch::job_start(job)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ch_terminal_alloc_native(
         buffer: reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -246,8 +291,6 @@ mod upcall_exports {
         ch::terminal_alloc(buffer, channel);
     }
     safe_export!(safe reovim_upcall_ev_ch_job_running_native, ch::job_running, (id: u64) -> bool);
-    safe_export!(reovim_upcall_ev_ch_send_native, ch::send, (id: u64, data: *mut u8, len: usize, owned: bool, error: *mut *const u8) -> usize);
-    safe_export!(reovim_upcall_ev_ch_job_start_native, ch::job_start, (argv: *mut *mut u8, exepath: *const u8, out: Reader, err: Reader, on_exit: Callback, pty: bool, rpc_mode: bool, overlapped: bool, detach: bool, stdin: i32, cwd: *const u8, width: u16, height: u16, env: *mut Dict, status: *mut i64) -> *mut c_void);
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ch_from_stdio_native(
         rpc_mode: bool,
@@ -269,7 +312,7 @@ mod upcall_exports {
     }
 
     safe_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
-    safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: *mut Error) -> ApiObject);
+    safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: &mut Error) -> ApiObject);
     /// The bytes are given away here, so the Rust ABI is used.
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<Vec<u8>>) -> bool {

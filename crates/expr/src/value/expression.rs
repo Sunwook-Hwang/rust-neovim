@@ -2956,10 +2956,6 @@ mod safe_helper_tests {
         assert_eq!(byte_ga.itemsize, 1);
         assert_eq!(byte_ga.growsize, 80);
         assert!(byte_ga.data.is_null());
-
-        let cb_reader = super::evaluator::empty_callback_reader();
-        assert_eq!(cb_reader.buffer.itemsize, 0);
-        assert_eq!(cb_reader.buffer.growsize, 0);
     }
 
     #[test]

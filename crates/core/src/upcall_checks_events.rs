@@ -11,7 +11,10 @@ use reovim_state::script::api_object::{
 };
 use reovim_state::value::{
     Callback,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
+    abi_types::{
+        AutoCommandSave, CallbackReader as Reader, ChannelFacts, Commands, Exarg, JobRequest,
+    },
+    owned::OwnedDict,
 };
 
 macro_rules! check_upcall_ev {
@@ -116,28 +119,27 @@ check_upcall_ev!(reovim_upcall_ev_ac_dump_fire_stats, ());
 // --- F4: event/{channel,rpc_channel} ---
 check_upcall_ev!(reovim_upcall_ev_ch_init, ());
 check_upcall_ev!(reovim_upcall_ev_ch_teardown, ());
-check_upcall_ev!(reovim_upcall_ev_ch_alloc, (i32) -> *mut c_void);
-check_upcall_ev!(reovim_upcall_ev_ch_find_native, (u64) -> *mut c_void);
-check_upcall_ev!(
-    reovim_upcall_ev_ch_for_each_native,
-    (extern "C" fn(*mut c_void, *mut c_void), *mut c_void)
-);
-check_upcall_ev!(reovim_upcall_ev_ch_incref_native, (*mut c_void));
-check_upcall_ev!(reovim_upcall_ev_ch_decref_native, (*mut c_void));
-check_upcall_ev!(reovim_upcall_ev_ch_close_native, (u64, i32, *mut *const u8) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ch_reader_free_native, (*mut Reader));
-check_upcall_ev!(
-    reovim_upcall_ev_ch_create_event_native,
-    (*mut c_void, *const u8)
-);
 const _: fn(LiveBufferMut<'_>, u64) =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_terminal_alloc_native;
 check_upcall_ev!(reovim_upcall_ev_ch_job_running_native, (u64) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ch_send_native, (u64, *mut u8, usize, bool, *mut *const u8) -> usize);
-check_upcall_ev!(
-    reovim_upcall_ev_ch_job_start_native,
-    (*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void
-);
+const _: fn(u64) -> bool = reovim_state::upcalls_events::reovim_upcall_ev_ch_incref_native;
+const _: fn(u64) = reovim_state::upcalls_events::reovim_upcall_ev_ch_decref_native;
+const _: fn(u64) -> Option<ChannelFacts> = reovim_state::upcalls_events::reovim_upcall_ev_ch_facts;
+const _: fn(&mut dyn FnMut(&Callback, Option<&OwnedDict>)) =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_for_each_callback;
+const _: fn(i32) -> u64 = reovim_state::upcalls_events::reovim_upcall_ev_ch_open_internal;
+const _: fn(u64) -> Option<i32> = reovim_state::upcalls_events::reovim_upcall_ev_ch_internal_input;
+const _: fn(u64, reovim_base::terminal_id::TerminalId) =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_set_terminal;
+const _: fn(u64) = reovim_state::upcalls_events::reovim_upcall_ev_ch_terminal_closed;
+const _: fn(u64, bool) -> bool = reovim_state::upcalls_events::reovim_upcall_ev_ch_set_detach;
+const _: fn(u64, i32) -> Result<(), &'static core::ffi::CStr> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_close_native;
+const _: fn(u64) = reovim_state::upcalls_events::reovim_upcall_ev_ch_create_event_native;
+const _: fn(u64, &[u8]) -> Result<usize, &'static core::ffi::CStr> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_send_native;
+const _: fn(JobRequest) -> Result<u64, i64> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ch_job_start_native;
 const _: fn(bool, Reader) -> Result<u64, &'static core::ffi::CStr> =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_from_stdio_native;
 check_upcall_ev!(reovim_upcall_ev_ch_info_native, (u64, Option<&mut Arena>) -> ApiDict);
@@ -145,7 +147,7 @@ check_upcall_ev!(reovim_upcall_ev_ch_all_info_native, (Option<&mut Arena>) -> Ar
 const _: fn(bool, &core::ffi::CStr, bool, Reader, i32) -> Result<u64, &'static core::ffi::CStr> =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_connect;
 check_upcall_ev!(reovim_upcall_ev_rpc_send_event, (u64, *const u8, Array) -> bool);
-check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject);
+check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, &mut Error) -> ApiObject);
 const _: fn(u64, std::rc::Rc<Vec<u8>>) -> bool =
     reovim_state::upcalls_events::reovim_upcall_ev_rpc_write_raw;
 const _: fn(u64, reovim_state::script::api_own::ApiOwned<ApiDict>) =

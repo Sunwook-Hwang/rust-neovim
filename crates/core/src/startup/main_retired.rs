@@ -74,32 +74,6 @@ pub(super) fn argv0() -> Option<&'static CStr> {
 
 use crate::options::GivenValue;
 
-const _: () = assert!(core::mem::size_of::<CallbackReader>() == 64);
-const _: () = assert!(
-    core::mem::offset_of!(CallbackReader, buffer)
-        + core::mem::offset_of!(crate::garray::GArray, growsize)
-        == 36
-);
-
-/// `CALLBACK_READER_INIT` (`channel_defs.h`); `GA_EMPTY_INIT_VALUE` is `{0, 0, 0, 1, NULL}`.
-fn callback_reader_init() -> CallbackReader {
-    CallbackReader {
-        callback: crate::value::Callback::None,
-        dict: crate::value::DictHandle::new(ptr::null_mut()),
-        buffer: crate::garray::GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 1,
-            data: ptr::null_mut(),
-        },
-        eof: false,
-        buffered: false,
-        forward_error: false,
-        kind: ptr::null(),
-    }
-}
-
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_isatty as os_isatty;
 pub(super) fn diffopt_horizontal() -> bool {
     crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal()
@@ -268,7 +242,7 @@ pub(super) fn startup_connect(
         tcp,
         address,
         rpc,
-        callback_reader_init(),
+        CallbackReader::default(),
         timeout,
     )
 }
@@ -370,7 +344,7 @@ pub(super) fn entry_stderr_text(message: &CStr) {
 }
 
 pub(super) fn entry_stdio_channel() -> bool {
-    crate::event::channel::retired::channel_from_stdio(true, callback_reader_init()).is_ok()
+    crate::event::channel::retired::channel_from_stdio(true, CallbackReader::default()).is_ok()
 }
 
 pub(super) fn entry_has_files() -> bool {
@@ -620,22 +594,6 @@ pub(crate) fn exit_stderr(message: &CStr) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn callback_reader_init_matches_empty_garray_layout() {
-        let reader = callback_reader_init();
-        assert!(reader.callback.is_none());
-        assert!(reader.dict.ptr().is_null());
-        assert_eq!(reader.buffer.len, 0);
-        assert_eq!(reader.buffer.maxlen, 0);
-        assert_eq!(reader.buffer.itemsize, 0);
-        assert_eq!(reader.buffer.growsize, 1);
-        assert!(reader.buffer.data.is_null());
-        assert!(!reader.eof);
-        assert!(!reader.buffered);
-        assert!(!reader.forward_error);
-        assert!(reader.kind.is_null());
-    }
 
     #[test]
     fn optval_builders_and_scan_helpers() {

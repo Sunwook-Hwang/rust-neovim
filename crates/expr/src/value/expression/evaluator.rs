@@ -3026,20 +3026,6 @@ pub struct Position {
     added: i32,
 }
 
-/// Safe `const` empty [`CallbackReader`] (replaces `MaybeUninit::<CallbackReader>::zeroed()`).
-#[inline]
-pub(super) const fn empty_callback_reader() -> crate::value::abi_types::CallbackReader {
-    crate::value::abi_types::CallbackReader {
-        callback: empty_callback(),
-        dict: crate::value::DictHandle::new(ptr::null_mut()),
-        buffer: crate::value::expression::empty_zeroed_garray(),
-        eof: false,
-        buffered: false,
-        forward_error: false,
-        kind: ptr::null(),
-    }
-}
-
 /// Safe `const` empty [`ApiObject`] (replaces `MaybeUninit::<ApiObject>::uninit()`).
 #[inline]
 pub(super) const fn empty_api_object() -> crate::decoration::ApiObject {

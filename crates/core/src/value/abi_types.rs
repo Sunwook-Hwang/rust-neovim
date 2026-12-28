@@ -188,18 +188,22 @@ pub struct UpdateCallbacks {
 
 pub use reovim_base::screen_grid::{GridView, ScreenGrid};
 
-/// The job of a terminal: its size, and what the terminal calls with `data`.
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// What a terminal tells its job. The channel of the job may close, or go, in each of these.
+pub trait TerminalJob {
+    fn pause(&self, _pause: bool) {}
+    fn write(&self, bytes: &[u8]);
+    fn resize(&self, _width: u16, _height: u16) {}
+    fn resume(&self) {}
+    /// The terminal ends, and calls nothing here after this.
+    fn close(&self);
+}
+
+/// The job of a terminal and the size of the terminal.
+#[derive(Clone)]
 pub struct TerminalOptions {
-    pub data: *mut c_void,
+    pub job: std::rc::Rc<dyn TerminalJob>,
     pub width: u16,
     pub height: u16,
-    pub pause: unsafe extern "C" fn(bool, *mut c_void),
-    pub write: unsafe extern "C" fn(*const u8, usize, *mut c_void),
-    pub resize: unsafe extern "C" fn(u16, u16, *mut c_void),
-    pub resume: unsafe extern "C" fn(*mut c_void),
-    pub close: unsafe extern "C" fn(*mut c_void),
     pub force_crlf: bool,
 }
 
@@ -400,15 +404,57 @@ pub struct AutoCommandSave {
     pub prompt: i32,
 }
 
-#[repr(C)]
+/// What reads the output of a channel: a callback, or a dictionary that gets all of it at the end.
+#[derive(Debug, Default)]
 pub struct CallbackReader {
-    pub callback: crate::value::Callback,
-    pub dict: crate::value::DictHandle,
-    pub buffer: crate::garray::GArray,
-    pub eof: bool,
+    pub callback: crate::option_callbacks::HeldCallback,
+    pub dict: Option<crate::value::owned::OwnedDict>,
     pub buffered: bool,
     pub forward_error: bool,
-    pub kind: *const u8,
+}
+
+/// Where the bytes of a channel go to and come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelKind {
+    Job,
+    Socket,
+    Stdio,
+    Stderr,
+    Internal,
+}
+
+/// What a channel is at this moment.
+#[derive(Clone, Copy)]
+pub struct ChannelFacts {
+    pub kind: ChannelKind,
+    /// The process of a job.
+    pub process: Option<crate::event::proc::ProcId>,
+    pub events: Option<crate::event::multiqueue::Queue>,
+    pub is_rpc: bool,
+    pub term: Option<reovim_base::terminal_id::TerminalId>,
+}
+
+/// A job for a new channel.
+#[derive(Debug, Default)]
+pub struct JobRequest {
+    pub argv: Vec<std::ffi::CString>,
+    /// The program, when it is not the first word.
+    pub exepath: Option<std::ffi::CString>,
+    pub out: CallbackReader,
+    pub err: CallbackReader,
+    pub on_exit: crate::option_callbacks::HeldCallback,
+    pub pty: bool,
+    pub rpc: bool,
+    pub overlapped: bool,
+    pub detach: bool,
+    /// The job gets no pipe for its input.
+    pub no_input: bool,
+    pub cwd: Option<std::ffi::CString>,
+    /// The size of a pseudo terminal; 0 takes the usual one.
+    pub width: u16,
+    pub height: u16,
+    /// `None` for the environment of the editor.
+    pub env: Option<crate::value::owned::OwnedDict>,
 }
 
 #[repr(C)]

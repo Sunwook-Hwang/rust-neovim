@@ -73,11 +73,6 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
         items: items.as_mut_ptr(),
     }
 }
-
-fn channel_id(channel: *mut c_void) -> u64 {
-    // SAFETY: Caller supplies a live `Channel*` (`id: u64` at offset 0) on the editor main thread.
-    unsafe { *channel.cast::<u64>() }
-}
 fn error() -> ApiError {
     ApiError {
         kind: -1,
@@ -141,14 +136,12 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
         let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
         let executable = super::ex_docmd_retired::reovim_command_restart_executable();
         let list = super::ex_docmd_retired::reovim_command_restart_argv();
-        let argc = (*list).items.len();
-        let argv = reovim_xcalloc(argc + 3, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
-        let mut count = 0;
+        let mut argv: Vec<CString> = Vec::new();
         let mut listen = ptr::null();
         let mut at = 0;
         while let Some(value) = (*list).items.get(at) {
             let arg = super::ex_docmd_retired::tv_get_string(value);
-            let kind = if count == 0 {
+            let kind = if argv.is_empty() {
                 0
             } else {
                 match CStr::from_ptr(arg.cast()).to_bytes() {
@@ -194,14 +187,11 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 }
             }
             if kind != 5 {
-                *argv.add(count) = reovim_xstrdup(arg);
-                count += 1;
-                if count == 1 {
-                    *argv.add(count) = reovim_xstrdup(c"--embed".as_ptr().cast());
-                    count += 1;
+                argv.push(CStr::from_ptr(arg.cast()).to_owned());
+                if argv.len() == 1 {
+                    argv.push(c"--embed".to_owned());
                     if no_ui {
-                        *argv.add(count) = reovim_xstrdup(c"--headless".as_ptr().cast());
-                        count += 1;
+                        argv.push(c"--headless".to_owned());
                     }
                 }
             }
@@ -227,28 +217,24 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             !listen.is_null()
                 && super::ex_docmd_retired::server_stop(CStr::from_ptr(listen.cast()), true)
         };
-        let environment = super::ex_docmd_retired::reovim_command_restart_environment();
-        let variables = &mut *environment.cast::<crate::value::Dict>();
+        let mut variables = super::ex_docmd_retired::reovim_command_restart_environment();
         variables.add_text(b"__NVIM_STARTREASON", Some(reason));
         if cfg!(windows) {
             variables.add_bytes(b"__NVIM_RESTART_ALLOC_CONSOLE", b"1");
         }
-        let mut status: i64 = 0;
         let channel = super::ex_docmd_retired::reovim_command_restart_job(
             argv,
-            executable.as_ptr().cast(),
-            environment,
+            executable,
+            variables,
             !cfg!(windows),
-            &raw mut status,
         );
-        if channel.is_null() {
-            restart_error(1, FormatArg::from_ptr(ptr::null()));
-        } else {
+        if let Some(channel) = channel {
+            let process = crate::event::channel::facts(channel).and_then(|job| job.process);
             let mut arena = crate::allocation::Arena::new();
             'handoff: {
                 let mut detach = [boolean(true)];
                 super::ex_docmd_retired::rpc_send_call(
-                    channel_id(channel),
+                    channel,
                     c"nvim__chan_set_detach".as_ptr().cast(),
                     array(&mut detach),
                     &mut arena,
@@ -286,7 +272,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                         },
                     ];
                     super::ex_docmd_retired::rpc_send_call(
-                        channel_id(channel),
+                        channel,
                         c"nvim_create_autocmd".as_ptr().cast(),
                         array(&mut args),
                         &mut arena,
@@ -298,7 +284,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 }
                 let mut args = [object_from_str(string_cstr(c"servername"))];
                 let result = super::ex_docmd_retired::rpc_send_call(
-                    channel_id(channel),
+                    channel,
                     c"nvim_get_vvar".as_ptr().cast(),
                     array(&mut args),
                     &mut arena,
@@ -336,7 +322,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                         },
                     ];
                     super::ex_docmd_retired::rpc_send_call(
-                        channel_id(channel),
+                        channel,
                         c"nvim_exec_lua".as_ptr().cast(),
                         array(&mut args),
                         &mut arena,
@@ -384,7 +370,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             if !cfg!(windows) {
                 let mut args = [object_from_str(string_cstr(c"chanclose(v:stderr)"))];
                 super::ex_docmd_retired::rpc_send_call(
-                    channel_id(channel),
+                    channel,
                     c"nvim_eval".as_ptr().cast(),
                     array(&mut args),
                     &mut arena,
@@ -392,15 +378,12 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 );
                 api_clear_error(&mut err);
             }
-            let process = channel
-                .cast::<u8>()
-                .add(crate::event::channel_facade::PROCESS)
-                .cast::<Option<crate::event::proc::ProcId>>()
-                .read();
             crate::event::proc::stop(process);
             if crate::event::proc::wait(process, -1, None) < 0 {
                 restart_error(3, FormatArg::from_ptr(ptr::null()));
             }
+        } else {
+            restart_error(1, FormatArg::from_ptr(ptr::null()));
         }
         if stopped
             && super::ex_docmd_retired::server_start(Some(CStr::from_ptr(listen.cast()))) != 0

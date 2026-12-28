@@ -164,28 +164,6 @@ fn empty_key_highlight() -> KeyHighlight {
     KeyHighlight::default()
 }
 
-pub(crate) const fn empty_callback() -> crate::value::Callback {
-    crate::value::Callback::None
-}
-
-pub(crate) const fn empty_callback_reader() -> crate::value::expression::evaluator::CallbackReader {
-    crate::value::expression::evaluator::CallbackReader {
-        callback: empty_callback(),
-        dict: crate::value::DictHandle::new(ptr::null_mut()),
-        buffer: crate::garray::GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
-        },
-        eof: false,
-        buffered: false,
-        forward_error: false,
-        kind: ptr::null(),
-    }
-}
-
 fn push_pair(pairs: &mut [ApiPair], size: &mut usize, key: &'static CStr, value: ApiObject) {
     pairs[*size] = ApiPair {
         key: ApiString {
@@ -310,19 +288,11 @@ pub fn reovim_ui_client_start_server(exepath: &CStr, args: &[CString]) -> u64 {
     let Some((name, rest)) = args.split_first() else {
         return 0;
     };
-    let mut owned: Vec<*mut u8> = core::iter::once(name.to_bytes())
-        .chain([b"--embed".as_slice()])
-        .chain(rest.iter().map(|arg| arg.to_bytes()))
-        .map(crate::value::duplicate_bytes)
+    let argv = core::iter::once(name.clone())
+        .chain([c"--embed".to_owned()])
+        .chain(rest.iter().cloned())
         .collect();
-    owned.push(ptr::null_mut());
-    // SAFETY: the job takes over the array and its texts, which come from the allocator of the editor.
-    let channel = unsafe {
-        let list = reovim_base::allocation::ops::malloc(core::mem::size_of_val(&owned[..]))
-            .cast::<*mut u8>();
-        ptr::copy_nonoverlapping(owned.as_ptr(), list, owned.len());
-        retired::reovim_ui_client_start_job(list, exepath.as_ptr().cast())
-    };
+    let channel = retired::reovim_ui_client_start_job(argv, exepath.to_owned());
     if channel == 0 {
         return 0;
     }
@@ -392,7 +362,7 @@ fn connect_to(address: &[u8]) -> Result<u64, &'static CStr> {
         crate::event::socket::is_tcp_address(address),
         &CString::new(address).unwrap_or_default(),
         true,
-        empty_callback_reader(),
+        Default::default(),
         50,
     )
 }
@@ -613,10 +583,5 @@ mod tests {
         assert_eq!(key.present, 0);
         assert!(!key.bold);
         assert!(key.url.data.is_null());
-
-        let reader = super::empty_callback_reader();
-        assert!(reader.callback.is_none());
-        assert!(reader.dict.ptr().is_null());
-        assert!(!reader.eof);
     }
 }

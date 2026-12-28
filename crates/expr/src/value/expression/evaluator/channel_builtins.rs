@@ -1,31 +1,16 @@
 //! Channel builtin argument control uses Rust value serialization and job lookup.
 use super::*;
+use crate::event::channel::{self, CallbackReader, ChannelHold, ChannelKind};
 use crate::event::{
     loop_state::{main_events, root_of_loop, run_waiting},
     multiqueue::Queue,
 };
 use crate::message::output::set_print_callback;
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
-use reovim_state::event::proc::{self, ProcId};
+use reovim_state::event::proc;
 
 const UNIX: bool = cfg!(unix);
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
-/// `kChannelStreamProc`.
-const STREAM_PROC: i32 = 0;
-
-/// `offsetof(Channel, id)`.
-const CHAN_ID_OFFSET: usize = reovim_state::event::channel_facade::ID;
-/// `offsetof(Channel, events)`.
-const CHAN_EVENTS_OFFSET: usize = reovim_state::event::channel_facade::EVENTS;
-/// `offsetof(Channel, streamtype)`.
-const CHAN_STREAMTYPE_OFFSET: usize = reovim_state::event::channel_facade::KIND;
-/// `offsetof(Channel, stream.proc)` / `offsetof(Channel, stream.pty)`.
-const CHAN_PROC_OFFSET: usize = reovim_state::event::channel_facade::PROCESS;
-/// `offsetof(Channel, is_rpc)`.
-const CHAN_IS_RPC_OFFSET: usize = reovim_state::event::channel_facade::IS_RPC;
-/// `offsetof(Channel, term)`.
-const CHAN_TERM_OFFSET: usize = reovim_state::event::channel_facade::TERM;
-
 /// Typed channel stream selector for `chanclose()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChannelStream {
@@ -77,20 +62,6 @@ impl SocketMode {
 }
 
 #[inline]
-/// The process of a job channel.
-///
-/// # Safety
-/// `channel` is a live job channel.
-unsafe fn process_of(channel: *mut u8) -> Option<ProcId> {
-    // SAFETY: Such a channel holds the id of its process there.
-    unsafe { *chan_field::<Option<ProcId>>(channel, CHAN_PROC_OFFSET) }
-}
-
-fn chan_field<T>(channel: *mut u8, offset: usize) -> *mut T {
-    channel.wrapping_add(offset).cast()
-}
-
-#[inline]
 fn init_num_ret(ret: &mut Value, is_secure: bool) -> bool {
     ValueMut::from_value(ret).set_number(0);
     !is_secure
@@ -128,18 +99,11 @@ pub fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
             parsed.part_id()
         }
     };
-    let mut error = ptr::null();
-    // SAFETY: `chan_id` and `part` are validated; `error` is a valid out-pointer on the main thread.
-    let (res, err_msg) = unsafe {
-        let res =
-            funcs_retired::native::reovim_channel_close_native(chan_id as u64, part, &mut error);
-        let err_msg = (!res && !error.is_null()).then(|| CStr::from_ptr(error.cast()));
-        (res, err_msg)
-    };
-    if let Some(msg) = err_msg {
-        safe_tv::emit_error(msg);
+    let closed = funcs_retired::native::reovim_channel_close_native(chan_id as u64, part);
+    if let Err(message) = closed {
+        safe_tv::emit_error(message);
     }
-    ValueMut::from_value(ret).set_number(i64::from(res));
+    ValueMut::from_value(ret).set_number(i64::from(closed.is_ok()));
 }
 
 pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
@@ -159,34 +123,19 @@ pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
     if matches!(blob_slice, Some(b) if b.is_empty()) {
         return;
     }
-    let mut error = ptr::null();
-    // SAFETY: `id`, `arg1`, and `error` are valid on the editor main thread; `data` points to `len` readable bytes.
-    let (written, err_msg) = unsafe {
-        let (data, len, owned) = if let Some(bytes) = blob_slice {
-            (bytes.as_ptr().cast_mut(), bytes.len(), false)
-        } else {
-            let crlf = if UNIX {
-                false
-            } else {
-                let channel = funcs_retired::native::reovim_channel_find_native(id).cast::<u8>();
-                !channel.is_null()
-                    && !(*chan_field::<*mut c_void>(channel, CHAN_TERM_OFFSET)).is_null()
-            };
-            let mut len = 0isize;
-            let input = system::reovim_system_save_string(arg1, &mut len, false, crlf);
-            if input.is_null() {
-                return;
-            }
-            (input, len as usize, true)
+    let sent = if let Some(bytes) = blob_slice {
+        funcs_retired::native::reovim_channel_send_native(id, bytes)
+    } else {
+        let crlf = !UNIX && channel::facts(id).is_some_and(|channel| channel.term.is_some());
+        let system::SystemInput::Text(input) = system::reovim_system_save_string(arg1, false, crlf)
+        else {
+            return;
         };
-        let written =
-            funcs_retired::native::reovim_channel_send_native(id, data, len, owned, &mut error);
-        let err_msg = (!error.is_null()).then(|| CStr::from_ptr(error.cast()));
-        (written, err_msg)
+        funcs_retired::native::reovim_channel_send_native(id, &input)
     };
-    ValueMut::from_value(ret).set_number(written as i64);
-    if let Some(msg) = err_msg {
-        safe_tv::emit_error(msg);
+    ValueMut::from_value(ret).set_number(sent.unwrap_or(0) as i64);
+    if let Err(message) = sent {
+        safe_tv::emit_error(message);
     }
 }
 
@@ -201,13 +150,10 @@ pub fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    let channel = system::reovim_system_find_job(id as u64, true);
-    if channel.is_null() {
+    let Some(channel) = system::reovim_system_find_job(id as u64, true) else {
         return;
-    }
-    // SAFETY: Non-null `channel` returned by `reovim_system_find_job` points to a live process `Channel`.
-    let process = unsafe { process_of(channel) };
-    ValueMut::from_value(ret).set_number(i64::from(proc::pid(process)));
+    };
+    ValueMut::from_value(ret).set_number(i64::from(proc::pid(channel.process)));
 }
 
 pub fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
@@ -226,13 +172,10 @@ pub fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    let channel = system::reovim_system_find_job(id as u64, true);
-    if channel.is_null() {
+    let Some(channel) = system::reovim_system_find_job(id as u64, true) else {
         return;
-    }
-    // SAFETY: Non-null `channel` returned by `reovim_system_find_job` has an initialized `stream.proc`.
-    let process = unsafe { process_of(channel) };
-    let resized = proc::with_pty(process, |pty| pty.resize(cols as u16, rows as u16));
+    };
+    let resized = proc::with_pty(channel.process, |pty| pty.resize(cols as u16, rows as u16));
     if resized.is_none() {
         safe_tv::emit_error(c"E904: channel is not a pty");
         return;
@@ -251,26 +194,19 @@ pub fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    let channel = system::reovim_system_find_job(id as u64, false);
-    if channel.is_null() {
+    let Some(channel) = system::reovim_system_find_job(id as u64, false) else {
         return;
-    }
-    let mut error = ptr::null();
-    // SAFETY: Non-null `channel` returned by `reovim_system_find_job` is live on the main thread.
-    let err_msg = unsafe {
-        if *chan_field::<bool>(channel, CHAN_IS_RPC_OFFSET) {
-            funcs_retired::native::reovim_channel_close_native(
-                *chan_field::<u64>(channel, CHAN_ID_OFFSET),
-                ChannelStream::Rpc.part_id(),
-                &mut error,
-            );
-        }
-        proc::stop(process_of(channel));
-        (!error.is_null()).then(|| CStr::from_ptr(error.cast()))
     };
+    let closed = if channel.is_rpc {
+        let part = ChannelStream::Rpc.part_id();
+        funcs_retired::native::reovim_channel_close_native(id as u64, part)
+    } else {
+        Ok(())
+    };
+    proc::stop(channel.process);
     ValueMut::from_value(ret).set_number(1);
-    if let Some(msg) = err_msg {
-        safe_tv::emit_error(msg);
+    if let Err(message) = closed {
+        safe_tv::emit_error(message);
     }
 }
 
@@ -296,24 +232,22 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     };
     let mut addressbuf = [0u8; 65];
     let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
-    let opts = args.get(2).map_or(ptr::null_mut(), Value::dict_ptr);
-    let mut reader = empty_callback_reader();
-    // SAFETY: `address` is NUL-terminated; `opts` is null or a live `Dict` on the main thread.
-    let opened = unsafe {
-        let mut rpc = false;
-        if let Some(dict) = opts.as_mut() {
-            rpc = dict.number(b"rpc").unwrap_or(0) != 0;
-            let Some(on_data) = dict.callback(b"on_data") else {
-                return;
-            };
-            reader.callback = on_data;
-            reader.buffered = dict.number(b"data_buffered").unwrap_or(0) != 0;
-            if reader.buffered && reader.callback.is_none() {
-                reader.dict = crate::value::DictHandle::new(dict);
-            }
+    let mut reader = CallbackReader::default();
+    let mut rpc = false;
+    let mut options = args.get(2).and_then(Value::share_dict);
+    if let Some(dict) = options.as_deref_mut() {
+        rpc = dict.number(b"rpc").unwrap_or(0) != 0;
+        let Some(on_data) = dict.callback(b"on_data") else {
+            return;
+        };
+        reader.callback = on_data.into();
+        reader.buffered = dict.number(b"data_buffered").unwrap_or(0) != 0;
+        if reader.buffered && reader.callback.is_none() {
+            reader.dict = Some(OwnedDict::share(dict));
         }
-        funcs_retired::native::channel_connect(sock_mode.is_tcp(), address, rpc, reader, 50)
-    };
+    }
+    let opened =
+        funcs_retired::native::channel_connect(sock_mode.is_tcp(), address, rpc, reader, 50);
     if let Err(msg) = opened {
         safe_tv::emit_string_error(c"connection failed: %s", msg);
     }
@@ -325,29 +259,26 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    let mut reader = empty_callback_reader();
-    let opts = arg0.dict_ptr();
-    // SAFETY: `opts` (when non-null) is a live `Dict` on the main thread.
-    let opened = unsafe {
-        let mut rpc = false;
-        set_print_callback(Callback::None);
-        if let Some(dict) = opts.as_mut() {
-            rpc = dict.number(b"rpc").unwrap_or(0) != 0;
-            let Some(on_stdin) = dict.callback(b"on_stdin") else {
-                return;
-            };
-            reader.callback = on_stdin;
-            let Some(print) = dict.callback(b"on_print") else {
-                return;
-            };
-            set_print_callback(print);
-            reader.buffered = dict.number(b"stdin_buffered").unwrap_or(0) != 0;
-            if reader.buffered && reader.callback.is_none() {
-                reader.dict = crate::value::DictHandle::new(dict);
-            }
+    let mut reader = CallbackReader::default();
+    let mut rpc = false;
+    set_print_callback(Callback::None);
+    let mut options = arg0.share_dict();
+    if let Some(dict) = options.as_deref_mut() {
+        rpc = dict.number(b"rpc").unwrap_or(0) != 0;
+        let Some(on_stdin) = dict.callback(b"on_stdin") else {
+            return;
+        };
+        reader.callback = on_stdin.into();
+        let Some(print) = dict.callback(b"on_print") else {
+            return;
+        };
+        set_print_callback(print);
+        reader.buffered = dict.number(b"stdin_buffered").unwrap_or(0) != 0;
+        if reader.buffered && reader.callback.is_none() {
+            reader.dict = Some(OwnedDict::share(dict));
         }
-        funcs_retired::native::reovim_channel_from_stdio_native(rpc, reader)
-    };
+    }
+    let opened = funcs_retired::native::reovim_channel_from_stdio_native(rpc, reader);
     if let Err(msg) = opened {
         safe_tv::emit_string_error(c"E905: Couldn't open stdio channel: %s", msg);
     }
@@ -382,83 +313,76 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
             .map(|v| v.as_number().map(|n| n as u64))
             .collect()
     });
-    let mut jobs: Vec<*mut u8> = Vec::with_capacity(job_ids.len());
+    // Each job stays in the table of the channels until its status is read.
+    let mut jobs: Vec<Option<ChannelHold>> = Vec::with_capacity(job_ids.len());
     let queue = root_of_loop();
     let mut remaining = args
         .get(1)
         .and_then(|v| TypvalRef::from_ref(v).as_number())
         .filter(|&ms| ms >= 0)
         .map_or(-1, |ms| ms as i32);
-    // SAFETY: `list_arg` is a live `LIST`, and all channel/UI calls run on the main thread.
-    let statuses = unsafe {
-        for job_id in job_ids {
-            let channel = job_id.map_or(ptr::null_mut(), |id| {
-                funcs_retired::native::reovim_channel_find_native(id).cast::<u8>()
-            });
-            if channel.is_null()
-                || *chan_field::<i32>(channel, CHAN_STREAMTYPE_OFFSET) != STREAM_PROC
-            {
-                jobs.push(ptr::null_mut());
-            } else if !proc::is_running(process_of(channel)) {
-                proc::wait(process_of(channel), -1, None);
-                jobs.push(ptr::null_mut());
-            } else {
-                jobs.push(channel);
-                funcs_retired::native::reovim_channel_incref_native(channel.cast());
-                if proc::status(process_of(channel)) < 0 {
-                    let events = *chan_field::<Option<Queue>>(channel, CHAN_EVENTS_OFFSET);
-                    move_events(events, Some(queue));
-                }
-            }
-        }
-        let mut before = if remaining >= 0 {
-            funcs_retired::native::os_hrtime()
-        } else {
-            0
+    for job_id in job_ids {
+        let job = job_id.and_then(|id| Some((id, channel::facts(id)?)));
+        let Some((id, channel)) = job.filter(|(_, channel)| channel.kind == ChannelKind::Job)
+        else {
+            jobs.push(None);
+            continue;
         };
-        let busy = remaining != 0;
-        if busy {
-            funcs_retired::native::ui_busy_start();
-            funcs_retired::native::ui_flush();
+        if !proc::is_running(channel.process) {
+            proc::wait(channel.process, -1, None);
+            jobs.push(None);
+            continue;
         }
-        let mut i = 0usize;
-        while i < list_len(list_arg) {
-            if remaining == 0 {
+        jobs.push(ChannelHold::new(id));
+        if proc::status(channel.process) < 0 {
+            move_events(channel.events, Some(queue));
+        }
+    }
+    let process_of = |job: &ChannelHold| job.facts().and_then(|channel| channel.process);
+    let mut before = if remaining >= 0 {
+        funcs_retired::native::os_hrtime()
+    } else {
+        0
+    };
+    let busy = remaining != 0;
+    if busy {
+        funcs_retired::native::ui_busy_start();
+        funcs_retired::native::ui_flush();
+    }
+    let mut i = 0usize;
+    while i < list_len(list_arg) {
+        if remaining == 0 {
+            break;
+        }
+        if let Some(Some(job)) = jobs.get(i) {
+            if proc::wait(process_of(job), remaining, Some(queue)) < 0 {
                 break;
             }
-            let channel = jobs.get(i).copied().unwrap_or(ptr::null_mut());
-            if !channel.is_null() {
-                if proc::wait(process_of(channel), remaining, Some(queue)) < 0 {
-                    break;
-                }
-                if remaining > 0 {
-                    let now = funcs_retired::native::os_hrtime();
-                    remaining = 0
-                        .min(remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i32));
-                    before = now;
-                }
-            }
-            i += 1;
-        }
-        let final_len = list_len(list_arg);
-        let mut statuses = Vec::with_capacity(final_len);
-        for i in 0..final_len {
-            let channel = jobs.get(i).copied().unwrap_or(ptr::null_mut());
-            if channel.is_null() {
-                statuses.push(-3);
-            } else {
-                let events = *chan_field::<Option<Queue>>(channel, CHAN_EVENTS_OFFSET);
-                move_events(events, main_events());
-                statuses.push(i64::from(proc::status(process_of(channel))));
-                funcs_retired::native::reovim_channel_decref_native(channel.cast());
+            if remaining > 0 {
+                let now = funcs_retired::native::os_hrtime();
+                remaining =
+                    0.min(remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i32));
+                before = now;
             }
         }
-        queue.free();
-        if busy {
-            funcs_retired::native::ui_busy_stop();
-        }
-        statuses
-    };
+        i += 1;
+    }
+    let final_len = list_len(list_arg);
+    let mut statuses = Vec::with_capacity(final_len);
+    jobs.resize_with(final_len.max(jobs.len()), || None);
+    for job in jobs.into_iter().take(final_len) {
+        statuses.push(job.map_or(-3, |job| {
+            move_events(
+                job.facts().and_then(|channel| channel.events),
+                main_events(),
+            );
+            i64::from(proc::status(process_of(&job)))
+        }));
+    }
+    queue.free();
+    if busy {
+        funcs_retired::native::ui_busy_stop();
+    }
     let mut out = safe_tv::ListOut::alloc_ret(result, statuses.len() as isize);
     for status in statuses {
         out.push_number(status);
