@@ -12,16 +12,6 @@ use std::rc::Rc;
 
 pub const NO_REF: i32 = -2;
 
-pub unsafe fn clear_api_error(error: *mut ApiError) {
-    unsafe {
-        if (*error).kind == -1 {
-            return;
-        }
-        crate::allocation::reovim_xfree((*error).message.cast());
-        (*error).message = core::ptr::null_mut();
-        (*error).kind = -1;
-    }
-}
 /// A sign (flag 1) or a highlight of a mark.
 #[derive(Clone, Debug)]
 pub struct SignHighlight {

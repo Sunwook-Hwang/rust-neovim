@@ -331,17 +331,6 @@ pub const fn lent(text: &[u8]) -> ApiString {
         size: text.len(),
     }
 }
-pub unsafe fn borrowed(p: *const u8) -> ApiString {
-    if p.is_null() {
-        return empty_string();
-    }
-    // SAFETY: caller guarantees `p` is a valid NUL-terminated C string.
-    let size = unsafe { core::ffi::CStr::from_ptr(p.cast()) }.count_bytes();
-    ApiString {
-        data: p.cast_mut(),
-        size,
-    }
-}
 pub fn integer(n: i64) -> ApiObject {
     ApiObject {
         kind: 2,

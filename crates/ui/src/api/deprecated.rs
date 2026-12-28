@@ -381,75 +381,69 @@ local_options!(
     OptionPlace::Window
 );
 fn atomic(id: u64, calls: Array, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
-    // SAFETY: Caller supplies valid `calls` array and `a` arena on the main thread.
-    unsafe {
-        let mut results = Vec::with_capacity(calls.size);
-        let mut nested = Error {
-            kind: -1,
-            message: ptr::null_mut(),
+    let mut results = Vec::with_capacity(calls.size);
+    let mut nested = helpers::OwnedError::default();
+    let call_items = helpers::array_items(&calls);
+    let mut failed_idx = 0usize;
+    let mut scratch = None;
+    let mut malformed = false;
+    for (i, item) in call_items.iter().enumerate() {
+        failed_idx = i;
+        let Some(call) = helpers::expect_array(item, c"'calls' item", e) else {
+            malformed = true;
+            break;
         };
-        let call_items = helpers::array_items(&calls);
-        let mut failed_idx = 0usize;
-        let mut scratch = None;
-        let mut malformed = false;
-        for (i, item) in call_items.iter().enumerate() {
-            failed_idx = i;
-            let Some(call) = helpers::expect_array(item, c"'calls' item", e) else {
-                malformed = true;
-                break;
-            };
-            let [name, args] = helpers::array_items(call) else {
-                helpers::expect_cstr_bytes(e, c"'calls' item", b"2-item Array", None);
-                malformed = true;
-                break;
-            };
-            let Some(name) = helpers::expect_string(name, c"name", e) else {
-                malformed = true;
-                break;
-            };
-            let Some(args) = helpers::expect_array(args, c"call args", e) else {
-                malformed = true;
-                break;
-            };
-            let handler = dispatch::lookup(helpers::string_bytes(name), &mut nested);
-            if nested.kind != -1 {
-                break;
-            }
-            let result = handler.function.expect("resolved API handler")(
-                id,
-                args,
-                match a.as_deref_mut() {
-                    Some(arena) => arena,
-                    None => scratch.get_or_insert_with(ApiArena::new).arena_mut(),
-                },
-                &mut nested,
-            );
-            if nested.kind != -1 {
-                break;
-            }
-            results.push(helpers::copy_value(&result, a.as_deref_mut()));
-            if handler.allocated {
-                drop(helpers::OwnedObject::from_raw(result));
-            }
+        let [name, args] = helpers::array_items(call) else {
+            helpers::expect_cstr_bytes(e, c"'calls' item", b"2-item Array", None);
+            malformed = true;
+            break;
+        };
+        let Some(name) = helpers::expect_string(name, c"name", e) else {
+            malformed = true;
+            break;
+        };
+        let Some(args) = helpers::expect_array(args, c"call args", e) else {
+            malformed = true;
+            break;
+        };
+        let handler = dispatch::lookup(helpers::string_bytes(name), nested.slot());
+        if nested.has_error() {
+            break;
         }
-        let mut rv = Vec::with_capacity(2);
-        if !malformed {
-            rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &results)));
-            if nested.kind != -1 {
-                let text = CStr::from_ptr(nested.message.cast()).to_bytes();
-                let error = [
-                    integer(failed_idx as i64),
-                    integer(nested.kind as i64),
-                    string(helpers::arena_bytes(a.as_deref_mut(), text)),
-                ];
-                rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &error)));
-            } else {
-                rv.push(NIL);
-            }
+        let result = handler.function.expect("resolved API handler")(
+            id,
+            args,
+            match a.as_deref_mut() {
+                Some(arena) => arena,
+                None => scratch.get_or_insert_with(ApiArena::new).arena_mut(),
+            },
+            nested.slot(),
+        );
+        if nested.has_error() {
+            break;
         }
-        helpers::clear_error(&mut nested);
-        helpers::arena_array_of(a, &rv)
+        results.push(helpers::copy_value(&result, a.as_deref_mut()));
+        if handler.allocated {
+            // SAFETY: `handler.allocated` means the callee returned a heap-owned `Object`.
+            drop(unsafe { helpers::OwnedObject::from_raw(result) });
+        }
     }
+    let mut rv = Vec::with_capacity(2);
+    if !malformed {
+        rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &results)));
+        if nested.has_error() {
+            let text = nested.message().unwrap_or_default().to_bytes();
+            let error = [
+                integer(failed_idx as i64),
+                integer(nested.kind() as i64),
+                string(helpers::arena_bytes(a.as_deref_mut(), text)),
+            ];
+            rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &error)));
+        } else {
+            rv.push(NIL);
+        }
+    }
+    helpers::arena_array_of(a, &rv)
 }
 fn noop(_id: u64, _event: String) {}
 const LINE_BUFFER_STEADY_CAP: usize = 4096;

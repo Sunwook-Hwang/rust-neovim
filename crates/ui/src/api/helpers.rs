@@ -19,7 +19,7 @@ use crate::{
 };
 use core::{
     cell::Cell,
-    ffi::{CStr, VaList, c_void},
+    ffi::{CStr, c_void},
     mem, ptr,
 };
 use reovim_base::arena::TabpageId;
@@ -77,7 +77,7 @@ pub(crate) use crate::script::api_build::{
     lines_of, nil, pair, with_scratch_arena,
 };
 pub(crate) use crate::script::api_object::{
-    boolean, borrowed, dictionary, empty_dict, empty_string, integer, lent, string,
+    boolean, dictionary, empty_dict, empty_string, integer, lent, string,
 };
 pub use crate::script::api_own::clear_error;
 pub(crate) use crate::script::api_own::{
@@ -88,10 +88,6 @@ pub(crate) use crate::script::api_value::{
     ApiObjectKind, array_items, dict_pairs, string_bytes, string_contents, text_bytes,
     text_or_null, truncate_at_nul,
 };
-pub(crate) unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer.
-    unsafe { CStr::from_ptr(p.cast()).to_bytes() }
-}
 pub(crate) fn set_exception(err: &mut Error, message: &[u8]) {
     set_error(err, 0, message);
 }
@@ -1026,21 +1022,6 @@ pub(crate) fn sctx(id: u64) -> ScriptContext {
     ));
     old
 }
-unsafe fn set_formatted_error(err: &mut Error, kind: i32, fmt: *const u8, args: VaList<'_>) {
-    // SAFETY: Caller supplies a valid C printf format string and matching variadic arguments.
-    unsafe {
-        assert_ne!(kind, -1);
-        let n = vsnprintf(ptr::null_mut(), 0, fmt, args.clone());
-        assert!(n >= 0);
-        let size = (n as usize + 1).min(1024 * 1024);
-        err.message = allocation::reovim_xmalloc(size).cast();
-        vsnprintf(err.message, size, fmt, args);
-        err.kind = kind;
-    }
-}
-/// # Safety
-/// Pointer is NULL or a readable NUL-terminated borrowed string.
-pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
 pub use arena_dict as reovim_api_arena_dict;
 /// # Safety
 /// Host/current handle/error pointers follow the original Native API.
@@ -1068,7 +1049,6 @@ pub use copy_object as reovim_api_copy_object_native;
 // `api/private/helpers.c` is not compiled under REOVIM_RUST_CORE: its Host table, metadata
 // state and C entry points live here.
 static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
-use crate::ffi::libc_ext::vsnprintf;
 
 pub use copy_object as entry_copy_object;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
@@ -1085,26 +1065,12 @@ pub extern "C" fn entry_find_buffer_by_handle(id: i32, e: &mut Error) -> *mut c_
 pub extern "C" fn entry_find_window_by_handle(id: i32, e: &mut Error) -> *mut c_void {
     handle(id, HandleKind::Window, e)
 }
-/// # Safety
-/// Retains Neovim's `cstr_as_string` C entry point contract.
-pub use crate::script::api_object::borrowed as entry_cstr_as_string;
 /// Retains Neovim's `api_metadata_raw` entry point: the packed bytes are static.
 pub fn entry_api_metadata_raw() -> String {
     String {
         data: PACKED_API_METADATA.as_ptr().cast_mut(),
         size: PACKED_API_METADATA.len(),
     }
-}
-/// # Safety
-/// Retains Neovim's variadic `api_set_error` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_api_set_error(
-    err: *mut Error,
-    kind: i32,
-    format: *const u8,
-    args: ...
-) {
-    // SAFETY: Caller supplies writable `Error`, valid printf format string, and matching variadic args.
-    unsafe { set_formatted_error(&mut *err, kind, format, args) }
 }
 
 pub use clear_error as api_clear_error;

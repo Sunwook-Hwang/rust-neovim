@@ -115,8 +115,6 @@ fn boolean(b: bool) -> Object {
     }
 }
 
-use super::helpers::reovim_api_cstr_as_string as borrowed;
-
 const fn cstr_to_api_string(s: &CStr) -> String {
     String {
         data: s.as_ptr().cast_mut().cast(),

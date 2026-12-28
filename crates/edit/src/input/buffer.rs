@@ -80,7 +80,6 @@ pub(crate) mod host {
         }
     }
     pub(crate) use super::super::os::reovim_input_get as read_input;
-    pub(crate) use crate::decoration::clear_api_error as clear_error;
     pub(crate) use crate::input::mapping::host::report_lua_error;
     #[inline]
     pub(crate) fn on_key(character: i32, typed: &mut [u8]) -> bool {

@@ -6,7 +6,7 @@ use crate::{
     allocation::{self, Arena},
     decoration::{
         self, ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiString as String, InlineDecoration, NativeVec, VirtChunk,
+        ApiString as String, InlineDecoration, VirtChunk,
     },
     decoration_lifecycle,
     event_args::ApiValue,
@@ -163,49 +163,6 @@ fn array(a: Array) -> Object {
     Object {
         kind: 5,
         data: crate::decoration::ApiData { array: a },
-    }
-}
-
-// --- Safe Rust FFI/ABI Boundary Wrappers ---
-
-fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
-    if vec.size == 0 || vec.items.is_null() {
-        return &[];
-    }
-    // SAFETY: Non-empty `NativeVec<T>` holds `vec.size` initialized `T` elements at `vec.items`.
-    unsafe { core::slice::from_raw_parts(vec.items, vec.size) }
-}
-
-fn empty_native_vec<T>() -> NativeVec<T> {
-    NativeVec {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
-}
-
-/// Transfers ownership of a Safe Rust `Vec<T>` into a Neovim `xmalloc`-backed `NativeVec<T>`
-/// at the C-ABI boundary in a single allocation (no manual `reovim_xrealloc` growth loops).
-pub(crate) fn vec_into_native_vec<T>(mut items: Vec<T>) -> NativeVec<T> {
-    let len = items.len();
-    if len == 0 {
-        return empty_native_vec();
-    }
-    let byte_size = len
-        .checked_mul(mem::size_of::<T>())
-        .expect("NativeVec byte size overflow");
-    // SAFETY: `reovim_xmalloc` allocates `byte_size` writable bytes; `items` owns `len`
-    // initialized `T` values which are moved bitwise into `dst`, then `items.set_len(0)`
-    // relinquishes element ownership while still freeing `items`'s Rust Vec buffer on drop.
-    unsafe {
-        let dst = allocation::reovim_xmalloc(byte_size).cast::<T>();
-        ptr::copy_nonoverlapping(items.as_ptr(), dst, len);
-        items.set_len(0);
-        NativeVec {
-            size: len,
-            capacity: len,
-            items: dst,
-        }
     }
 }
 

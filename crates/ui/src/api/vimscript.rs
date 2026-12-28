@@ -176,9 +176,13 @@ pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) ->
     let mut result = ApiOwned::default();
     {
         let mut guard = ExecCaptureGuard::enter(id, o.output, state, e, &mut result);
-        // SAFETY: `src.data` is null for an empty text, or ends in a NUL.
-        let text = unsafe { (!src.data.is_null()).then(|| CStr::from_ptr(src.data.cast())) };
-        source_text(text.unwrap_or_default(), c"nvim_exec2()");
+        let text = helpers::text_bytes(&src);
+        if text.is_empty() {
+            source_text(c"", c"nvim_exec2()");
+        } else {
+            let text = CString::new(text).expect("truncated at NUL");
+            source_text(text.as_c_str(), c"nvim_exec2()");
+        }
         guard.completed = true;
     }
     result
@@ -194,13 +198,13 @@ fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<Dict> 
 
 pub(crate) fn command(cmd: String, e: &mut Error) {
     let s = begin();
-    let text = if cmd.data.is_null() {
-        c""
+    let text = helpers::text_bytes(&cmd);
+    if text.is_empty() {
+        crate::command::services::run_command(c"");
     } else {
-        // SAFETY: the text of a String is NUL-terminated and outlives the command.
-        unsafe { core::ffi::CStr::from_ptr(cmd.data.cast()) }
-    };
-    crate::command::services::run_command(text);
+        let text = CString::new(text).expect("truncated at NUL");
+        crate::command::services::run_command(text.as_c_str());
+    }
     end(s, e);
 }
 

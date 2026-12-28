@@ -102,17 +102,8 @@ pub fn combine(mut low: HlAttrs, high: HlAttrs) -> HlAttrs {
     low
 }
 
-/// # Safety
-/// Inputs must point to initialized C HlAttrs; output must be writable.
-pub unsafe extern "C" fn reovim_hl_combine(
-    low: *const HlAttrs,
-    high: *const HlAttrs,
-    out: *mut HlAttrs,
-) {
-    // SAFETY: the caller supplies valid attributes and writable output.
-    unsafe {
-        *out = combine(*low, *high);
-    }
+pub extern "C" fn reovim_hl_combine(low: &HlAttrs, high: &HlAttrs, out: &mut HlAttrs) {
+    *out = combine(*low, *high);
 }
 
 pub fn force_colors(
@@ -146,23 +137,14 @@ pub fn force_colors(
     }
 }
 
-/// # Safety
-/// `attrs` must point to writable initialized C HlAttrs.
-pub unsafe extern "C" fn reovim_hl_force_colors(
-    attrs: *mut HlAttrs,
+pub extern "C" fn reovim_hl_force_colors(
+    attrs: &mut HlAttrs,
     normal_fg: i32,
     normal_bg: i32,
     normal_sp: i32,
     dark: bool,
 ) {
-    // SAFETY: caller supplies a valid attribute.
-    force_colors(
-        unsafe { &mut *attrs },
-        normal_fg,
-        normal_bg,
-        normal_sp,
-        dark,
-    );
+    force_colors(attrs, normal_fg, normal_bg, normal_sp, dark);
 }
 
 pub extern "C" fn reovim_rgb_blend(ratio: i32, back: i32, front: i32) -> i32 {
@@ -242,20 +224,15 @@ pub fn blend(
     a
 }
 
-/// # Safety
-/// All four inputs must point to initialized C HlAttrs and output must be writable.
-pub unsafe extern "C" fn reovim_hl_blend(
-    back_raw: *const HlAttrs,
-    front_raw: *const HlAttrs,
-    back: *const HlAttrs,
-    front: *const HlAttrs,
+pub extern "C" fn reovim_hl_blend(
+    back_raw: &HlAttrs,
+    front_raw: &HlAttrs,
+    back: &HlAttrs,
+    front: &HlAttrs,
     through: bool,
-    out: *mut HlAttrs,
+    out: &mut HlAttrs,
 ) {
-    // SAFETY: caller supplies valid attributes and writable output.
-    unsafe {
-        *out = blend(&*back_raw, &*front_raw, &*back, &*front, through);
-    }
+    *out = blend(back_raw, front_raw, back, front, through);
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Retired `popupmenu.c` (REOVIM_RUST_CORE): its C entry points live here.
 #![allow(non_upper_case_globals)]
 use core::ffi::c_void;
+use reovim_base::cstr_arg::CStrArg;
 
 // C entry points of the retired `popupmenu.c`, calling the Rust controllers directly.
 macro_rules! entry {
@@ -11,25 +12,13 @@ macro_rules! entry {
             $body
         }
     };
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `popupmenu.c`; Native editor state is live.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
-            $body
-        }
-    };
 }
 entry!(safe "pum_redraw", pum_redraw, (), super::reovim_pum_redraw());
 entry!(
-    "pum_set_info",
+    safe "pum_set_info",
     pum_set_info,
-    (selected: i32, info: *mut u8) -> *mut c_void,
-    {
-        // SAFETY: C caller guarantees `info` is null or a valid NUL-terminated string.
-        let info = unsafe { (!info.is_null()).then(|| core::ffi::CStr::from_ptr(info.cast())) };
-        super::reovim_pum_set_info(selected, info)
-    }
+    (selected: i32, info: Option<CStrArg<'_>>) -> *mut c_void,
+    super::reovim_pum_set_info(selected, info.map(CStrArg::text))
 );
 entry!(
     safe "pum_undisplay",
@@ -80,25 +69,21 @@ entry!(
     () -> i32,
     super::reovim_pum_get_height()
 );
+
+/// # Safety
+/// Retains the C entry point of the retired `popupmenu.c`; `dict` is null or a valid mutable `Dict`.
+#[unsafe(export_name = "pum_set_event_info")]
+pub unsafe extern "C" fn pum_set_event_info(dict: *mut crate::value::Dict) {
+    // SAFETY: C caller guarantees `dict` is null or a valid mutable `Dict`.
+    let dict = unsafe { dict.as_mut() };
+    super::reovim_pum_set_event_info(dict);
+}
+
 entry!(
-    "pum_set_event_info",
-    pum_set_event_info,
-    (dict: *mut crate::value::Dict),
-    {
-        // SAFETY: C caller guarantees `dict` is null or a valid mutable `Dict`.
-        let dict = unsafe { dict.as_mut() };
-        super::reovim_pum_set_event_info(dict)
-    }
-);
-entry!(
-    "pum_make_popup",
+    safe "pum_make_popup",
     pum_make_popup,
-    (path_name: *const u8, use_mouse_pos: i32),
-    {
-        // SAFETY: C caller guarantees `path_name` is a valid NUL-terminated menu path.
-        let path = unsafe { core::ffi::CStr::from_ptr(path_name.cast()) };
-        super::reovim_pum_make_popup(path, use_mouse_pos)
-    }
+    (path_name: CStrArg<'_>, use_mouse_pos: i32),
+    super::reovim_pum_make_popup(path_name.text(), use_mouse_pos)
 );
 entry!(
     safe "pum_ui_flush",

@@ -1,6 +1,5 @@
 //! Loop scheduling and shutdown own their queue transitions in Rust.
 use super::multiqueue::{Event, Queue};
-pub use crate::options::load as read;
 use crate::runtime_rs::uv::{
     Waker,
     main_loop::{self, RunMode},

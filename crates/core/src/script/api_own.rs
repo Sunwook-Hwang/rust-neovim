@@ -295,6 +295,10 @@ impl OwnedError {
         self.0.kind != -1
     }
 
+    pub fn kind(&self) -> i32 {
+        self.0.kind
+    }
+
     /// The text of the error, if there is one.
     pub fn message(&self) -> Option<&CStr> {
         // SAFETY: an error has no message or one that ends with a NUL, which goes with `self`.

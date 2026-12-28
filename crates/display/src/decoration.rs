@@ -140,7 +140,7 @@ use reovim_base::arena::WindowId;
 use reovim_base::live_state::display_tick;
 pub use reovim_state::decoration::{
     CharacterSizeContext, DecorId, InlineDecoration, InlineHighlight, InlineMarks, MarkPos, NO_REF,
-    SignHighlight, VirtLine, VirtText, clear_api_error,
+    SignHighlight, VirtLine, VirtText,
 };
 use std::rc::Rc;
 const ACTIVE: i32 = 1;

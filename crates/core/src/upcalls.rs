@@ -84,7 +84,7 @@ unsafe extern "Rust" {
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // L7 reovim-lua (`lua/executor.rs` and `lua/executor_retired.rs`)
-    pub fn api_free_luaref(ref_: i32);
+    pub safe fn api_free_luaref(ref_: i32);
     pub safe fn nlua_is_deferred_safe() -> bool;
 }
 

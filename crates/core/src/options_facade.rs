@@ -48,14 +48,6 @@ pub mod host {
 pub fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
     object.cast::<u8>().wrapping_add(offset).cast()
 }
-pub unsafe fn load<T: Copy>(object: *mut c_void, offset: usize) -> T {
-    // SAFETY: Caller guarantees `object` is valid and `offset` holds an initialized `T`.
-    unsafe { field::<T>(object, offset).read() }
-}
-pub unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
-    // SAFETY: Caller guarantees `value` is a valid NUL-terminated string outliving `'a`.
-    unsafe { CStr::from_ptr(value.cast()).to_bytes() }
-}
 
 use crate::upcalls_options as up;
 

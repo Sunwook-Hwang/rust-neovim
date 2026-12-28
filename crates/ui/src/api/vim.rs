@@ -179,7 +179,7 @@ pub mod vim_hf {
     }
 }
 
-pub(crate) use crate::script::api_object::{boolean, borrowed, dictionary, integer, string};
+pub(crate) use crate::script::api_object::{boolean, dictionary, integer, string};
 fn validation(err: &mut Error, message: &[u8]) {
     helpers::set_error(err, 1, message);
 }

@@ -258,8 +258,7 @@ mod lua_refs {
     }
 
     pub fn free(id: i32) {
-        // SAFETY: as `copy`; `luaL_unref` ignores the `LUA_NOREF`/`LUA_REFNIL` sentinels.
-        unsafe { lua::api_free_luaref(id) }
+        lua::api_free_luaref(id);
     }
 
     pub fn call(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
