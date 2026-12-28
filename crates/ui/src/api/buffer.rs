@@ -329,7 +329,12 @@ impl<'a> NewText<'a> {
             Self::Lines(lines) => mutate_after_undo(b, start, end, lines, e),
             Self::InLine { columns, text } => {
                 let replaced = b.live_mut().is_some_and(|mut buf| {
-                    memline::splice_line(&mut buf, start as i32, columns.clone(), text)
+                    // As `store_line()` does for the other lines: a line that leaves its block is
+                    // counted as deleted once more, and that belongs to this change.
+                    memline::splice_line(&mut buf, start as i32, columns.clone(), text) && {
+                        memline::ml_flush_live(&mut buf, false);
+                        true
+                    }
                 });
                 if !replaced {
                     error(e, b"Failed to replace line");
