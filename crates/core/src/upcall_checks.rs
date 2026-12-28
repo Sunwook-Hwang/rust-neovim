@@ -235,9 +235,9 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_fs_os_file_mkdir;
     let _: fn(&core::ffi::CStr, i32) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_fs_os_file_mkdir;
-    let _: unsafe extern "C-unwind" fn(*const u8, i32, i32) -> i32 =
+    let _: fn(&core::ffi::CStr, i32, i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fs_uv_open;
-    let _: unsafe extern "C-unwind" fn(*const u8, i32, i32) -> i32 =
+    let _: fn(&core::ffi::CStr, i32, i32) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_fs_uv_open;
     let _: unsafe extern "C-unwind" fn(i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fs_uv_close;

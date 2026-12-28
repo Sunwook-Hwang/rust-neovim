@@ -348,7 +348,7 @@ pub(super) fn reovim_shada_pack_entry(out: &mut File, e: &Entry, limit: usize) -
     let bytes = payload.as_slice();
     if pack_within_limit(bytes.len(), limit) {
         let header = encode_entry_header(e.kind_u64(), e.timestamp, bytes.len());
-        if !(out.append(header.as_slice()) && out.append(bytes)) {
+        if out.append(header.as_slice()) < 0 || out.append(bytes) < 0 {
             return 2;
         }
     }

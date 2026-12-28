@@ -677,10 +677,10 @@ pub(super) fn reovim_shada_read_next_item(
 ) -> Status {
     loop {
         *out = Entry::empty();
-        if file_is_eof(fp) {
+        if fp.at_end() {
             return Status::Finished;
         }
-        let pos = fp.bytes_read;
+        let pos = fp.bytes_read();
         let kind = match reovim_shada_msgpack_read_uint64(fp, true) {
             Ok(v) => v,
             Err(status) => return status,
@@ -717,9 +717,9 @@ pub(super) fn reovim_shada_read_next_item(
             }
             continue;
         }
-        let parse_pos = fp.bytes_read;
+        let parse_pos = fp.bytes_read();
         let owned_buf;
-        let slice: &[u8] = if let Some(buffered) = file_try_read_slice(fp, len) {
+        let slice: &[u8] = if let Some(buffered) = fp.try_read_buffered(len) {
             owned_buf = None;
             buffered
         } else {

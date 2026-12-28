@@ -17,7 +17,6 @@ use crate::{
     environment::{
         expand::expand_env_owned, home::home_replace_into, stdpaths::user_state_subpath,
     },
-    filesystem::buffered::file_open,
     unicode::char2bytes_slice,
     utf8::{decode_slice, lead_length},
     utf8proc::fold_single,
@@ -33,102 +32,31 @@ use reovim_base::{
     typed_refs::{BufferTag, FieldOffset, buf},
 };
 
-#[repr(C)]
-struct File {
-    fd: i32,
-    buffer: *mut u8,
-    read_pos: *mut u8,
-    write_pos: *mut u8,
-    writing: bool,
-    eof: bool,
-    nonblocking: bool,
-    bytes_read: u64,
-}
+/// A ShaDa file, or a string of the context functions that is read like one.
+use crate::filesystem::buffered::BufferedFile as File;
 
-impl Default for File {
-    fn default() -> Self {
-        Self {
-            fd: -1,
-            buffer: ptr::null_mut(),
-            read_pos: ptr::null_mut(),
-            write_pos: ptr::null_mut(),
-            writing: false,
-            eof: false,
-            nonblocking: false,
-            bytes_read: 0,
-        }
-    }
-}
+/// An open ShaDa file. Its end closes it and reports what went wrong with that.
+struct ShadaFile<'a>(File<'a>);
 
-impl File {
-    fn read_into(&mut self, buf: &mut [u8]) -> isize {
-        // SAFETY: `self` is an open `File` and `buf` is writable for `buf.len()` bytes.
-        unsafe {
-            crate::filesystem::buffered::entry_file_read(
-                (&raw mut *self).cast(),
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
-        }
-    }
-}
-
-impl File {
-    /// Writes `bytes`, which may stay in the buffer; false when the file cannot be written.
-    fn append(&mut self, bytes: &[u8]) -> bool {
-        // SAFETY: `self` is a file open for writing and `bytes` is readable for its length.
-        let written = unsafe {
-            crate::filesystem::buffered::entry_file_write(
-                (&raw mut *self).cast(),
-                bytes.as_ptr(),
-                bytes.len(),
-            )
-        };
-        written >= 0
-    }
-
-    /// Writes what is in the buffer. An error is lost, like in nvim.
-    fn flush(&mut self) {
-        // SAFETY: `self` is an open file.
-        unsafe { crate::filesystem::buffered::entry_file_flush((&raw mut *self).cast()) };
-    }
-}
-
-/// Unwind-safe RAII owner for an opened buffered ShaDa `File` (calls `reovim_shada_close_file` on drop).
-struct ShadaFile(File);
-
-impl ShadaFile {
+impl<'a> ShadaFile<'a> {
     fn open(path: &CStr, flags: i32, mode: i32) -> Result<Self, i32> {
-        let mut file = File::default();
-        // SAFETY: `path` is a valid NUL-terminated C string and `file` is a valid `File` slot.
-        let err = unsafe { file_open((&raw mut file).cast(), path.as_ptr().cast(), flags, mode) };
-        if err == 0 { Ok(Self(file)) } else { Err(err) }
+        File::open(path, flags, mode).map(Self)
     }
 
-    fn open_buffer(bytes: &[u8]) -> Self {
-        let range = bytes.as_ptr_range();
-        Self(File {
-            fd: -1,
-            buffer: ptr::null_mut(),
-            read_pos: range.start.cast_mut(),
-            write_pos: range.end.cast_mut(),
-            writing: false,
-            eof: true,
-            nonblocking: false,
-            bytes_read: 0,
-        })
+    fn open_buffer(bytes: &'a [u8]) -> Self {
+        Self(File::lent(bytes))
     }
 
-    fn as_ref(&self) -> &File {
+    fn as_ref(&self) -> &File<'a> {
         &self.0
     }
 
-    fn as_mut(&mut self) -> &mut File {
+    fn as_mut(&mut self) -> &mut File<'a> {
         &mut self.0
     }
 }
 
-impl Drop for ShadaFile {
+impl Drop for ShadaFile<'_> {
     fn drop(&mut self) {
         reovim_shada_close_file(&mut self.0);
     }
@@ -206,18 +134,6 @@ fn now_timestamp() -> u64 {
 
 fn p_hi_limit() -> i64 {
     reovim_base::option_values::HISTORY.get()
-}
-
-fn file_try_read_slice(fp: &mut File, len: usize) -> Option<&[u8]> {
-    // SAFETY: `fp` is an open `File`; if non-null, the returned pointer is valid for `len` bytes while `fp` is borrowed.
-    unsafe {
-        let ptr = crate::filesystem::buffered::file_try_read_buffered((&raw mut *fp).cast(), len);
-        (!ptr.is_null()).then(|| core::slice::from_raw_parts(ptr, len))
-    }
-}
-
-fn file_is_eof(fp: &File) -> bool {
-    fp.eof && fp.read_pos == fp.write_pos
 }
 
 /// Find the byte offset immediately following the `kind` option flag in a comma-separated
@@ -420,8 +336,7 @@ fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
     false
 }
 fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
-    // SAFETY: `fp` is a live open `File` reader.
-    let count = unsafe { crate::filesystem::buffered::entry_file_skip((&raw mut *fp).cast(), n) };
+    let count = fp.skip(n);
     if count < 0 {
         report_semsg(
             msg(Message::SkipError),
@@ -430,7 +345,7 @@ fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
         return Status::ReadError;
     }
     if count as usize != n {
-        if file_is_eof(fp) {
+        if fp.at_end() {
             report_semsg(msg(Message::SkipEof), &[FormatArg::Unsigned(n as u64)]);
         } else {
             report_semsg(
@@ -444,9 +359,7 @@ fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
 }
 fn reovim_shada_close_file(fp: &mut File) {
     let fsync = reovim_base::option_values::FSYNC.get();
-    // SAFETY: `fp` is a live open `File` on the main thread.
-    let error =
-        unsafe { crate::filesystem::buffered::entry_file_close((&raw mut *fp).cast(), fsync) };
+    let error = fp.close(fsync);
     if error != 0 {
         report_semsg(
             msg(Message::CloseError),
@@ -519,7 +432,7 @@ pub(crate) fn reovim_shada_read_string(data: &[u8], flags: i32) {
 }
 /// `File::read_into` for the few bytes of an item's header: most of them are in the file's buffer.
 fn read_header(fp: &mut File, buf: &mut [u8]) -> isize {
-    if let Some(bytes) = file_try_read_slice(fp, buf.len()) {
+    if let Some(bytes) = fp.try_read_buffered(buf.len()) {
         buf.copy_from_slice(bytes);
         return bytes.len() as isize;
     }
@@ -542,7 +455,7 @@ fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
     }
 }
 fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u64, Status> {
-    let pos = fp.bytes_read;
+    let pos = fp.bytes_read();
     let mut lead = [0u8; 1];
     let count = read_header(fp, &mut lead);
     if count < 0 {
@@ -553,7 +466,7 @@ fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u6
         return Err(Status::ReadError);
     }
     if count == 0 {
-        if allow_eof && file_is_eof(fp) {
+        if allow_eof && fp.at_end() {
             return Err(Status::Finished);
         }
         report_semsg(msg(Message::MissingInteger), &[FormatArg::Unsigned(pos)]);
@@ -661,11 +574,6 @@ mod tests {
 
     #[test]
     fn shada_typed_defaults_and_unix_writability_are_safe() {
-        let f = File::default();
-        assert_eq!(f.fd, -1);
-        assert!(f.buffer.is_null());
-        assert!(!f.writing && !f.eof && !f.nonblocking);
-
         let val = empty_value();
         assert_eq!(val.kind, 0);
 

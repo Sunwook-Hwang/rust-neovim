@@ -6,7 +6,7 @@ use crate::ffi::libc_ext::close;
 use crate::{
     allocation::reovim_xfree,
     autocmd::{dispatch::reovim_autocmd_do, groups::reovim_autocmd_group_exists},
-    filesystem::{operations::os_remove, reovim_os_open},
+    filesystem::{open_path, operations::os_remove},
     storage::memline::{append_current_line, line_text, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, setfname},
@@ -43,7 +43,7 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
             {
                 Some(1)
             } else {
-                *fd = reovim_os_open(temp, super::retired::O_RDONLY, 0);
+                *fd = open_path(CStr::from_ptr(temp.cast()), super::retired::O_RDONLY, 0);
                 (*fd < 0).then_some(2)
             }
         };
@@ -56,7 +56,7 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
             }
         }
         if *fd < 0 {
-            *fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
+            *fd = open_path(CStr::from_ptr(name.cast()), super::retired::O_RDONLY, 0);
         }
         temp
     }

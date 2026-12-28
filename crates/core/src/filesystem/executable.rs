@@ -138,7 +138,7 @@ pub fn os_nodetype(name: &CStr) -> NodeType {
         }
         // SAFETY: `name` is NUL-terminated, and `fd` is closed once.
         let (fd, kind, closed) = unsafe {
-            let fd = super::descriptors::reovim_os_open(name.as_ptr().cast(), OPEN_FLAGS, 0);
+            let fd = super::descriptors::open_path(name, OPEN_FLAGS, 0);
             if fd < 0 {
                 return NodeType::Normal;
             }

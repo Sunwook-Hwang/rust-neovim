@@ -247,7 +247,7 @@ pub fn reovim_undo_write_file(
             let perm = sanitize_undo_perm(original.as_deref().map_or(0o600, retired::os_getperm));
             if retired::os_path_exists(filename) {
                 if given.is_none() || !force {
-                    let fd = retired::os_open(filename.as_ptr().cast(), retired::READ_FLAGS, 0);
+                    let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {
                         if given.is_some() || reovim_base::live_state::verbose() > 0 {
                             message(Message::CannotReadExisting(filename), given.is_none());
@@ -272,7 +272,7 @@ pub fn reovim_undo_write_file(
                 }
                 break 'write;
             }
-            let fd = retired::os_open(filename.as_ptr().cast(), retired::WRITE_FLAGS, perm);
+            let fd = retired::os_open(filename, retired::WRITE_FLAGS, perm);
             if fd < 0 {
                 message(Message::CannotOpenForWrite(filename), false);
                 break 'write;

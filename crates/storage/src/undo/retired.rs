@@ -69,9 +69,7 @@ pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
 pub(super) use crate::change::notify::reovim_change_modified as changed;
 pub(super) use crate::fileio_stdio::reovim_fileio_read_number as read_number_stream;
-pub(super) use crate::filesystem_descriptors::{
-    reovim_os_fopen as os_fopen, reovim_os_open as os_open,
-};
+pub(super) use crate::filesystem_descriptors::{open_path as os_open, reovim_os_fopen as os_fopen};
 pub(super) use crate::upcalls::{
     reovim_upcall_ev_ac_block_autocmds as block_autocmds,
     reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,

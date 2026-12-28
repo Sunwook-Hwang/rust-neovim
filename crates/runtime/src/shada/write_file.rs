@@ -76,7 +76,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
             return false;
         }
         if uid == 0 && (info.uid != 0 || info.gid != gid) {
-            let err = os_fchown(writer.fd, info.uid as u32, info.gid as u32);
+            let err = os_fchown(writer.descriptor(), info.uid as u32, info.gid as u32);
             if err != 0 {
                 report_semsg(
                     message(Error::Chown),
@@ -104,7 +104,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
     os_remove(temp);
     true
 }
-fn create_direct(file: &CStr) -> Option<ShadaFile> {
+fn create_direct(file: &CStr) -> Option<ShadaFile<'static>> {
     let path = file.to_bytes();
     let parent = &path[..tail_sep_offset(path)];
     if !parent.is_empty()
@@ -132,7 +132,7 @@ fn create_direct(file: &CStr) -> Option<ShadaFile> {
         }
     }
 }
-fn create_temp(temp: &mut [u8], file: &CStr) -> Option<ShadaFile> {
+fn create_temp(temp: &mut [u8], file: &CStr) -> Option<ShadaFile<'static>> {
     let mode = os_getperm(file);
     let mode = if mode < 0 {
         0o600
@@ -167,7 +167,7 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     let Some(file) = reovim_shada_filename(name) else {
         return 0;
     };
-    let mut reader: Option<ShadaFile> = None;
+    let mut reader: Option<ShadaFile<'_>> = None;
     let mut temp: Option<Vec<u8>> = None;
     if !force {
         match ShadaFile::open(file.as_c_str(), 1, 0) {

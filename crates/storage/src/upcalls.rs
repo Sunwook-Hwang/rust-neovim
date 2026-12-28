@@ -49,6 +49,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l2_path_link_exists(name: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2_path_link_id(name: &core::ffi::CStr) -> Option<FileId>;
     pub safe fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i32;
+    pub safe fn reovim_upcall_l2_fs_uv_open(path: &core::ffi::CStr, flags: i32, mode: i32) -> i32;
     pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
@@ -131,7 +132,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
     pub fn reovim_upcall_l2_fileio_decode_context(line_count: *mut i32, is_binary: *mut bool);
-    pub fn reovim_upcall_l2_fs_uv_open(path: *const u8, flags: i32, mode: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32;
     #[cfg(unix)]

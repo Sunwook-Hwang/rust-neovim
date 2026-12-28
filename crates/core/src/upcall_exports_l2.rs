@@ -50,22 +50,12 @@ pub fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i
     crate::filesystem::operations::os_file_mkdir(path, mode)
 }
 
-/// # Safety
 /// Forwards `uv::fs::open` for `reovim-storage::filesystem_descriptors`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_uv_open")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_open(
-    path: *const u8,
-    flags: i32,
-    mode: i32,
-) -> i32 {
-    // SAFETY: caller guarantees non-null NUL-terminated `path`.
-    unsafe {
-        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::open(
-            core::ffi::CStr::from_ptr(path.cast()),
-            flags,
-            mode,
-        ))
-    }
+pub fn reovim_upcall_l2_fs_uv_open(path: &CStr, flags: i32, mode: i32) -> i32 {
+    crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::open(
+        path, flags, mode,
+    ))
 }
 
 #[unsafe(export_name = "reovim_upcall_l2_fs_uv_close")]

@@ -262,14 +262,9 @@ pub unsafe extern "C" fn reovim_fileio_write_eintr(
     }
 }
 
-/// # Safety
-/// Opens `path` with platform `flags` and `mode`.
-pub unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
-    if path.is_null() {
-        return UV_EINVAL;
-    }
-    // SAFETY: `path` is non-null and NUL-terminated per caller contract.
-    unsafe { uv_open(path, flags, mode) }
+/// Opens `path` with the `flags` and the `mode` of the platform; a negative answer is an error of libuv.
+pub fn open_path(path: &CStr, flags: i32, mode: i32) -> i32 {
+    uv_open(path, flags, mode)
 }
 /// # Safety
 /// Closes file descriptor `fd`.
@@ -277,10 +272,13 @@ pub use crate::upcalls::reovim_upcall_l2_fs_uv_close as reovim_os_close;
 /// # Safety
 /// Opens `path` as a `FILE*` stream matching `os_fopen`.
 pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
-    // SAFETY: Caller passes valid NUL-terminated `path` and `flags` C strings.
+    if path.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller passes NUL-terminated `path` and `flags` C strings, and `path` is not null.
     unsafe {
         let mode = parse_fopen_flags(CStr::from_ptr(flags.cast()).to_bytes());
-        let fd = reovim_os_open(path, mode, 0o666);
+        let fd = open_path(CStr::from_ptr(path.cast()), mode, 0o666);
         if fd < 0 {
             return ptr::null_mut();
         }

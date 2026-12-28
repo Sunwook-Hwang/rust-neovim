@@ -11,7 +11,7 @@ pub(super) use crate::ffi::libc_ext::_close as close;
 #[cfg(not(windows))]
 pub(super) use crate::ffi::libc_ext::close;
 use crate::{
-    filesystem::{Stat, file_is_writable, fileinfo, os_getperm, reovim_os_open},
+    filesystem::{Stat, file_is_writable, fileinfo, open_path, os_getperm},
     message::{emsg_cstr, reovim_msg_end},
     storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
     upcalls_features::reovim_upcall_feat_ex_aborting,
@@ -273,7 +273,7 @@ impl Reader {
                     || reovim_base::editor_globals::readonlymode()
                     || perm & 0o222 == 0
                     || !file_is_writable(CStr::from_ptr(name.cast()));
-                self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
+                self.i.fd = open_path(CStr::from_ptr(name.cast()), super::retired::O_RDONLY, 0);
             }
             if self.i.fd < 0 {
                 reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
@@ -430,7 +430,8 @@ impl Reader {
                 if !self.i.stdin() {
                     let changed = names.changed();
                     if !changed {
-                        self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
+                        self.i.fd =
+                            open_path(CStr::from_ptr(name.cast()), super::retired::O_RDONLY, 0);
                     }
                     if changed || self.i.fd < 0 {
                         reovim_base::editor_globals::adjust_no_wait_return(-1);

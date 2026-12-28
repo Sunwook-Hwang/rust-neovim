@@ -1,5 +1,6 @@
 //! Filesystem builtin control keeps OS operations as Native atomic services.
 use super::*;
+use crate::filesystem::buffered::BufferedFile;
 use crate::value::TypedPayload;
 use reovim_base::arena::TabpageId;
 use reovim_base::found_names::FoundNames;
@@ -553,29 +554,28 @@ filesystem!(reovim_fs_findfile,(h,args:*mut Value,result:*mut Value)->(),{
     reovim_fs_findfilendir(args, result, 0);
 });
 
-#[repr(C, align(16))]
-struct FileStorage([u8; 256]);
-fn write_error(_h: Fs, error: i32) {
+fn write_error(error: i32) {
     retired::fs_io_error(WRITE_ERROR, error, None);
 }
-filesystem!(reovim_fs_write_data,(h,file:*mut c_void,data:*const u8,size:usize)->bool,{
-    if size > 0 {
-        let written = crate::filesystem::buffered::entry_file_write(file.cast(), data, size);
-        if written < (size as isize) {
-            write_error(h, written as i32);
+/// Writes `data` down to the file; false after an error, which is shown.
+fn write_data(file: &mut BufferedFile, data: &[u8]) -> bool {
+    if !data.is_empty() {
+        let written = file.append(data);
+        if written < data.len() as isize {
+            write_error(written as i32);
             return false;
         }
     }
-    let error = crate::filesystem::buffered::entry_file_flush(file.cast());
+    flush(file)
+}
+/// Writes what is in the buffer of the file; false after an error, which is shown.
+fn flush(file: &mut BufferedFile) -> bool {
+    let error = file.flush();
     if error != 0 {
-        write_error(h, error);
-        return false;
+        write_error(error);
     }
-    true
-});
-filesystem!(reovim_fs_write_string,(h,file:*mut c_void,data:*const u8)->bool,{
-    reovim_fs_write_data(file, data, garray::string_len(data))
-});
+    error == 0
+}
 const FS_IO_CHUNK_SIZE: usize = 64 * 1024;
 
 std::thread_local! {
@@ -648,31 +648,30 @@ fn append_line_encoded(out: &mut Vec<u8>, line: &[u8]) {
     }
 }
 
-filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:bool)->bool,{
+/// Writes the texts of `list` as lines; false after an error, which is shown.
+fn write_list(file: &mut BufferedFile, list: Option<&List>, binary: bool) -> bool {
     let mut stage = FS_WRITE_STAGE.with(|cell| core::mem::take(&mut *cell.borrow_mut()));
     stage.clear();
     if stage.capacity() < FS_IO_CHUNK_SIZE {
         stage.reserve(FS_IO_CHUNK_SIZE - stage.capacity());
     }
     let mut ok = true;
-    let values = list.as_ref().map(List::iter).unwrap_or_default();
-    let mut left = list.as_ref().map_or(0, List::len);
-    for value in values {
+    let mut number = [0; 65];
+    let mut left = list.map_or(0, List::len);
+    for value in list.map(List::iter).unwrap_or_default() {
         left -= 1;
-        let text = control::reovim_value_string_checked(value);
-        if text.is_null() {
+        let Some(text) = value.text(&mut number) else {
             ok = false;
             break;
-        }
-        let slice = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        append_line_encoded(&mut stage, slice);
+        };
+        append_line_encoded(&mut stage, text.to_bytes());
         if !binary || left > 0 {
             stage.push(b'\n');
         }
         if stage.len() >= FS_IO_CHUNK_SIZE {
-            let written = crate::filesystem::buffered::entry_file_write(file.cast(), stage.as_ptr(), stage.len());
+            let written = file.append(&stage);
             if written < 0 {
-                write_error(h, written as i32);
+                write_error(written as i32);
                 ok = false;
                 break;
             }
@@ -680,9 +679,9 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
         }
     }
     if ok && !stage.is_empty() {
-        let written = crate::filesystem::buffered::entry_file_write(file.cast(), stage.as_ptr(), stage.len());
+        let written = file.append(&stage);
         if written < 0 {
-            write_error(h, written as i32);
+            write_error(written as i32);
             ok = false;
         }
     }
@@ -692,16 +691,8 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
             *cell.borrow_mut() = stage;
         });
     }
-    if !ok {
-        return false;
-    }
-    let error = crate::filesystem::buffered::entry_file_flush(file.cast());
-    if error != 0 {
-        write_error(h, error);
-        return false;
-    }
-    true
-});
+    ok && flush(file)
+}
 filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).set_number(-1);
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
@@ -762,22 +753,22 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
         (crate::value::typval_retired::reovim_value_message)(c"E482: Can't open file with an empty name".as_ptr().cast());
         return;
     }
-    let mut storage = FileStorage([0u8; 256]);
-    let file = ptr::addr_of_mut!(storage).cast::<c_void>();
-    let error = crate::filesystem::buffered::entry_file_open(
-        file.cast(),
-        name,
+    let shown = CStr::from_ptr(name.cast());
+    let mut file = match BufferedFile::open(
+        shown,
         (if append { 64 } else { 32 }) | (if mkdir { 256 } else { 2 }) | 2,
         0o666,
-    );
-    if error != 0 {
-        retired::fs_io_error(
-            c"E482: Can't open file %s for writing: %s",
-            error,
-            (!name.is_null()).then(|| std::ffi::CStr::from_ptr(name.cast())),
-        );
-        return;
-    }
+    ) {
+        Ok(file) => file,
+        Err(error) => {
+            retired::fs_io_error(
+                c"E482: Can't open file %s for writing: %s",
+                error,
+                Some(shown),
+            );
+            return;
+        }
+    };
     if defer {
         let value = Value::new(TypedPayload::Text(crate::paths::full_name_save(name, false)));
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &[value]);
@@ -786,22 +777,22 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
         BLOB => {
             match (*args).as_blob() {
                 None => true,
-                Some(blob) => reovim_fs_write_data(file, blob.bytes.as_ptr(), blob.bytes.len()),
+                Some(blob) => write_data(&mut file, &blob.bytes),
             }
         }
-        STRING => reovim_fs_write_string(file, (*args).text_ptr()),
-        _ => reovim_fs_write_list(file, (*args).list_ptr(), binary),
+        STRING => {
+            let text = (*args).text_ptr();
+            let data = if text.is_null() { c"" } else { CStr::from_ptr(text.cast()) };
+            write_data(&mut file, data.to_bytes())
+        }
+        _ => write_list(&mut file, (*args).list_ptr().as_ref(), binary),
     };
     if success {
         (*result).set_number(0);
     }
-    let error = crate::filesystem::buffered::entry_file_close(file.cast(), sync);
+    let error = file.close(sync);
     if error != 0 {
-        retired::fs_io_error(
-            c"E80: Error when closing file %s: %s",
-            error,
-            (!name.is_null()).then(|| std::ffi::CStr::from_ptr(name.cast())),
-        );
+        retired::fs_io_error(c"E80: Error when closing file %s: %s", error, Some(shown));
     }
 });
 filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
