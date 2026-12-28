@@ -301,7 +301,12 @@ mod c6b {
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_cb_mark(callback: &Cb, copy_id: i32) -> bool {
-        ee::gc::mark_callback(callback, copy_id)
+        ee::gc::mark_callback(callback, copy_id);
+        false
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_gc_item(value: &Tv, copy_id: i32) {
+        ee::gc::mark(value, copy_id);
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb) {
@@ -379,7 +384,6 @@ mod c6b {
         ee::timer::reovim_timer_teardown()
     );
     e!(safe reovim_upcall_l4e_e_gc_collect, (a: B) -> B, ee::gc::collect(a));
-    e!(reovim_upcall_l4e_e_gc_item, (a: *mut Tv, b: N, c: V, d: V) -> B, ee::gc::reovim_gc_item(&*a, b, c.cast::<*mut ee::gc::HashStack>().as_mut(), d.cast::<*mut ee::gc::ListStack>().as_mut()));
     e!(safe reovim_upcall_l4e_e_set_reg_var, (a: N), ep2::direct::set_reg_var(a));
     e!(
         safe reovim_upcall_l4e_e_dump_userfunc_stats,

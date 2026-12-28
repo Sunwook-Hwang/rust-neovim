@@ -889,15 +889,6 @@ fn slice_string_or_number_inclusive(ret: &mut Value, range: bool, n1: i64, n2: i
     ValueMut::from_value(ret).set_owned_string(out);
 }
 
-/// Pure Safe Rust temporary copy + replacement into `ret`.
-#[inline]
-fn replace_with_copy(ret: &mut Value, src: &Value) {
-    let mut tmp = empty_value();
-    safe_tv::copy_temporary(src, &mut tmp);
-    safe_tv::clear_val(ret);
-    *ret = tmp;
-}
-
 /// Replaces `ret` by its item at `first` or `key`, or by its slice from `first` to `second`.
 fn eval_index_inner(
     ret: &mut Value,
@@ -943,11 +934,7 @@ fn eval_index_inner(
                     None => return false,
                 },
             };
-            // SAFETY: a `DICT` value holds a live dictionary or NULL.
-            let dict = TypvalRef::from_ref(ret)
-                .as_dict_ptr()
-                .map(|d| unsafe { &*d });
-            let Some(value) = dict.and_then(|d| d.find_value(key)) else {
+            let Some(value) = ret.as_dict().and_then(|dict| dict.find_value(key)) else {
                 if verbose && let Ok(key) = CString::new(key) {
                     safe_tv::emit_string_error(
                         c"E716: Key not present in Dictionary: \"%s\"",
@@ -959,7 +946,9 @@ fn eval_index_inner(
             if is_lua_callable(value) {
                 return false;
             }
-            replace_with_copy(ret, value);
+            let value = value.duplicate();
+            safe_tv::clear_val(ret);
+            *ret = value;
         }
         _ => {}
     }

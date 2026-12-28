@@ -248,18 +248,13 @@ fn runs_no_script(text: &[u8]) -> bool {
 
 /// The reference count of the List, Dictionary or Blob in `value`.
 #[inline]
-fn reference_count(value: &Value) -> Option<&Cell<i32>> {
-    let typed = TypvalRef::from_ref(value);
-    // SAFETY: a value has a reference to its container, which is alive as long as that.
-    let count = unsafe {
-        match value.kind {
-            LIST => &mut (*typed.as_list_ptr()?).refs,
-            DICT => &mut (*typed.as_dict_ptr()?).refs,
-            BLOB => &mut value.blob_ptr().as_mut()?.refs,
-            _ => return None,
-        }
-    };
-    Some(Cell::from_mut(count))
+fn reference_count(value: &mut Value) -> Option<&mut i32> {
+    match value.kind {
+        LIST => value.as_list_mut().map(|list| &mut list.refs),
+        DICT => value.as_dict_mut().map(|dict| &mut dict.refs),
+        BLOB => value.as_blob_mut().map(|blob| &mut blob.refs),
+        _ => None,
+    }
 }
 
 /// RAII wrapper around an owned `Value` that clears its payload on drop.
@@ -332,10 +327,10 @@ impl Drop for OwnedValue {
         if matches!(self.0.kind, UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
             return;
         }
-        if let Some(count) = reference_count(&self.0)
-            && count.get() > 1
+        if let Some(count) = reference_count(&mut self.0)
+            && *count > 1
         {
-            count.set(count.get() - 1);
+            *count -= 1;
             return;
         }
         reovim_features::safe_facade::TypvalMut::from_mut(&mut self.0).clear();

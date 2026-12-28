@@ -159,7 +159,7 @@ r!(
 );
 c!(reovim_upcall_l4e_e_timer_teardown, ());
 c!(reovim_upcall_l4e_e_gc_collect, (B) -> B);
-c!(reovim_upcall_l4e_e_gc_item, (*mut Tv, N, V, V) -> B);
+r!(reovim_upcall_l4e_e_gc_item, (&Tv, i32));
 c!(reovim_upcall_l4e_e_set_reg_var, (N));
 c!(reovim_upcall_l4e_e_dump_userfunc_stats, ());
 c!(reovim_upcall_l4e_e_invoke_all_defer, ());

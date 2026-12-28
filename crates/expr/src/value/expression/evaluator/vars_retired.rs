@@ -516,14 +516,6 @@ pub mod var_runtime_host {
     }
 }
 
-pub fn reovim_gc_global_dict() -> *mut Dict {
-    GLOBVARDICT.with(core::cell::UnsafeCell::get)
-}
-
-pub fn reovim_gc_vim_dict() -> *mut Dict {
-    VIMVARDICT.with(core::cell::UnsafeCell::get)
-}
-
 /// `set_vim_var_string()`: stores a copy of a text in a `v:` variable.
 ///
 /// # Safety

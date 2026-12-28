@@ -35,9 +35,9 @@ mod frames;
 mod vm;
 use frames::{InsteadOfCurrent, has_current_call, scope_around, with_current_call};
 pub use frames::{
-    current_call, reovim_user_free_unref_funccal, reovim_user_get_funccal_args_dict,
-    reovim_user_get_funccal_local_dict, reovim_user_restore_funccal, reovim_user_save_funccal,
-    reovim_user_set_ref_in_call_stack, reovim_user_set_ref_in_previous_funccal, set_current_call,
+    current_call, mark_kept_calls, mark_running_calls, reovim_user_free_unref_funccal,
+    reovim_user_get_funccal_args_dict, reovim_user_get_funccal_local_dict,
+    reovim_user_restore_funccal, reovim_user_save_funccal, set_current_call,
     set_ref_in_func_scoped,
 };
 
@@ -831,18 +831,20 @@ pub(super) fn find_in_closures(name: &[u8], autoload: bool) -> Option<(ScopeDict
     }
 }
 
-function!(safe set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
+/// Marks what the functions with a name refer to.
+pub(super) fn mark_functions(id: i32) {
     functions::all()
         .take_while(|_| !reovim_base::editor_globals::got_int())
         .filter(|function| !is_counted_name(function.name.to_bytes()))
-        .any(|function| set_ref_in_func_scoped(&function, id))
-});
+        .for_each(|function| set_ref_in_func_scoped(&function, id));
+}
 /// Marks the arguments of the calls in progress; see [`ExposedArguments`].
-pub(super) fn set_ref_in_func_args(id: i32) -> bool {
+pub(super) fn mark_exposed_arguments(id: i32) {
     EXPOSED_ARGUMENTS.with_borrow(|args| {
-        args.iter()
-            .any(|arg| gc::reovim_gc_item(arg, id, None, None))
-    })
+        for arg in args {
+            gc::mark(arg, id);
+        }
+    });
 }
 
 thread_local! {
@@ -886,8 +888,10 @@ impl Drop for ExposedArguments {
 }
 
 /// Marks what the function of this name can reach as a closure.
-pub(super) fn set_ref_in_named_func(name: &CStr, id: i32) -> bool {
-    find_translated(name).is_some_and(|function| set_ref_in_func_scoped(&function, id))
+pub(super) fn set_ref_in_named_func(name: &CStr, id: i32) {
+    if let Some(function) = find_translated(name) {
+        set_ref_in_func_scoped(&function, id);
+    }
 }
 
 /// Clears `Value` slots in reverse order (matching Vimscript frame teardown order).

@@ -105,6 +105,11 @@ pub fn variables(id: i32) -> *mut Dict {
     with(id, |script| script.variables.as_ptr()).unwrap_or(core::ptr::null_mut())
 }
 
+/// A reference to the `s:` variables of the script `id`.
+pub fn shared_variables(id: i32) -> Option<OwnedDict> {
+    with(id, |script| script.variables.clone())
+}
+
 /// `script_is_lua()`.
 pub fn is_lua(id: i32) -> bool {
     id == -8 || with(id, |script| script.lua) == Some(true)

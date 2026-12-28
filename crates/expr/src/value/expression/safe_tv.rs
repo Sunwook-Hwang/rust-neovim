@@ -579,11 +579,8 @@ impl Drop for SavedKeyValScope<'_> {
 /// Runs `f` with a mutable borrow of the `Blob` payload inside `v` when non-null.
 #[inline]
 pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Option<R> {
-    if is_null_container(v, BLOB) {
-        return None;
-    }
-    // SAFETY: `v` holds a Blob that is not null on the single-threaded editor runtime.
-    Some(f(unsafe { &mut *v.blob_ptr() }))
+    let mut same = *v;
+    same.as_blob_mut().map(f)
 }
 
 /// Inserts `item` into `list_val` before `before` (or at the end when `None`).
@@ -600,26 +597,20 @@ pub(crate) fn list_insert_at(list_val: &Value, item: &Value, before: Option<i64>
         return false;
     };
     let copy = item.duplicate();
-    // SAFETY: the list is live. The copy does not refer to a place inside it, and `list` is not
-    // used any more.
-    unsafe { (*list_val.list_ptr()).items.insert(at, copy) };
-    true
+    with_list_items(list_val, |items| items.insert(at, copy)).is_some()
 }
 
 /// Borrows the underlying `&List` of a non-null `LIST` `Value`.
 #[inline]
 pub(crate) fn list_ref(v: &Value) -> Option<&List> {
-    let l = TypvalRef::from_ref(v).as_list_ptr()?;
-    // SAFETY: `as_list_ptr` returned a non-null `List` pointer from a live `LIST` `Value`.
-    Some(unsafe { &*l })
+    v.as_list()
 }
 
 /// Runs `f` on the values of a list, unless `v` is no list or a null one. `f` runs no script.
 #[inline]
 pub(crate) fn with_list_items<R>(v: &Value, f: impl FnOnce(&mut ListItems) -> R) -> Option<R> {
-    let l = TypvalRef::from_ref(v).as_list_ptr()?;
-    // SAFETY: `l` is a live list, and only `f` has a reference to its values for now.
-    Some(f(unsafe { &mut (*l).items }))
+    let mut same = *v;
+    same.as_list_mut().map(|list| f(&mut list.items))
 }
 
 /// Walks the values of a list; a value that is no list, or a null list, has none.

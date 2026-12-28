@@ -1,42 +1,142 @@
-//! Iterative container marking shares the native GC stacks and allocation contract.
+//! The garbage collection: marks the containers that something leads to, and frees the others.
 use super::retired::hosts;
+use super::scope::VarScope;
 use super::*;
 use crate::value::TypedPayload;
 use crate::value::expression::Partial;
+use core::cell::Cell;
 use reovim_base::arena::TabpageId;
-use reovim_features::safe_facade::{TypvalKind, TypvalRef};
+use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, win};
 
-#[repr(C)]
-pub struct HashStack {
-    dict: *mut Dict,
-    previous: *mut HashStack,
+/// The containers that were marked and whose values are still to be looked at.
+struct Marking<'a> {
+    id: i32,
+    dicts: Vec<&'a Dict>,
+    lists: Vec<&'a List>,
 }
 
-impl HashStack {
-    #[inline]
-    fn push(head: &mut *mut Self, dict: *mut Dict) {
-        *head = Box::into_raw(Box::new(Self {
-            dict,
-            previous: *head,
-        }));
+impl<'a> Marking<'a> {
+    const fn new(id: i32) -> Self {
+        Self {
+            id,
+            dicts: Vec::new(),
+            lists: Vec::new(),
+        }
+    }
+
+    /// Marks the container in `value`, which is new then.
+    fn value(&mut self, value: &'a Value) {
+        match value.kind {
+            DICT => {
+                if let Some(dict) = value.as_dict() {
+                    self.dict(dict);
+                }
+            }
+            LIST => {
+                if let Some(list) = value.as_list()
+                    && self.is_new(&list.copy_id)
+                {
+                    self.lists.push(list);
+                }
+            }
+            FUNC => {
+                if let Some(name) = value.as_text() {
+                    userfunc::set_ref_in_named_func(name, self.id);
+                }
+            }
+            PARTIAL => {
+                if let Some(partial) = value.as_partial() {
+                    self.partial(partial);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_new(&self, copy_id: &Cell<i32>) -> bool {
+        copy_id.replace(self.id) != self.id
+    }
+
+    fn dict(&mut self, dict: &'a Dict) {
+        if self.is_new(&dict.copy_id) {
+            self.dicts.push(dict);
+        }
+    }
+
+    fn partial(&mut self, partial: &'a Partial) {
+        if !self.is_new(&partial.copy_id) {
+            return;
+        }
+        match &partial.function {
+            PartialFunction::Named(name) => {
+                userfunc::set_ref_in_named_func(name.as_cstr(), self.id);
+            }
+            PartialFunction::Bound(function) => {
+                userfunc::set_ref_in_func_scoped(function, self.id);
+            }
+        }
+        if let Some(dict) = &partial.dict {
+            self.dict(dict);
+        }
+        for arg in &partial.args {
+            self.value(arg);
+        }
+    }
+
+    fn callback(&mut self, callback: &'a Callback) {
+        match callback {
+            Callback::None | Callback::Func(_) => {}
+            Callback::Partial(partial) => self.partial(partial),
+            Callback::Lua(_) => std::process::abort(),
+            Callback::Native(_) => unreachable!(),
+        }
+    }
+
+    fn items(&mut self, dict: &'a Dict) {
+        for (item, _) in dict.items() {
+            self.value(&item.value);
+        }
+    }
+
+    /// Looks at the values of what was marked, until nothing new turns up.
+    fn finish(mut self) {
+        loop {
+            if let Some(dict) = self.dicts.pop() {
+                self.items(dict);
+                for watcher in dict.watchers() {
+                    self.callback(&watcher.callback);
+                }
+            } else if let Some(list) = self.lists.pop() {
+                for value in list.iter() {
+                    self.value(value);
+                }
+            } else {
+                return;
+            }
+        }
     }
 }
 
-#[repr(C)]
-pub struct ListStack {
-    list: *mut List,
-    previous: *mut ListStack,
+/// Marks what `value` leads to with `id`.
+pub(crate) fn mark(value: &Value, id: i32) {
+    let mut marking = Marking::new(id);
+    marking.value(value);
+    marking.finish();
 }
 
-impl ListStack {
-    #[inline]
-    fn push(head: &mut *mut Self, list: *mut List) {
-        *head = Box::into_raw(Box::new(Self {
-            list,
-            previous: *head,
-        }));
-    }
+/// Marks what the items of `dict` lead to, but not `dict`, which is the one of a scope.
+fn mark_items(dict: &Dict, id: i32) {
+    let mut marking = Marking::new(id);
+    marking.items(dict);
+    marking.finish();
+}
+
+/// Marks what `callback` refers to.
+pub(crate) fn mark_callback(callback: &Callback, id: i32) {
+    let mut marking = Marking::new(id);
+    marking.callback(callback);
+    marking.finish();
 }
 
 pub type GcHost = u8;
@@ -52,230 +152,17 @@ const fn is_unreachable_copy_id(item_copy_id: i32, current_id: i32) -> bool {
     (item_copy_id & !1) != (current_id & !1)
 }
 
-pub(super) fn callback(
-    cb: &Callback,
-    id: i32,
-    hash: Option<&mut *mut HashStack>,
-    list: Option<&mut *mut ListStack>,
-) -> bool {
-    match cb {
-        Callback::None | Callback::Func(_) => false,
-        Callback::Partial(_) => super::super::callback_funcref(cb)
-            .is_some_and(|partial| reovim_gc_item(&partial, id, hash, list)),
-        Callback::Lua(_) => std::process::abort(),
-        Callback::Native(_) => unreachable!(),
-    }
-}
-
-/// Marks what `cb` refers to, for a callback that lives outside of this crate.
-pub(crate) fn mark_callback(cb: &Callback, id: i32) -> bool {
-    callback(cb, id, None, None)
-}
-
-fn mark_callback_reader(reader: &CallbackReader, id: i32) -> bool {
-    mark_callback(&reader.callback, id)
-        || !reader.dict.ptr().is_null()
-            && reovim_gc_item(
-                &Value::new(TypedPayload::Dict(reader.dict.ptr())),
-                id,
-                None,
-                None,
-            )
-}
-
-fn set_ref_in_item_dict(
-    dict: Option<&mut Dict>,
-    id: i32,
-    hash: Option<&mut *mut HashStack>,
-    mut list: Option<&mut *mut ListStack>,
-) -> bool {
-    let Some(dict) = dict else {
-        return false;
-    };
-    if dict.copy_id.replace(id) == id {
-        return false;
-    }
-    let Some(head) = hash else {
-        let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
-        // SAFETY: `dict` is live and `list_ptr` is null or a valid GC list stack.
-        return unsafe { reovim_gc_dict(dict, id, list_ptr) };
-    };
-    HashStack::push(head, &raw mut *dict);
-    for watcher in dict.watchers() {
-        let _ = callback(&watcher.callback, id, Some(head), list.as_deref_mut());
-    }
-    false
-}
-
-fn set_ref_in_item_list(
-    value: Option<&mut List>,
-    id: i32,
-    hash: Option<&mut *mut HashStack>,
-    list: Option<&mut *mut ListStack>,
-) -> bool {
-    let Some(value) = value else {
-        return false;
-    };
-    if value.copy_id.replace(id) == id {
-        return false;
-    }
-    let value_ptr = core::ptr::from_mut(value);
-    if let Some(head) = list {
-        ListStack::push(head, value_ptr);
-        return false;
-    }
-    let hash_ptr = hash.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `value_ptr` is a live `List*` and `hash_ptr` is null or a valid GC hash stack.
-    unsafe { reovim_gc_list(value_ptr, id, hash_ptr) }
-}
-
-fn set_ref_in_item_partial(
-    partial: Option<&Partial>,
-    id: i32,
-    mut hash: Option<&mut *mut HashStack>,
-    mut list: Option<&mut *mut ListStack>,
-) -> bool {
-    let Some(partial) = partial else {
-        return false;
-    };
-    if partial.copy_id.replace(id) == id {
-        return false;
-    }
-    let mut abort = match &partial.function {
-        PartialFunction::Named(name) => userfunc::set_ref_in_named_func(name.as_cstr(), id),
-        PartialFunction::Bound(function) => userfunc::set_ref_in_func_scoped(function, id),
-    };
-    if let Some(dict) = &partial.dict {
-        let tv = dict.as_value();
-        abort = abort || reovim_gc_item(&tv, id, hash.as_deref_mut(), list.as_deref_mut());
-    }
-    for arg in &partial.args {
-        if abort {
-            break;
-        }
-        abort = reovim_gc_item(arg, id, hash.as_deref_mut(), list.as_deref_mut());
-    }
-    abort
-}
-
-pub(crate) fn reovim_gc_item(
-    tv: &Value,
-    id: i32,
-    hash: Option<&mut *mut HashStack>,
-    list: Option<&mut *mut ListStack>,
-) -> bool {
-    let tv_ref = TypvalRef::from_ref(tv);
-    // SAFETY: `tv` is an initialized `Value` on the editor main thread; container pointers are valid.
-    unsafe {
-        match tv_ref.kind() {
-            TypvalKind::Dict => set_ref_in_item_dict(
-                tv_ref.as_dict_ptr().and_then(|p| p.as_mut()),
-                id,
-                hash,
-                list,
-            ),
-            TypvalKind::List => set_ref_in_item_list(
-                tv_ref.as_list_ptr().and_then(|p| p.as_mut()),
-                id,
-                hash,
-                list,
-            ),
-            TypvalKind::Func => {
-                let name = tv.as_text();
-                name.is_some_and(|name| userfunc::set_ref_in_named_func(name, id))
-            }
-            TypvalKind::Partial => set_ref_in_item_partial(tv.as_partial(), id, hash, list),
-            _ => false,
-        }
-    }
-}
-
-/// # Safety
-/// `dict` is live and `list` is null or a valid GC list stack pointer on the editor main thread.
-pub unsafe fn reovim_gc_dict(mut dict: *mut Dict, id: i32, list: *mut *mut ListStack) -> bool {
-    let mut stack = ptr::null_mut::<HashStack>();
-    let mut abort = false;
-    // SAFETY: `dict` is live and `stack` nodes are `Box`-allocated in `set_ref_in_item_dict`.
-    unsafe {
-        loop {
-            abort = abort
-                || (*dict).items().any(|(item, _)| {
-                    reovim_gc_item(&item.value, id, Some(&mut stack), list.as_mut())
-                });
-            if stack.is_null() {
-                break;
-            }
-            let node = Box::from_raw(stack);
-            dict = node.dict;
-            stack = node.previous;
-        }
-    }
-    abort
-}
-
-/// # Safety
-/// `list` is null or a live `List*` and `hash` is null or a valid GC hash stack pointer on the editor main thread.
-pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashStack) -> bool {
-    let mut stack = ptr::null_mut::<ListStack>();
-    let mut abort = false;
-    // SAFETY: `list` is null or a live `List` and `stack` nodes are `Box`-allocated in `set_ref_in_item_list`.
-    unsafe {
-        loop {
-            if !abort && !list.is_null() {
-                abort = (*list)
-                    .iter()
-                    .any(|value| reovim_gc_item(value, id, hash.as_mut(), Some(&mut stack)));
-            }
-            if stack.is_null() {
-                break;
-            }
-            let node = Box::from_raw(stack);
-            list = node.list;
-            stack = node.previous;
-        }
-    }
-    abort
-}
-
-pub fn reovim_gc_globals(id: i32) -> i32 {
-    let dict = hosts::reovim_gc_global_dict();
-    // SAFETY: Global variable table is live on the editor main thread.
-    i32::from(unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) })
-}
-
-pub fn reovim_gc_vimvars(id: i32) -> bool {
-    let dict = hosts::reovim_gc_vim_dict();
-    // SAFETY: Vim variable table is live on the editor main thread.
-    unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) }
-}
-
-pub fn reovim_gc_scripts(id: i32) -> bool {
-    let mut abort = false;
-    for i in 1..=crate::value::script_table::count() {
-        let dict = crate::value::script_table::variables(i);
-        // SAFETY: Script variable table `i` in `1..=count` is live on the editor main thread.
-        abort = abort || unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) };
-    }
-    abort
+fn mark_callback_reader(reader: &CallbackReader, id: i32) {
+    mark_callback(&reader.callback, id);
+    mark(&Value::new(TypedPayload::Dict(reader.dict.ptr())), id);
 }
 
 pub fn collect(testing: bool) -> bool {
     gc_collect_inner(testing)
 }
 
-/// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) -> bool {
-    gc_collect_inner(testing)
-}
-
-fn gc_mark_scope_tv<Tag>(
-    owner: LiveRef<'_, Tag>,
-    dict: FieldOffset<Tag, *mut c_void>,
-    id: i32,
-) -> bool {
-    let tv = Value::new(TypedPayload::Dict(owner.read(dict).cast()));
-    reovim_gc_item(&tv, id, None, None)
+fn mark_scope<Tag>(owner: LiveRef<'_, Tag>, dict: FieldOffset<Tag, *mut c_void>, id: i32) {
+    mark(&Value::new(TypedPayload::Dict(owner.read(dict).cast())), id);
 }
 
 extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
@@ -286,12 +173,7 @@ extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
         for offset in CHANNEL_READER_OFFSETS {
             mark_callback_reader(&*channel.add(offset).cast::<CallbackReader>(), id);
         }
-        let _ = callback(
-            &*channel.add(CHANNEL_EXIT_OFFSET).cast::<Callback>(),
-            id,
-            None,
-            None,
-        );
+        mark_callback(&*channel.add(CHANNEL_EXIT_OFFSET).cast::<Callback>(), id);
     }
 }
 
@@ -303,52 +185,52 @@ fn gc_collect_inner(testing: bool) -> bool {
     }
     crate::value::execution_stack::shrink();
     let id = super::next_copy_id();
-    let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
-    abort = abort || reovim_gc_scripts(id);
-    for live_buf in crate::value::window::host::buffers_live_iter() {
-        abort = abort || gc_mark_scope_tv(live_buf, buf::VARS, id);
+    userfunc::mark_kept_calls(id);
+    for script in 1..=crate::value::script_table::count() {
+        if let Some(variables) = crate::value::script_table::shared_variables(script) {
+            mark_items(&variables, id);
+        }
     }
-    abort = abort || crate::option_callbacks::any(|cb| mark_callback(cb, id));
+    for live_buf in crate::value::window::host::buffers_live_iter() {
+        mark_scope(live_buf, buf::VARS, id);
+    }
+    crate::option_callbacks::any(|callback| {
+        mark_callback(callback, id);
+        false
+    });
     for live_win in reovim_base::live_state::all_windows() {
-        abort = abort || gc_mark_scope_tv(live_win, win::VARS, id);
+        mark_scope(live_win, win::VARS, id);
     }
     for i in 0..hosts::reovim_gc_autocmd_count() {
         if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
             // SAFETY: `reovim_gc_autocmd_window(i)` returns a live `win_T*` on the main thread.
             let live_win = unsafe { win_ref.as_live() };
-            abort = abort || gc_mark_scope_tv(live_win, win::VARS, id);
+            mark_scope(live_win, win::VARS, id);
         }
     }
     for live_tab in TabpageId::all() {
-        abort = abort
-            || crate::value::window::tab_scope::value(live_tab)
-                .is_some_and(|scope| reovim_gc_item(&scope, id, None, None));
+        if let Some(scope) = crate::value::window::tab_scope::value(live_tab) {
+            mark(&scope, id);
+        }
     }
-    abort = abort || reovim_gc_globals(id) != 0;
-    abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);
-    abort = abort || userfunc::reovim_user_set_ref_in_functions(id);
+    if let Some(globals) = VarScope::Global.dict() {
+        globals.with(|globals| mark_items(globals, id));
+    }
+    userfunc::mark_running_calls(id);
+    userfunc::mark_functions(id);
     // SAFETY: Iterates live channels on the editor main thread, passing `&id` as callback cookie.
     unsafe {
         crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast());
     }
-    super::timer::for_each_timer_callback(|cb| {
-        let _ = callback(cb, id, None, None);
-    });
-    abort = abort || userfunc::set_ref_in_func_args(id);
-    abort = abort || reovim_gc_vimvars(id);
-    if !abort {
-        abort = crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
+    super::timer::for_each_timer_callback(|callback| mark_callback(callback, id));
+    userfunc::mark_exposed_arguments(id);
+    if let Some(vim) = VarScope::Vim.dict() {
+        vim.with(|vim| mark_items(vim, id));
     }
-    if !abort {
-        let freed =
-            crate::value::chain::free_unreachable(|copy_id| is_unreachable_copy_id(copy_id, id));
-        userfunc::reovim_user_free_unref_funccal(id, i32::from(testing)) || freed
-    } else {
-        if reovim_base::option_values::VERBOSE.get() > 0 {
-            hosts::reovim_gc_aborted();
-        }
-        false
-    }
+    crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
+    let freed =
+        crate::value::chain::free_unreachable(|copy_id| is_unreachable_copy_id(copy_id, id));
+    userfunc::reovim_user_free_unref_funccal(id, i32::from(testing)) || freed
 }
 
 pub fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
@@ -363,14 +245,17 @@ pub fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
 /// Whether the List or Dict in `value` is in itself, at any depth.
 pub fn contains_itself(value: &Value) -> bool {
     let id = next_copy_id();
-    let marks = |item: &Value| reovim_gc_item(item, id, None, None);
-    match TypvalRef::from_ref(value).kind() {
-        TypvalKind::Dict => value.as_dict().is_some_and(|dict| {
-            !dict.items().any(|(item, _)| marks(&item.value)) && dict.copy_id.get() == id
+    match value.kind {
+        DICT => value.as_dict().is_some_and(|dict| {
+            mark_items(dict, id);
+            dict.copy_id.get() == id
         }),
-        TypvalKind::List => value
-            .as_list()
-            .is_some_and(|list| !list.iter().any(marks) && list.copy_id.get() == id),
+        LIST => value.as_list().is_some_and(|list| {
+            for value in list.iter() {
+                mark(value, id);
+            }
+            list.copy_id.get() == id
+        }),
         _ => false,
     }
 }
@@ -390,9 +275,11 @@ mod tests {
     }
 
     #[test]
-    fn callback_none_and_func_do_not_abort() {
-        for cb in [Callback::None, Callback::Func(FuncName::new(c"F"))] {
-            assert!(!callback(&cb, 4, None, None));
+    fn a_callback_by_name_marks_nothing() {
+        for callback in [Callback::None, Callback::Func(FuncName::new(c"F"))] {
+            let mut marking = Marking::new(4);
+            marking.callback(&callback);
+            assert!(marking.dicts.is_empty() && marking.lists.is_empty());
         }
     }
 
@@ -407,7 +294,9 @@ mod tests {
             Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0),
             Value::new(TypedPayload::Partial(ptr::null_mut())),
         ] {
-            assert!(!reovim_gc_item(&tv, 4, None, None));
+            let mut marking = Marking::new(4);
+            marking.value(&tv);
+            assert!(marking.dicts.is_empty() && marking.lists.is_empty());
         }
     }
 }

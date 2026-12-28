@@ -131,7 +131,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_set_argv_var(a: V, b: N);
     pub safe fn reovim_upcall_l4e_e_timer_teardown();
     pub safe fn reovim_upcall_l4e_e_gc_collect(a: B) -> B;
-    pub fn reovim_upcall_l4e_e_gc_item(a: *mut Tv, b: N, c: V, d: V) -> B;
     pub safe fn reovim_upcall_l4e_e_set_reg_var(a: N);
     pub safe fn reovim_upcall_l4e_e_dump_userfunc_stats();
     pub safe fn reovim_upcall_l4e_e_invoke_all_defer();
@@ -363,6 +362,8 @@ unsafe extern "Rust" {
     /// Marks what `callback` refers to for the garbage collection with `copy_id`. Gives whether to
     /// stop that.
     pub safe fn reovim_upcall_l4e_e_cb_mark(callback: &Cb, copy_id: i32) -> bool;
+    /// Marks what `value` leads to.
+    pub safe fn reovim_upcall_l4e_e_gc_item(value: &Tv, copy_id: i32);
     /// Calls `callback` with all of `args` but the last, which has no value.
     pub safe fn reovim_upcall_l4e_e_cb_call(callback: &Cb, args: &mut [Tv], ret: &mut Tv) -> bool;
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);

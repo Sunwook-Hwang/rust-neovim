@@ -117,16 +117,8 @@ pub(crate) fn reovim_qf_set_errors(
 /// Marks what the lists of `s` hold; true when that has to stop.
 fn mark_stack_roots(s: &Stack, id: i32) -> bool {
     let mark = |value: &mut Value| {
-        TypvalRef::from_ref(value).is_complex()
-            // SAFETY: a value of a list lives until the list is freed, which marking does not do.
-            && unsafe {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
-                    value,
-                    id,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                )
-            }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(value, id);
+        false
     };
     let all = s.capacity.get();
     s.any_list(all, |l| {

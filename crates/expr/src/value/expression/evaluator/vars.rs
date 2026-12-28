@@ -1369,8 +1369,7 @@ impl HeredocReader {
 }
 /// Adds a String to the List that `value` holds.
 fn append_text(value: &mut Value, text: &[u8]) {
-    // SAFETY: the list is live, and nothing else refers to its values while one is added.
-    if let Some(list) = unsafe { value.list_ptr().as_mut() } {
+    if let Some(list) = value.as_list_mut() {
         list.append_bytes(text);
     }
 }

@@ -326,55 +326,49 @@ pub(super) fn running_calls() -> Vec<CallRef> {
     calls
 }
 
-fn mark_scopes(call: &Call, id: i32) -> bool {
-    [
-        call.locals.as_value(),
-        call.args.as_value(),
-        call.varargs.as_value(),
-    ]
-    .iter()
-    .any(|scope| gc::reovim_gc_item(scope, id, None, None))
+fn mark_scopes(call: &Call, id: i32) {
+    gc::mark(&call.locals.as_value(), id);
+    gc::mark(&call.args.as_value(), id);
+    gc::mark(&call.varargs.as_value(), id);
 }
 
-fn mark_call(call: &Call, id: i32) -> bool {
+fn mark_call(call: &Call, id: i32) {
     if call.copy_id.replace(id) == id {
-        return false;
+        return;
     }
-    mark_scopes(call, id)
-        || call
-            .slots
-            .iter()
-            .any(|slot| gc::reovim_gc_item(&slot.get(), id, None, None))
-        || call
-            .function
-            .as_deref()
-            .is_some_and(|function| set_ref_in_func_scoped(function, id))
+    mark_scopes(call, id);
+    for slot in &call.slots {
+        gc::mark(&slot.get(), id);
+    }
+    if let Some(function) = call.function.as_deref() {
+        set_ref_in_func_scoped(function, id);
+    }
 }
 
 /// Marks the calls in which `function` and the functions around it were made.
-pub fn set_ref_in_func_scoped(function: &Function, id: i32) -> bool {
-    let mut abort = false;
+pub fn set_ref_in_func_scoped(function: &Function, id: i32) {
     let mut next = function.scoped.borrow().clone();
     while let Some(call) = next {
-        abort = abort || mark_call(&call, id);
+        mark_call(&call, id);
         next = scope_around(&call);
     }
-    abort
 }
 
-pub fn reovim_user_set_ref_in_call_stack(id: i32) -> bool {
-    running_calls().iter().any(|call| mark_call(call, id))
+pub fn mark_running_calls(id: i32) {
+    for call in running_calls() {
+        mark_call(&call, id);
+    }
 }
 
 /// The first step of a garbage collection. What is only in a call that is over is marked with an ID of
 /// its own: it is not freed, and [`reovim_user_free_unref_funccal`] sees that nothing else led there.
-pub fn reovim_user_set_ref_in_previous_funccal(id: i32) -> bool {
+pub fn mark_kept_calls(id: i32) {
     // Nothing marks the scopes of these.
     drop(SPARE.with(|spare| spare.replace(SpareCalls::NONE)));
-    kept_calls(|_| true).iter().any(|call| {
+    for call in kept_calls(|_| true) {
         call.copy_id.set(id + 1);
-        mark_scopes(call, id + 1)
-    })
+        mark_scopes(&call, id + 1);
+    }
 }
 
 /// The kept calls that are not gone and for which `choose` says so.

@@ -1441,40 +1441,42 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
     if error {
         return;
     }
-    let Some(l) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
-        safe_tv::emit_number_error(list_index_err_fmt(), idx);
+    let position = |index: i64| {
+        let place = safe_tv::list_ref(&args[0])
+            .and_then(|list| list.items.position(i64::from(index as i32)));
+        if place.is_none() {
+            safe_tv::emit_number_error(list_index_err_fmt(), index);
+        }
+        place
+    };
+    let Some(first) = position(idx) else {
         return;
     };
-    // SAFETY: `args[0]` is a non-null `LIST`; the removed values go to `ret`.
-    unsafe {
-        let items = &mut (*l).items;
-        let Some(first) = items.position(i64::from(idx as i32)) else {
-            safe_tv::emit_number_error(list_index_err_fmt(), idx);
-            return;
-        };
-        // Like C, the end index is evaluated only once the start index is found.
-        let Some(end_arg) = args.get(2).filter(|v| v.kind != UNKNOWN) else {
-            if let Some(value) = items.remove(first) {
-                *ret = value;
-            }
-            return;
-        };
-        let (end_idx, end_err) = safe_tv::get_number_checked(end_arg);
-        if end_err {
-            return;
+    // Like C, the end index is evaluated only once the start index is found.
+    let Some(end_arg) = args.get(2).filter(|v| v.kind != UNKNOWN) else {
+        if let Some(Some(value)) = safe_tv::with_list_items(&args[0], |items| items.remove(first)) {
+            *ret = value;
         }
-        let Some(last) = items.position(i64::from(end_idx as i32)) else {
-            safe_tv::emit_number_error(list_index_err_fmt(), end_idx);
-            return;
-        };
-        if last < first {
-            safe_tv::emit_error(c"E16: Invalid range");
-        } else {
-            let taken = items.remove_range(first, last - first + 1);
-            if let Some(mut list) = ret.alloc_list(0) {
-                list.items = taken;
-            }
-        }
+        return;
+    };
+    let (end_idx, end_err) = safe_tv::get_number_checked(end_arg);
+    if end_err {
+        return;
+    }
+    let Some(last) = position(end_idx) else {
+        return;
+    };
+    if last < first {
+        safe_tv::emit_error(c"E16: Invalid range");
+        return;
+    }
+    let taken = safe_tv::with_list_items(&args[0], |items| {
+        items.remove_range(first, last - first + 1)
+    });
+    if let Some(taken) = taken
+        && let Some(mut list) = ret.alloc_list(0)
+    {
+        list.items = taken;
     }
 }
 fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
@@ -2447,15 +2449,14 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
 /// Runs `f` while the list has the lock level `lock`.
 #[inline(always)]
 fn with_locked_list(list_val: &Value, lock: i32, f: impl FnOnce()) {
-    let Some(l) = TypvalRef::from_ref(list_val).as_list_ptr() else {
-        return;
+    let mut same = *list_val;
+    let mut change = |lock| {
+        same.as_list_mut()
+            .map(|list| core::mem::replace(&mut list.lock, lock))
     };
-    // SAFETY: `as_list_ptr()` returned a live `List`, which `list_val` keeps across `f`.
-    unsafe {
-        let prev = (*l).lock;
-        (*l).lock = lock;
+    if let Some(before) = change(lock) {
         f();
-        (*l).lock = prev;
+        change(before);
     }
 }
 fn reduce_list(args: &mut [Value], ret: &mut Value) {

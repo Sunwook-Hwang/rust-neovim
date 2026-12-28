@@ -55,8 +55,6 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_get_pressedreturn as ge
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_pressedreturn as set_pressedreturn;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
-pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_global_dict;
-pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_vim_dict;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
@@ -274,11 +272,6 @@ pub(crate) fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
             .window
             .cast()
     }
-}
-pub(crate) fn reovim_gc_aborted() {
-    crate::message::verb_msg_cstr(
-        c"Not enough memory to set references, garbage collection aborted!",
-    );
 }
 
 // --- reovim_timer_host ------------------------------------------------------------------
