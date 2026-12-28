@@ -177,6 +177,36 @@ pub(crate) struct AsciiRun<'a> {
     pub(crate) blanks: core::ops::Range<usize>,
 }
 
+impl AsciiRun<'_> {
+    /// How many of the first `most` bytes are drawn as they are.
+    fn plain_length(&self, most: usize) -> usize {
+        use crate::render::scan_long_printable_ascii as scan;
+        let end = self.from + most;
+        let mut at = self.from;
+        for (part_end, with_blanks) in [
+            (self.blanks.start, false),
+            (self.blanks.end, true),
+            (end, false),
+        ] {
+            let most = part_end.min(end).saturating_sub(at);
+            if most == 0 {
+                continue;
+            }
+            let part = &self.line[at..=at + most];
+            let plain = if with_blanks {
+                scan::<false>(part, most)
+            } else {
+                scan::<true>(part, most)
+            };
+            at += plain;
+            if plain < most {
+                break;
+            }
+        }
+        at - self.from
+    }
+}
+
 /// Safe Rust mutable view over the active `linebuf_*` scratch planes.
 pub(crate) struct LineBufPlanesMut<'a> {
     chars: &'a mut [u32],
@@ -223,20 +253,10 @@ impl<'a> LineBufPlanesMut<'a> {
         attr: i32,
         vcol: i32,
     ) -> usize {
-        let mut count = 0;
-        let cells = self.chars[offset..offset + room].iter_mut();
-        for (shown, bytes) in cells.zip(run.line[run.from..].windows(2)) {
-            let byte = bytes[0];
-            let plain = match byte {
-                0x21..=0x7e => true,
-                b' ' => run.blanks.contains(&(run.from + count)),
-                _ => false,
-            };
-            if !plain || bytes[1] >= 0x80 {
-                break;
-            }
-            *shown = ascii(byte);
-            count += 1;
+        let text = &run.line[run.from..];
+        let count = run.plain_length(room.min(text.len() - 1));
+        for (shown, byte) in self.chars[offset..offset + count].iter_mut().zip(text) {
+            *shown = ascii(*byte);
         }
         self.attrs[offset..offset + count].fill(attr);
         for (column, shown) in (vcol..).zip(&mut self.vcols[offset..offset + count]) {
@@ -2136,6 +2156,10 @@ mod tests {
         assert_eq!(run(b" a b  \0", 0, 8, &(1..4)), 0);
         assert_eq!(run(b" a b  \0", 1, 8, &(1..4)), 3);
         assert_eq!(run(b"a b\0", 0, 8, &(0..0)), 1);
+        assert_eq!(run(b"ab c d\0", 0, 8, &(3..5)), 2);
+        assert_eq!(run(b"ab c d\0", 0, 8, &(2..4)), 4);
+        // A part ends in front of a character that is not ASCII.
+        assert_eq!(run("ab\u{301} c\0".as_bytes(), 0, 8, &(2..9)), 1);
     }
 
     #[test]
