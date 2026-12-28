@@ -4798,7 +4798,7 @@ pub fn complete_check(result: &mut Value) {
     let _redraw_guard = GlobalI32Guard::save(host::GlobalI32::RedrawDisabled, previous);
     host::set_global_i32(host::GlobalI32::RedrawDisabled, 0);
     reovim_ins_compl_check_keys(0, true);
-    let stopped = compl_state(|s| s.completion_interrupted.get() || s.time_expired.get());
+    let stopped = tail::reovim_ins_compl_interrupted();
     ValueMut::from_value(result).set_number(i64::from(stopped));
 }
 
@@ -4871,7 +4871,7 @@ fn ins_compl_files(
     let mode = compl_state(|s| s.mode.get());
     for &filename in files {
         let g = host::ComplGlobals::read();
-        if g.interrupted || compl_state(|s| s.completion_interrupted.get()) {
+        if g.interrupted || tail::reovim_ins_compl_interrupted() {
             break;
         }
         let Some(mut file) = host::open_dictionary_bytes(filename) else {
@@ -4884,7 +4884,7 @@ fn ins_compl_files(
             host::scan_message(filename);
         }
         while !host::ComplGlobals::read().interrupted
-            && !compl_state(|s| s.completion_interrupted.get())
+            && !tail::reovim_ins_compl_interrupted()
             && host::read_dictionary_line(&mut file, line_buf)
         {
             let ic = host::ComplGlobals::read().ignore_case;
@@ -6532,11 +6532,14 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
             }
         }
     }
-    let interrupted = compl_state(|s| s.completion_interrupted.replace(false));
-    if enable_popup && !interrupted {
+    if enable_popup && !compl_state(|s| s.completion_interrupted.get()) {
         show_pum(row, left);
     }
-    compl_state(|s| s.was_interrupted.set(interrupted));
+    // A CompleteChanged autocommand that ran for the menu may have found a typed key.
+    compl_state(|s| {
+        s.was_interrupted
+            .set(s.completion_interrupted.replace(false))
+    });
     1
 }
 
