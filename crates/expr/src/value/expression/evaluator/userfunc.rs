@@ -1543,6 +1543,10 @@ fn trans_function_name(
             at = 2;
             checked -= 2;
             lead = 2;
+        } else if from.starts_with(b"g:") {
+            // Neovim compares places in two texts here, and by chance finds the function or not.
+            at = 2;
+            checked -= 2;
         }
     } else if lead == 2 || from[at..].starts_with(b"g:") {
         at += 2;

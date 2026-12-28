@@ -212,7 +212,10 @@ fn push_error(
             | WRITE
     );
     // Without a callback libuv has no copy of the path, which is the first argument still.
-    let argument = (has_path && data.callback_ref.get() == NOREF).then(|| s.c_bytes_at(1));
+    // It refuses the flags of a copy before it looks at the path; the request has no error then.
+    let refused = result.kind() == kind::COPYFILE && result.result() == 0;
+    let argument =
+        (has_path && !refused && data.callback_ref.get() == NOREF).then(|| s.c_bytes_at(1));
     let path = result.path().or(argument);
     let formatted = format_fs_error(name.as_bytes(), msg.as_bytes(), path, dest.as_deref());
     s.push_bytes(&formatted);

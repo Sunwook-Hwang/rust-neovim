@@ -4502,12 +4502,16 @@ fn find_match_text(
 ) -> Option<(i32, i32)> {
     let ic = rex.ic;
     let line = line.get(start as usize..)?;
-    let (from, to) = match p.ascii_literal() {
-        Some(whole) if !ic && line.is_ascii() => {
-            let at = whole.find(line)?;
-            (at, at + whole.needle().len())
-        }
-        _ => find_literal(line, p.first, text.to_bytes(), ic, arabic_enabled())?,
+    // Up to the byte behind the place. The rest of the line does not count, and one who asks for the next
+    // match again and again would read it each time.
+    let of_ascii = p.ascii_literal().filter(|_| !ic).and_then(|whole| {
+        let found = whole.find(line).map(|at| (at, at + whole.needle().len()));
+        let read = found.map_or(line.len(), |(_, to)| line.len().min(to + 1));
+        line[..read].is_ascii().then_some(found)
+    });
+    let (from, to) = match of_ascii {
+        Some(found) => found?,
+        None => find_literal(line, p.first, text.to_bytes(), ic, arabic_enabled())?,
     };
     let place = |at| int_length(start as usize + at);
     Some((place(from), place(to)))
