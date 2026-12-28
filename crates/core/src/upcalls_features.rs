@@ -26,6 +26,10 @@ unsafe extern "Rust" {
     /// The status and the child processes of `pid`: 0, 1 when there is no such process, 2 when the
     /// system cannot tell.
     pub safe fn reovim_upcall_feat_os_proc_children(pid: i32) -> (i32, Vec<i32>);
+    /// Starts a process in a terminal of its own.
+    pub safe fn reovim_upcall_feat_pty_spawn(
+        start: &crate::event::proc::PtyStart<'_>,
+    ) -> Result<crate::event::proc::StartedPty, i32>;
     /// Hands command-line completion the names that live in the crates above it.
     pub safe fn reovim_upcall_core_install_completion_names();
     /// Hands the Ex command dispatch the commands of the crates above it.
@@ -329,24 +333,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_prof_self(own: u64, elapsed: u64, children: u64) -> u64;
     pub safe fn reovim_upcall_feat_prof_time_pop(relative: u64);
     pub safe fn reovim_upcall_feat_prof_time_push(relative: &mut u64, start: &mut u64);
-    pub fn reovim_upcall_feat_pty_proc_spawn(ptyproc: *mut core::ffi::c_void) -> i32;
-    pub fn reovim_upcall_feat_pty_proc_tty_name(ptyproc: *mut core::ffi::c_void) -> *const u8;
-    pub fn reovim_upcall_feat_pty_proc_resize(
-        ptyproc: *mut core::ffi::c_void,
-        width: u16,
-        height: u16,
-    );
-    pub fn reovim_upcall_feat_pty_proc_resume(ptyproc: *mut core::ffi::c_void);
-    pub fn reovim_upcall_feat_pty_proc_flush_master(ptyproc: *mut core::ffi::c_void);
-    pub fn reovim_upcall_feat_pty_proc_close(ptyproc: *mut core::ffi::c_void);
-    pub fn reovim_upcall_feat_pty_proc_close_master(ptyproc: *mut core::ffi::c_void);
-    pub fn reovim_upcall_feat_pty_proc_init(
-        out: *mut core::ffi::c_void,
-        loop_: *mut core::ffi::c_void,
-        data: *mut core::ffi::c_void,
-    );
     pub safe fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool;
-    pub safe fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32) -> bool;
+    pub safe fn reovim_upcall_feat_os_proc_tree_kill(
+        pid: crate::event::proc::ChildPid,
+        sig: i32,
+    ) -> bool;
     #[cfg(windows)]
     pub safe fn reovim_upcall_feat_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict;
     pub fn reovim_upcall_feat_os_libcall(
@@ -380,6 +371,11 @@ mod test_stubs {
     use super::*;
     pub fn reovim_upcall_feat_os_proc_children(_: i32) -> (i32, Vec<i32>) {
         (0, Vec::new())
+    }
+    pub fn reovim_upcall_feat_pty_spawn(
+        _: &crate::event::proc::PtyStart<'_>,
+    ) -> Result<crate::event::proc::StartedPty, i32> {
+        Err(-1)
     }
     pub fn reovim_upcall_feat_cmp_expand_generic(
         _: &core::ffi::CStr,
@@ -638,15 +634,12 @@ mod link_test_stubs_split {
         reovim_upcall_feat_fold_has_folding_win(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>, bool) -> bool;
         reovim_upcall_feat_fold_method_manual(*mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_update(reovim_base::typed_refs::LiveWindow<'_>, i32, i32);
-        reovim_upcall_feat_pty_proc_close(*mut core::ffi::c_void);
-        reovim_upcall_feat_pty_proc_close_master(*mut core::ffi::c_void);
-        reovim_upcall_feat_pty_proc_flush_master(*mut core::ffi::c_void);
     }
     crate::upcall_link_test_stubs! {
         safe:
         reovim_upcall_feat_ex_aborting() -> bool;
         reovim_upcall_feat_os_proc_running(i32) -> bool;
-        reovim_upcall_feat_os_proc_tree_kill(i32, i32) -> bool;
+        reovim_upcall_feat_os_proc_tree_kill(crate::event::proc::ChildPid, i32) -> bool;
         reovim_upcall_feat_os_signal_reject_deadly();
         reovim_upcall_feat_os_signal_teardown();
     }

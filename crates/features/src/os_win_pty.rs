@@ -3,11 +3,4 @@
 mod args;
 mod close;
 mod process;
-#[cfg(windows)]
-mod retired;
-pub(crate) use retired::{
-    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
-    pty_proc_spawn, pty_proc_tty_name,
-};
-
-pub(crate) use process::pty_proc_resize_internal;
+pub(crate) use process::spawn_pty;

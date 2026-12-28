@@ -274,7 +274,8 @@ enum TreeKillAction {
 fn plan_tree_kill(target_os: TargetOs, pid: i32, sig: i32) -> TreeKillAction {
     match target_os {
         TargetOs::Unix => {
-            if pid == 0 {
+            // The groups 0 and -1 are the editor itself and every process of the user.
+            if pid <= 1 {
                 return TreeKillAction::AbortSilent;
             }
             let signal_name = if sig == SIGTERM { "SIGTERM" } else { "SIGKILL" };
@@ -322,8 +323,8 @@ fn dispatch_tree_kill(target: KillTarget, sig: i32) -> bool {
 }
 
 /// Signals the process group led by `pid`.
-pub extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
-    let action = plan_tree_kill(TargetOs::current(), pid, sig);
+pub fn os_proc_tree_kill(pid: crate::event::proc::ChildPid, sig: i32) -> bool {
+    let action = plan_tree_kill(TargetOs::current(), pid.get(), sig);
     let log = match action {
         TreeKillAction::AbortSilent => return false,
         TreeKillAction::AbortWithLog(log) | TreeKillAction::Kill { log, .. } => log,
@@ -609,6 +610,10 @@ mod tests {
 
     #[test]
     fn plan_tree_kill_covers_unix_and_windows_paths() {
+        assert_eq!(
+            plan_tree_kill(TargetOs::Unix, 1, SIGTERM),
+            TreeKillAction::AbortSilent
+        );
         assert_eq!(
             plan_tree_kill(TargetOs::Unix, 0, SIGTERM),
             TreeKillAction::AbortSilent

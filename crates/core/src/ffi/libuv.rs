@@ -162,6 +162,7 @@ unsafe extern "C" {
         signum: i32,
     ) -> i32;
     pub fn uv_signal_stop(handle: *mut c_void) -> i32;
+    pub fn uv_process_get_pid(handle: *const c_void) -> i32;
     pub fn uv_spawn(loop_: *mut c_void, handle: *mut c_void, options: *const c_void) -> i32;
     pub fn uv_stop(loop_: *mut c_void);
     pub fn uv_stream_get_write_queue_size(handle: *const c_void) -> usize;

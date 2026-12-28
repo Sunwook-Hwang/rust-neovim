@@ -18,7 +18,7 @@ pub(crate) const K_OBJECT_TYPE_BOOLEAN: i32 = 1;
 
 /// The constants the ported `eval/funcs.c` callbacks and wrappers use, in the order the
 /// verification test names them.
-pub static reovim_funcs_native_constants: [i64; 17] = [
+pub static reovim_funcs_native_constants: [i64; 15] = [
     K_RET_OBJECT as i64,
     K_RET_NIL_BOOL as i64,
     K_OBJECT_TYPE_BOOLEAN as i64,
@@ -28,8 +28,6 @@ pub static reovim_funcs_native_constants: [i64; 17] = [
     job_environment::job_environment_funcs_retired::VV_SEND_SERVER as i64,
     size_of::<reovim_base::expand::Expand>() as i64,
     capture::LIST_FLAGS as i64,
-    channel_builtins::channel_builtins_funcs_retired::PROC_STATUS as i64,
-    channel_builtins::channel_builtins_funcs_retired::PROC_STOPPED_TIME as i64,
     crate::value::builtin::builtin_funcs_retired::SIGINT as i64,
     input_builtins::input_builtins_funcs_retired::K_UI_MESSAGES as i64,
     registers::registers_funcs_retired::YREG_YANK as i64,
@@ -203,10 +201,6 @@ pub mod native {
         reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
         reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
     };
-    #[cfg(unix)]
-    pub(crate) use crate::os_pty::pty_proc_resize;
-    #[cfg(windows)]
-    pub(crate) use crate::os_win_pty::pty_proc_resize;
     pub(crate) use crate::spell::incoming::{
         reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
     };
@@ -224,12 +218,9 @@ pub mod native {
     pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
     pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
     pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
-    pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;
     pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
     pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
     pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
-    pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
-    pub(crate) use crate::event::proc::entry_proc_wait as proc_wait;
     pub(crate) use crate::filesystem::os_isdir;
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
     pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;

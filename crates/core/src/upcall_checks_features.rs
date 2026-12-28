@@ -139,16 +139,18 @@ macro_rules! check_upcall_feat_root {
         };
     };
 }
-check_upcall_feat_root!(
-    reovim_upcall_feat_pty_proc_init,
-    (*mut c_void, *mut c_void, *mut c_void)
-);
+const _: () = {
+    use reovim_state::event::proc::{PtyStart, StartedPty};
+    let _: fn(&PtyStart<'_>) -> Result<StartedPty, i32> = decls::reovim_upcall_feat_pty_spawn;
+    let _: fn(&PtyStart<'_>) -> Result<StartedPty, i32> =
+        reovim_features::reovim_upcall_feat_pty_spawn;
+};
 const _: () = {
     let _: fn(i32) -> (i32, Vec<i32>) = decls::reovim_upcall_feat_os_proc_children;
     let _: fn(i32) -> (i32, Vec<i32>) = reovim_features::reovim_upcall_feat_os_proc_children;
 };
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_running, (i32) -> bool);
-check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (i32, i32) -> bool);
+check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (reovim_state::event::proc::ChildPid, i32) -> bool);
 #[cfg(windows)]
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_info, (i32, Option<&mut reovim_state::allocation::Arena>) -> reovim_state::script::api_object::ApiDict);
 check_upcall_feat_root!(reovim_upcall_feat_os_libcall, (*const u8, *const u8, *const u8, i32, *mut *mut u8, *mut i32) -> bool);

@@ -11,9 +11,6 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-pub(super) use crate::event::libuv_proc::retired::{
-    pty_proc_close_master, pty_proc_resize, pty_proc_resume, pty_proc_tty_name,
-};
 pub(super) use crate::filesystem::descriptors::os_write;
 pub(super) use crate::upcalls_l6_grid::{
     reovim_upcall_l6g_terminal_buf as terminal_buf,

@@ -6,10 +6,10 @@ use crate::event::{
 };
 use crate::message::output::set_print_callback;
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
+use reovim_state::event::proc::{self, ProcId};
 
 const UNIX: bool = cfg!(unix);
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
-const PTY_TYPE: i32 = 1;
 /// `kChannelStreamProc`.
 const STREAM_PROC: i32 = 0;
 
@@ -21,17 +21,10 @@ const CHAN_EVENTS_OFFSET: usize = reovim_state::event::channel_facade::EVENTS;
 const CHAN_STREAMTYPE_OFFSET: usize = reovim_state::event::channel_facade::KIND;
 /// `offsetof(Channel, stream.proc)` / `offsetof(Channel, stream.pty)`.
 const CHAN_PROC_OFFSET: usize = reovim_state::event::channel_facade::PROCESS;
-/// `offsetof(Channel, stream.proc.status)`.
-const CHAN_PROC_STATUS_OFFSET: usize =
-    reovim_state::event::channel_facade::PROCESS + reovim_state::event::proc_host::STATUS;
 /// `offsetof(Channel, is_rpc)`.
 const CHAN_IS_RPC_OFFSET: usize = reovim_state::event::channel_facade::IS_RPC;
 /// `offsetof(Channel, term)`.
 const CHAN_TERM_OFFSET: usize = reovim_state::event::channel_facade::TERM;
-/// `offsetof(Proc, type)`.
-const PROC_TYPE_OFFSET: usize = reovim_state::event::proc_host::KIND;
-/// `offsetof(Proc, pid)`.
-const PROC_PID_OFFSET: usize = reovim_state::event::proc_host::PID;
 
 /// Typed channel stream selector for `chanclose()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +77,15 @@ impl SocketMode {
 }
 
 #[inline]
+/// The process of a job channel.
+///
+/// # Safety
+/// `channel` is a live job channel.
+unsafe fn process_of(channel: *mut u8) -> Option<ProcId> {
+    // SAFETY: Such a channel holds the id of its process there.
+    unsafe { *chan_field::<Option<ProcId>>(channel, CHAN_PROC_OFFSET) }
+}
+
 fn chan_field<T>(channel: *mut u8, offset: usize) -> *mut T {
     channel.wrapping_add(offset).cast()
 }
@@ -204,8 +206,8 @@ pub fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
         return;
     }
     // SAFETY: Non-null `channel` returned by `reovim_system_find_job` points to a live process `Channel`.
-    let pid = unsafe { *chan_field::<i32>(channel, CHAN_PROC_OFFSET + PROC_PID_OFFSET) };
-    ValueMut::from_value(ret).set_number(i64::from(pid));
+    let process = unsafe { process_of(channel) };
+    ValueMut::from_value(ret).set_number(i64::from(proc::pid(process)));
 }
 
 pub fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
@@ -229,18 +231,9 @@ pub fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
         return;
     }
     // SAFETY: Non-null `channel` returned by `reovim_system_find_job` has an initialized `stream.proc`.
-    let is_pty = unsafe {
-        let is_pty = *chan_field::<i32>(channel, CHAN_PROC_OFFSET + PROC_TYPE_OFFSET) == PTY_TYPE;
-        if is_pty {
-            funcs_retired::native::pty_proc_resize(
-                chan_field::<c_void>(channel, CHAN_PROC_OFFSET).cast(),
-                cols as u16,
-                rows as u16,
-            );
-        }
-        is_pty
-    };
-    if !is_pty {
+    let process = unsafe { process_of(channel) };
+    let resized = proc::with_pty(process, |pty| pty.resize(cols as u16, rows as u16));
+    if resized.is_none() {
         safe_tv::emit_error(c"E904: channel is not a pty");
         return;
     }
@@ -272,7 +265,7 @@ pub fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
                 &mut error,
             );
         }
-        funcs_retired::native::proc_stop(chan_field::<c_void>(channel, CHAN_PROC_OFFSET).cast());
+        proc::stop(process_of(channel));
         (!error.is_null()).then(|| CStr::from_ptr(error.cast()))
     };
     ValueMut::from_value(ret).set_number(1);
@@ -406,20 +399,13 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 || *chan_field::<i32>(channel, CHAN_STREAMTYPE_OFFSET) != STREAM_PROC
             {
                 jobs.push(ptr::null_mut());
-            } else if channel_builtins_funcs_retired::jobwait_stopped(chan_field::<c_void>(
-                channel,
-                CHAN_PROC_OFFSET,
-            )) {
-                funcs_retired::native::proc_wait(
-                    chan_field::<c_void>(channel, CHAN_PROC_OFFSET),
-                    -1,
-                    None,
-                );
+            } else if !proc::is_running(process_of(channel)) {
+                proc::wait(process_of(channel), -1, None);
                 jobs.push(ptr::null_mut());
             } else {
                 jobs.push(channel);
                 funcs_retired::native::reovim_channel_incref_native(channel.cast());
-                if *chan_field::<i32>(channel, CHAN_PROC_STATUS_OFFSET) < 0 {
+                if proc::status(process_of(channel)) < 0 {
                     let events = *chan_field::<Option<Queue>>(channel, CHAN_EVENTS_OFFSET);
                     move_events(events, Some(queue));
                 }
@@ -442,12 +428,7 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
             }
             let channel = jobs.get(i).copied().unwrap_or(ptr::null_mut());
             if !channel.is_null() {
-                if funcs_retired::native::proc_wait(
-                    chan_field::<c_void>(channel, CHAN_PROC_OFFSET),
-                    remaining,
-                    Some(queue),
-                ) < 0
-                {
+                if proc::wait(process_of(channel), remaining, Some(queue)) < 0 {
                     break;
                 }
                 if remaining > 0 {
@@ -468,10 +449,7 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
             } else {
                 let events = *chan_field::<Option<Queue>>(channel, CHAN_EVENTS_OFFSET);
                 move_events(events, main_events());
-                statuses.push(i64::from(*chan_field::<i32>(
-                    channel,
-                    CHAN_PROC_STATUS_OFFSET,
-                )));
+                statuses.push(i64::from(proc::status(process_of(channel))));
                 funcs_retired::native::reovim_channel_decref_native(channel.cast());
             }
         }

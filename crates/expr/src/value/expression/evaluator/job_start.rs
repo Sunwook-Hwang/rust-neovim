@@ -7,8 +7,6 @@ use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalKind};
 use reovim_state::typed_refs::buf;
 const CHANNEL_ID_OFFSET: usize = reovim_state::event::channel_facade::ID;
 const CHANNEL_PROC_OFFSET: usize = reovim_state::event::channel_facade::PROCESS;
-const CHANNEL_PID_OFFSET: usize =
-    reovim_state::event::channel_facade::PROCESS + reovim_state::event::proc_host::PID;
 const CHANNEL_TERM_OFFSET: usize = reovim_state::event::channel_facade::TERM;
 const MICROSOFT: bool = cfg!(windows);
 const EVENTS: [i32; 2] = [5, 4];
@@ -269,13 +267,16 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         if status <= 0 {
             return;
         }
-        let pid = *channel.add(CHANNEL_PID_OFFSET).cast::<i32>();
+        let process = *channel
+            .add(CHANNEL_PROC_OFFSET)
+            .cast::<Option<reovim_state::event::proc::ProcId>>();
+        let pid = reovim_state::event::proc::pid(process);
         let Some(mut buf_mut) = crate::value::window::host::curbuf_live_mut() else {
             return;
         };
         buf_mut.write(buf::SWAPFILE, 0);
         if !buf_mut.as_ref().is_loaded() && funcs_retired::native::ml_open(buf_mut.as_ptr()) == 0 {
-            funcs_retired::native::proc_stop(channel.add(CHANNEL_PROC_OFFSET).cast());
+            reovim_state::event::proc::stop(process);
             funcs_retired::native::reovim_channel_decref_native(channel);
             return;
         }

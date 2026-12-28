@@ -1,5 +1,6 @@
 //! libuv callback entry points for inline editor objects.
 
+#[cfg(windows)]
 use core::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -11,6 +12,7 @@ pub(in crate::runtime_rs::uv) fn run_trampoline(f: impl FnOnce()) {
     }
 }
 
+#[cfg(windows)]
 macro_rules! trampoline {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?) => $handler:path) => {
         pub unsafe extern "C" fn $name($($arg: $ty),*) {
@@ -22,9 +24,6 @@ macro_rules! trampoline {
         }
     };
 }
-
-trampoline!(process_closed(handle: *mut c_void) => crate::event::libuv_proc::handle_process_closed);
-trampoline!(process_exited(handle: *mut c_void, status: i64, signal: i32) => crate::event::libuv_proc::handle_process_exited);
 
 #[cfg(windows)]
 trampoline!(win_pty_free_console(console: *mut c_void) => crate::os_win_conpty::reovim_os_conpty_free);

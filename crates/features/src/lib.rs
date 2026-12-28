@@ -626,56 +626,11 @@ use crate::os_pty as pty_impl;
 #[cfg(windows)]
 use crate::os_win_pty as pty_impl;
 
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_spawn")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_spawn(
-    ptyproc: *mut core::ffi::c_void,
-) -> i32 {
-    pty_impl::pty_proc_spawn(ptyproc)
-}
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_tty_name")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_tty_name(
-    ptyproc: *mut core::ffi::c_void,
-) -> *const u8 {
-    pty_impl::pty_proc_tty_name(ptyproc)
-}
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_resize")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resize(
-    ptyproc: *mut core::ffi::c_void,
-    width: u16,
-    height: u16,
-) {
-    pty_impl::pty_proc_resize_internal(ptyproc, width, height)
-}
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_resume")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resume(
-    ptyproc: *mut core::ffi::c_void,
-) {
-    pty_impl::pty_proc_resume(ptyproc)
-}
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_flush_master")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_flush_master(
-    ptyproc: *mut core::ffi::c_void,
-) {
-    pty_impl::pty_proc_flush_master(ptyproc);
-}
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_close")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close(ptyproc: *mut core::ffi::c_void) {
-    pty_impl::pty_proc_close(ptyproc);
-}
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_close_master")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close_master(
-    ptyproc: *mut core::ffi::c_void,
-) {
-    pty_impl::pty_proc_close_master(ptyproc)
-}
-#[cfg(unix)]
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_init")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_init(
-    out: *mut core::ffi::c_void,
-    loop_: *mut core::ffi::c_void,
-    data: *mut core::ffi::c_void,
-) {
-    crate::os_pty::reovim_pty_proc_init(out, loop_, data);
+#[unsafe(export_name = "reovim_upcall_feat_pty_spawn")]
+pub fn reovim_upcall_feat_pty_spawn(
+    start: &reovim_state::event::proc::PtyStart<'_>,
+) -> Result<reovim_state::event::proc::StartedPty, i32> {
+    pty_impl::spawn_pty(start)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_libcall")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_libcall(
@@ -701,7 +656,10 @@ pub extern "C-unwind" fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool {
     crate::os_proc::os_proc_running(pid)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_tree_kill")]
-pub extern "C-unwind" fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32) -> bool {
+pub extern "C-unwind" fn reovim_upcall_feat_os_proc_tree_kill(
+    pid: reovim_state::event::proc::ChildPid,
+    sig: i32,
+) -> bool {
     crate::os_proc::os_proc_tree_kill(pid, sig)
 }
 #[cfg(windows)]

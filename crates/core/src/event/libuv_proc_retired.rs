@@ -8,32 +8,15 @@
 )]
 
 use crate::runtime_rs::uv::error::UvError;
-use core::{
-    ffi::c_void,
-    sync::atomic::{AtomicBool, AtomicI32},
-};
+use core::ffi::c_void;
 use std::ffi::CString;
 
 pub(crate) use crate::logging::file::log_uv_handles;
-pub use crate::upcalls_features::{
-    reovim_upcall_feat_pty_proc_close as pty_proc_close,
-    reovim_upcall_feat_pty_proc_close_master as pty_proc_close_master,
-    reovim_upcall_feat_pty_proc_flush_master as pty_proc_flush_master,
-    reovim_upcall_feat_pty_proc_resize as pty_proc_resize,
-    reovim_upcall_feat_pty_proc_resume as pty_proc_resume,
-    reovim_upcall_feat_pty_proc_spawn as pty_proc_spawn,
-    reovim_upcall_feat_pty_proc_tty_name as pty_proc_tty_name,
-};
-
 const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
 const IOSIZE: usize = 1025;
 const VV_SEND_SERVER: i32 = 28;
-
-// File-scope statics previously defined in `event/libuv_proc.c`.
-pub(crate) static REOVIM_PROC_IS_TEARING_DOWN: AtomicBool = AtomicBool::new(false);
-pub(crate) static REOVIM_EXIT_NEED_DELAY: AtomicI32 = AtomicI32::new(0);
 
 /// Typed socket diagnostic events replacing C integer `event` codes (`0..=4`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,26 +130,16 @@ pub(crate) fn log_server_event(event: ServerLogEvent<'_>) {
     );
 }
 
-pub extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
-    false
-}
-
-pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a valid `dict_T*` (or NULL) on the main thread.
-    let dict = unsafe { dict.cast::<crate::value::Dict>().as_ref() };
-    let items = dict.into_iter().flat_map(crate::value::Dict::items);
-    let entries: Vec<*mut u8> = items
+/// The entries of a dictionary as `NAME=value`, the environment of a new process.
+pub fn environment_texts(dict: &crate::value::Dict) -> Vec<CString> {
+    dict.items()
         .map(|(item, _)| {
             let mut number = [0; 65];
             let value = item.value.text(&mut number).unwrap_or_default();
             [item.name().to_bytes(), b"=", value.to_bytes()].concat()
         })
-        .map(|entry| crate::value::duplicate_bytes(&entry))
-        .chain([core::ptr::null_mut()])
-        .collect();
-    let size = size_of_val(entries.as_slice());
-    // SAFETY: libuv's callers free the array and its texts one by one, so it is a C allocation.
-    unsafe { crate::allocation::reovim_xmemdupz(entries.as_ptr().cast(), size).cast() }
+        .map(|entry| CString::new(entry).unwrap_or_default())
+        .collect()
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.

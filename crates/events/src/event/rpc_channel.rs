@@ -976,25 +976,6 @@ mod tests {
     }
 
     #[test]
-    fn stream_offsets_valid_and_invalid() {
-        assert_eq!(
-            channel::instream_offset(0),
-            Some(channel::PROCESS + super::super::proc_host::INPUT)
-        );
-        assert_eq!(channel::instream_offset(1), Some(channel::SOCKET_OFFSET));
-        assert_eq!(channel::instream_offset(2), Some(channel::STDIO_OUT));
-        assert_eq!(channel::instream_offset(3), None);
-
-        assert_eq!(
-            channel::outstream_offset(0),
-            Some(channel::PROCESS + super::super::proc_host::OUT)
-        );
-        assert_eq!(channel::outstream_offset(1), Some(channel::SOCKET_OFFSET));
-        assert_eq!(channel::outstream_offset(2), Some(channel::STDIO_IN));
-        assert_eq!(channel::outstream_offset(4), None);
-    }
-
-    #[test]
     fn message_truncation_and_nul_termination() {
         let mut msg = Message::new();
         let _ = write!(msg, "Invalid channel: {}", 42);

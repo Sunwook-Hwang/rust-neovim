@@ -2,17 +2,14 @@
 use super::{command::MAXPATHL, display, io};
 use crate::{
     event::{
-        libuv_proc, libuv_proc_host, loop_state, multiqueue::Queue, proc as child, proc_host,
-        runtime, stream::StreamId,
+        loop_state,
+        multiqueue::Queue,
+        proc::{self, ProcId, Start},
     },
     message as msg,
 };
-use core::{
-    cell::RefCell,
-    ffi::{CStr, c_void},
-    ptr,
-};
-use std::rc::Rc;
+use core::{cell::RefCell, ffi::CStr, ptr};
+use std::{ffi::CString, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OutputMode {
@@ -22,7 +19,7 @@ pub(super) enum OutputMode {
 }
 
 struct Request {
-    argv: *mut *mut u8,
+    argv: Vec<CString>,
     input: Rc<Vec<u8>>,
     output: OutputMode,
     silent: bool,
@@ -36,32 +33,10 @@ fn forward(fd: i32, bytes: &[u8], eof: bool) -> usize {
     display::reovim_out_data_cb(fd, bytes, eof)
 }
 
-struct LibuvProcStorage {
-    words: Vec<u128>,
-}
-
-impl LibuvProcStorage {
-    fn new() -> Self {
-        Self {
-            words: vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)],
-        }
-    }
-
-    fn as_mut_ptr(&mut self) -> *mut c_void {
-        self.words.as_mut_ptr().cast()
-    }
-}
-
-/// The stream of a process whose id stands at `offset` of it.
-fn stream_of(proc: &LibuvProcStorage, offset: usize) -> Option<StreamId> {
-    let word = proc.words.get(offset / 16)?.to_ne_bytes();
-    let bits = word[offset % 16..].first_chunk::<8>()?;
-    StreamId::from_bits(u64::from_ne_bytes(*bits))
-}
-
-fn start_streams(proc: &mut LibuvProcStorage, r: &Request, buf: &Rc<RefCell<Vec<u8>>>) -> bool {
-    for (fd, offset) in [(1, proc_host::OUT), (2, proc_host::ERR)] {
-        let Some(stream) = stream_of(proc, offset) else {
+fn start_streams(process: ProcId, r: &Request, buf: &Rc<RefCell<Vec<u8>>>) -> bool {
+    let [input, out, err] = proc::streams(Some(process));
+    for (fd, stream) in [(1, out), (2, err)] {
+        let Some(stream) = stream else {
             continue;
         };
         let buf = buf.clone();
@@ -74,10 +49,11 @@ fn start_streams(proc: &mut LibuvProcStorage, r: &Request, buf: &Rc<RefCell<Vec<
             OutputMode::Ignore => None,
         });
     }
-    if let Some(input) = stream_of(proc, proc_host::INPUT) {
+    if let Some(input) = input {
         if input.write(r.input.clone()) != 0 {
-            // SAFETY: a spawned process in the storage that its caller keeps until it ended.
-            unsafe { child::reovim_event_proc_proc_stop(proc.as_mut_ptr()) };
+            // Its events are freed after this, so its end has to be seen here.
+            proc::stop(Some(process));
+            proc::wait(Some(process), -1, None);
             return false;
         }
         input.on_written(move |status| io::reovim_shell_write_cb(input, status));
@@ -85,90 +61,76 @@ fn start_streams(proc: &mut LibuvProcStorage, r: &Request, buf: &Rc<RefCell<Vec<
     true
 }
 
-fn wait(proc: &mut LibuvProcStorage, r: &Request) -> i32 {
+fn wait(process: ProcId, r: &Request) -> i32 {
     let forward = r.output == OutputMode::Forward;
-    let proc_ptr = proc.as_mut_ptr();
-    // SAFETY: `proc_ptr` is a live running child process.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        if forward {
-            msg::reovim_msg_sb_eol();
-            msg::reovim_msg_start();
-            reovim_base::editor_globals::set_msg_no_more(true);
-            reovim_base::editor_globals::set_lines_left(-1);
-        }
-        let code = child::reovim_event_proc_proc_wait(proc_ptr, -1, None);
-        if !reovim_base::editor_globals::got_int() && display::reovim_out_data_decide_throttle(0) {
-            display::reovim_out_data_ring_flush();
-        }
-        if forward {
-            reovim_base::editor_globals::adjust_no_wait_return(1);
-            msg::reovim_msg_end();
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
-            reovim_base::editor_globals::set_msg_no_more(false);
-        }
-        crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
-        code
+    crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+    if forward {
+        msg::reovim_msg_sb_eol();
+        msg::reovim_msg_start();
+        reovim_base::editor_globals::set_msg_no_more(true);
+        reovim_base::editor_globals::set_lines_left(-1);
     }
+    let code = proc::wait(Some(process), -1, None);
+    if !reovim_base::editor_globals::got_int() && display::reovim_out_data_decide_throttle(0) {
+        display::reovim_out_data_ring_flush();
+    }
+    if forward {
+        reovim_base::editor_globals::adjust_no_wait_return(1);
+        msg::reovim_msg_end();
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+        reovim_base::editor_globals::set_msg_no_more(false);
+    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
+    code
 }
-fn run(r: &Request, proc: &mut LibuvProcStorage) -> (i32, Vec<u8>) {
-    let has_input = !r.input.is_empty();
+
+fn report_failed_start(program: &CStr, status: i32) {
+    let program = program.to_bytes();
+    crate::message::msg_puts_bytes(b"\nshell failed to start: ");
+    crate::message::msg_outtrans_bytes(UvError(status).text().to_bytes(), 0, false);
+    crate::message::msg_puts_bytes(b": ");
+    // The message has the name as a path buffer holds it.
+    let shown = &program[..program.len().min(MAXPATHL - 1)];
+    crate::message::msg_outtrans_bytes(shown, 0, false);
+    msg::reovim_msg_putchar(10);
+}
+
+fn run(r: &mut Request) -> (i32, Vec<u8>) {
     let buf = Rc::new(RefCell::new(Vec::new()));
-    let mut program = vec![0u8; MAXPATHL];
-    let proc_ptr = proc.as_mut_ptr();
-    // SAFETY: `proc_ptr` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv` is a non-empty NULL-terminated argv array.
-    unsafe {
-        let _h = proc_host::native_host();
-        let _runtime = runtime::native_host();
-        reovim_base::text::strlcpy_bytes(&mut program, CStr::from_ptr((*r.argv).cast()).to_bytes());
-        libuv_proc::reovim_event_libuv_proc_init(
-            proc_ptr,
-            proc_host::proc_hf::main_loop(),
-            ptr::null_mut(),
-        );
-        let events = loop_state::main_events().map(Queue::child);
-        proc_ptr
-            .byte_add(crate::event::proc_host::EVENTS)
-            .cast::<Option<Queue>>()
-            .write(events);
-        proc_ptr
-            .byte_add(crate::event::proc_host::ARGV)
-            .cast::<*mut *mut u8>()
-            .write(r.argv);
-        let status = child::reovim_event_proc_proc_spawn(proc_ptr, has_input, true, true);
-        let code = if status != 0 {
+    let program = r.argv.first().cloned().unwrap_or_default();
+    let events = loop_state::main_events().map(Queue::child);
+    let started = ProcId::spawn(Start {
+        argv: core::mem::take(&mut r.argv),
+        events,
+        input: !r.input.is_empty(),
+        out: true,
+        err: true,
+        ..Start::default()
+    });
+    let code = match started {
+        Err(status) => {
             loop_state::poll_main_loop(0);
             if !r.silent {
-                crate::message::msg_puts_bytes(b"\nshell failed to start: ");
-                crate::message::msg_outtrans_bytes(
-                    core::ffi::CStr::from_ptr(UvError(status).message_ptr().cast()).to_bytes(),
-                    0,
-                    false,
-                );
-                crate::message::msg_puts_bytes(b": ");
-                crate::message::msg_outtrans_bytes(
-                    CStr::from_bytes_until_nul(&program)
-                        .unwrap_or(c"")
-                        .to_bytes(),
-                    0,
-                    false,
-                );
-                msg::reovim_msg_putchar(10);
+                report_failed_start(&program, status);
             }
             -1
-        } else if !start_streams(proc, r, &buf) {
-            -1
-        } else {
-            let code = wait(proc, r);
-            debug_assert!(events.is_none_or(Queue::is_empty));
-            code
-        };
-        if let Some(events) = events {
-            events.free();
         }
-        (code, buf.take())
+        Ok(process) => {
+            let code = if start_streams(process, r, &buf) {
+                wait(process, r)
+            } else {
+                -1
+            };
+            debug_assert!(events.is_none_or(Queue::is_empty));
+            proc::forget(Some(process));
+            code
+        }
+    };
+    if let Some(events) = events {
+        events.free();
     }
+    (code, buf.take())
 }
 #[cfg(windows)]
 mod windows {
@@ -204,7 +166,7 @@ mod windows {
     }
 }
 pub(super) fn run_system(
-    argv: *mut *mut u8,
+    argv: Vec<CString>,
     input: Vec<u8>,
     output: OutputMode,
     silent: bool,
@@ -213,14 +175,13 @@ pub(super) fn run_system(
     let windows = windows::prepare();
     display::reovim_out_data_decide_throttle(0);
     display::reovim_out_data_ring_clear();
-    let r = Request {
+    let mut r = Request {
         argv,
         input: Rc::new(input),
         output,
         silent,
     };
-    let mut storage = LibuvProcStorage::new();
-    let result = run(&r, &mut storage);
+    let result = run(&mut r);
     #[cfg(windows)]
     windows::restore(windows);
     result
@@ -247,7 +208,7 @@ pub unsafe extern "C" fn reovim_os_system(
         } else {
             OutputMode::Collect
         };
-        let (code, buf) = run_system(argv, input_slice, mode, true);
+        let (code, buf) = run_system(crate::os_shell::take_argv(argv), input_slice, mode, true);
         if !output.is_null() {
             *nread = buf.len();
             *output = if buf.is_empty() {
@@ -263,15 +224,3 @@ pub unsafe extern "C" fn reovim_os_system(
 /// # Safety
 /// Retains Neovim's `os_system` C entry point contract.
 pub use self::reovim_os_system as entry_os_system;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn libuv_proc_storage_has_required_size_and_alignment() {
-        let mut storage = LibuvProcStorage::new();
-        assert!(storage.words.len() * core::mem::size_of::<u128>() >= libuv_proc_host::OBJECT_SIZE);
-        assert_eq!(storage.as_mut_ptr().addr() % 16, 0);
-    }
-}

@@ -2,6 +2,22 @@
 pub use argv::reovim_shell_free_argv;
 pub use reovim_base::os_shell_argv as argv;
 
+/// The words of an argument array as owned texts, for the record of a process. The array is freed.
+///
+/// # Safety
+/// `argv` is null or a NULL-terminated array of editor-allocated texts.
+pub unsafe fn take_argv(argv: *mut *mut u8) -> Vec<std::ffi::CString> {
+    let mut words = Vec::new();
+    // SAFETY: The caller gives a NULL-terminated array of texts, or null, and it is not used after this.
+    unsafe {
+        while !argv.is_null() && !(*argv.add(words.len())).is_null() {
+            words.push(core::ffi::CStr::from_ptr((*argv.add(words.len())).cast()).to_owned());
+        }
+        reovim_shell_free_argv(argv);
+    }
+    words
+}
+
 pub extern "C" fn reovim_text_gettext(message: *const u8) -> *const u8 {
     crate::text::strings_retired::reovim_text_gettext(message).cast_const()
 }

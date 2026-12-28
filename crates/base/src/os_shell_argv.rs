@@ -106,6 +106,11 @@ fn shell_words(command: Option<&[u8]>, extra: Option<&[u8]>) -> Vec<Vec<u8>> {
     argv
 }
 
+/// The words that run `command` in 'shell' with `extra`, or 'shell' alone.
+pub fn shell_argv(command: Option<&CStr>, extra: Option<&CStr>) -> Vec<Vec<u8>> {
+    shell_words(command.map(CStr::to_bytes), extra.map(CStr::to_bytes))
+}
+
 /// # Safety
 /// `cmd` and `extra` must be null or valid NUL-terminated strings.
 pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {

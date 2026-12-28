@@ -2,13 +2,10 @@
 use super::args::{build_cmd_line, build_env_block, utf8_to_utf16};
 use crate::runtime_rs::uv::legacy;
 use crate::{
-    allocation::{xfree, xmalloc},
+    allocation::xfree,
     event::{
-        libuv_proc::init_proc_object,
-        libuv_proc_host,
-        loop_state::{read, schedule_fast, write},
-        proc_host, runtime,
-        stream::StreamId,
+        loop_state::schedule_fast,
+        proc::{ChildPid, ProcId, Pty, PtyStart, StartedPty},
     },
     os_win_conpty::{
         reovim_os_conpty_free, reovim_os_conpty_init, reovim_os_conpty_set_size,
@@ -16,25 +13,32 @@ use crate::{
     },
 };
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
-use std::rc::Rc;
+use std::{collections::BTreeMap, ffi::CString, rc::Rc};
 
 pub(super) type Handle = *mut c_void;
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) size: usize,
-    pub(super) width: usize,
-    pub(super) height: usize,
-    pub(super) conpty: usize,
-    pub(super) finish_wait: usize,
-    pub(super) process: usize,
-    pub(super) uv_once: i32,
-    pub(super) unavailable: i32,
+const RUN_ONCE: i32 = 1;
+const UNAVAILABLE: i32 = -4054;
+
+/// The pseudo console of a process, and the system handles of both.
+struct Console {
+    conpty: Cell<Handle>,
+    finish_wait: Cell<Handle>,
+    process: Cell<Handle>,
 }
-use super::retired::reovim_win_pty;
+
+thread_local! {
+    /// The consoles whose process was not given back yet, for the notice of its end.
+    static CONSOLES: RefCell<BTreeMap<ProcId, Rc<Console>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+struct WinPty {
+    id: ProcId,
+    console: Rc<Console>,
+}
 
 use crate::runtime_rs::uv::error::UvError;
 #[link(name = "kernel32")]
@@ -55,97 +59,70 @@ unsafe extern "system" {
     fn GetExitCodeProcess(handle: Handle, exit: *mut u32) -> i32;
 }
 
-pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle) {
-    unsafe {
-        let l = &reovim_win_pty;
-        init_proc_object(
-            p,
-            loop_,
-            data,
-            l.size,
-            proc_host::PTY_KIND,
-            proc_host::native_host(),
-        );
-        write(p, l.width, 80u16);
-        write(p, l.height, 24u16);
-    }
-}
-unsafe extern "system" fn notify(p: Handle, _unused: u8) {
+unsafe extern "system" fn notify(id: Handle, _unused: u8) {
     // The Windows wait callback runs on a different thread from the editor.
-    let ended = Ended(p);
-    // SAFETY: The process lives until its exit was reported.
-    schedule_fast(move || unsafe { reovim_pty_proc_finish(ended) });
+    let id = ProcId::from_bits(id.addr() as u64);
+    schedule_fast(move || {
+        if let Some(id) = id {
+            finish(id);
+        }
+    });
 }
-/// A process that ended.
-struct Ended(Handle);
-// SAFETY: Only the thread of the editor looks at the process.
-unsafe impl Send for Ended {}
-/// # Safety
-/// The process is live, and this is the thread of the editor.
-unsafe fn reovim_pty_proc_finish(ended: Ended) {
-    // SAFETY: As above.
+
+fn finish(id: ProcId) {
+    let Some(console) = CONSOLES.with_borrow(|consoles| consoles.get(&id).cloned()) else {
+        return;
+    };
+    let mut code = 0;
+    // SAFETY: The handle of the process is open as long as its console is in the table.
+    unsafe { GetExitCodeProcess(console.process.get(), &mut code) };
+    let signal = id.exit_signal();
+    let status = if signal != 0 {
+        128 + signal
+    } else {
+        code as i32
+    };
+    id.ended(Some(status));
+}
+
+fn run_once() {
+    // SAFETY: The loop of the editor is live as long as there are processes.
     unsafe {
-        let p = ended.0;
-        let mut code = 0;
-        GetExitCodeProcess(read(p, reovim_win_pty.process), &mut code);
-        let signal: i32 = read(p, proc_host::EXIT_SIGNAL);
-        write(
-            p,
-            proc_host::STATUS,
-            if signal != 0 {
-                128 + signal
-            } else {
-                code as i32
-            },
-        );
-        let cb: unsafe extern "C" fn(Handle) = read(p, proc_host::INTERNAL_EXIT_CB);
-        cb(p);
+        let loop_ = crate::startup::globals_retired::main_loop.get().cast();
+        legacy::run_loop(legacy::raw_loop(loop_), RUN_ONCE);
     }
 }
-fn run_once(p: Handle) {
-    // SAFETY: `p` is a live `PtyProcess*` with an initialized libuv loop pointer.
-    unsafe {
-        let loop_ = read::<Handle>(p, proc_host::LOOP);
-        legacy::run_loop(legacy::raw_loop(loop_), reovim_win_pty.uv_once);
-    }
-}
+
 /// Runs right before the output pipe of a pseudo console closes.
-///
-/// # Safety
-/// `p` is a live `PtyProcess`, and `output` its output.
-unsafe fn close_console(p: Handle, output: StreamId) {
-    // SAFETY: as above.
-    unsafe {
-        let l = &reovim_win_pty;
-        let conpty: Handle = read(p, l.conpty);
-        if conpty.is_null() {
-            return;
-        }
-        if output.bytes_read() == 0 {
-            TerminateProcess(read(p, l.process), 0);
-        }
-        let closed = super::close::close_and_drain(conpty, || {
+fn close_console(id: ProcId, console: Rc<Console>, output: crate::event::stream::StreamId) {
+    let conpty = console.conpty.get();
+    if conpty.is_null() {
+        return;
+    }
+    if output.bytes_read() == 0 {
+        // SAFETY: The handle of the process is open until its terminal is closed.
+        unsafe { TerminateProcess(console.process.get(), 0) };
+    }
+    // SAFETY: The console is live, and it is given back once.
+    let closed = unsafe {
+        super::close::close_and_drain(conpty, || {
             if output.is_at_end() {
                 return false;
             }
-            run_once(p);
+            run_once();
             true
+        })
+    };
+    if !closed {
+        // The output pipe closes as soon as this returns, and what runs then reports that to the process.
+        output.on_closed(move || {
+            let mut conpty = console.conpty.replace(ptr::null_mut());
+            super::close::finish_after_pipe_close(&mut conpty);
+            id.handle_closed();
         });
-        if !closed {
-            // The output pipe closes as soon as this returns. What runs then owns the reference that the
-            // stream has to the process.
-            output.on_closed(move || {
-                // SAFETY: that reference kept the process until here.
-                unsafe {
-                    let slot = &mut *p.byte_add(reovim_win_pty.conpty).cast::<Handle>();
-                    super::close::finish_after_pipe_close(slot);
-                    crate::event::proc::reovim_event_proc_decref(p);
-                }
-            });
-            return;
-        }
-        write(p, l.conpty, ptr::null_mut::<c_void>());
+        return;
     }
+    console.conpty.set(ptr::null_mut());
 }
 
 struct Startup {
@@ -171,54 +148,53 @@ impl Default for Startup {
         }
     }
 }
-fn connect(p: Handle, s: &mut Startup) {
-    // SAFETY: `p` is a live `PtyProcess*` and `s.names` holds valid named-pipe C strings.
-    unsafe {
-        for (i, offset) in [proc_host::INPUT, proc_host::OUT].into_iter().enumerate() {
-            if let Some(stream) = read::<Option<StreamId>>(p, offset) {
-                let connecting = s.connecting.clone();
-                connecting.set(connecting.get() + 1);
-                let status = stream.connect(CStr::from_ptr(s.names[i].cast()), move |status| {
-                    debug_assert_eq!(status, 0);
-                    connecting.set(connecting.get() - 1);
-                });
+fn connect(start: &PtyStart<'_>, s: &mut Startup) {
+    for (name, stream) in s.names.into_iter().zip([start.input, start.out]) {
+        if let Some(stream) = stream {
+            let connecting = s.connecting.clone();
+            connecting.set(connecting.get() + 1);
+            // SAFETY: The console gave the names of both pipes, which live until all are connected.
+            let name = unsafe { CStr::from_ptr(name.cast()) };
+            let status = stream.connect(name, move |status| {
                 debug_assert_eq!(status, 0);
-            }
+                connecting.set(connecting.get() - 1);
+            });
+            debug_assert_eq!(status, 0);
         }
     }
 }
-fn drain_connects(p: Handle, s: &Startup) {
+fn drain_connects(s: &Startup) {
     while s.connecting.get() != 0 {
-        run_once(p);
+        run_once();
     }
 }
-fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)> {
-    // SAFETY: `p` is a live `PtyProcess*` on the editor main thread.
+fn start_child(
+    start: &PtyStart<'_>,
+    s: &mut Startup,
+) -> Result<Handle, (Option<&'static CStr>, i32)> {
+    // SAFETY: The texts live for the calls, and what these give back belongs to `s`.
     unsafe {
-        let l = &reovim_win_pty;
-        let argv: *mut *mut u8 = read(p, proc_host::ARGV);
         if !reovim_os_has_conpty_working() {
-            return Err((None, l.unavailable));
+            return Err((None, UNAVAILABLE));
         }
         let [input, output] = &mut s.names;
-        s.conpty = reovim_os_conpty_init(input, output, read(p, l.width), read(p, l.height));
+        s.conpty = reovim_os_conpty_init(input, output, start.width, start.height);
         if s.conpty.is_null() {
-            return Err((None, l.unavailable));
+            return Err((None, UNAVAILABLE));
         }
-        connect(p, s);
-        let cwd: *const u8 = read(p, libuv_proc_host::PROC_CWD);
-        if !cwd.is_null() {
-            let code = utf8_to_utf16(cwd, -1, &mut s.cwd);
+        connect(start, s);
+        if let Some(cwd) = start.cwd {
+            let code = utf8_to_utf16(cwd.as_ptr().cast(), -1, &mut s.cwd);
             if code != 0 {
                 return Err((Some(c"utf8_to_utf16(proc->cwd) failed"), code));
             }
         }
-        s.cmd = match build_cmd_line(argv, libuv_proc_host::reovim_libuv_is_cmd((*argv).cast())) {
+        let mut argv = legacy::text_addresses(start.argv);
+        s.cmd = match build_cmd_line(argv.as_mut_ptr().cast(), false) {
             Ok(cmd) => cmd,
             Err(code) => return Err((Some(c"build_cmd_line failed"), code)),
         };
-        let env: Handle = read(p, libuv_proc_host::PROC_ENV);
-        if !env.is_null() {
+        if let Some(env) = start.env {
             s.env = match build_env_block(env) {
                 Ok(block) => Some(block),
                 Err(code) => return Err((Some(c"build_env_block failed"), code)),
@@ -234,97 +210,101 @@ fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)>
         ) {
             return Err((Some(c"os_conpty_spawn failed"), GetLastError() as i32));
         }
-        write(p, proc_host::PID, GetProcessId(s.process) as i32);
-        if RegisterWaitForSingleObject(
-            p.byte_add(l.finish_wait).cast(),
-            s.process,
-            notify,
-            p,
-            u32::MAX,
-            8,
-        ) == 0
-        {
+        let mut wait = ptr::null_mut();
+        let id = ptr::without_provenance_mut(start.id.to_bits() as usize);
+        if RegisterWaitForSingleObject(&mut wait, s.process, notify, id, u32::MAX, 8) == 0 {
             std::process::abort();
         }
-        Ok(())
+        Ok(wait)
     }
 }
-pub unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
-    unsafe {
-        let l = &reovim_win_pty;
-        let mut startup = Startup::default();
-        let result = spawn(p, &mut startup);
-        // Submitted pipe requests retain these buffers until their callbacks run.
-        drain_connects(p, &startup);
-        let status = match result {
-            Ok(()) => {
-                if let Some(output) = read::<Option<StreamId>>(p, proc_host::OUT) {
-                    output.before_close(move || close_console(p, output));
-                }
-                write(p, l.conpty, startup.conpty);
-                write(p, l.process, startup.process);
-                0
+pub(crate) fn spawn_pty(start: &PtyStart<'_>) -> Result<StartedPty, i32> {
+    let mut startup = Startup::default();
+    let result = start_child(start, &mut startup);
+    // Submitted pipe requests retain these buffers until their callbacks run.
+    drain_connects(&startup);
+    let result = match result {
+        Ok(wait) => {
+            let console = Rc::new(Console {
+                conpty: Cell::new(startup.conpty),
+                finish_wait: Cell::new(wait),
+                process: Cell::new(startup.process),
+            });
+            let id = start.id;
+            CONSOLES.with_borrow_mut(|consoles| consoles.insert(id, console.clone()));
+            if let Some(output) = start.out {
+                let console = console.clone();
+                output.before_close(move || close_console(id, console, output));
             }
-            Err((message, code)) => {
-                let argv: *mut *mut u8 = read(p, proc_host::ARGV);
-                crate::logging::log_line(
-                    4,
-                    c"pty_proc_spawn",
-                    line!(),
-                    true,
-                    format_args!(
-                        "pty_proc_spawn({}): {}: error code: {code}",
-                        crate::logging::cstr_lossy(*argv),
-                        message.map_or("(null)".into(), CStr::to_string_lossy),
-                    ),
-                );
-                let status = UvError::from_sys_error(code).0;
+            // SAFETY: The handle of the new process is open.
+            let pid = unsafe { GetProcessId(startup.process) } as i32;
+            ChildPid::of_spawn(pid)
+                .map(|child| (Box::new(WinPty { id, console }) as Box<dyn Pty>, child))
+                .ok_or(UNAVAILABLE)
+        }
+        Err((message, code)) => {
+            crate::logging::log_line(
+                4,
+                c"pty_proc_spawn",
+                line!(),
+                true,
+                format_args!(
+                    "pty_proc_spawn({}): {}: error code: {code}",
+                    start
+                        .argv
+                        .first()
+                        .map_or("".into(), |name| name.to_string_lossy()),
+                    message.map_or("(null)".into(), CStr::to_string_lossy),
+                ),
+            );
+            // SAFETY: Both belong to this start, which failed.
+            unsafe {
                 reovim_os_conpty_free(startup.conpty);
                 if !startup.process.is_null() {
                     CloseHandle(startup.process);
                 }
-                status
             }
-        };
-        for p in startup
-            .names
-            .map(|p| p.cast())
-            .into_iter()
-            .chain([startup.cwd.cast(), startup.cmd.cast()])
-        {
-            xfree(p);
+            Err(UvError::from_sys_error(code).0)
         }
-        status
+    };
+    let names = startup.names.map(|p| p.cast());
+    for p in names
+        .into_iter()
+        .chain([startup.cwd.cast(), startup.cmd.cast()])
+    {
+        // SAFETY: The buffers of this start, or null.
+        unsafe { xfree(p) };
     }
+    result
 }
-pub(crate) fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
-    c"?".as_ptr().cast()
-}
-pub(crate) fn pty_proc_resize_internal(p: Handle, w: u16, h: u16) {
-    unsafe {
-        reovim_os_conpty_set_size(read(p, reovim_win_pty.conpty), w, h);
+
+impl Pty for WinPty {
+    fn resize(&self, width: u16, height: u16) {
+        let conpty = self.console.conpty.get();
+        if !conpty.is_null() {
+            // SAFETY: The console is live until its cell is null.
+            unsafe { reovim_os_conpty_set_size(conpty, width, height) };
+        }
     }
-}
-pub(crate) fn reovim_pty_proc_resume(_p: Handle) {}
-pub extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
-pub(crate) fn reovim_pty_proc_close_master(_p: Handle) {}
-pub unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
-    unsafe {
-        let l = &reovim_win_pty;
-        let wait: Handle = read(p, l.finish_wait);
-        if !wait.is_null() {
-            UnregisterWaitEx(wait, ptr::null_mut());
-            write(p, l.finish_wait, ptr::null_mut::<c_void>());
+    fn resume(&self, _child: ChildPid) {}
+    fn flush_master(&self) {}
+    fn close_master(&self) {}
+    fn tty_name(&self) -> Option<CString> {
+        None
+    }
+    fn close(&self, closed: Box<dyn FnOnce()>) {
+        CONSOLES.with_borrow_mut(|consoles| consoles.remove(&self.id));
+        let wait = self.console.finish_wait.replace(ptr::null_mut());
+        let process = self.console.process.replace(ptr::null_mut());
+        // SAFETY: Each handle is given back once.
+        unsafe {
+            if !wait.is_null() {
+                UnregisterWaitEx(wait, ptr::null_mut());
+            }
+            if !process.is_null() {
+                CloseHandle(process);
+            }
         }
-        let process: Handle = read(p, l.process);
-        if !process.is_null() {
-            CloseHandle(process);
-            write(p, l.process, ptr::null_mut::<c_void>());
-        }
-        if let Some(cb) =
-            read::<Option<unsafe extern "C" fn(Handle)>>(p, proc_host::INTERNAL_CLOSE_CB)
-        {
-            cb(p);
-        }
+        closed();
     }
 }

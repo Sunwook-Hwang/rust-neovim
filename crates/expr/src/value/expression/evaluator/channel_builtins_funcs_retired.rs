@@ -5,19 +5,6 @@ pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `offsetof(Proc, status)`, `offsetof(Proc, stopped_time)`.
-pub(crate) const PROC_STATUS: usize = 28;
-pub(crate) const PROC_STOPPED_TIME: usize = 40;
-
-/// `proc_is_stopped()` (event/proc.h): the process exited or was asked to stop.
-pub(super) unsafe fn jobwait_stopped(proc: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `Proc*` pointer on the main thread.
-    unsafe {
-        let proc = proc.cast::<u8>();
-        let exited = proc.add(PROC_STATUS).cast::<i32>().read() >= 0;
-        exited || proc.add(PROC_STOPPED_TIME).cast::<u64>().read() != 0
-    }
-}
 /// `emsg(_(e_invarg))`.
 pub(super) fn jobwait_invalid() {
     crate::value::expression::safe_tv::emit_error(c"E474: Invalid argument");

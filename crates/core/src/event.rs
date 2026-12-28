@@ -1,13 +1,11 @@
 //! Event ownership and scheduling kernels. Native callers retain the C ABI.
 pub mod libuv_proc;
-pub mod libuv_proc_host;
 pub mod lifecycle;
 pub mod loop_state;
 pub use crate::event_multiqueue as multiqueue;
 pub mod packer;
 pub mod packer_retired;
 pub mod proc;
-pub mod proc_host;
 pub mod rstream;
 pub mod runtime;
 pub mod socket;

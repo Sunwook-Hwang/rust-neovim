@@ -304,16 +304,6 @@ pub(crate) fn reovim_system_shell_error(status: i64) {
     set_vim_var_nr(VV_SHELL_ERROR, status);
 }
 
-/// `static inline bool proc_is_stopped(Proc *proc)` (event/proc.h):
-/// `proc->status >= 0 || proc->stopped_time != 0`.
-pub(crate) unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
-    // SAFETY: Caller supplies a valid `Proc*` on the editor main thread.
-    unsafe {
-        read::<i32>(process, crate::event::proc_host::STATUS) >= 0
-            || read::<u64>(process, crate::event::proc_host::STOPPED_TIME) != 0
-    }
-}
-
 pub static reovim_system_host: u8 = 0;
 
 // --- reovim_provider_host ---------------------------------------------------------------

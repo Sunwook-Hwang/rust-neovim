@@ -377,7 +377,6 @@ pub(super) use crate::ffi::libc_ext::fclose;
 
 pub(super) use crate::autocmd::retired::check_nomodeline;
 pub(super) use crate::event::channel::reovim_channel_find_native;
-pub(super) use crate::event::proc::entry_proc_stop as proc_stop;
 pub(super) use crate::filesystem::operations::os_mkdir;
 pub(super) use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_redirecting as redirecting;
@@ -512,7 +511,6 @@ fn channel_job_start(
         )
     }
 }
-pub(super) use crate::event::proc::entry_proc_wait as proc_wait;
 use crate::message::reovim_wait_return as wait_return;
 pub(super) use crate::runtime::retired::c_do_finish as do_finish;
 use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno as ask_yesno;

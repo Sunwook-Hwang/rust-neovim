@@ -14,18 +14,15 @@ pub use callbacks::*;
 
 mod io;
 pub use io::*;
-mod process;
-pub use process::{process_slot, spawn, stdio};
 
 // Loop and wakeup.
 
+pub use super::handles::process::{ChildIo, Command, ProcessHandle, text_addresses};
 pub use ffi::{
-    uv_close as close_handle, uv_handle_get_data as handle_data, uv_handle_get_type as handle_kind,
-    uv_handle_set_data as set_handle_data, uv_is_closing as handle_is_closing,
-    uv_loop_close as close_loop, uv_loop_init as init_loop, uv_pipe_init as init_pipe,
-    uv_pipe_open as open_pipe, uv_print_all_handles as print_all_handles, uv_run as run_loop,
-    uv_spawn as spawn_process, uv_tty_get_winsize as tty_size, uv_tty_init as init_tty,
-    uv_tty_set_mode as set_tty_mode, uv_unref as unref_handle,
+    uv_close as close_handle, uv_is_closing as handle_is_closing, uv_loop_close as close_loop,
+    uv_loop_init as init_loop, uv_pipe_init as init_pipe, uv_pipe_open as open_pipe,
+    uv_print_all_handles as print_all_handles, uv_run as run_loop, uv_spawn as spawn_process,
+    uv_tty_get_winsize as tty_size, uv_tty_init as init_tty, uv_tty_set_mode as set_tty_mode,
 };
 
 #[cfg(windows)]

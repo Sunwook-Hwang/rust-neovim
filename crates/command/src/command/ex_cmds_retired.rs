@@ -11,7 +11,6 @@ pub(super) use crate::fileio::retired::c_set_file_options as set_file_options;
 pub(super) use crate::fileio::retired::c_set_forced_fenc as set_forced_fenc;
 pub(crate) use crate::fileio::retired::c_vim_tempname as vim_tempname;
 pub(super) use crate::fileio::retired::c_write_lnum_adjust as write_lnum_adjust;
-pub(super) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
 use crate::value::mbyte::Position;
 pub(super) use crate::value::window::eval_retired::fix_fname;
 use core::{
@@ -88,7 +87,6 @@ pub(super) use crate::value::window::retired::curwin_init;
 pub(super) use crate::value::window::retired::win_valid_any_tab;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
-pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
 #[cfg(any(target_os = "macos", windows))]
 use crate::paths::retired::entry_path_fix_case as path_fix_case;
 pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;

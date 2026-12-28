@@ -368,41 +368,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_prof_time_push
 );
 check_upcall_same!(
-    reovim_upcall_feat_pty_proc_close,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_close,
-    reovim_features::reovim_upcall_feat_pty_proc_close
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_close_master,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_close_master,
-    reovim_features::reovim_upcall_feat_pty_proc_close_master
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_flush_master,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_flush_master,
-    reovim_features::reovim_upcall_feat_pty_proc_flush_master
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_resize,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_resize,
-    reovim_features::reovim_upcall_feat_pty_proc_resize
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_resume,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_resume,
-    reovim_features::reovim_upcall_feat_pty_proc_resume
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_spawn,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_spawn,
-    reovim_features::reovim_upcall_feat_pty_proc_spawn
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_tty_name,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_tty_name,
-    reovim_features::reovim_upcall_feat_pty_proc_tty_name
-);
-check_upcall_same!(
     reovim_upcall_l2_buf_has_signs,
     reovim_state::upcalls_l2::reovim_upcall_l2_buf_has_signs,
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_buf_has_signs

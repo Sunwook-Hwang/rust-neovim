@@ -1,22 +1,9 @@
-//! Retired `os/pty_proc_unix.c` (`REOVIM_RUST_CORE`): exports `reovim_unix_pty` and all 8
-//! non-static Unix PTY C entry points. `reovim_unix_pty_spawn` is Rust-internal.
+//! The numbers of the pseudoterminal interface on each system.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-pub use super::reovim_pty_proc_resize as pty_proc_resize;
-pub(crate) use super::spawn::reovim_pty_proc_spawn as pty_proc_spawn;
 use super::{Config as PtyConfig, spawn::Config as SpawnConfig};
-pub(crate) use super::{
-    reovim_pty_proc_close as pty_proc_close, reovim_pty_proc_close_master as pty_proc_close_master,
-    reovim_pty_proc_flush_master as pty_proc_flush_master,
-    reovim_pty_proc_resume as pty_proc_resume, reovim_pty_proc_tty_name as pty_proc_tty_name,
-};
 
 pub static reovim_unix_pty: PtyConfig = PtyConfig {
-    size: 1472,
-    fd: 1468,
-    width: 1456,
-    height: 1458,
-    winsize: 1460,
     #[cfg(target_os = "macos")]
     set_winsize: 0x8008_7467,
     #[cfg(target_os = "linux")]
@@ -25,11 +12,11 @@ pub static reovim_unix_pty: PtyConfig = PtyConfig {
     cont: 19,
     #[cfg(target_os = "linux")]
     cont: 18,
+    #[cfg(target_os = "linux")]
     interrupted: 4,
 };
 
 pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
-    state_cb: 1416,
     #[cfg(target_os = "macos")]
     flag_width: 8,
     #[cfg(target_os = "linux")]

@@ -1,164 +1,164 @@
-//! Process lifetime, wait/kill policy and exit event sequencing.
+//! The child processes of the editor: start, wait and stop, and the order of what follows an exit.
+//!
+//! A process is an entry of one table, and its owner (a channel, a shell command) holds the id of it until it calls
+//! `forget`. What is still to come from libuv or the system holds the entry itself. So what is asked of an id later
+//! finds nothing, and nothing is ever told to an owner that is gone.
 use super::{
-    libuv_proc_host,
     loop_state::{self, MainLoop, main_loop},
     multiqueue::{Queue, put_or_run},
-    proc_host,
     stream::{self, StreamId},
 };
-use crate::os_shell::reovim_shell_free_argv;
-use crate::runtime_rs::uv::legacy;
+use crate::runtime_rs::uv::legacy::{self, ChildIo, Command, ProcessHandle};
+use crate::upcalls_features::{
+    reovim_upcall_feat_os_proc_tree_kill as tree_kill, reovim_upcall_feat_pty_spawn as pty_spawn,
+};
 use core::{
     cell::{Cell, RefCell},
-    ffi::c_void,
-    mem::{self, MaybeUninit, offset_of},
+    ffi::CStr,
+    num::{NonZeroI32, NonZeroU64},
     ptr,
-    sync::atomic::{AtomicI32, Ordering},
 };
-use reovim_base::typed_refs::TypedRef;
-
-/// Marker tag for Neovim `Proc` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProcTag;
-
-/// Zero-overhead typed non-null handle to a live `Proc`.
-pub type ProcRef = TypedRef<ProcTag>;
-
-/// Native process backend variant (`proc_host::KIND`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProcKind {
-    Uv,
-    Pty,
-}
-
-impl ProcKind {
-    #[inline]
-    const fn from_raw(raw: i32) -> Option<Self> {
-        match raw {
-            proc_host::UV_KIND => Some(Self::Uv),
-            proc_host::PTY_KIND => Some(Self::Pty),
-            _ => None,
-        }
-    }
-}
-
-pub(crate) type Internal = unsafe extern "C" fn(*mut c_void);
-type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
-
-#[repr(C)]
-pub(crate) struct NativeProc {
-    pub(crate) kind: Cell<i32>,
-    _pad0: i32,
-    pub(crate) loop_: Cell<*mut c_void>,
-    pub(crate) data: Cell<*mut c_void>,
-    pub(crate) pid: Cell<i32>,
-    pub(crate) status: Cell<i32>,
-    pub(crate) refcount: Cell<i32>,
-    pub(crate) exit_signal: Cell<u8>,
-    _pad1: [u8; 3],
-    pub(crate) stopped_time: Cell<u64>,
-    _cwd: Cell<*mut c_void>,
-    pub(crate) argv: Cell<*mut c_void>,
-    _exepath: Cell<*mut c_void>,
-    _env: Cell<*mut c_void>,
-    pub(crate) input: Cell<Option<StreamId>>,
-    _input_rest: [u64; 49],
-    pub(crate) out: Cell<Option<StreamId>>,
-    _out_rest: [u64; 57],
-    pub(crate) err: Cell<Option<StreamId>>,
-    _err_rest: [u64; 57],
-    pub(crate) cb: Cell<Option<Exit>>,
-    _pad2: [MaybeUninit<u8>; 8],
-    pub(crate) internal_exit_cb: Cell<Option<Internal>>,
-    pub(crate) internal_close_cb: Cell<Option<Internal>>,
-    pub(crate) closed: Cell<bool>,
-    pub(crate) detach: Cell<bool>,
-    _overlapped: Cell<bool>,
-    pub(crate) fwd_err: Cell<bool>,
-    _noinherit: Cell<bool>,
-    _pad3: [u8; 3],
-    pub(crate) events: Cell<Option<Queue>>,
-}
-
-const _: () = {
-    assert!(mem::size_of::<NativeProc>() == 1456 && mem::align_of::<NativeProc>() == 8);
-    assert!(offset_of!(NativeProc, kind) == proc_host::KIND);
-    assert!(offset_of!(NativeProc, loop_) == proc_host::LOOP);
-    assert!(offset_of!(NativeProc, data) == proc_host::DATA);
-    assert!(offset_of!(NativeProc, pid) == proc_host::PID);
-    assert!(offset_of!(NativeProc, status) == proc_host::STATUS);
-    assert!(offset_of!(NativeProc, refcount) == proc_host::REFCOUNT);
-    assert!(offset_of!(NativeProc, exit_signal) == proc_host::EXIT_SIGNAL);
-    assert!(offset_of!(NativeProc, stopped_time) == proc_host::STOPPED_TIME);
-    assert!(offset_of!(NativeProc, _cwd) == libuv_proc_host::PROC_CWD);
-    assert!(offset_of!(NativeProc, argv) == proc_host::ARGV);
-    assert!(offset_of!(NativeProc, _exepath) == libuv_proc_host::PROC_EXEPATH);
-    assert!(offset_of!(NativeProc, _env) == libuv_proc_host::PROC_ENV);
-    assert!(offset_of!(NativeProc, input) == proc_host::INPUT);
-    assert!(offset_of!(NativeProc, out) == proc_host::OUT);
-    assert!(offset_of!(NativeProc, err) == proc_host::ERR);
-    assert!(offset_of!(NativeProc, cb) == proc_host::CB);
-    assert!(offset_of!(NativeProc, internal_exit_cb) == proc_host::INTERNAL_EXIT_CB);
-    assert!(offset_of!(NativeProc, internal_close_cb) == proc_host::INTERNAL_CLOSE_CB);
-    assert!(offset_of!(NativeProc, closed) == proc_host::CLOSED);
-    assert!(offset_of!(NativeProc, detach) == proc_host::DETACH);
-    assert!(offset_of!(NativeProc, fwd_err) == proc_host::FWD_ERR);
-    assert!(offset_of!(NativeProc, events) == proc_host::EVENTS);
+use std::{
+    collections::BTreeMap,
+    ffi::CString,
+    os::fd::{AsRawFd, IntoRawFd, OwnedFd},
+    rc::Rc,
 };
 
-mod sealed {
-    use super::NativeProc;
-    use core::{ffi::c_void, ptr::NonNull};
+const TERM_SIGNAL: i32 = 15;
+const HUP_SIGNAL: i32 = 1;
+const KILL_SIGNAL: i32 = 9;
+const WINDOWS: bool = cfg!(windows);
 
-    /// Borrowed typed handle over a live native `Proc`.
-    #[derive(Clone, Copy)]
-    pub(crate) struct LiveProc<'a> {
-        inner: &'a NativeProc,
+/// The name of a process. Its owners are records that start as zeroed bytes, and those are `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+pub struct ProcId(NonZeroU64);
+
+/// The number of a child that was started and not reaped yet, the only thing that a signal is sent to.
+///
+/// 0 names the group of the editor, 1 is init, and -1 every process of the user, so none of them is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct ChildPid(NonZeroI32);
+
+impl ChildPid {
+    /// The number that the system gave a new child.
+    pub fn of_spawn(pid: i32) -> Option<Self> {
+        NonZeroI32::new(pid).filter(|pid| pid.get() > 1).map(Self)
     }
 
-    impl<'a> LiveProc<'a> {
-        /// # Safety
-        /// If non-null, `ptr` must point to a live `NativeProc` for `'a`.
-        #[inline(always)]
-        pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-            NonNull::new(ptr.cast::<NativeProc>()).map(|p| Self {
-                // SAFETY: Caller guarantees `ptr` points to a live `NativeProc` for `'a`.
-                inner: unsafe { &*p.as_ptr() },
-            })
-        }
-
-        #[inline(always)]
-        pub(crate) const fn raw(self) -> &'a NativeProc {
-            self.inner
-        }
+    pub fn get(self) -> i32 {
+        self.0.get()
     }
 }
-pub(crate) use sealed::LiveProc;
 
-impl<'a> LiveProc<'a> {
-    #[inline(always)]
-    pub(crate) fn as_ptr(self) -> *mut c_void {
-        ptr::from_ref(self.raw()).cast_mut().cast()
-    }
+/// The terminal that a process runs in.
+pub trait Pty {
+    fn resize(&self, width: u16, height: u16);
+    /// Continues a suspended child.
+    fn resume(&self, child: ChildPid);
+    /// Moves what the system still holds to the end that the editor reads.
+    fn flush_master(&self);
+    fn close_master(&self);
+    fn tty_name(&self) -> Option<CString>;
+    /// Gives everything back. `closed` runs when that is done.
+    fn close(&self, closed: Box<dyn FnOnce()>);
+}
 
-    #[inline(always)]
-    fn kind(self) -> Option<ProcKind> {
-        ProcKind::from_raw(self.raw().kind.get())
-    }
+/// What a process in a terminal of its own is started from.
+pub struct PtyStart<'a> {
+    pub id: ProcId,
+    pub argv: &'a [CString],
+    pub exepath: Option<&'a CStr>,
+    pub cwd: Option<&'a CStr>,
+    pub env: Option<&'a [CString]>,
+    pub width: u16,
+    pub height: u16,
+    pub input: Option<StreamId>,
+    pub out: Option<StreamId>,
+}
 
-    #[inline(always)]
-    fn inc_ref(self) {
-        let r = &self.raw().refcount;
-        r.set(r.get().wrapping_add(1));
-    }
+pub type StartedPty = (Box<dyn Pty>, ChildPid);
 
-    #[inline(always)]
-    fn dec_ref(self) -> i32 {
-        let r = &self.raw().refcount;
-        let next = r.get().wrapping_sub(1);
-        r.set(next);
-        next
-    }
+enum Backend {
+    Uv(ProcessHandle),
+    Pty(Box<dyn Pty>),
+}
+
+/// What a process is started from.
+#[derive(Default)]
+pub struct Start {
+    pub argv: Vec<CString>,
+    /// The program, where that is not the first word.
+    pub exepath: Option<CString>,
+    pub cwd: Option<CString>,
+    /// The environment as `NAME=value`. Without one a process has that of the editor, and a terminal an empty one.
+    pub env: Option<Vec<CString>>,
+    pub events: Option<Queue>,
+    /// Width and height of the terminal that it runs in.
+    pub pty: Option<(u16, u16)>,
+    pub input: bool,
+    pub out: bool,
+    pub err: bool,
+    pub forward_err: bool,
+    pub detach: bool,
+    pub overlapped: bool,
+    pub noinherit: bool,
+    /// Runs once with the status, when the process ended and its streams are closed.
+    pub on_exit: Option<Box<dyn FnOnce(i32)>>,
+    /// Runs when the process is suspended (true) or goes on.
+    pub on_state: Option<Box<dyn Fn(bool)>>,
+}
+
+struct Process {
+    id: ProcId,
+    backend: Backend,
+    argv: Rc<[CString]>,
+    events: Option<Queue>,
+    detach: bool,
+    /// The number that it had, for who asks.
+    pid: i32,
+    /// The number while it can be signalled. It goes when the child is reaped, for the system may give it away.
+    child: Cell<Option<ChildPid>>,
+    status: Cell<i32>,
+    /// The handles that are not closed, and the `wait` that runs.
+    open: Cell<i32>,
+    exit_signal: Cell<u8>,
+    stopped_time: Cell<u64>,
+    closed: Cell<bool>,
+    input: Option<StreamId>,
+    out: Option<StreamId>,
+    err: Option<StreamId>,
+    on_exit: Cell<Option<Box<dyn FnOnce(i32)>>>,
+    on_state: Option<Box<dyn Fn(bool)>>,
+}
+
+thread_local! {
+    static PROCESSES: RefCell<BTreeMap<ProcId, Rc<Process>>> = const { RefCell::new(BTreeMap::new()) };
+    static LAST: Cell<u64> = const { Cell::new(0) };
+    /// The running child processes, in the order of their start, until the last handle of each is closed.
+    static CHILDREN: RefCell<Vec<Rc<Process>>> = const { RefCell::new(Vec::new()) };
+    static TEARING_DOWN: Cell<bool> = const { Cell::new(false) };
+    /// The processes whose last output is being read, which an exit of the editor waits for.
+    static EXIT_DELAY: Cell<i32> = const { Cell::new(0) };
+    /// The status that an exit during that waits with.
+    static DELAYED_EXIT_STATUS: Cell<i32> = const { Cell::new(0) };
+}
+
+/// The child process at `index` of the running ones.
+pub fn child_at(index: usize) -> Option<ProcId> {
+    CHILDREN.with_borrow(|children| children.get(index).map(|child| child.id))
+}
+
+fn get(process: Option<ProcId>) -> Option<Rc<Process>> {
+    PROCESSES.with_borrow(|processes| processes.get(&process?).cloned())
+}
+
+fn next_id() -> ProcId {
+    let id = LAST.get() + 1;
+    LAST.set(id);
+    ProcId(NonZeroU64::new(id).expect("a count from 1"))
 }
 
 fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option<i64> {
@@ -171,28 +171,6 @@ fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option
     let elapsed_ms = (now_ns.wrapping_sub(before_ns) / 1_000_000) as i64;
     let next = remaining.wrapping_sub(elapsed_ms);
     (next > 0).then_some(next)
-}
-
-thread_local! {
-    /// The running child processes, in the order of their start. `proc_spawn` puts a process in, whose caller keeps
-    /// it until the close callback; `proc_decref` takes it out before that callback.
-    static CHILDREN: RefCell<Vec<LiveProc<'static>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The child process at `index` of the running ones.
-pub fn child_at(index: usize) -> Option<*mut c_void> {
-    CHILDREN.with_borrow(|children| children.get(index).map(|child| child.as_ptr()))
-}
-
-fn remove_child(lp: LiveProc<'_>) {
-    CHILDREN.with_borrow_mut(|children| {
-        if !children.is_empty() {
-            let at = children
-                .iter()
-                .position(|child| ptr::eq(child.raw(), lp.raw()));
-            children.remove(at.expect("proc missing from loop children"));
-        }
-    });
 }
 
 fn should_ignore_closed_during_teardown(
@@ -235,210 +213,481 @@ fn until(loop_: MainLoop, queue: Option<Queue>, ms: i64, mut done: impl FnMut() 
         before = now;
     }
 }
-fn close_streams_live(lp: LiveProc<'_>) {
-    let raw = lp.raw();
-    for stream in [&raw.input, &raw.out, &raw.err] {
-        stream::may_close(stream.get());
-    }
-}
-fn free_live(lp: LiveProc<'_>) {
-    let raw = lp.raw();
-    let argv = raw.argv.get();
-    if !argv.is_null() {
-        // SAFETY: `lp` owns its heap-allocated `argv` array.
-        unsafe { reovim_shell_free_argv(argv.cast()) };
-        raw.argv.set(ptr::null_mut());
-    }
-}
-/// Tells the owner of a process that it ended and its handles are closed.
-///
-/// # Safety
-/// `process` is a live `Proc`.
-unsafe fn close_event(process: *mut c_void) {
-    // SAFETY: As above.
-    let Some(lp) = (unsafe { LiveProc::from_raw(process) }) else {
-        return;
-    };
-    let raw = lp.raw();
-    if let Some(cb) = raw.cb.get() {
-        // SAFETY: `cb` and `DATA` were registered on `lp` before exit dispatch.
-        unsafe {
-            cb(lp.as_ptr(), raw.status.get(), raw.data.get());
-        }
+
+fn compute_exit_status(status: i64, signal: i32, win_exit_signal: u8, windows: bool) -> i32 {
+    let effective_signal = if windows {
+        i32::from(win_exit_signal)
     } else {
-        free_live(lp);
+        signal
+    };
+    if effective_signal != 0 {
+        128i32.wrapping_add(effective_signal)
+    } else {
+        status as i32
     }
 }
-/// # Safety
-/// Caller passes a live `Proc` registered in its `Loop::children` on the event loop thread.
-pub unsafe extern "C" fn reovim_event_proc_decref(p: *mut c_void) {
-    // SAFETY: Caller guarantees `p` is a live `Proc` that `proc_spawn` started.
-    unsafe {
-        let Some(lp) = LiveProc::from_raw(p) else {
-            return;
-        };
-        if lp.dec_ref() != 0 {
-            return;
-        }
-        remove_child(lp);
-        let process = lp.as_ptr();
-        put_or_run(lp.raw().events.get(), move || close_event(process));
-    }
-}
-fn close_live(lp: LiveProc<'_>) {
-    let raw = lp.raw();
-    let kind = lp.kind();
-    let closed = raw.closed.get();
-    let detach = raw.detach.get();
-    if should_ignore_closed_during_teardown(
-        proc_host::proc_hf::tearing_down().load(Ordering::Relaxed),
-        closed,
-        detach,
-        kind == Some(ProcKind::Pty),
-    ) {
-        return;
-    }
-    assert!(!closed);
-    raw.closed.set(true);
-    // SAFETY: `lp` is a live `Proc` on the event loop thread.
-    unsafe {
-        if detach && kind == Some(ProcKind::Uv) {
-            legacy::unref_handle(legacy::process_slot(lp.as_ptr()));
-        }
-        match kind {
-            Some(ProcKind::Uv) => super::libuv_proc::close(lp.as_ptr()),
-            Some(ProcKind::Pty) => super::libuv_proc::retired::pty_proc_close(lp.as_ptr()),
-            None => {}
-        }
-    }
-}
-fn stop_live(lp: LiveProc<'_>) {
-    let raw = lp.raw();
-    if should_skip_stop(raw.status.get(), raw.stopped_time.get()) {
-        return;
-    }
-    let kind = lp.kind();
-    raw.stopped_time
-        .set(reovim_base::uv_native::os::uv_hrtime());
-    match kind {
-        Some(ProcKind::Uv) => {
-            raw.exit_signal.set(proc_host::TERM_SIGNAL as u8);
-            let _ = crate::os_proc::os_proc_tree_kill(raw.pid.get(), proc_host::TERM_SIGNAL);
-        }
-        Some(ProcKind::Pty) => {
-            raw.exit_signal.set(proc_host::HUP_SIGNAL as u8);
-            close_streams_live(lp);
-            // SAFETY: `lp` is a live PTY `Proc` on the event loop thread.
-            unsafe {
-                super::libuv_proc::retired::pty_proc_close_master(lp.as_ptr());
-            }
-        }
-        None => {}
-    }
+
+fn start_timer() {
     if let Some(ev_loop) = main_loop() {
         ev_loop.start_children_kill_timer();
     }
 }
+
+impl Process {
+    fn is_pty(&self) -> bool {
+        matches!(self.backend, Backend::Pty(_))
+    }
+
+    fn close_streams(&self) {
+        for stream in [self.input, self.out, self.err] {
+            stream::may_close(stream);
+        }
+    }
+
+    fn signal(&self, signal: i32) {
+        self.exit_signal.set(signal as u8);
+        if let Some(child) = self.child.get() {
+            tree_kill(child, signal);
+        }
+    }
+
+    /// One handle of the process is closed. After the last its owner is told, from its own events.
+    fn handle_closed(self: &Rc<Self>) {
+        self.open.set(self.open.get().wrapping_sub(1));
+        if self.open.get() != 0 {
+            return;
+        }
+        CHILDREN.with_borrow_mut(|children| children.retain(|child| child.id != self.id));
+        let process = self.clone();
+        put_or_run(self.events, move || {
+            if let Some(told) = process.on_exit.take() {
+                told(process.status.get());
+            }
+        });
+    }
+
+    fn close(self: &Rc<Self>) {
+        let closed = self.closed.get();
+        if should_ignore_closed_during_teardown(
+            TEARING_DOWN.get(),
+            closed,
+            self.detach,
+            self.is_pty(),
+        ) {
+            return;
+        }
+        assert!(!closed);
+        self.closed.set(true);
+        let process = self.clone();
+        match &self.backend {
+            Backend::Uv(handle) => {
+                if self.detach {
+                    handle.unref();
+                }
+                handle.close(move || process.handle_closed());
+            }
+            Backend::Pty(pty) => pty.close(Box::new(move || process.handle_closed())),
+        }
+    }
+
+    fn stop(&self) {
+        if should_skip_stop(self.status.get(), self.stopped_time.get()) {
+            return;
+        }
+        self.stopped_time
+            .set(reovim_base::uv_native::os::uv_hrtime());
+        match &self.backend {
+            Backend::Uv(_) => self.signal(TERM_SIGNAL),
+            Backend::Pty(pty) => {
+                self.exit_signal.set(HUP_SIGNAL as u8);
+                self.close_streams();
+                pty.close_master();
+            }
+        }
+        start_timer();
+    }
+
+    /// The child ended, with a status where that is known. Its last output is read from its events.
+    fn ended(self: &Rc<Self>, status: Option<i32>) {
+        self.child.set(None);
+        if let Some(status) = status {
+            self.status.set(status);
+        }
+        let process = self.clone();
+        let events = self.events.or_else(loop_state::main_events);
+        put_or_run(events, move || process.close_handles());
+    }
+
+    /// Reads what a process that ended has left in `stream`.
+    fn flush(&self, stream: Option<StreamId>) {
+        let Some(stream) = stream.and_then(StreamId::get) else {
+            return;
+        };
+        if stream.closed.get() {
+            return;
+        }
+        let mut maximum = usize::MAX;
+        if WINDOWS || !self.is_pty() || TEARING_DOWN.get() {
+            let size = stream
+                .handle
+                .receive_buffer_size()
+                .map_or(legacy::BLOCK_SIZE, |size| size as usize);
+            maximum = stream.read_count().wrapping_add(size);
+        }
+        while !stream.closed.get() && stream.read_count() < maximum {
+            let before = stream.read_count();
+            if let Backend::Pty(pty) = &self.backend
+                && !stream.did_eof()
+            {
+                pty.flush_master();
+            }
+            if let Some(ev_loop) = main_loop() {
+                loop_state::poll_live(ev_loop, 0);
+            }
+            if before == stream.read_count() {
+                stream.tell_end();
+                break;
+            }
+        }
+    }
+
+    /// Reads the last output of a process that ended and closes its streams.
+    fn close_handles(self: &Rc<Self>) {
+        EXIT_DELAY.set(EXIT_DELAY.get() + 1);
+        self.flush(self.out);
+        self.flush(self.err);
+        self.close_streams();
+        self.close();
+        EXIT_DELAY.set(EXIT_DELAY.get() - 1);
+    }
+
+    fn wait(self: &Rc<Self>, ms: i32, events: Option<Queue>) -> i32 {
+        let Some(ev_loop) = main_loop() else {
+            return -1;
+        };
+        if self.open.get() == 0 {
+            let status = self.status.get();
+            process(ev_loop, self.events, 0);
+            return status;
+        }
+        let events = events.or(self.events);
+        self.open.set(self.open.get().wrapping_add(1));
+        until(ev_loop, events, i64::from(ms), || {
+            reovim_base::editor_globals::got_int() || self.open.get() == 1
+        });
+        if reovim_base::editor_globals::got_int() {
+            reovim_base::editor_globals::set_got_int(false);
+            self.stop();
+            if ms == -1 {
+                until(ev_loop, events, -1, || self.open.get() == 1);
+            } else {
+                process(ev_loop, events, 0);
+            }
+            self.status.set(-2);
+        }
+        if self.open.get() == 1 {
+            self.handle_closed();
+            loop_state::run_waiting(self.events);
+        } else {
+            self.open.set(self.open.get().wrapping_sub(1));
+        }
+        self.status.get()
+    }
+}
+
 pub(crate) fn handle_process_kill_timer() {
     // The callbacks of the children run later, from their events.
     CHILDREN.with_borrow(|children| {
-        for lp in children {
-            let raw = lp.raw();
-            let time = raw.stopped_time.get();
-            if raw.status.get() >= 0 || time == 0 {
+        for child in children {
+            let time = child.stopped_time.get();
+            if child.status.get() >= 0 || time == 0 {
                 continue;
             }
-            if lp.kind() != Some(ProcKind::Pty) || time == u64::MAX {
-                raw.exit_signal.set(proc_host::KILL_SIGNAL as u8);
-                let _ = crate::os_proc::os_proc_tree_kill(raw.pid.get(), proc_host::KILL_SIGNAL);
+            if !child.is_pty() || time == u64::MAX {
+                child.signal(KILL_SIGNAL);
             } else {
-                raw.exit_signal.set(proc_host::TERM_SIGNAL as u8);
-                let _ = crate::os_proc::os_proc_tree_kill(raw.pid.get(), proc_host::TERM_SIGNAL);
-                raw.stopped_time.set(u64::MAX);
-                if let Some(ev_loop) = main_loop() {
-                    ev_loop.start_children_kill_timer();
-                }
+                child.signal(TERM_SIGNAL);
+                child.stopped_time.set(u64::MAX);
+                start_timer();
             }
         }
     });
 }
-/// Closes the streams of a process that did not start.
-fn discard_streams(raw: &NativeProc) {
-    for stream in [&raw.input, &raw.out, &raw.err] {
-        if let Some(stream) = stream.take() {
-            stream.discard();
+
+/// Makes the end of `parent` that a new process gets. On Windows libuv can `create` the pipe, and nothing of the
+/// editor is inherited then. Otherwise the end waits in `closing`, which is dropped when the process runs.
+fn child_end(
+    parent: StreamId,
+    readable: bool,
+    create: bool,
+    overlapped: bool,
+    closing: &mut Vec<OwnedFd>,
+) -> ChildIo {
+    const CREATE_PIPE: u32 = 1;
+    const READABLE: u32 = 16;
+    const WRITABLE: u32 = 32;
+    const OVERLAPPED_PIPE: u32 = 64;
+    const NONBLOCK: i32 = 64;
+    if WINDOWS && create {
+        let mut flags = CREATE_PIPE | if readable { READABLE } else { WRITABLE };
+        if overlapped {
+            flags |= OVERLAPPED_PIPE | READABLE;
         }
+        return ChildIo::Piped(parent, flags);
     }
-}
-fn spawn_live(lp: LiveProc<'static>, input: bool, out: bool, err: bool) -> i32 {
-    let raw = lp.raw();
-    assert!(!(err && raw.fwd_err.get()));
-    if main_loop().is_none() {
-        return -1;
-    }
-    let kind = lp.kind().expect("unknown proc kind");
-    // A stream that the process does not have is none, and none counts as closed.
-    let mut pipes = 0;
-    for (slot, enabled) in [(&raw.input, input), (&raw.out, out), (&raw.err, err)] {
-        let pipe = enabled.then(StreamId::pipe).transpose();
-        pipes = pipes.min(pipe.as_ref().map_or_else(|error| error.0, |_| 0));
-        slot.set(pipe.unwrap_or(None));
-    }
-    if pipes != 0 {
-        discard_streams(raw);
-        free_live(lp);
-        raw.status.set(-1);
-        return pipes;
-    }
-    // SAFETY: `lp` is a live initialized `Proc` on the event loop thread.
-    let status = unsafe {
-        let status = match kind {
-            ProcKind::Uv => super::libuv_proc::spawn(lp.as_ptr()),
-            ProcKind::Pty => super::libuv_proc::retired::pty_proc_spawn(lp.as_ptr()),
-        };
-        if status != 0 {
-            discard_streams(raw);
-            if kind == ProcKind::Uv {
-                legacy::close_handle(legacy::process_slot(lp.as_ptr()), None);
-            } else {
-                close_live(lp);
-            }
-        }
-        status
+    let child_flags = if WINDOWS && overlapped { NONBLOCK } else { 0 };
+    let ends = if readable {
+        legacy::pipe_owned(child_flags, NONBLOCK).map(|[read, write]| (read, write))
+    } else {
+        legacy::pipe_owned(NONBLOCK, 0).map(|[read, write]| (write, read))
     };
-    if status != 0 {
-        free_live(lp);
-        raw.status.set(-1);
-        return status;
-    }
-    for stream in [&raw.input, &raw.out, &raw.err] {
-        if let Some(stream) = stream.get() {
-            let process = lp.as_ptr();
-            // SAFETY: the reference that is counted here keeps the process until the stream gives it back.
-            stream.on_closed(move || unsafe { reovim_event_proc_decref(process) });
-            lp.inc_ref();
+    let Ok((child, ours)) = ends else {
+        return ChildIo::Inherited(-1);
+    };
+    parent.open(ours.into_raw_fd());
+    let end = ChildIo::Inherited(child.as_raw_fd());
+    closing.push(child);
+    end
+}
+
+fn spawn_uv(id: ProcId, start: &Start, pipes: [Option<StreamId>; 3]) -> Result<Started, i32> {
+    const DETACHED: u32 = 8;
+    const HIDE: u32 = 16;
+    let Some(program) = start.exepath.as_ref().or(start.argv.first()) else {
+        return Err(legacy::INVALID_STATUS);
+    };
+    let mut closing = Vec::new();
+    let mut stdio = vec![ChildIo::Ignored; 3];
+    for (at, pipe) in pipes.into_iter().enumerate() {
+        if let Some(parent) = pipe {
+            let create = at == 1 || start.noinherit;
+            stdio[at] = child_end(parent, at == 0, create, start.overlapped, &mut closing);
+        } else if at == 2 && start.forward_err {
+            stdio[at] = ChildIo::Inherited(2);
         }
     }
-    raw.internal_exit_cb.set(Some(on_exit_native));
-    raw.internal_close_cb.set(Some(reovim_event_proc_decref));
-    lp.inc_ref();
-    CHILDREN.with_borrow_mut(|children| children.push(lp));
-    0
+    if reovim_base::editor_globals::ui_client_forward_stdin() {
+        stdio.push(ChildIo::Inherited(0));
+    }
+    let detached = !WINDOWS || start.detach;
+    let command = Command {
+        file: program,
+        args: &start.argv,
+        env: start.env.as_deref(),
+        cwd: start.cwd.as_deref(),
+        flags: HIDE | if detached { DETACHED } else { 0 },
+        stdio: &stdio,
+    };
+    let exited = move |status, signal| {
+        if let Some(process) = get(Some(id)) {
+            let by = process.exit_signal.get();
+            process.ended(Some(compute_exit_status(status, signal, by, WINDOWS)));
+        }
+    };
+    let (handle, pid) = ProcessHandle::spawn(&command, exited).map_err(|error| error.0)?;
+    Ok((Backend::Uv(handle), pid, ChildPid::of_spawn(pid)))
 }
+
+type Started = (Backend, i32, Option<ChildPid>);
+
+fn spawn_pty(
+    id: ProcId,
+    start: &Start,
+    (width, height): (u16, u16),
+    pipes: [Option<StreamId>; 3],
+) -> Result<Started, i32> {
+    let (pty, child) = pty_spawn(&PtyStart {
+        id,
+        argv: &start.argv,
+        exepath: start.exepath.as_deref(),
+        cwd: start.cwd.as_deref(),
+        env: start.env.as_deref(),
+        width,
+        height,
+        input: pipes[0],
+        out: pipes[1],
+    })?;
+    Ok((Backend::Pty(pty), child.get(), Some(child)))
+}
+
+/// The pipes of a new process. A stream that it does not have is none, and none counts as closed.
+fn make_pipes(wanted: [bool; 3]) -> Result<[Option<StreamId>; 3], i32> {
+    let mut pipes = [None; 3];
+    let mut status = 0;
+    for (slot, wanted) in pipes.iter_mut().zip(wanted) {
+        match wanted.then(StreamId::pipe).transpose() {
+            Ok(pipe) => *slot = pipe,
+            Err(error) => status = status.min(error.0),
+        }
+    }
+    if status != 0 {
+        discard(pipes);
+        return Err(status);
+    }
+    Ok(pipes)
+}
+
+/// Closes the streams of a process that did not start.
+fn discard(pipes: [Option<StreamId>; 3]) {
+    pipes.into_iter().flatten().for_each(StreamId::discard);
+}
+
+impl ProcId {
+    /// The id as a record of bytes holds it, where 0 is no process.
+    pub fn to_bits(self) -> u64 {
+        self.0.get()
+    }
+
+    pub fn from_bits(bits: u64) -> Option<Self> {
+        NonZeroU64::new(bits).map(Self)
+    }
+
+    /// Starts a process, whose entry stays until `forget`. The error is a status of libuv.
+    pub fn spawn(start: Start) -> Result<Self, i32> {
+        assert!(!(start.err && start.forward_err));
+        if main_loop().is_none() {
+            return Err(-1);
+        }
+        let pipes = make_pipes([start.input, start.out, start.err])?;
+        let id = next_id();
+        let started = match start.pty {
+            Some(size) => spawn_pty(id, &start, size, pipes),
+            None => spawn_uv(id, &start, pipes),
+        };
+        let (backend, pid, child) = started.inspect_err(|_| discard(pipes))?;
+        let process = Rc::new(Process {
+            id,
+            backend,
+            argv: start.argv.into(),
+            events: start.events,
+            detach: start.detach,
+            pid,
+            child: Cell::new(child),
+            status: Cell::new(-1),
+            open: Cell::new(1),
+            exit_signal: Cell::new(0),
+            stopped_time: Cell::new(0),
+            closed: Cell::new(false),
+            input: pipes[0],
+            out: pipes[1],
+            err: pipes[2],
+            on_exit: Cell::new(start.on_exit),
+            on_state: start.on_state,
+        });
+        for stream in pipes.into_iter().flatten() {
+            let owner = process.clone();
+            stream.on_closed(move || owner.handle_closed());
+            process.open.set(process.open.get() + 1);
+        }
+        PROCESSES.with_borrow_mut(|processes| processes.insert(id, process.clone()));
+        CHILDREN.with_borrow_mut(|children| children.push(process));
+        Ok(id)
+    }
+
+    /// The child, until it is reaped.
+    pub fn child(self) -> Option<ChildPid> {
+        get(Some(self))?.child.get()
+    }
+
+    /// The system reports the end of the child, with its status where it has one.
+    pub fn ended(self, status: Option<i32>) {
+        if let Some(process) = get(Some(self)) {
+            process.ended(status);
+        }
+    }
+
+    /// The system reports that the child is suspended or goes on.
+    pub fn suspended(self, suspended: bool) {
+        if let Some(process) = get(Some(self))
+            && let Some(told) = &process.on_state
+        {
+            told(suspended);
+        }
+    }
+
+    /// The signal that the editor ended the process with, or 0.
+    pub fn exit_signal(self) -> i32 {
+        get(Some(self)).map_or(0, |process| i32::from(process.exit_signal.get()))
+    }
+
+    /// One handle of the process is closed, for a stream whose `on_closed` was replaced.
+    pub fn handle_closed(self) {
+        if let Some(process) = get(Some(self)) {
+            process.handle_closed();
+        }
+    }
+}
+
+/// The owner needs the process no more.
+pub fn forget(process: Option<ProcId>) {
+    let process = process.and_then(|id| PROCESSES.with_borrow_mut(|all| all.remove(&id)));
+    drop(process);
+}
+
+/// Waits up to `ms` (-1 is without end) for the end of a process and gives its status: -1 while it runs, -2 when
+/// the wait was interrupted. `events` are what may run meanwhile, those of the process when there are none.
+pub fn wait(process: Option<ProcId>, ms: i32, events: Option<Queue>) -> i32 {
+    get(process).map_or(-1, |process| process.wait(ms, events))
+}
+
+/// Asks the process to end, and makes it a while later.
+pub fn stop(process: Option<ProcId>) {
+    if let Some(process) = get(process) {
+        process.stop();
+    }
+}
+
+/// Whether the process neither ended nor was asked to.
+pub fn is_running(process: Option<ProcId>) -> bool {
+    get(process).is_some_and(|it| !should_skip_stop(it.status.get(), it.stopped_time.get()))
+}
+
+/// The status of the process, below 0 while it runs.
+pub fn status(process: Option<ProcId>) -> i32 {
+    get(process).map_or(-1, |process| process.status.get())
+}
+
+/// The number of the process, which it keeps after its end.
+pub fn pid(process: Option<ProcId>) -> i32 {
+    get(process).map_or(0, |process| process.pid)
+}
+
+pub fn argv(process: Option<ProcId>) -> Rc<[CString]> {
+    get(process).map_or_else(|| Rc::from([]), |process| process.argv.clone())
+}
+
+/// The input, output and error stream of the process.
+pub fn streams(process: Option<ProcId>) -> [Option<StreamId>; 3] {
+    get(process).map_or([None; 3], |it| [it.input, it.out, it.err])
+}
+
+/// Asks the terminal of a process, if it has one.
+pub fn with_pty<T>(process: Option<ProcId>, ask: impl FnOnce(&dyn Pty) -> T) -> Option<T> {
+    match &get(process)?.backend {
+        Backend::Pty(pty) => Some(ask(pty.as_ref())),
+        Backend::Uv(_) => None,
+    }
+}
+
+/// Continues a process that was suspended in its terminal.
+pub fn resume(process: Option<ProcId>) {
+    if let Some(child) = process.and_then(ProcId::child) {
+        with_pty(process, |pty| pty.resume(child));
+    }
+}
+
 /// Ends the child processes of an editor that exits, and waits until each is reaped.
 pub fn teardown() {
     let Some(ev_loop) = main_loop() else {
         return;
     };
-    proc_host::proc_hf::tearing_down().store(true, Ordering::Relaxed);
+    TEARING_DOWN.set(true);
     // Without events of its own a child may close, and leave the list, right here.
-    for lp in CHILDREN.with_borrow(Vec::clone) {
-        if lp.raw().detach.get() || lp.kind() == Some(ProcKind::Pty) {
-            // SAFETY: The queue of the loop is live, and `lp` until its close callback.
-            let process = lp.as_ptr();
-            put_or_run(ev_loop.events(), move || unsafe { close_handles(process) });
+    for process in CHILDREN.with_borrow(Vec::clone) {
+        if process.detach || process.is_pty() {
+            put_or_run(ev_loop.events(), move || process.close_handles());
         } else {
-            stop_live(lp);
+            process.stop();
         }
     }
     while !CHILDREN.with_borrow(Vec::is_empty)
@@ -450,99 +699,10 @@ pub fn teardown() {
     }
     loop_state::unwatch_children();
 }
-fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: Option<Queue>) -> i32 {
-    let Some(ev_loop) = main_loop() else {
-        return -1;
-    };
-    let raw = lp.raw();
-    if raw.refcount.get() == 0 {
-        let status = raw.status.get();
-        process(ev_loop, raw.events.get(), 0);
-        return status;
-    }
-    if events.is_none() {
-        events = raw.events.get();
-    }
-    lp.inc_ref();
-    // SAFETY: `lp` is a live `Proc` on the event loop thread; `got_int` is main-thread state.
-    unsafe {
-        until(ev_loop, events, ms as i64, || {
-            reovim_base::editor_globals::got_int() || raw.refcount.get() == 1
-        });
-        if reovim_base::editor_globals::got_int() {
-            reovim_base::editor_globals::set_got_int(false);
-            stop_live(lp);
-            if ms == -1 {
-                until(ev_loop, events, -1, || raw.refcount.get() == 1);
-            } else {
-                process(ev_loop, events, 0);
-            }
-            raw.status.set(-2);
-        }
-        if raw.refcount.get() == 1 {
-            reovim_event_proc_decref(lp.as_ptr());
-            let events = raw.events.get();
-            loop_state::run_waiting(events);
-        } else {
-            lp.dec_ref();
-        }
-    }
-    raw.status.get()
-}
-/// Reads what a process that ended has left in `stream`.
-fn flush_live(lp: LiveProc<'_>, stream: Option<StreamId>) {
-    let Some(stream) = stream.and_then(StreamId::get) else {
-        return;
-    };
-    if stream.closed.get() {
-        return;
-    }
-    let is_pty = lp.kind() == Some(ProcKind::Pty);
-    let mut maximum = usize::MAX;
-    if proc_host::WINDOWS || !is_pty || proc_host::proc_hf::tearing_down().load(Ordering::Relaxed) {
-        let size = stream
-            .handle
-            .receive_buffer_size()
-            .map_or(legacy::BLOCK_SIZE, |size| size as usize);
-        maximum = stream.read_count().wrapping_add(size);
-    }
-    while !stream.closed.get() && stream.read_count() < maximum {
-        let before = stream.read_count();
-        if is_pty && !stream.did_eof() {
-            // SAFETY: `lp` is a live PTY process on the event loop thread.
-            unsafe { super::libuv_proc::retired::pty_proc_flush_master(lp.as_ptr()) };
-        }
-        if let Some(ev_loop) = main_loop() {
-            loop_state::poll_live(ev_loop, 0);
-        }
-        if before == stream.read_count() {
-            stream.tell_end();
-            break;
-        }
-    }
-}
-/// Reads the last output of a process that ended and closes its streams.
-///
-/// # Safety
-/// `process` is a live `Proc`.
-unsafe fn close_handles(process: *mut c_void) {
-    // SAFETY: As above.
-    let Some(lp) = (unsafe { LiveProc::from_raw(process) }) else {
-        return;
-    };
-    proc_host::proc_hf::exit_delay().fetch_add(1, Ordering::Relaxed);
-    flush_live(lp, lp.raw().out.get());
-    flush_live(lp, lp.raw().err.get());
-    close_streams_live(lp);
-    close_live(lp);
-    proc_host::proc_hf::exit_delay().fetch_sub(1, Ordering::Relaxed);
-}
-/// The status that an exit during the last output of a process waits with.
-static DELAYED_EXIT_STATUS: AtomicI32 = AtomicI32::new(0);
 
 fn exit_now_or_delayed(status: i32) {
-    if proc_host::proc_hf::exit_delay().load(Ordering::Relaxed) != 0 {
-        DELAYED_EXIT_STATUS.store(status, Ordering::Relaxed);
+    if EXIT_DELAY.get() != 0 {
+        DELAYED_EXIT_STATUS.set(status);
         if let Some(main_loop) = main_loop() {
             main_loop.start_exit_delay_timer();
         }
@@ -561,7 +721,7 @@ fn exit_now_or_delayed(status: i32) {
 }
 /// The exit delay timer runs once and needs no stop.
 pub(crate) fn handle_process_exit_delay() {
-    exit_on_closed_live(DELAYED_EXIT_STATUS.load(Ordering::Relaxed));
+    exit_on_closed_live(DELAYED_EXIT_STATUS.get());
 }
 fn exit_on_closed_live(status: i32) {
     loop_state::queue_fast(move || exit_now_or_delayed(status));
@@ -569,76 +729,44 @@ fn exit_on_closed_live(status: i32) {
 pub fn exit_on_closed_native(status: i32) {
     exit_on_closed_live(status);
 }
-unsafe extern "C" fn on_exit_native(p: *mut c_void) {
-    // SAFETY: Invoked on process exit with live `Proc` `p`.
-    unsafe {
-        let Some(lp) = LiveProc::from_raw(p) else {
-            return;
-        };
-        let queue = lp.raw().events.get();
-        let target_queue = if queue.is_none() {
-            loop_state::main_events()
-        } else {
-            queue
-        };
-        let process = lp.as_ptr();
-        put_or_run(target_queue, move || close_handles(process));
-    }
+#[unsafe(export_name = "exit_on_closed_chan")]
+pub extern "C" fn entry_exit_on_closed_chan(status: i32) {
+    exit_on_closed_live(status);
 }
-macro_rules! export {
-    (proc_ret $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
-        export!(@proc $c_name, $entry, ($($arg: $ty),*) -> $ret, $kernel, $default);
-        pub use $entry as $helper;
-    };
-    (proc_void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
-        export!(proc_void $c_name, $entry, $kernel);
-        pub use $entry as $helper;
-    };
-    (proc_void $c_name:literal, $entry:ident, $kernel:ident) => {
-        export!(@proc $c_name, $entry, () -> (), $kernel, ());
-    };
-    (@proc $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $kernel:ident, $default:expr) => {
-        export!(@emit $c_name, $entry, (p: *mut c_void $(, $arg: $ty)*) -> $ret, {
-            // SAFETY: Caller passes a live `Proc` on the event loop thread.
-            match unsafe { LiveProc::from_raw(p) } {
-                Some(lp) => $kernel(lp $(, $arg)*),
-                None => $default,
-            }
-        });
-    };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        #[unsafe(export_name = $c_name)]
-        pub extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-    };
-    (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
-        /// # Safety
-        /// Retains Neovim's C process entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
-    };
-}
-export!(proc_ret "proc_spawn", entry_proc_spawn, reovim_event_proc_proc_spawn, spawn_live, (input: bool, out: bool, err: bool) -> i32, -1);
-export!(proc_void "proc_close_streams", entry_proc_close_streams, close_streams_live);
-export!(proc_ret "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait_live, (ms: i32, events: Option<Queue>) -> i32, -1);
-export!(proc_void "proc_stop", entry_proc_stop, reovim_event_proc_proc_stop, stop_live);
-export!(proc_void "proc_free", entry_proc_free, reovim_event_proc_proc_free, free_live);
-export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed_live, (status: i32) -> ());
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ProcKind, advance_wait_remaining, proc_host, should_ignore_closed_during_teardown,
-        should_skip_stop,
+        ChildPid, ProcId, advance_wait_remaining, compute_exit_status, forget, is_running, next_id,
+        pid, should_ignore_closed_during_teardown, should_skip_stop, status, streams, wait,
     };
 
     #[test]
-    fn proc_kind_decodes_known_and_unknown_variants() {
-        assert_eq!(ProcKind::from_raw(proc_host::UV_KIND), Some(ProcKind::Uv));
-        assert_eq!(ProcKind::from_raw(proc_host::PTY_KIND), Some(ProcKind::Pty));
-        assert_eq!(ProcKind::from_raw(-1), None);
-        assert_eq!(ProcKind::from_raw(2), None);
+    fn only_a_child_has_a_number_to_signal() {
+        for pid in [i32::MIN, -1, 0, 1] {
+            assert_eq!(ChildPid::of_spawn(pid), None);
+        }
+        assert_eq!(ChildPid::of_spawn(2).map(ChildPid::get), Some(2));
+    }
+
+    #[test]
+    fn a_process_that_is_not_there_does_not_run() {
+        assert_eq!(size_of::<Option<ProcId>>(), 8);
+        for gone in [None, Some(next_id())] {
+            assert!(!is_running(gone));
+            assert_eq!((status(gone), pid(gone), wait(gone, 0, None)), (-1, 0, -1));
+            assert_eq!(streams(gone), [None; 3]);
+            forget(gone);
+        }
+    }
+
+    #[test]
+    fn exit_status_of_unix_and_windows_signals() {
+        assert_eq!(compute_exit_status(0, 0, 0, false), 0);
+        assert_eq!(compute_exit_status(42, 0, 0, false), 42);
+        assert_eq!(compute_exit_status(0, 15, 0, false), 143);
+        assert_eq!(compute_exit_status(7, 9, 0, true), 7);
+        assert_eq!(compute_exit_status(0, 0, 9, true), 137);
     }
 
     #[test]

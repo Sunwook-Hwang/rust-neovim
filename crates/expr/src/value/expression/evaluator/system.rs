@@ -334,7 +334,10 @@ pub fn reovim_system_find_job(id: u64, show: bool) -> *mut u8 {
             (channel, false, true)
         } else {
             let is_proc = *channel.add(CHANNEL_TYPE).cast::<i32>() == PROCESS_TYPE;
-            let stopped = !is_proc || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast());
+            let process = channel
+                .add(CHANNEL_PROCESS)
+                .cast::<Option<reovim_state::event::proc::ProcId>>();
+            let stopped = !is_proc || !reovim_state::event::proc::is_running(*process);
             (channel, is_proc, stopped)
         }
     };

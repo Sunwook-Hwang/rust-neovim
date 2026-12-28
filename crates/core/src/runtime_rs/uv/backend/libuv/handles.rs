@@ -1,6 +1,7 @@
 //! Owned libuv handles and requests. The legacy editor loop drives completion.
 
 pub(in crate::runtime_rs::uv) mod pipe;
+pub(in crate::runtime_rs::uv) mod process;
 pub(in crate::runtime_rs::uv) mod signal;
 pub(in crate::runtime_rs::uv) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;
@@ -39,6 +40,7 @@ pub(in crate::runtime_rs::uv) enum HandleKind {
     Async = 1,
     Idle = 6,
     Pipe = 7,
+    Process = 10,
     Tcp = 12,
     Timer = 13,
     Tty = 14,
@@ -94,6 +96,7 @@ enum EventCallback {
     Timer(Box<dyn FnMut()>),
     Signal(Box<dyn FnMut(i32)>),
     Wakeup(Box<dyn FnMut()>),
+    Exit(Box<dyn FnOnce(i64, i32)>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

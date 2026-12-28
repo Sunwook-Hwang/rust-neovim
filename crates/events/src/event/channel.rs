@@ -3,12 +3,14 @@
 #[path = "channel_retired.rs"]
 pub mod retired;
 use super::{
-    libuv_proc,
-    loop_state::{self, read, write},
+    loop_state,
     multiqueue::Queue,
-    proc, proc_host, rpc_channel as rpc, server, socket,
+    proc::{self, ProcId, Start},
+    rpc_channel as rpc, server, socket,
     stream::{self, StreamId},
 };
+use crate::event::libuv_proc::retired::environment_texts;
+use crate::os_shell::take_argv;
 use crate::runtime_rs::uv::legacy::StreamHandle;
 use crate::script::api_build::{Slots, arena_bytes, pair};
 use crate::script::api_object::{
@@ -20,7 +22,6 @@ use crate::{
     allocation::{Arena, reovim_xfree},
     autocmd::dispatch::direct::has_event,
     garray,
-    os_shell::reovim_shell_free_argv,
     upcalls_l6_grid::{
         reovim_upcall_l6g_terminal_receive as reovim_terminal_receive,
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
@@ -29,7 +30,7 @@ use crate::{
         Callback, Dict, List, Payload, TypedPayload, Value,
         abi_types::CallbackReader as Reader,
         event::EventScope,
-        owned::{Owned, OwnedDict, OwnedList},
+        owned::{OwnedDict, OwnedList},
     },
 };
 use core::{
@@ -65,14 +66,6 @@ const EXIT_CALLBACK: usize = 1984;
 const EXIT_STATUS: usize = 2000;
 const BUSY: usize = 2004;
 const SCHEDULED: usize = 2005;
-const PROCESS_EXEPATH: usize = 64;
-const PROCESS_STATE_CB: usize = 1416;
-const PROCESS_CWD: usize = 48;
-const PROCESS_ENV: usize = 72;
-const PROCESS_OVERLAPPED: usize = 1442;
-const PROCESS_NOINHERIT: usize = 1444;
-const PTY_WIDTH: usize = 1488;
-const PTY_HEIGHT: usize = 1490;
 const LIST_LEN: isize = -3;
 const CHAN_OPEN: i32 = 24;
 const CHAN_INFO: i32 = 23;
@@ -141,8 +134,6 @@ const _: () = {
     assert!(PROCESS == ERR_CLOSED);
     assert!(PROCESS == INTERNAL_CB);
     assert!(PROCESS + 4 == INTERNAL_CLOSED);
-    assert!(PROCESS + 1456 == PTY_WIDTH);
-    assert!(PROCESS + 1458 == PTY_HEIGHT);
 };
 
 #[derive(Clone, Copy)]
@@ -245,28 +236,20 @@ impl PayloadBytes {
         self.0[INTERNAL_CLOSED - PROCESS] = u8::from(closed);
     }
 
-    #[inline]
-    fn pty_width(&self) -> u16 {
-        let off = PTY_WIDTH - PROCESS;
-        u16::from_ne_bytes(self.0[off..off + 2].try_into().unwrap())
+    fn process(&self) -> Option<ProcId> {
+        ProcId::from_bits(u64::from_ne_bytes(*self.0.first_chunk()?))
     }
 
-    #[inline]
-    fn set_pty_width(&mut self, width: u16) {
-        let off = PTY_WIDTH - PROCESS;
-        self.0[off..off + 2].copy_from_slice(&width.to_ne_bytes());
+    fn set_process(&mut self, process: ProcId, (width, height): (u16, u16)) {
+        self.0[..8].copy_from_slice(&process.to_bits().to_ne_bytes());
+        self.0[8..10].copy_from_slice(&width.to_ne_bytes());
+        self.0[10..12].copy_from_slice(&height.to_ne_bytes());
     }
 
-    #[inline]
-    fn pty_height(&self) -> u16 {
-        let off = PTY_HEIGHT - PROCESS;
-        u16::from_ne_bytes(self.0[off..off + 2].try_into().unwrap())
-    }
-
-    #[inline]
-    fn set_pty_height(&mut self, height: u16) {
-        let off = PTY_HEIGHT - PROCESS;
-        self.0[off..off + 2].copy_from_slice(&height.to_ne_bytes());
+    /// Width and height that the terminal of the process was started with.
+    fn pty_size(&self) -> (u16, u16) {
+        let size = |at: usize| u16::from_ne_bytes([self.0[at], self.0[at + 1]]);
+        (size(8), size(10))
     }
 }
 
@@ -353,28 +336,10 @@ impl ChannelRepr {
     }
 
     #[inline]
-    fn pty_width(&self) -> u16 {
-        self.payload.pty_width()
-    }
-
-    #[inline]
-    fn set_pty_width(&mut self, width: u16) {
-        self.payload.set_pty_width(width);
-    }
-
-    #[inline]
-    fn pty_height(&self) -> u16 {
-        self.payload.pty_height()
-    }
-
-    #[inline]
-    fn set_pty_height(&mut self, height: u16) {
-        self.payload.set_pty_height(height);
-    }
-
-    #[inline]
-    fn process_ptr(&mut self) -> *mut c_void {
-        self.raw_ptr().wrapping_byte_add(PROCESS)
+    fn process(&self) -> Option<ProcId> {
+        (self.kind == StreamKind::Job as i32)
+            .then(|| self.payload.process())
+            .flatten()
     }
 
     /// The stream whose id stands at `offset` of the channel.
@@ -390,17 +355,27 @@ impl ChannelRepr {
 
     #[inline]
     pub(super) fn instream(&self) -> Option<StreamId> {
-        self.stream_at(instream_offset(self.kind)?)
+        match StreamKind::from_raw(self.kind)? {
+            StreamKind::Job => proc::streams(self.process())[0],
+            StreamKind::Socket => self.stream_at(SOCKET_OFFSET),
+            StreamKind::Stdio => self.stream_at(STDIO_OUT),
+            StreamKind::Stderr | StreamKind::Internal => None,
+        }
     }
 
     #[inline]
     pub(super) fn outstream(&self) -> Option<StreamId> {
-        self.stream_at(outstream_offset(self.kind)?)
+        match StreamKind::from_raw(self.kind)? {
+            StreamKind::Job => proc::streams(self.process())[1],
+            StreamKind::Socket => self.stream_at(SOCKET_OFFSET),
+            StreamKind::Stdio => self.stream_at(STDIO_IN),
+            StreamKind::Stderr | StreamKind::Internal => None,
+        }
     }
 
     #[inline]
     fn proc_err(&self) -> Option<StreamId> {
-        self.stream_at(PROCESS + proc_host::ERR)
+        proc::streams(self.process())[2]
     }
 
     #[inline]
@@ -513,8 +488,6 @@ impl<'a> LiveChannel<'a> {
 
 pub mod channel_hf {
     use super::retired;
-    use crate::startup::globals_retired;
-    use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn next_id() -> u64 {
         retired::next_chan_id()
@@ -530,10 +503,6 @@ pub mod channel_hf {
     #[inline(always)]
     pub(crate) fn set_did_stdio(v: bool) {
         retired::set_did_stdio(v);
-    }
-    #[inline(always)]
-    pub(crate) fn loop_() -> *mut c_void {
-        globals_retired::main_loop.get().cast()
     }
     #[inline(always)]
     pub(crate) fn err_invchan() -> *const u8 {
@@ -571,22 +540,6 @@ fn string(p: Option<&CStr>) -> Object {
 }
 fn set(r: &Reader) -> bool {
     !r.callback.is_none() || !r.dict.ptr().is_null()
-}
-pub(crate) fn instream_offset(kind: i32) -> Option<usize> {
-    match StreamKind::from_raw(kind)? {
-        StreamKind::Job => Some(PROCESS + crate::event::proc_host::INPUT),
-        StreamKind::Socket => Some(SOCKET_OFFSET),
-        StreamKind::Stdio => Some(STDIO_OUT),
-        StreamKind::Stderr | StreamKind::Internal => None,
-    }
-}
-pub(crate) fn outstream_offset(kind: i32) -> Option<usize> {
-    match StreamKind::from_raw(kind)? {
-        StreamKind::Job => Some(PROCESS + crate::event::proc_host::OUT),
-        StreamKind::Socket => Some(SOCKET_OFFSET),
-        StreamKind::Stdio => Some(STDIO_IN),
-        StreamKind::Stderr | StreamKind::Internal => None,
-    }
 }
 pub(crate) fn stream_kind_name(kind: i32) -> &'static CStr {
     match StreamKind::from_raw(kind) {
@@ -722,12 +675,11 @@ fn destroy(ch: Channel) {
     // SAFETY: `ch` is a channel being torn down with zero remaining references.
     unsafe {
         let ch_rc = Rc::from_raw(ch.cast::<UnsafeCell<ChannelRepr>>());
-        let (is_rpc, kind, process, data_reader, err_reader, exit_cb, events) = {
+        let (is_rpc, process, data_reader, err_reader, exit_cb, events) = {
             let ch_ref = &mut *ch_rc.get();
             (
                 ch_ref.is_rpc,
-                ch_ref.kind,
-                ch_ref.process_ptr(),
+                ch_ref.process(),
                 &raw mut ch_ref.data_reader,
                 &raw mut ch_ref.err_reader,
                 &raw mut ch_ref.exit_callback,
@@ -737,9 +689,7 @@ fn destroy(ch: Channel) {
         if is_rpc {
             rpc::free(ch);
         }
-        if StreamKind::from_raw(kind) == Some(StreamKind::Job) {
-            proc::reovim_event_proc_proc_free(process);
-        }
+        proc::forget(process);
         reader_free(data_reader);
         reader_free(err_reader);
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *exit_cb);
@@ -797,7 +747,7 @@ pub(crate) fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
             (
                 ch_ref.is_rpc,
                 ch_ref.kind,
-                ch_ref.process_ptr(),
+                ch_ref.process(),
                 ch_ref.instream(),
                 ch_ref.outstream(),
             )
@@ -832,10 +782,8 @@ pub(crate) fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
                 if matches!(close_part, ClosePart::Stderr | ClosePart::All) {
                     stream::may_close(proc_err);
                 }
-                if read::<i32>(process, proc_host::KIND) == crate::event::proc_host::PTY_KIND
-                    && close_part == ClosePart::All
-                {
-                    retired::pty_proc_close_master(process);
+                if close_part == ClosePart::All {
+                    proc::with_pty(process, |pty| pty.close_master());
                 }
             }
             Some(StreamKind::Stdio) => {
@@ -1089,42 +1037,47 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
         }
     }
 }
-unsafe extern "C" fn proc_exit(_p: *mut c_void, status: i32, ch: Channel) {
-    // SAFETY: Process exit callback receives a live refcounted `Channel`.
-    unsafe {
-        let (id, term_ptr) = {
-            let ch_ref = &mut *ch.cast::<ChannelRepr>();
-            (
-                ch_ref.id,
-                (!ch_ref.term.is_null()).then_some(&raw mut ch_ref.term),
-            )
+/// The process of a job channel ended with `status`, and gives its reference to the channel back.
+fn proc_exit(id: u64, status: i32) {
+    let ch = find(id);
+    // SAFETY: The process has a reference to its channel until the end of this, and the terminal of a channel is live
+    // as long as its slot is set.
+    let live = unsafe {
+        let Some(live) = LiveChannel::from_raw(ch) else {
+            return;
         };
-        if let Some(term) = term_ptr {
-            retired::terminal_close(term, status);
+        if !live.with(|channel| channel.term).is_null() {
+            let slot = live.with_mut(|channel| &raw mut channel.term);
+            retired::terminal_close(slot, status);
         }
-        if !reovim_base::editor_globals::exiting()
-            && reovim_base::editor_globals::ui_client_channel_id() == id
-        {
-            retired::ui_client_attach_to_restarted_server();
-            if reovim_base::editor_globals::ui_client_channel_id() == id {
-                proc::exit_on_closed_native(status);
-            }
+        live
+    };
+    if !reovim_base::editor_globals::exiting()
+        && reovim_base::editor_globals::ui_client_channel_id() == id
+    {
+        retired::ui_client_attach_to_restarted_server();
+        if reovim_base::editor_globals::ui_client_channel_id() == id {
+            proc::exit_on_closed_native(status);
         }
-        let exited = status >= 0;
-        if exited {
-            let ch_ref = &mut *ch.cast::<ChannelRepr>();
-            if !ch_ref.exit_callback.is_none() {
-                schedule(ch_ref);
-            }
-            ch_ref.exit_status = status;
-        }
-        decref(ch);
     }
+    if status >= 0 {
+        live.with_mut(|channel| {
+            if !channel.exit_callback.is_none() {
+                schedule(channel);
+            }
+            channel.exit_status = status;
+        });
+    }
+    decref(ch);
 }
-unsafe extern "C" fn proc_state(_p: *mut c_void, suspended: bool, ch: Channel) {
-    // SAFETY: Process state callback receives a live `Channel`.
+/// The process of a job channel is suspended, or goes on.
+fn proc_state(id: u64, suspended: bool) {
+    // SAFETY: The process has a reference to its channel, whose terminal is live as long as it is set.
     unsafe {
-        let term = (*ch.cast::<ChannelRepr>()).term;
+        let Some(live) = LiveChannel::from_raw(find(id)) else {
+            return;
+        };
+        let term = live.with(|channel| channel.term);
         if !term.is_null() {
             reovim_terminal_set_state(term, suspended);
         }
@@ -1173,9 +1126,9 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
 pub(crate) fn terminal_alloc(buf: *mut c_void, ch: Channel) {
     // SAFETY: `buf` is a valid `buf_T*` and `ch` is a live PTY `Channel`.
     unsafe {
-        let (id, width, height) = {
+        let (id, (width, height)) = {
             let ch_ref = &*ch.cast::<ChannelRepr>();
-            (ch_ref.id, ch_ref.pty_width(), ch_ref.pty_height())
+            (ch_ref.id, ch_ref.payload.pty_size())
         };
         let opts = crate::value::abi_types::TerminalOptions {
             data: ch,
@@ -1217,15 +1170,14 @@ unsafe extern "C" fn term_write(bytes: *const u8, len: usize, ch: Channel) {
 unsafe extern "C" fn term_resize(width: u16, height: u16, ch: Channel) {
     // SAFETY: Terminal callback receives a live PTY `Channel`.
     unsafe {
-        let process = (*ch.cast::<ChannelRepr>()).process_ptr();
-        retired::pty_proc_resize(process, width, height);
+        let process = (*ch.cast::<ChannelRepr>()).process();
+        proc::with_pty(process, |pty| pty.resize(width, height));
     }
 }
 unsafe extern "C" fn term_resume(ch: Channel) {
     // SAFETY: Terminal callback receives a live PTY `Channel`.
     unsafe {
-        let process = (*ch.cast::<ChannelRepr>()).process_ptr();
-        retired::pty_proc_resume(process);
+        proc::resume((*ch.cast::<ChannelRepr>()).process());
     }
 }
 /// # Safety
@@ -1257,9 +1209,9 @@ unsafe extern "C" fn term_close(ch: Channel) {
     unsafe {
         let (process, events) = {
             let ch_ref = &mut *ch.cast::<ChannelRepr>();
-            (ch_ref.process_ptr(), ch_ref.events)
+            (ch_ref.process(), ch_ref.events)
         };
-        proc::reovim_event_proc_proc_stop(process);
+        proc::stop(process);
         enqueue(events, move || term_delayed(ch));
     }
 }
@@ -1302,11 +1254,7 @@ pub(crate) fn job_running(id: u64) -> bool {
     // SAFETY: Main thread; `ch` is a live registered `Channel`.
     unsafe {
         let ch_ref = &mut *ch.cast::<ChannelRepr>();
-        if ch_ref.kind != StreamKind::Job as i32 {
-            return false;
-        }
-        let p = ch_ref.process_ptr();
-        read::<i32>(p, proc_host::STATUS) < 0 && read::<u64>(p, proc_host::STOPPED_TIME) == 0
+        proc::is_running(ch_ref.process())
     }
 }
 fn add(d: &mut Slots<ApiPair>, key: &'static CStr, value: Object) {
@@ -1329,23 +1277,16 @@ pub(crate) fn info(id: u64, mut arena: Option<&mut Arena>) -> ApiDict {
         let kind = ch_ref.kind;
         match StreamKind::from_raw(kind) {
             Some(StreamKind::Job) => {
-                let p = ch_ref.process_ptr();
-                if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
-                    let name = retired::pty_proc_tty_name(p);
-                    let name_cstr = crate::autocmd::opt_cstr(name);
-                    let name = name_cstr.map_or(&[][..], CStr::to_bytes);
-                    let name = arena_bytes(arena.as_deref_mut(), name);
+                let process = ch_ref.process();
+                if let Some(name) = proc::with_pty(process, |pty| pty.tty_name()) {
+                    let name = name.unwrap_or_default();
+                    let name = arena_bytes(arena.as_deref_mut(), name.to_bytes());
                     add(&mut d, c"pty", name.into());
                 }
-                let mut arg_strs = Vec::new();
-                let mut cur = read::<*const *const u8>(p, crate::event::proc_host::ARGV);
-                while !cur.is_null() && !(*cur).is_null() {
-                    arg_strs.push(CStr::from_ptr((*cur).cast()));
-                    cur = cur.add(1);
-                }
-                let mut argv = Slots::objects(arena.as_deref_mut(), arg_strs.len());
-                for arg in arg_strs {
-                    argv.push(string(Some(arg)));
+                let words = proc::argv(process);
+                let mut argv = Slots::objects(arena.as_deref_mut(), words.len());
+                for word in &*words {
+                    argv.push(arena_bytes(arena.as_deref_mut(), word.to_bytes()).into());
                 }
                 add(&mut d, c"argv", argv.into_array().into());
             }
@@ -1436,60 +1377,26 @@ pub(crate) fn job_start(
         let env = OwnedDict::from_raw(env);
         let ch = alloc(StreamKind::Job as i32);
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        let (p, ch_events) = live.with_mut(|ch_ref| {
+        let argv = take_argv(argv);
+        let (id, events) = live.with_mut(|ch_ref| {
             ch_ref.data_reader = out;
             ch_ref.err_reader = err;
             ch_ref.exit_callback = on_exit;
-            (ch_ref.process_ptr(), ch_ref.events)
+            (ch_ref.id, ch_ref.events)
         });
-        if pty {
-            if detach {
-                retired::channel_error(retired::ChannelError::PtyDetach);
-                reovim_shell_free_argv(argv);
-                destroy_early(live);
-                *status = 0;
-                return ptr::null_mut();
-            }
-            crate::upcalls_features::reovim_upcall_feat_pty_proc_init(p, channel_hf::loop_(), ch);
-            live.with_mut(|ch_ref| {
-                if width > 0 {
-                    ch_ref.set_pty_width(width);
-                }
-                if height > 0 {
-                    ch_ref.set_pty_height(height);
-                }
-            });
-        } else {
-            libuv_proc::reovim_event_libuv_proc_init(p, channel_hf::loop_(), ch);
+        if pty && detach {
+            retired::channel_error(retired::ChannelError::PtyDetach);
+            destroy_early(live);
+            *status = 0;
+            return ptr::null_mut();
         }
-        write(p, crate::event::proc_host::ARGV, argv);
-        write(p, PROCESS_EXEPATH, exepath);
-        write(
-            p,
-            proc_host::CB,
-            Some(proc_exit as unsafe extern "C" fn(*mut c_void, i32, Channel)),
-        );
-        write(
-            p,
-            PROCESS_STATE_CB,
-            Some(proc_state as unsafe extern "C" fn(*mut c_void, bool, Channel)),
-        );
-        write(p, crate::event::proc_host::EVENTS, ch_events);
-        write(p, proc_host::DETACH, detach);
-        write(p, PROCESS_CWD, cwd);
-        write(
-            p,
-            PROCESS_ENV,
-            env.as_ref().map_or(ptr::null_mut(), Owned::as_ptr),
-        );
-        write(p, PROCESS_OVERLAPPED, overlapped);
-        if WINDOWS {
-            write(p, PROCESS_NOINHERIT, true);
-        }
-        let path = read::<*const u8>(p, PROCESS_EXEPATH);
-        let path = if path.is_null() { *argv } else { path };
-        let cmd = CStr::from_ptr(path.cast()).to_owned();
-        let is_pty = read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND;
+        let owned = |text: *const u8| crate::autocmd::opt_cstr(text).map(CStr::to_owned);
+        let exepath = owned(exepath);
+        let cmd = exepath
+            .as_ref()
+            .or(argv.first())
+            .cloned()
+            .unwrap_or_default();
         let (data_set, err_set, forward_error) = live.with(|ch_ref| {
             (
                 set(&ch_ref.data_reader),
@@ -1498,7 +1405,7 @@ pub(crate) fn job_start(
             )
         });
         let (has_in, has_out, has_err, fwd_err) = job_stream_flags(
-            is_pty,
+            pty,
             rpc_mode,
             data_set,
             err_set,
@@ -1506,22 +1413,39 @@ pub(crate) fn job_start(
             detach,
             stdin,
         );
-        if let Some(fwd) = fwd_err {
-            write(p, proc_host::FWD_ERR, fwd);
-        }
-        let result = proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err);
-        if result != 0 {
-            retired::channel_error(retired::ChannelError::JobSpawn {
-                name: Some(cmd.as_c_str()),
-                errno: result,
-            });
-            drop(env);
-            destroy_early(live);
-            *status = read::<i32>(p, proc_host::STATUS) as i64;
-            return ptr::null_mut();
-        }
-        drop(cmd);
+        let or = |size: u16, default| if size > 0 { size } else { default };
+        let size = (or(width, 80), or(height, 24));
+        let started = ProcId::spawn(Start {
+            argv,
+            exepath,
+            cwd: owned(cwd),
+            env: env.as_ref().map(|env| environment_texts(env)),
+            events,
+            pty: pty.then_some(size),
+            input: has_in,
+            out: has_out,
+            err: has_err,
+            forward_err: fwd_err.unwrap_or(false),
+            detach,
+            overlapped,
+            noinherit: WINDOWS,
+            on_exit: Some(Box::new(move |status| proc_exit(id, status))),
+            on_state: Some(Box::new(move |suspended| proc_state(id, suspended))),
+        });
         drop(env);
+        let process = match started {
+            Ok(process) => process,
+            Err(errno) => {
+                retired::channel_error(retired::ChannelError::JobSpawn {
+                    name: Some(cmd.as_c_str()),
+                    errno,
+                });
+                destroy_early(live);
+                *status = -1;
+                return ptr::null_mut();
+            }
+        };
+        live.with_mut(|ch_ref| ch_ref.payload.set_process(process, size));
         if rpc_mode {
             rpc::start(ch);
         } else if has_out {
@@ -1702,15 +1626,7 @@ mod tests {
     }
 
     #[test]
-    fn instream_offset_and_main_part() {
-        assert_eq!(
-            instream_offset(0),
-            Some(PROCESS + crate::event::proc_host::INPUT)
-        );
-        assert_eq!(instream_offset(1), Some(SOCKET_OFFSET));
-        assert_eq!(instream_offset(2), Some(STDIO_OUT));
-        assert_eq!(instream_offset(3), None);
-
+    fn main_part_of_a_channel() {
         assert!(ClosePart::from_raw(3).is_main());
         assert!(ClosePart::from_raw(4).is_main());
         assert!(!ClosePart::from_raw(0).is_main());
@@ -1794,9 +1710,7 @@ mod tests {
         p.set_internal_closed(true);
         assert!(p.internal_closed());
 
-        p.set_pty_width(120);
-        p.set_pty_height(40);
-        assert_eq!((p.pty_width(), p.pty_height()), (120, 40));
+        assert_eq!(PayloadBytes([0; 1720]).process(), None);
 
         assert_eq!(StreamKind::from_raw(0), Some(StreamKind::Job));
         assert_eq!(StreamKind::from_raw(4), Some(StreamKind::Internal));

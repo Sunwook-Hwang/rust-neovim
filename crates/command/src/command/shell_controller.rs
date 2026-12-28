@@ -532,21 +532,8 @@ pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
 
 /// The words of 'shell', or `None` when it is empty.
 fn shell_argv() -> Option<Vec<Vec<u8>>> {
-    // SAFETY: 'shell' is NUL-terminated; the word list ends with null, owns its words and is freed
-    // once.
-    unsafe {
-        if reovim_base::option_values::SHELL.first_byte() == 0 {
-            return None;
-        }
-        let argv = super::ex_cmds_retired::shell_build_argv(ptr::null(), ptr::null());
-        let words = (0..)
-            .map(|at| *argv.add(at))
-            .take_while(|word| !word.is_null())
-            .map(|word| CStr::from_ptr(word.cast()).to_bytes().to_vec())
-            .collect();
-        super::ex_cmds_retired::shell_free_argv(argv);
-        Some(words)
-    }
+    (reovim_base::option_values::SHELL.first_byte() != 0)
+        .then(|| crate::os_shell::argv::shell_argv(None, None))
 }
 
 #[cfg(test)]

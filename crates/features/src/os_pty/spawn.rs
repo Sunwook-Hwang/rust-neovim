@@ -1,34 +1,31 @@
 //! Unix terminal attributes, process creation and child status dispatch.
 use super::retired::reovim_unix_pty_spawn;
-use super::{close, reovim_unix_pty};
+use super::window_size;
+use crate::event::proc::{ChildPid, PtyStart, child_at};
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::_NSGetEnviron;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{
-    _exit, cfsetispeed, cfsetospeed, dup, execvp, fcntl, forkpty, kill, setsid, signal, strerror,
-    waitpid,
+    _exit, cfsetispeed, cfsetospeed, execvp, fcntl, forkpty, kill, setsid, signal, waitpid,
 };
-use crate::runtime_rs::uv::{error::UvError, legacy, os};
-use crate::{
-    event::{
-        libuv_proc_host,
-        loop_state::{read, write},
-        proc_host,
-        stream::StreamId,
-    },
-    filesystem::descriptors::os_set_cloexec,
+use crate::runtime_rs::uv::{
+    error::UvError,
+    legacy::{self, text_addresses},
+    os,
 };
-use core::{
-    ffi::c_void,
-    marker::PhantomData,
-    ptr::{self, NonNull},
+use crate::{event::stream::StreamId, filesystem::descriptors::os_set_cloexec};
+use core::{ffi::c_void, ptr};
+use std::{
+    io::Error,
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd},
+    sync::OnceLock,
 };
-use std::sync::OnceLock;
 
-#[repr(C)]
+const KILL_SIGNAL: i32 = 9;
+const INTERRUPTED: i32 = 4;
+
 pub struct Config {
-    pub(super) state_cb: usize,
     pub(super) flag_width: usize,
     pub(super) flag_offsets: [usize; 4],
     pub(super) cc: usize,
@@ -45,7 +42,21 @@ pub struct Config {
 
 #[inline]
 fn last_errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+    number_of(&Error::last_os_error())
+}
+
+fn number_of(error: &Error) -> i32 {
+    error.raw_os_error().unwrap_or(0)
+}
+
+/// The text of the system for an error number.
+fn text_of(errno: i32) -> String {
+    let mut text = Error::from_raw_os_error(errno).to_string();
+    // The standard library adds the number to it.
+    if let Some(end) = text.rfind(" (os error ") {
+        text.truncate(end);
+    }
+    text
 }
 
 #[cfg(target_os = "macos")]
@@ -149,122 +160,6 @@ impl TermiosBuf {
     }
 }
 
-/// Borrowed typed handle over a live native `PtyProc` (`os/pty_proc.h`).
-#[derive(Clone, Copy)]
-struct LivePtyProc<'a> {
-    ptr: NonNull<c_void>,
-    _life: PhantomData<&'a mut c_void>,
-}
-
-impl<'a> LivePtyProc<'a> {
-    /// Wraps a non-null raw `PtyProc*` at an FFI boundary.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `PtyProc` for lifetime `'a`.
-    #[inline(always)]
-    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr).map(|ptr| Self {
-            ptr,
-            _life: PhantomData,
-        })
-    }
-
-    #[inline(always)]
-    fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr()
-    }
-
-    #[inline(always)]
-    fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
-    }
-
-    #[inline(always)]
-    fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LivePtyProc<'a>` guarantees `self.ptr` is a live `PtyProc` with readable `offset`.
-        unsafe { read(self.ptr.as_ptr(), offset) }
-    }
-
-    #[inline(always)]
-    fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LivePtyProc<'a>` guarantees `self.ptr` is a live `PtyProc` with writable `offset`.
-        unsafe { write(self.ptr.as_ptr(), offset, value) }
-    }
-
-    #[inline(always)]
-    fn loop_ptr(self) -> *mut c_void {
-        self.read_field(proc_host::LOOP)
-    }
-
-    #[inline(always)]
-    fn cwd_ptr(self) -> *const u8 {
-        self.read_field(libuv_proc_host::PROC_CWD)
-    }
-
-    #[inline(always)]
-    fn argv_ptr(self) -> *mut *mut u8 {
-        self.read_field(proc_host::ARGV)
-    }
-
-    #[inline(always)]
-    fn exepath_ptr(self) -> *const u8 {
-        self.read_field(libuv_proc_host::PROC_EXEPATH)
-    }
-
-    #[inline(always)]
-    fn env_ptr(self) -> *mut c_void {
-        self.read_field(libuv_proc_host::PROC_ENV)
-    }
-
-    #[inline(always)]
-    fn data_ptr(self) -> *mut c_void {
-        self.read_field(proc_host::DATA)
-    }
-
-    #[inline(always)]
-    fn pid(self) -> i32 {
-        self.read_field(proc_host::PID)
-    }
-
-    #[inline(always)]
-    fn set_pid(self, pid: i32) {
-        self.write_field(proc_host::PID, pid);
-    }
-
-    #[inline(always)]
-    fn set_fd(self, fd: i32) {
-        self.write_field(reovim_unix_pty.fd, fd);
-    }
-
-    #[inline(always)]
-    fn set_status(self, status: i32) {
-        self.write_field(proc_host::STATUS, status);
-    }
-
-    #[inline(always)]
-    fn init_winsize(self) {
-        let c = &reovim_unix_pty;
-        let height = self.read_field::<u16>(c.height);
-        let width = self.read_field::<u16>(c.width);
-        self.write_field(c.winsize, [height, width, 0, 0]);
-    }
-
-    #[inline(always)]
-    fn winsize_ptr(self) -> *mut c_void {
-        self.field_ptr(reovim_unix_pty.winsize)
-    }
-
-    #[inline(always)]
-    fn state_cb(self) -> unsafe extern "C" fn(*mut c_void, bool, *mut c_void) {
-        self.read_field(reovim_unix_pty_spawn.state_cb)
-    }
-
-    #[inline(always)]
-    fn internal_exit_cb(self) -> unsafe extern "C" fn(*mut c_void) {
-        self.read_field(proc_host::INTERNAL_EXIT_CB)
-    }
-}
-
 /// Decoded child wait status from `waitpid(2)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChildStatus {
@@ -309,125 +204,118 @@ fn init_termios(buf: &mut TermiosBuf) {
     buf.apply_control_chars(h);
 }
 
-fn init_child(proc: LivePtyProc<'_>) -> ! {
+/// What the child runs, made before the fork: their addresses are all that the child still needs.
+struct Program {
+    args: Vec<*const core::ffi::c_char>,
+    env: Vec<*const core::ffi::c_char>,
+}
+
+fn init_child(start: &PtyStart<'_>, mut program: Program) -> ! {
     let h = &reovim_unix_pty_spawn;
-    let cwd = proc.cwd_ptr();
-    let argv = proc.argv_ptr();
-    let exepath = proc.exepath_ptr();
-    let env = proc.env_ptr();
     reovim_base::main_stack::restore_limit();
-    // SAFETY: Running in the newly forked child of `forkpty`; `proc` fields hold valid C pointers.
+    // Only touch process-local state in the child of forkpty.
+    setsid();
+    for sig in h.reset_signals {
+        // SAFETY: 0 is the default action of a signal.
+        let _ = unsafe { signal(sig, 0) };
+    }
+    if let Some(cwd) = start.cwd
+        && let Err(why) = os::chdir(cwd)
+    {
+        error!(
+            c"init_child",
+            "chdir({}) failed: {}",
+            cwd.to_string_lossy(),
+            why.message()
+        );
+        _exit(122);
+    }
+    let Some(file) = start
+        .exepath
+        .or(start.argv.first().map(|name| name.as_c_str()))
+    else {
+        _exit(122)
+    };
+    let env = program.env.as_mut_ptr();
+    // SAFETY: This is the only thread of the child. The texts and both arrays, each with a null at the end, live
+    // until the new program replaces this one.
     unsafe {
-        let _ph = proc_host::native_host();
-        // Only touch process-local state in the child of forkpty.
-        setsid();
-        for sig in h.reset_signals {
-            let _ = signal(sig, 0);
-        }
-        if !cwd.is_null()
-            && let Err(why) = os::chdir(core::ffi::CStr::from_ptr(cwd.cast()))
-        {
-            error!(
-                c"init_child",
-                "chdir({}) failed: {}",
-                crate::logging::cstr_lossy(cwd),
-                why.message()
-            );
-            _exit(122);
-        }
-        let program = if exepath.is_null() { *argv } else { exepath };
-        let child_env = libuv_proc_host::reovim_libuv_to_env(env);
         #[cfg(target_os = "macos")]
         {
-            *_NSGetEnviron().cast::<*mut c_void>() = child_env;
+            *_NSGetEnviron() = env.cast();
         }
         #[cfg(not(target_os = "macos"))]
         {
-            environ = child_env;
+            environ = env.cast();
         }
-        execvp(program, argv);
+        execvp(file.as_ptr().cast(), program.args.as_mut_ptr().cast());
+    }
+    error!(
+        c"init_child",
+        "execvp({}) failed: {}",
+        file.to_string_lossy(),
+        text_of(last_errno())
+    );
+    _exit(122)
+}
+
+fn duplicate_descriptor_to_pipe(fd: BorrowedFd<'_>, pipe: StreamId) -> Result<(), i32> {
+    let copy = fd.try_clone_to_owned().map_err(|why| {
+        let errno = number_of(&why);
         error!(
-            c"init_child",
-            "execvp({}) failed: {}",
-            crate::logging::cstr_lossy(program),
-            crate::logging::cstr_lossy(strerror(last_errno()))
+            c"set_duplicating_descriptor",
+            "Failed to dup descriptor {}: {}",
+            fd.as_raw_fd(),
+            text_of(errno)
         );
-        _exit(122)
+        -errno
+    })?;
+    let code = pipe.open(copy.as_raw_fd());
+    if code == 0 {
+        // The pipe has it now.
+        let _ = copy.into_raw_fd();
+        return Ok(());
     }
+    error!(
+        c"set_duplicating_descriptor",
+        "Failed to set pipe to descriptor {}: {}",
+        copy.as_raw_fd(),
+        UvError(code).message()
+    );
+    Err(code)
 }
 
-fn duplicate_descriptor_to_pipe(fd: i32, pipe: StreamId) -> Result<(), i32> {
-    // SAFETY: `fd` is a valid open descriptor which this function closes unless the pipe takes it.
-    unsafe {
-        let copy = dup(fd);
-        if copy < 0 {
-            let err = last_errno();
-            error!(
-                c"set_duplicating_descriptor",
-                "Failed to dup descriptor {fd}: {}",
-                crate::logging::cstr_lossy(strerror(err))
-            );
-            return Err(-err);
-        }
-        let err = if os_set_cloexec(copy) == -1 {
-            let err = last_errno();
-            error!(
-                c"set_duplicating_descriptor",
-                "Failed to set CLOEXEC on duplicate fd"
-            );
-            -err
-        } else {
-            let code = pipe.open(copy);
-            if code == 0 {
-                return Ok(());
-            }
-            error!(
-                c"set_duplicating_descriptor",
-                "Failed to set pipe to descriptor {copy}: {}",
-                UvError(code).message()
-            );
-            code
-        };
-        close(copy);
-        Err(err)
-    }
-}
-
-fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
+fn set_nonblocking(fd: BorrowedFd<'_>) -> Result<(), &'static str> {
     let h = &reovim_unix_pty_spawn;
-    // SAFETY: `fd` is an open PTY master descriptor; `fcntl` and `strerror`
-    // operate on valid fd and thread-local errno state.
-    unsafe {
-        let flags = fcntl(fd, h.getfl);
-        let operation = if flags < 0 {
-            Some("Failed to get master descriptor status flags")
-        } else if fcntl(fd, h.setfl, flags | h.nonblock) < 0 {
-            Some("Failed to make master descriptor non-blocking")
-        } else {
-            None
-        };
-        if let Some(prefix) = operation {
-            let err = last_errno();
-            error!(
-                c"pty_proc_spawn",
-                "{prefix}: {}",
-                crate::logging::cstr_lossy(strerror(err))
-            );
-            return Err(-err);
-        }
-        if os_set_cloexec(fd) == -1 {
-            let err = last_errno();
-            error!(
-                c"pty_proc_spawn",
-                "Failed to set CLOEXEC on ptmx file descriptor"
-            );
-            return Err(-err);
-        }
+    let fd = fd.as_raw_fd();
+    // SAFETY: The descriptor is open, and this request has no argument.
+    let flags = unsafe { fcntl(fd, h.getfl) };
+    if flags < 0 {
+        return Err("Failed to get master descriptor status flags");
     }
-    for offset in [proc_host::INPUT, proc_host::OUT] {
-        if let Some(stream) = proc.read_field::<Option<StreamId>>(offset) {
-            duplicate_descriptor_to_pipe(fd, stream)?;
-        }
+    // SAFETY: The descriptor is open, and this request takes flags.
+    if unsafe { fcntl(fd, h.setfl, flags | h.nonblock) } < 0 {
+        return Err("Failed to make master descriptor non-blocking");
+    }
+    Ok(())
+}
+
+fn attach_master(start: &PtyStart<'_>, master: BorrowedFd<'_>) -> Result<(), i32> {
+    if let Err(prefix) = set_nonblocking(master) {
+        let err = last_errno();
+        error!(c"pty_proc_spawn", "{prefix}: {}", text_of(err));
+        return Err(-err);
+    }
+    if os_set_cloexec(master.as_raw_fd()) == -1 {
+        let err = last_errno();
+        error!(
+            c"pty_proc_spawn",
+            "Failed to set CLOEXEC on ptmx file descriptor"
+        );
+        return Err(-err);
+    }
+    for stream in [start.input, start.out].into_iter().flatten() {
+        duplicate_descriptor_to_pipe(master, stream)?;
     }
     Ok(())
 }
@@ -444,70 +332,67 @@ pub(super) fn default_termios() -> *mut c_void {
     slot.bytes.as_ptr().cast_mut().cast()
 }
 
-pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
-    let h = &reovim_unix_pty_spawn;
-    let termios = default_termios();
-    // SAFETY: Caller guarantees `p` is a live `PtyProc*` with valid loop, winsize, stream,
-    // and process fields for the duration of the spawn sequence.
-    unsafe {
-        let Some(proc) = LivePtyProc::from_raw(p) else {
-            return -1;
-        };
-        let _ph = proc_host::native_host();
-        crate::event::loop_state::watch_children(h.reset_signals[0], |_| handle_pty_child_signal());
-        proc.init_winsize();
-        legacy::disable_stdio_inheritance();
-        #[cfg(target_os = "macos")]
-        let fast = try_posix_spawn_pty(proc, proc.winsize_ptr());
-        #[cfg(not(target_os = "macos"))]
-        let fast: Option<(i32, i32)> = None;
-
-        let (fd, pid) = if let Some(pair) = fast {
-            pair
-        } else {
-            let mut fd = -1;
-            let pid = forkpty(&mut fd, ptr::null_mut(), termios, proc.winsize_ptr());
-            if pid < 0 {
-                let err = last_errno();
-                error!(
-                    c"pty_proc_spawn",
-                    "forkpty failed: {}",
-                    crate::logging::cstr_lossy(strerror(err))
-                );
-                return -err;
-            }
-            if pid == 0 {
-                init_child(proc);
-            }
-            (fd, pid)
-        };
-        if let Err(err) = attach_master(proc, fd) {
-            close(fd);
-            kill(pid, proc_host::KILL_SIGNAL);
-            waitpid(pid, ptr::null_mut(), 0);
-            return err;
-        }
-        proc.set_fd(fd);
-        proc.set_pid(pid);
-        0
+/// Starts the child on the other side of a new pseudoterminal. A failed `forkpty` is an error of the system.
+fn fork(start: &PtyStart<'_>) -> Result<(OwnedFd, i32), i32> {
+    let size = window_size(start.width, start.height);
+    let program = Program {
+        args: text_addresses(start.argv),
+        env: text_addresses(start.env.unwrap_or_default()),
+    };
+    let mut fd = -1;
+    // SAFETY: The descriptor is written, the attributes and the size are read, all for the call only.
+    let pid = unsafe {
+        let size = (&raw const size).cast();
+        forkpty(&mut fd, ptr::null_mut(), default_termios(), size)
+    };
+    if pid < 0 {
+        let err = last_errno();
+        error!(c"pty_proc_spawn", "forkpty failed: {}", text_of(err));
+        return Err(-err);
     }
+    if pid == 0 {
+        init_child(start, program);
+    }
+    // SAFETY: `forkpty` opened the descriptor for its caller.
+    Ok((unsafe { OwnedFd::from_raw_fd(fd) }, pid))
+}
+
+pub(super) fn spawn(start: &PtyStart<'_>) -> Result<(OwnedFd, ChildPid), i32> {
+    let h = &reovim_unix_pty_spawn;
+    crate::event::loop_state::watch_children(h.reset_signals[0], |_| handle_pty_child_signal());
+    legacy::disable_stdio_inheritance();
+    #[cfg(target_os = "macos")]
+    let fast = try_posix_spawn_pty(start);
+    #[cfg(not(target_os = "macos"))]
+    let fast: Option<(OwnedFd, i32)> = None;
+    let (master, pid) = fast.map_or_else(|| fork(start), Ok)?;
+    let child = ChildPid::of_spawn(pid).ok_or(legacy::INVALID_STATUS)?;
+    if let Err(err) = attach_master(start, master.as_fd()) {
+        drop(master);
+        kill(child.get(), KILL_SIGNAL);
+        // SAFETY: Nobody asks for the status.
+        unsafe { waitpid(child.get(), ptr::null_mut(), 0) };
+        return Err(err);
+    }
+    Ok((master, child))
 }
 
 #[cfg(target_os = "macos")]
 mod macos_fast_spawn {
-    use super::super::close;
     use super::super::retired::reovim_unix_pty_spawn;
-    use super::LivePtyProc;
-    use crate::event::libuv_proc_host;
+    use super::super::window_size;
+    use crate::event::proc::PtyStart;
     use crate::ffi::libc_ext::{
         openpty, posix_spawn, posix_spawn_file_actions_addchdir_np,
         posix_spawn_file_actions_adddup2, posix_spawn_file_actions_addopen,
         posix_spawn_file_actions_destroy, posix_spawn_file_actions_init, posix_spawnattr_destroy,
         posix_spawnattr_init, posix_spawnattr_setflags, posix_spawnattr_setsigdefault,
     };
+    use crate::runtime_rs::uv::legacy::text_addresses;
     use core::ffi::{CStr, c_void};
     use core::ptr;
     use std::ffi::CString;
+    use std::os::fd::{FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -597,50 +482,22 @@ mod macos_fast_spawn {
     /// semantics with zero shell startup or environment mutation).
     /// Returns `None` to fall back cleanly to `forkpty(3)` if `rvim-pty-helper` is absent or on
     /// any spawn error.
-    pub(super) fn try_posix_spawn_pty(
-        proc: LivePtyProc<'_>,
-        winsize: *const c_void,
-    ) -> Option<(i32, i32)> {
+    pub(super) fn try_posix_spawn_pty(start: &PtyStart<'_>) -> Option<(OwnedFd, i32)> {
         let helper = find_pty_helper()?;
         let h = &reovim_unix_pty_spawn;
-        let argv_ptr = proc.argv_ptr();
-        if argv_ptr.is_null() {
+        let args: Vec<&CStr> = start.argv.iter().map(CString::as_c_str).collect();
+        let program = start.exepath.or(args.first().copied())?;
+        if program.is_empty() {
             return None;
         }
-        let exepath = proc.exepath_ptr();
-        let env_in = proc.env_ptr();
-        let cwd = proc.cwd_ptr();
+        let helper_argv = build_helper_argv(helper, program, &args)?;
+        let env = text_addresses(start.env.unwrap_or_default());
         let sigdef = sigdef_mask(&h.reset_signals);
+        let size = window_size(start.width, start.height);
 
-        // SAFETY: `proc` holds valid C string pointers (`argv_ptr`, `exepath`, `cwd`) and
-        // `PROC_ENV`, `winsize` is a valid `struct winsize`, and `helper` is `'static`.
+        // SAFETY: Every text and array that is named here lives until the end of this function, the arrays have a
+        // null at their end, and `openpty` opens two descriptors that this function owns.
         unsafe {
-            let program_ptr = if exepath.is_null() {
-                *argv_ptr
-            } else {
-                exepath
-            };
-            if program_ptr.is_null() {
-                return None;
-            }
-            let program = CStr::from_ptr(program_ptr.cast());
-            if program.to_bytes().is_empty() {
-                return None;
-            }
-
-            let mut argv_slices = Vec::with_capacity(6);
-            let mut cur = argv_ptr;
-            while !(*cur).is_null() {
-                argv_slices.push(CStr::from_ptr((*cur).cast()));
-                cur = cur.add(1);
-            }
-            let helper_argv = build_helper_argv(helper, program, &argv_slices)?;
-            let env_raw = libuv_proc_host::reovim_libuv_to_env(env_in);
-            if env_raw.is_null() {
-                return None;
-            }
-            let envp = env_raw.cast::<*mut u8>();
-
             let mut master = -1;
             let mut slave = -1;
             let mut slave_name = [0u8; 128];
@@ -649,12 +506,13 @@ mod macos_fast_spawn {
                 &mut slave,
                 slave_name.as_mut_ptr(),
                 super::default_termios(),
-                winsize,
+                (&raw const size).cast(),
             ) != 0
             {
-                crate::environment::reovim_os_free_fullenv(env_raw.cast());
                 return None;
             }
+            let master = OwnedFd::from_raw_fd(master);
+            let slave = OwnedFd::from_raw_fd(slave);
 
             let mut fa: *mut c_void = ptr::null_mut();
             let mut attr: *mut c_void = ptr::null_mut();
@@ -671,8 +529,8 @@ mod macos_fast_spawn {
                     && posix_spawn_file_actions_adddup2(&mut fa, 0, 1) == 0
                     && posix_spawn_file_actions_adddup2(&mut fa, 0, 2) == 0;
             }
-            if ok && !cwd.is_null() {
-                ok = posix_spawn_file_actions_addchdir_np(&mut fa, cwd) == 0;
+            if ok && let Some(cwd) = start.cwd {
+                ok = posix_spawn_file_actions_addchdir_np(&mut fa, cwd.as_ptr().cast()) == 0;
             }
             if ok {
                 let flags =
@@ -689,28 +547,19 @@ mod macos_fast_spawn {
                     &fa,
                     &attr,
                     helper_argv.as_ptr(),
-                    envp,
+                    env.as_ptr().cast(),
                 ) == 0
             } else {
                 false
             };
-            drop(helper_argv);
-
             if fa_inited {
                 let _ = posix_spawn_file_actions_destroy(&mut fa);
             }
             if attr_inited {
                 let _ = posix_spawnattr_destroy(&mut attr);
             }
-            close(slave);
-            crate::environment::reovim_os_free_fullenv(env_raw.cast());
-
-            if spawned {
-                Some((master, pid))
-            } else {
-                close(master);
-                None
-            }
+            drop(slave);
+            spawned.then_some((master, pid))
         }
     }
 
@@ -759,47 +608,30 @@ mod macos_fast_spawn {
 #[cfg(target_os = "macos")]
 use macos_fast_spawn::try_posix_spawn_pty;
 
+/// What the system has to tell of a child, if anything.
+fn changed(child: ChildPid) -> Option<ChildStatus> {
+    let mut status = 0;
+    loop {
+        // SAFETY: The status is written for the call only.
+        let pid = unsafe { waitpid(child.get(), &mut status, reovim_unix_pty_spawn.wait_flags) };
+        if pid >= 0 || last_errno() != INTERRUPTED {
+            return (pid > 0).then(|| ChildStatus::decode(status));
+        }
+    }
+}
+
 fn handle_pty_child_signal() {
-    let h = &reovim_unix_pty_spawn;
-    // SAFETY: The list of the children holds live `PtyProc` pointers; `waitpid` and process callbacks obey the event-loop contract.
-    unsafe {
-        let mut i = 0;
-        let mut status = 0;
-        while let Some(raw_proc) = crate::event::proc::child_at(i) {
-            i += 1;
-            let Some(proc) = LivePtyProc::from_raw(raw_proc) else {
-                continue;
-            };
-            let child = proc.pid();
-            let pid = loop {
-                let result = waitpid(child, &mut status, h.wait_flags);
-                if result >= 0 || last_errno() != reovim_unix_pty.interrupted {
-                    break result;
-                }
-            };
-            if pid <= 0 {
-                continue;
+    let mut index = 0;
+    while let Some(process) = child_at(index) {
+        index += 1;
+        match process.child().and_then(changed) {
+            None => {}
+            Some(ChildStatus::Stopped) => process.suspended(true),
+            Some(ChildStatus::Continued) => process.suspended(false),
+            Some(ChildStatus::Exited(code) | ChildStatus::Signaled(code)) => {
+                process.ended(Some(code))
             }
-            let decoded = ChildStatus::decode(status);
-            match decoded {
-                ChildStatus::Stopped | ChildStatus::Continued => {
-                    let cb = proc.state_cb();
-                    cb(
-                        proc.as_ptr(),
-                        decoded == ChildStatus::Stopped,
-                        proc.data_ptr(),
-                    );
-                }
-                ChildStatus::Exited(code) | ChildStatus::Signaled(code) => {
-                    proc.set_status(code);
-                    let cb = proc.internal_exit_cb();
-                    cb(proc.as_ptr());
-                }
-                ChildStatus::Other => {
-                    let cb = proc.internal_exit_cb();
-                    cb(proc.as_ptr());
-                }
-            }
+            Some(ChildStatus::Other) => process.ended(None),
         }
     }
 }

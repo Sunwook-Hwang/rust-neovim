@@ -73,7 +73,6 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
         items: items.as_mut_ptr(),
     }
 }
-const CHANNEL_PROCESS_OFFSET: usize = 32;
 
 fn channel_id(channel: *mut c_void) -> u64 {
     // SAFETY: Caller supplies a live `Channel*` (`id: u64` at offset 0) on the editor main thread.
@@ -393,9 +392,13 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 );
                 api_clear_error(&mut err);
             }
-            let process = channel.cast::<u8>().add(CHANNEL_PROCESS_OFFSET).cast();
-            super::ex_docmd_retired::proc_stop(process);
-            if super::ex_docmd_retired::proc_wait(process, -1, None) < 0 {
+            let process = channel
+                .cast::<u8>()
+                .add(crate::event::channel_facade::PROCESS)
+                .cast::<Option<crate::event::proc::ProcId>>()
+                .read();
+            crate::event::proc::stop(process);
+            if crate::event::proc::wait(process, -1, None) < 0 {
                 restart_error(3, FormatArg::from_ptr(ptr::null()));
             }
         }

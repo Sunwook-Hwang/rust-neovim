@@ -18,7 +18,7 @@ pub use reovim_base::environment_users as users;
 pub use runtime::{exepath_prefix, vim_getenv};
 pub use stdpaths::{appname_bytes, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var};
 
-use crate::allocation::{xfree, xmemdupz};
+use crate::allocation::xmemdupz;
 use core::{
     ffi::{CStr, c_char},
     ptr,
@@ -64,22 +64,6 @@ pub unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) 
             env.add(i)
                 .write(xmemdupz(entry.as_ptr().cast(), entry.len()).cast());
         }
-    }
-}
-
-pub unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
-    if env.is_null() {
-        return;
-    }
-    // SAFETY: `env` is a NULL-terminated heap array of `xstrdup`-allocated strings.
-    unsafe {
-        let mut slot = env;
-        while !(*slot).is_null() {
-            xfree((*slot).cast());
-            slot.write(ptr::null_mut());
-            slot = slot.add(1);
-        }
-        xfree(env.cast());
     }
 }
 

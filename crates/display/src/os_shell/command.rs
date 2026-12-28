@@ -1,7 +1,7 @@
 //! Shell command orchestration, v:shell_error and redirected output.
 #![allow(dead_code)]
 use super::{
-    argv::reovim_shell_build_argv,
+    argv::shell_argv,
     io::{read_input, reovim_write_output},
     process::{OutputMode, run_system},
 };
@@ -122,13 +122,10 @@ fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
         OutputMode::Ignore
     };
     let emsg_silent = reovim_base::editor_globals::emsg_silent();
-    // SAFETY: `cmd` and `extra` are `Option<&CStr>` (null or valid NUL-terminated strings).
-    let argv = unsafe {
-        reovim_shell_build_argv(
-            cmd.map_or(ptr::null(), |s| s.as_ptr().cast()),
-            extra.map_or(ptr::null(), |s| s.as_ptr().cast()),
-        )
-    };
+    let words = shell_argv(cmd, extra).into_iter();
+    let argv = words
+        .map(|word| std::ffi::CString::new(word).unwrap_or_default())
+        .collect();
     let (code, mut output) = run_system(argv, input, output_mode, emsg_silent != 0);
     if !output.is_empty() {
         reovim_write_output(&mut output, true);
