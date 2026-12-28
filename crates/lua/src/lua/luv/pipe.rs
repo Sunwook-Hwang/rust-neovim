@@ -1,6 +1,7 @@
 //! Lua pipe handles, named connections, and descriptor pairs.
 
 use super::native;
+use super::request::Submitted;
 use super::{HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
 use crate::runtime_rs::uv::luv_pipe_tty as uv;
 
@@ -32,10 +33,11 @@ fn connect(s: LuvStack) -> i32 {
     let name = s.check_cstr(2).into();
     let continuation = req::continuation(s, 3);
     let r = req::alloc(s, ReqKind::Connect, continuation);
-    let status = pipe.submit(|pipe| {
-        // SAFETY: the request is new, and rooted until `complete`.
-        unsafe { native::uv_pipe_connect(r.native(), pipe, name, stream::complete) };
-        0
+    let status = r.request.submit(|r| {
+        pipe.submit(r, |r, pipe| {
+            native::uv_pipe_connect(r, pipe, name, stream::complete);
+            Submitted::accepted()
+        })
     });
     req::finish_submit(s, &r, status)
 }
@@ -69,17 +71,12 @@ fn connect2(s: LuvStack) -> i32 {
     let flags = opt_flags(s, 3);
     let continuation = req::continuation(s, 4);
     let r = req::alloc(s, ReqKind::Connect, continuation);
-    // SAFETY: the request is new, and rooted until `complete`. `name` is a string of this length,
-    // on the stack.
-    let status = pipe.submit(|pipe| unsafe {
-        native::uv_pipe_connect2(
-            r.native(),
-            pipe,
-            name.as_ptr(),
-            name.len(),
-            flags,
-            stream::complete,
-        )
+    let (start, len) = (name.as_ptr(), name.len());
+    let status = r.request.submit(|r| {
+        // SAFETY: `name` is a string of this length, on the stack. libuv copies it.
+        pipe.submit(r, |r, pipe| unsafe {
+            native::uv_pipe_connect2(r, pipe, start, len, flags, stream::complete)
+        })
     });
     req::finish_submit(s, &r, status)
 }

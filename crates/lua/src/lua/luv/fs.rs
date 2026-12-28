@@ -1,219 +1,174 @@
 //! Lua filesystem requests and directory userdata, following luv 1.52.1-0.
 
-use super::native::{self, Req};
-use super::req::ReqData;
+use super::native::{self, Done, Text};
+use super::req::{ReqData, ReqPayload, Slot};
+use super::request::{Dirent, FsResult, Hook, OpenDirectory, Ready, Submitted};
 use super::{LuvStack, NOREF, REGISTRY, ReqKind, SafeMethod, context, req, stat, stream};
 use crate::{
     filesystem::operations::Owner,
-    runtime_rs::uv::{error::UvError, fs::open_flags, luv_fs as uv, luv_stream::Buffer},
+    runtime_rs::uv::{error::UvError, fs::open_flags, luv_fs::kind},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr::{self, NonNull},
-};
+use core::ffi::CStr;
 use std::rc::Rc;
 
 const DIRECTORY: &CStr = c"uv_dir";
 const SCANDIR: &CStr = c"uv_fs_scandir";
 
-struct Directory {
-    handle: *mut c_void,
-    entries_ref: i32,
-    reading: bool,
-    close_on_read: bool,
+/// The directory of a `uv_dir_t`.
+enum Directory {
+    Open(OpenDirectory),
+    /// A readdir has it. `close` when the userdata is collected meanwhile.
+    Reading {
+        close: bool,
+    },
+    Closed,
 }
 
-mod sealed {
-    use super::super::req::ReqData;
-    use std::rc::Rc;
-
-    /// Linear (non-`Copy`) handle to an initialized `uv_fs_t` request with live `ReqData`.
-    /// Consumed by `release_request` to prevent double cleanup and use-after-`uv_fs_req_cleanup`.
-    pub(super) struct FsReq(Rc<ReqData>);
-
-    impl FsReq {
-        /// # Safety
-        /// The request was given to a libuv filesystem call.
-        #[inline]
-        pub(super) unsafe fn new(data: Rc<ReqData>) -> Self {
-            Self(data)
-        }
-
-        #[inline]
-        pub(super) fn raw(&self) -> *mut core::ffi::c_void {
-            self.0.native().as_ptr()
-        }
-
-        pub(super) fn data(&self) -> &ReqData {
-            &self.0
-        }
-    }
-}
-use sealed::FsReq;
-
+/// The request of an operation. Lua sees the one that has a callback; its userdata is then on the
+/// top of the stack.
 #[inline(never)]
 fn allocate(s: LuvStack, callback: i32) -> Rc<ReqData> {
-    req::alloc(s, ReqKind::Fs, req::continuation(s, callback))
+    match req::continuation(s, callback) {
+        NOREF => ReqData::new(context(s), ReqKind::Fs, NOREF, NOREF),
+        callback => req::alloc(s, ReqKind::Fs, callback),
+    }
 }
 
-unsafe fn submit(
+fn hook_of(data: &ReqData) -> Option<native::OnFs> {
+    (data.callback_ref.get() != NOREF).then_some(complete)
+}
+
+fn submit(
     s: LuvStack,
-    data: Rc<ReqData>,
-    operation: impl FnOnce(*mut c_void, *mut c_void, native::OnFs) -> i32,
+    callback: i32,
+    payload: ReqPayload,
+    operation: impl for<'r> FnOnce(native::Loop, Ready<'r>, Hook<'r, native::OnFs>) -> Submitted<'r>,
 ) -> i32 {
-    // SAFETY: raw is rooted in this VM. The operation initializes a uv_fs_t and consumes or
-    // copies the borrowed arguments before returning. Long-lived payloads are rooted in raw.
-    unsafe {
-        let callback = completion_hook(&data);
-        let loop_ = data.ctx().open_loop(s).as_ptr();
-        let status = operation(loop_, data.native().as_ptr(), callback);
-        finish_submission(s, data, callback.is_some(), status)
-    }
+    let data = allocate(s, callback);
+    data.set_payload(payload);
+    let loop_ = data.ctx().open_loop(s);
+    let status = (data.request).run(hook_of(&data), |r, hook| operation(loop_, r, hook));
+    finish_submission(s, &data, status)
 }
 
-fn completion_hook(data: &req::ReqData) -> native::OnFs {
-    if data.callback_ref.get() == NOREF {
-        None
-    } else {
-        Some(complete)
-    }
-}
-
+/// Push the result of the call that gave `data` to libuv, or the request when a callback comes.
 #[inline(never)]
-unsafe fn finish_submission(
-    s: LuvStack,
-    data: Rc<ReqData>,
-    asynchronous: bool,
-    status: i32,
-) -> i32 {
-    // SAFETY: `raw` is an initialized `uv_fs_t` whose metadata remains rooted. For an
-    // accepted asynchronous request the callback owns cleanup; otherwise libuv is done with `raw`.
-    unsafe {
-        let mut req = FsReq::new(data);
-        let kind = uv::kind(req.raw());
-        if kind != uv::kind::ACCESS && status < 0 {
-            s.push_nil();
-            let err_name = {
-                let path = request_path(&req);
-                push_error(s, uv::result(req.raw()) as i32, path, req.data(), kind)
-            };
-            s.push_bytes(err_name.as_bytes());
-            if kind != uv::kind::SCANDIR
-                && let Some(owned) = release_request(s, req)
-            {
-                owned.cleanup(s);
-            }
-            return 3;
-        }
-        if asynchronous {
-            s.raw_geti(REGISTRY, req.data().req_ref);
-            return 1;
-        }
-        let count = push_result(s, &mut req);
-        if kind != uv::kind::SCANDIR
-            && let Some(owned) = release_request(s, req)
-        {
-            owned.cleanup(s);
-        }
-        count
+fn finish_submission(s: LuvStack, data: &Rc<ReqData>, status: i32) -> i32 {
+    let refused = status < 0;
+    let Some(result) = FsResult::open(&data.request) else {
+        s.raw_geti(REGISTRY, data.req_ref);
+        return 1;
+    };
+    if refused && result.kind() != kind::ACCESS {
+        s.push_nil();
+        let name = push_error(s, data, &result);
+        s.push_bytes(name.as_bytes());
+        release_request(s, data, result);
+        data.cleanup(s);
+        return 3;
     }
+    if hook_of(data).is_some() {
+        s.raw_geti(REGISTRY, data.req_ref);
+        return 1;
+    }
+    if result.kind() == kind::OPENDIR {
+        let count = data.entry_count();
+        return push_directory(s, result, count);
+    }
+    let count = push_result(s, &result);
+    release_request(s, data, result);
+    data.cleanup(s);
+    count
 }
 
+/// Free what libuv has for `result` and detach the request. A directory that it read can be read
+/// or closed again from here on.
 #[inline(never)]
-fn release_request(s: LuvStack, req: FsReq) -> Option<Rc<ReqData>> {
-    // SAFETY: libuv has finished with `req`. A readdir request roots its directory until the
-    // native entry names are released. Only then may another read or a close start.
-    unsafe {
-        let kind = uv::kind(req.raw());
-        uv::cleanup(req.raw());
-        let data = ReqData::of(req.data().native())?;
-        data.detach();
-        if kind == uv::kind::READDIR {
-            s.raw_geti(REGISTRY, data.single_ref());
-            let close_handle = s
-                .inner()
-                .with_boxed_mut::<Directory, _>(-1, DIRECTORY, |dir| {
-                    dir.reading = false;
-                    if dir.close_on_read {
-                        Some(take_directory(s, dir))
-                    } else {
-                        None
-                    }
-                })
-                .flatten();
-            if let Some(handle) = close_handle {
-                uv::close_directory(data.ctx().open_loop(s).as_ptr(), handle);
-                drop(s.inner().take_boxed::<Directory>(-1, DIRECTORY));
-            }
-            s.pop(1);
-            data.unref_payload(s);
-        }
-        Some(data)
+fn release_request(s: LuvStack, data: &ReqData, result: FsResult<'_>) {
+    let is_readdir = result.kind() == kind::READDIR;
+    let dir = result.cleanup();
+    data.detach();
+    if !is_readdir {
+        return;
     }
-}
-
-unsafe extern "C-unwind" fn complete(raw: *mut c_void) {
-    // SAFETY: libuv provides the initialized request on its owning loop. Detached scandir
-    // metadata can be observed when a finalizer precedes loop shutdown.
-    unsafe {
-        let Some(data) = NonNull::new(raw).and_then(|raw| ReqData::of(Req::from_raw(raw))) else {
-            return;
-        };
-        let mut req = FsReq::new(Rc::clone(&data));
-        let s = data.stack();
-        let kind = uv::kind(req.raw());
-        if kind == uv::kind::SCANDIR {
-            if data.callback_ref.get() == NOREF {
-                // The wrapper finalized during shutdown while libuv still owned the request.
-                uv::cleanup(req.raw());
-                data.detach();
-                data.cleanup(s);
-                return;
-            }
-            // Keep the wrapper alive through the protected call even on error, where it is
-            // absent from the arguments. Its GC owns both the native cleanup and metadata.
-            s.raw_geti(REGISTRY, data.single_ref());
-            data.unref_payload(s);
-            let result = uv::result(req.raw());
-            let args = if result < 0 {
-                let path = request_path(&req);
-                push_error(s, result as i32, path, &data, kind);
-                1
+    s.raw_geti(REGISTRY, data.single_ref());
+    let dir = dir.map_or(Directory::Closed, Directory::Open);
+    let closing = s
+        .inner()
+        .with_boxed_mut::<Directory, _>(-1, DIRECTORY, |place| {
+            if matches!(place, Directory::Reading { close: true }) {
+                *place = Directory::Closed;
+                Some(dir)
             } else {
-                s.push_nil();
-                s.push_value(-2);
-                2
-            };
-            data.fulfill(args);
-            s.pop(1);
+                *place = dir;
+                None
+            }
+        })
+        .flatten();
+    if let Some(Directory::Open(dir)) = closing {
+        dir.close(data.ctx().open_loop(s));
+        drop(s.inner().take_boxed::<Directory>(-1, DIRECTORY));
+    }
+    s.pop(1);
+    data.unref_payload(s);
+}
+
+extern "C-unwind" fn complete(done: Done<'_>) {
+    let Some(data) = ReqData::finished(&done) else {
+        return;
+    };
+    let Some(result) = FsResult::open(&data.request) else {
+        return;
+    };
+    let s = data.stack();
+    let failed = result.result() < 0;
+    if result.kind() == kind::SCANDIR {
+        if data.callback_ref.get() == NOREF {
+            // The wrapper finalized during shutdown while libuv still owned the request.
+            result.cleanup();
+            data.detach();
+            data.cleanup(s);
             return;
         }
-
-        let result = uv::result(req.raw());
-        let args = if kind != uv::kind::ACCESS && result < 0 {
-            let path = request_path(&req);
-            push_error(s, result as i32, path, &data, kind);
+        // Keep the wrapper alive through the protected call even on error, where it is
+        // absent from the arguments. Its GC owns both the native cleanup and metadata.
+        s.raw_geti(REGISTRY, data.single_ref());
+        data.unref_payload(s);
+        let args = if failed {
+            push_error(s, &data, &result);
             1
         } else {
             s.push_nil();
-            1 + push_result(s, &mut req)
+            s.push_value(-2);
+            2
         };
-        // The request must be invalid inside the callback. In particular a readdir
-        // callback may close the directory as soon as its result has been copied.
-        if let Some(owned) = release_request(s, req) {
-            owned.fulfill(args);
-            owned.cleanup(s);
-        }
+        // The callback reads the entries.
+        drop(result);
+        data.fulfill(args);
+        s.pop(1);
+        return;
     }
-}
 
-/// The path stored in the request (for mkdtemp and mkstemp the generated one).
-fn request_path(req: &FsReq) -> Option<&[u8]> {
-    // SAFETY: libuv stores null or a NUL-terminated path that remains valid while `req` is live.
-    unsafe {
-        let path = uv::path(req.raw());
-        (!path.is_null()).then(|| CStr::from_ptr(path.cast()).to_bytes())
-    }
+    // The request must be invalid inside the callback. In particular a readdir
+    // callback may close the directory as soon as its result has been copied.
+    let args = if failed && result.kind() != kind::ACCESS {
+        push_error(s, &data, &result);
+        release_request(s, &data, result);
+        1
+    } else {
+        s.push_nil();
+        if result.kind() == kind::OPENDIR {
+            let count = data.entry_count();
+            data.detach();
+            1 + push_directory(s, result, count)
+        } else {
+            let count = push_result(s, &result);
+            release_request(s, &data, result);
+            1 + count
+        }
+    };
+    data.fulfill(args);
+    data.cleanup(s);
 }
 
 fn format_fs_error(name: &[u8], msg: &[u8], path: Option<&[u8]>, dest: Option<&[u8]>) -> Vec<u8> {
@@ -227,91 +182,87 @@ fn format_fs_error(name: &[u8], msg: &[u8], path: Option<&[u8]>, dest: Option<&[
     }
 }
 
+/// Push the message of a failed request and return the name of the error.
 #[inline(never)]
 fn push_error(
     s: LuvStack,
-    err_code: i32,
-    path_bytes: Option<&[u8]>,
-    data: &req::ReqData,
-    kind: i32,
+    data: &ReqData,
+    result: &FsResult<'_>,
 ) -> std::borrow::Cow<'static, str> {
-    use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
-    let (name, msg) = super::constants::uv_error_name_and_desc(err_code);
-    let dest = if matches!(kind, COPYFILE | LINK | RENAME | SYMLINK) {
-        s.raw_geti(REGISTRY, data.single_ref());
-        let dest = s.c_bytes_at(-1).to_vec();
-        s.pop(1);
-        Some(dest)
-    } else {
-        None
+    use kind::{
+        CLOSE, CLOSEDIR, FCHMOD, FCHOWN, FDATASYNC, FSTAT, FSYNC, FTRUNCATE, FUTIME, READ, READDIR,
+        SENDFILE, WRITE,
     };
-    let formatted = format_fs_error(name.as_bytes(), msg.as_bytes(), path_bytes, dest.as_deref());
+    let (name, msg) = super::constants::uv_error_name_and_desc(result.result() as i32);
+    let dest = data.destination();
+    let has_path = !matches!(
+        result.kind(),
+        CLOSE
+            | CLOSEDIR
+            | FCHMOD
+            | FCHOWN
+            | FDATASYNC
+            | FSTAT
+            | FSYNC
+            | FTRUNCATE
+            | FUTIME
+            | READ
+            | READDIR
+            | SENDFILE
+            | WRITE
+    );
+    // Without a callback libuv has no copy of the path, which is the first argument still.
+    let argument = (has_path && data.callback_ref.get() == NOREF).then(|| s.c_bytes_at(1));
+    let path = result.path().or(argument);
+    let formatted = format_fs_error(name.as_bytes(), msg.as_bytes(), path, dest.as_deref());
     s.push_bytes(&formatted);
     name
 }
 
 #[inline(never)]
-fn push_result(s: LuvStack, req: &mut FsReq) -> i32 {
-    // SAFETY: `req` is a completed `uv_fs_t` whose `kind` and `result` were written by libuv.
-    unsafe {
-        use uv::kind::*;
-        let kind = uv::kind(req.raw());
-        let result = uv::result(req.raw());
-        if kind != ACCESS && result < 0 {
-            return 0;
-        }
-        match kind {
-            ACCESS => s.push_bool(result >= 0),
-            OPEN | SENDFILE | WRITE => s.push_integer(result),
-            STAT | FSTAT | LSTAT => stat::push_stat(s, &*uv::statbuf(req.raw())),
-            STATFS => push_statfs(s, uv::statfs_fields(req.raw())),
-            MKDTEMP => {
-                s.push_bytes(request_path(req).unwrap_or_default());
-            }
-            MKSTEMP => {
-                s.push_integer(result);
-                s.push_bytes(request_path(req).unwrap_or_default());
-                return 2;
-            }
-            READLINK | REALPATH => {
-                let p = uv::output(req.raw());
-                let bytes = if p.is_null() {
-                    &[]
-                } else {
-                    CStr::from_ptr(p.cast()).to_bytes()
-                };
-                s.push_bytes(bytes);
-            }
-            READ => {
-                let data = req.data();
-                s.push_bytes(&data.read_buf_slice(result.max(0) as usize));
-            }
-            OPENDIR => push_directory(s, req),
-            READDIR => {
-                if result == 0 {
-                    s.push_nil();
-                } else {
-                    let dir = uv::output(req.raw());
-                    s.create_table(0, 0);
-                    for index in 0..result as usize {
-                        let entry = uv::directory_entry(dir, index);
-                        let name = CStr::from_ptr(entry.name.cast()).to_bytes();
-                        push_dirent(s, name, entry.kind, true);
-                        s.raw_seti(-2, index as i32 + 1);
-                    }
-                }
-            }
-            CLOSE | FTRUNCATE | UTIME | FUTIME | CHMOD | FCHMOD | FSYNC | FDATASYNC | UNLINK
-            | RMDIR | MKDIR | RENAME | LINK | SYMLINK | CHOWN | FCHOWN | COPYFILE | LCHOWN
-            | CLOSEDIR | LUTIME => s.push_bool(true),
-            _ => {
-                s.push_nil();
-                s.push_bytes(format!("UNKNOWN FS TYPE {kind}\n").as_bytes());
-                return 2;
-            }
-        }
-        1
+fn push_result(s: LuvStack, req: &FsResult<'_>) -> i32 {
+    use kind::*;
+    let kind = req.kind();
+    let result = req.result();
+    if kind != ACCESS && result < 0 {
+        return 0;
     }
+    match kind {
+        ACCESS => s.push_bool(result >= 0),
+        OPEN | SENDFILE | WRITE => s.push_integer(result),
+        STAT | FSTAT | LSTAT => stat::push_stat(s, req.stat()),
+        STATFS => push_statfs(s, req.statfs()),
+        MKDTEMP => {
+            s.push_bytes(req.path().unwrap_or_default());
+        }
+        MKSTEMP => {
+            s.push_integer(result);
+            s.push_bytes(req.path().unwrap_or_default());
+            return 2;
+        }
+        READLINK | REALPATH => s.push_bytes(req.target()),
+        READ => req.bytes(result as usize, |bytes| s.push_bytes(bytes)),
+        READDIR => {
+            if result == 0 {
+                s.push_nil();
+            } else {
+                s.create_table(0, 0);
+                req.entries(|index, entry| {
+                    push_dirent(s, entry, true);
+                    s.raw_seti(-2, index as i32 + 1);
+                });
+            }
+        }
+        CLOSE | FTRUNCATE | UTIME | FUTIME | CHMOD | FCHMOD | FSYNC | FDATASYNC | UNLINK
+        | RMDIR | MKDIR | RENAME | LINK | SYMLINK | CHOWN | FCHOWN | COPYFILE | LCHOWN
+        | CLOSEDIR | LUTIME => s.push_bool(true),
+        _ => {
+            s.push_nil();
+            s.push_bytes(format!("UNKNOWN FS TYPE {kind}\n").as_bytes());
+            return 2;
+        }
+    }
+    1
 }
 
 fn push_statfs(s: LuvStack, fields: [u64; 8]) {
@@ -324,42 +275,24 @@ fn push_statfs(s: LuvStack, fields: [u64; 8]) {
     }
 }
 
-fn push_directory(s: LuvStack, req: &FsReq) {
-    // SAFETY: `req` is a completed `uv_fs_t` with live `ReqData`.
-    let raw_handle = unsafe {
-        let raw = req.raw();
-        if uv::kind(raw) != uv::kind::OPENDIR || uv::result(raw) < 0 {
-            return;
+/// Push the directory that opendir opened, for reads of `count` entries.
+fn push_directory(s: LuvStack, result: FsResult<'_>, count: usize) -> i32 {
+    /// The most bytes that Lua gives to a userdata, where luv has the entries.
+    const MAX_USERDATA: usize = 0x7fff_ff00;
+    let size = count.checked_mul(size_of::<Dirent<'_>>());
+    if size.is_none_or(|size| size > MAX_USERDATA) {
+        if let Some(dir) = result.into_directory(0) {
+            dir.close(context(s).get().open_loop(s));
         }
-        let raw_handle = uv::output(raw);
-        if raw_handle.is_null() {
-            return;
-        }
-        raw_handle
+        // Lua raises its error for this size, after the directory was opened as in luv.
+        s.inner().new_userdata(usize::MAX);
+        return 0;
+    }
+    let Some(dir) = result.into_directory(count) else {
+        return 0;
     };
-    let data = req.data();
-    s.raw_geti(REGISTRY, data.single_ref());
-    let count = s.to_integer(-1) as usize;
-    s.pop(1);
-    data.unref_payload(s);
-    // C passes the size_t product to Lua after opening the directory. Lua reports
-    // userdata length overflow for an out-of-range count on a successful open.
-    let entries = s.inner().new_userdata(uv::DIRENT_SIZE.wrapping_mul(count));
-    let entries_ref = s.ref_registry();
-    // SAFETY: a successful opendir transfers the non-null native directory to this Lua userdata.
-    let handle = unsafe {
-        uv::directory_entries(raw_handle, entries, count);
-        raw_handle
-    };
-    s.inner().push_boxed(
-        Directory {
-            handle,
-            entries_ref,
-            reading: false,
-            close_on_read: false,
-        },
-        DIRECTORY,
-    );
+    s.inner().push_boxed(Directory::Open(dir), DIRECTORY);
+    1
 }
 
 /// Pure Safe Rust mapping from libuv dirent type integer to `luv` entry type name.
@@ -377,12 +310,12 @@ pub(crate) fn dirent_kind_name(kind: i32) -> Option<&'static CStr> {
     }
 }
 
-fn push_dirent(s: LuvStack, name: &[u8], kind: i32, table: bool) -> i32 {
-    let kind_name = dirent_kind_name(kind);
+fn push_dirent(s: LuvStack, entry: Dirent<'_>, table: bool) -> i32 {
+    let kind_name = dirent_kind_name(entry.kind);
     if table {
         s.create_table(0, 0);
     }
-    s.push_bytes(name);
+    s.push_bytes(entry.name());
     if table {
         s.set_field(-2, c"name");
     }
@@ -397,8 +330,17 @@ fn push_dirent(s: LuvStack, name: &[u8], kind: i32, table: bool) -> i32 {
     1
 }
 
-fn path(s: LuvStack, index: i32) -> *const u8 {
-    s.check_cstr_ptr(index)
+fn path(s: &LuvStack, index: i32) -> Text<'_> {
+    s.check_cstr(index).into()
+}
+
+/// The second path of an operation, for its error.
+fn second_path(s: LuvStack) -> ReqPayload {
+    ReqPayload::Destination(s.c_bytes_at(2).to_vec())
+}
+
+fn directory_size(s: LuvStack) -> ReqPayload {
+    ReqPayload::Entries(optional_integer(s, 3, 1) as i32 as usize)
 }
 
 fn optional_integer(s: LuvStack, index: i32, default: isize) -> isize {
@@ -533,81 +475,71 @@ mod calls {
 }
 
 macro_rules! operations {
-    ($($operation:ident, $callback:expr $(, @root($root_prep:expr, $root_idx:literal))?, $($arg:ident = $value:expr),+;)*) => {
+    ($($operation:ident, $callback:expr $(, @keep($payload:expr))?, $($arg:ident = $value:expr),+;)*) => {
         $(
             fn $operation(s: LuvStack) -> i32 {
-                $(let $arg = ($value)(s);)+
+                $(let $arg = ($value)(&s);)+
                 let callback: i32 = ($callback)(s);
-                // SAFETY: Lua supplies a live stack. Each argument is validated before rooting
-                // the request, and submit keeps native storage live for the chosen operation.
-                unsafe {
-                    let raw = allocate(s, callback);
-                    $(
-                        ($root_prep)(s);
-                        req::root_data(s, &raw, $root_idx);
-                    )?
-                    submit(s, raw, |loop_, raw, cb| calls::$operation(loop_, raw, $($arg,)+ cb))
-                }
+                let payload = [$(($payload)(s))?].into_iter().next().unwrap_or(ReqPayload::None);
+                submit(s, callback, payload, |loop_, r, hook| {
+                    calls::$operation(loop_, r, $($arg,)+ hook)
+                })
             }
         )*
     };
 }
 
 operations! {
-    access, |_| 3, name = |s| path(s, 1), mode = |s| access_mode(s, 2);
-    chmod, |_| 3, name = |s| path(s, 1), mode = |s: LuvStack| s.check_integer(2) as i32;
-    chown, |_| 4, name = |s| path(s, 1), uid = |s: LuvStack| s.check_integer(2) as Owner,
-        gid = |s: LuvStack| s.check_integer(3) as Owner;
-    close, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
+    access, |_| 3, name = |s| path(s, 1), mode = |s: &LuvStack| access_mode(*s, 2);
+    chmod, |_| 3, name = |s| path(s, 1), mode = |s: &LuvStack| s.check_integer(2) as i32;
+    chown, |_| 4, name = |s| path(s, 1), uid = |s: &LuvStack| s.check_integer(2) as Owner,
+        gid = |s: &LuvStack| s.check_integer(3) as Owner;
+    close, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
     copyfile, |s| destination_flags(s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).1,
-        @root(|_| {}, 2),
+        @keep(second_path),
         from = |s| path(s, 1), to = |s| path(s, 2),
-        flags = |s| destination_flags(s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).0;
-    fchmod, |_| 3, fd = |s: LuvStack| s.check_integer(1) as i32,
-        mode = |s: LuvStack| s.check_integer(2) as i32;
-    fchown, |_| 4, fd = |s: LuvStack| s.check_integer(1) as i32,
-        uid = |s: LuvStack| s.check_integer(2) as Owner, gid = |s: LuvStack| s.check_integer(3) as Owner;
-    fdatasync, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    fstat, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    fsync, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    ftruncate, |_| 3, fd = |s: LuvStack| s.check_integer(1) as i32,
-        offset = |s: LuvStack| s.check_integer(2) as i64;
-    futime, |_| 4, fd = |s: LuvStack| s.check_integer(1) as i32,
-        atime = |s| modification_time(s, 2), mtime = |s| modification_time(s, 3);
-    lchown, |_| 4, name = |s| path(s, 1), uid = |s: LuvStack| s.check_integer(2) as Owner,
-        gid = |s: LuvStack| s.check_integer(3) as Owner;
-    link, |_| 3, @root(|_| {}, 2), from = |s| path(s, 1), to = |s| path(s, 2);
+        flags = |s: &LuvStack| destination_flags(*s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).0;
+    fchmod, |_| 3, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        mode = |s: &LuvStack| s.check_integer(2) as i32;
+    fchown, |_| 4, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        uid = |s: &LuvStack| s.check_integer(2) as Owner, gid = |s: &LuvStack| s.check_integer(3) as Owner;
+    fdatasync, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    fstat, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    fsync, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    ftruncate, |_| 3, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        offset = |s: &LuvStack| s.check_integer(2) as i64;
+    futime, |_| 4, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        atime = |s: &LuvStack| modification_time(*s, 2), mtime = |s: &LuvStack| modification_time(*s, 3);
+    lchown, |_| 4, name = |s| path(s, 1), uid = |s: &LuvStack| s.check_integer(2) as Owner,
+        gid = |s: &LuvStack| s.check_integer(3) as Owner;
+    link, |_| 3, @keep(second_path), from = |s| path(s, 1), to = |s| path(s, 2);
     lstat, |_| 2, name = |s| path(s, 1);
-    lutime, |_| 4, name = |s| path(s, 1), atime = |s| modification_time(s, 2),
-        mtime = |s| modification_time(s, 3);
-    mkdir, |_| 3, name = |s| path(s, 1), mode = |s: LuvStack| s.check_integer(2) as i32;
+    lutime, |_| 4, name = |s| path(s, 1), atime = |s: &LuvStack| modification_time(*s, 2),
+        mtime = |s: &LuvStack| modification_time(*s, 3);
+    mkdir, |_| 3, name = |s| path(s, 1), mode = |s: &LuvStack| s.check_integer(2) as i32;
     mkdtemp, |_| 2, name = |s| path(s, 1);
     mkstemp, |_| 2, name = |s| path(s, 1);
-    open, |_| 4, name = |s| path(s, 1), flags = checked_open_flags,
-        mode = |s: LuvStack| s.check_integer(3) as i32;
+    open, |_| 4, name = |s| path(s, 1), flags = |s: &LuvStack| checked_open_flags(*s),
+        mode = |s: &LuvStack| s.check_integer(3) as i32;
     opendir, |s| { validate_callback(s, 2); let _ = optional_integer(s, 3, 1); 2 },
-        // The request is on top of the stack here. With two arguments it is number 3.
-        @root(|s: LuvStack| {
-            let count = if s.get_top() > 3 { optional_integer(s, 3, 1) as i32 as isize } else { 1 };
-            s.push_integer(count);
-        }, -1),
+        @keep(directory_size),
         name = |s| path(s, 1);
     readlink, |_| 2, name = |s| path(s, 1);
     realpath, |_| 2, name = |s| path(s, 1);
-    rename, |_| 3, @root(|_| {}, 2), from = |s| path(s, 1), to = |s| path(s, 2);
+    rename, |_| 3, @keep(second_path), from = |s| path(s, 1), to = |s| path(s, 2);
     rmdir, |_| 2, name = |s| path(s, 1);
-    sendfile, |_| 5, out = |s: LuvStack| s.check_integer(1) as i32,
-        input = |s: LuvStack| s.check_integer(2) as i32, offset = |s: LuvStack| s.check_integer(3) as i64,
-        length = |s: LuvStack| s.check_integer(4) as usize;
+    sendfile, |_| 5, out = |s: &LuvStack| s.check_integer(1) as i32,
+        input = |s: &LuvStack| s.check_integer(2) as i32, offset = |s: &LuvStack| s.check_integer(3) as i64,
+        length = |s: &LuvStack| s.check_integer(4) as usize;
     stat, |_| 2, name = |s| path(s, 1);
     statfs, |_| 2, name = |s| path(s, 1);
     symlink, |s| destination_flags(s, &[(c"dir", 1), (c"junction", 2)]).1,
-        @root(|_| {}, 2),
+        @keep(second_path),
         from = |s| path(s, 1), to = |s| path(s, 2),
-        flags = |s| destination_flags(s, &[(c"dir", 1), (c"junction", 2)]).0;
+        flags = |s: &LuvStack| destination_flags(*s, &[(c"dir", 1), (c"junction", 2)]).0;
     unlink, |_| 2, name = |s| path(s, 1);
-    utime, |_| 4, name = |s| path(s, 1), atime = |s| modification_time(s, 2),
-        mtime = |s| modification_time(s, 3);
+    utime, |_| 4, name = |s| path(s, 1), atime = |s: &LuvStack| modification_time(*s, 2),
+        mtime = |s: &LuvStack| modification_time(*s, 3);
 }
 
 fn validate_callback(s: LuvStack, index: i32) {
@@ -629,16 +561,10 @@ fn read(s: LuvStack) -> i32 {
         s.raise_error("Failure to allocate buffer");
     }
     buf.resize(count as usize, 0);
-    // SAFETY: the request owns the `Vec<u8>` read buffer until it copies bytes to the Lua string.
-    unsafe {
-        let raw = allocate(s, callback);
-        let bytes = raw.set_read_buf(buf);
-        // The length argument to libuv's uv_buf_init is unsigned int on every target.
-        let buffer = Buffer::new(bytes, count as u32 as usize);
-        submit(s, raw, |loop_, raw, cb| {
-            native::uv_fs_read(loop_, raw, fd, ptr::from_ref(&buffer).cast(), 1, offset, cb)
-        })
-    }
+    let data = allocate(s, callback);
+    let loop_ = data.ctx().open_loop(s);
+    let status = (data.request).read_file(loop_, (fd, offset), buf, hook_of(&data));
+    finish_submission(s, &data, status)
 }
 
 fn write(s: LuvStack) -> i32 {
@@ -646,130 +572,101 @@ fn write(s: LuvStack) -> i32 {
     let (offset, callback) = offset_and_callback(s);
     validate_callback(s, callback);
     let has_callback = s.type_at(callback) > 0;
-    // SAFETY: stream::buffers anchors its descriptors through submission. The request
-    // independently roots each source string until libuv stops reading its bytes.
-    unsafe {
-        let buffers = stream::buffers(s, 2, true);
-        // The buffer conversion added values to the stack. An absent callback must still
-        // be recognized as absent rather than interpreting one of those values at index 4.
-        let raw = if has_callback {
-            allocate(s, callback)
-        } else {
-            req::alloc(s, ReqKind::Fs, NOREF)
-        };
-        buffers.retain(s, &raw);
-        submit(s, raw, |loop_, raw, cb| {
-            native::uv_fs_write(
-                loop_,
-                raw,
-                fd,
-                buffers.as_ptr().cast(),
-                buffers.count(),
-                offset,
-                cb,
-            )
-        })
+    let buffers = stream::buffers(s, 2, true);
+    // The buffer conversion added values to the stack. An absent callback must still
+    // be recognized as absent rather than interpreting one of those values at index 4.
+    let data = if has_callback {
+        allocate(s, callback)
+    } else {
+        ReqData::new(context(s), ReqKind::Fs, NOREF, NOREF)
+    };
+    if has_callback {
+        buffers.retain(s, &data);
     }
+    let loop_ = data.ctx().open_loop(s);
+    let (first, count) = (buffers.as_ptr(), buffers.count());
+    // SAFETY: the strings are on the stack for this call, and with a callback the request roots
+    // them until it is released. libuv copies the descriptors.
+    let status = (data.request).run(hook_of(&data), |r, hook| unsafe {
+        native::uv_fs_write(loop_, r, fd, first, count, offset, hook)
+    });
+    finish_submission(s, &data, status)
 }
 
 fn scandir(s: LuvStack) -> i32 {
-    let path = path(s, 1);
-    // SAFETY: raw is rooted by its metadata. The separate wrapper implements __gc and
-    // keeps it live for as long as Lua can advance the native iterator.
-    unsafe {
-        let raw = allocate(s, 2);
-        s.inner().push_copy_userdata(raw.native().as_ptr());
-        s.get_registry_field(SCANDIR);
-        s.set_metatable(-2);
-        let cb = completion_hook(&raw);
-        let loop_ = raw.ctx().open_loop(s).as_ptr();
-        let status = native::uv_fs_scandir(loop_, raw.native().as_ptr(), path, 0, cb);
-        if status < 0 {
-            return finish_submission(s, raw, cb.is_some(), status);
+    let path = path(&s, 1);
+    let callback = req::continuation(s, 2);
+    let loop_ = context(s).get().open_loop(s);
+    // The wrapper implements __gc and keeps the request for as long as Lua can advance the
+    // native iterator.
+    s.inner().push_copy_userdata(Slot::EMPTY);
+    s.get_registry_field(SCANDIR);
+    s.set_metatable(-2);
+    let data = ReqData::new(context(s), ReqKind::Fs, callback, NOREF);
+    s.inner().write_copy_userdata(-1, data.list());
+    let hook = hook_of(&data);
+    let status = (data.request).run(hook, |r, hook| {
+        native::uv_fs_scandir(loop_, r, path, 0, hook)
+    });
+    if status < 0 {
+        // The wrapper releases the request.
+        s.push_nil();
+        if let Some(result) = FsResult::open(&data.request) {
+            let name = push_error(s, &data, &result);
+            s.push_bytes(name.as_bytes());
         }
-        if cb.is_some() {
-            req::root_data(s, &raw, -1);
-        }
-        1
+        return 3;
     }
+    if hook.is_some() {
+        req::root_data(s, &data, -1);
+    }
+    1
 }
 
 fn scandir_next(s: LuvStack) -> i32 {
-    let is_scandir = if s.type_at(1) == 7 && s.inner().get_metatable(1) {
-        s.get_registry_field(SCANDIR);
-        let eq = s.inner().raw_equal(-1, -2);
-        s.pop(2);
-        eq
-    } else {
-        false
-    };
-    let raw = if is_scandir {
-        s.inner().read_copy_userdata::<*mut c_void>(1)
-    } else {
-        let raw = s.inner().check_udata(1, c"uv_req");
-        (s.obj_len(1) >= native_request_size()).then_some(raw)
-    };
-    let Some(raw) = raw else {
+    let scandir = req::scandir_slot(s, 1);
+    let is_scandir = scandir.is_some();
+    let Some(slot) = scandir.or_else(|| req::request_slot(s, 1)) else {
         s.arg_error(1, c"Expected uv_fs_t");
     };
-    let Some(raw) = NonNull::new(raw) else {
+    if slot.is_empty() {
         return s.push_error(UvError::INVALID.0);
-    };
-    // SAFETY: `raw` was validated against the `uv_fs_scandir` or `uv_req` metatable, and the value
-    // on the stack roots it.
-    let req = unsafe { Req::from_raw(raw) };
-    let data = ReqData::of(req);
-    if !is_scandir && (native::uv_req_get_type(req) != ReqKind::Fs as i32 || data.is_none()) {
+    }
+    let Some(data) = slot.data().filter(|data| data.request.is_fs()) else {
         s.arg_error(1, c"Expected uv_fs_t");
-    }
-    // SAFETY: a libuv filesystem request.
-    if unsafe { uv::kind(req.as_ptr()) } != uv::kind::SCANDIR {
+    };
+    // Lua sees the requests of a scandir only in their wrapper.
+    if !is_scandir {
         return s.push_error(UvError::INVALID.0);
     }
-    if data.is_some_and(|data| data.has_payload_ref()) {
+    let Some(mut result) = FsResult::open(&data.request) else {
         return 0;
-    }
-    // SAFETY: a scandir request that libuv has completed.
-    match unsafe { uv::scandir_next(req.as_ptr()) } {
-        Ok(Some(entry)) => {
-            // SAFETY: the request owns the NUL-terminated name.
-            let name = unsafe { CStr::from_ptr(entry.name.cast()) };
-            push_dirent(s, name.to_bytes(), entry.kind, false)
-        }
+    };
+    match result.next_entry() {
+        Ok(Some(entry)) => push_dirent(s, entry, false),
         Ok(None) => 0,
         Err(status) => s.push_error(status),
     }
 }
 
-fn native_request_size() -> usize {
-    crate::ffi::libuv::uv_req_size(ReqKind::Fs as i32)
-}
-
 pub(super) fn scandir_gc(s: LuvStack) -> i32 {
-    let wrap = s.inner().check_udata(1, SCANDIR).cast::<*mut c_void>();
-    if s.obj_len(1) != size_of::<*mut c_void>() {
+    let _ = s.inner().check_udata(1, SCANDIR);
+    let Some(slot) = s.inner().read_copy_userdata::<Slot>(1) else {
         s.arg_error(1, c"Expected uv_fs_t");
-    }
-    // SAFETY: a scandir wrapper holds the raw request alive through its registry root.
+    };
     // Clear the wrapper first so an explicit __gc call cannot release the same request twice.
-    unsafe {
-        let raw = wrap.replace(ptr::null_mut());
-        if !raw.is_null() {
-            let Some(data) = NonNull::new(raw).and_then(|raw| ReqData::of(Req::from_raw(raw)))
-            else {
-                uv::cleanup(raw);
-                return 0;
-            };
-            if data.has_payload_ref() {
-                // A worker owns raw until completion. Its callback will release both roots.
-                s.inner()
-                    .unref_registry(REGISTRY, data.callback_ref.replace(NOREF));
-            } else {
-                data.detach();
-                uv::cleanup(raw);
-                data.cleanup(s);
-            }
-        }
+    s.inner().write_copy_userdata(1, Slot::EMPTY);
+    let Some(data) = slot.data() else {
+        return 0;
+    };
+    if let Some(result) = FsResult::open(&data.request) {
+        result.cleanup();
+        data.detach();
+        data.cleanup(s);
+    } else {
+        // A worker owns the request until completion. Its callback will release both roots.
+        s.inner()
+            .unref_registry(REGISTRY, data.callback_ref.replace(NOREF));
     }
     0
 }
@@ -780,55 +677,38 @@ fn with_directory_mut<R>(s: LuvStack, f: impl FnOnce(&mut Directory) -> R) -> R 
         .unwrap_or_else(|| s.arg_error(1, c"Expected uv_dir_t"))
 }
 
-fn submit_dir_op(
-    s: LuvStack,
-    handle: *mut c_void,
-    root_dir: bool,
-    op: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void, native::OnFs) -> i32,
-) -> i32 {
-    // SAFETY: Caller validated `uv_dir_t`, callback at index 2, and non-overlapping read state;
-    // `root_dir` anchors the directory userdata for pending `readdir` completion.
-    unsafe {
-        let raw = allocate(s, 2);
-        if root_dir {
-            req::root_data(s, &raw, 1);
-        }
-        submit(s, raw, |loop_, raw, cb| op(loop_, raw, handle, cb))
-    }
-}
-
 fn readdir(s: LuvStack) -> i32 {
-    let handle = with_directory_mut(s, |dir| if dir.reading { None } else { Some(dir.handle) });
+    let is_reading = with_directory_mut(s, |dir| matches!(dir, Directory::Reading { .. }));
     validate_callback(s, 2);
-    let Some(handle) = handle else {
+    if is_reading {
         return s.push_error(UvError::BUSY.0);
+    }
+    let data = allocate(s, 2);
+    req::root_data(s, &data, 1);
+    let loop_ = data.ctx().open_loop(s);
+    let dir = match with_directory_mut(s, |dir| {
+        core::mem::replace(dir, Directory::Reading { close: false })
+    }) {
+        Directory::Open(dir) => Some(dir),
+        _ => None,
     };
-    with_directory_mut(s, |dir| dir.reading = true);
-    submit_dir_op(s, handle, true, native::uv_fs_readdir)
+    let status = (data.request).read_directory(loop_, dir, hook_of(&data));
+    finish_submission(s, &data, status)
 }
 
 fn closedir(s: LuvStack) -> i32 {
     let _ = s.inner().check_udata(1, DIRECTORY);
     validate_callback(s, 2);
-    let handle = with_directory_mut(s, |dir| {
-        if dir.reading {
-            None
-        } else {
-            Some(take_directory(s, dir))
-        }
-    });
-    let Some(handle) = handle else {
+    if with_directory_mut(s, |dir| matches!(dir, Directory::Reading { .. })) {
         return s.push_error(UvError::BUSY.0);
+    }
+    let dir = match with_directory_mut(s, |dir| core::mem::replace(dir, Directory::Closed)) {
+        Directory::Open(dir) => Some(dir.into_closing()),
+        _ => None,
     };
-    submit_dir_op(s, handle, false, native::uv_fs_closedir)
-}
-
-fn take_directory(s: LuvStack, dir: &mut Directory) -> *mut c_void {
-    let handle = dir.handle;
-    dir.handle = ptr::null_mut();
-    s.inner().unref_registry(REGISTRY, dir.entries_ref);
-    dir.entries_ref = NOREF;
-    handle
+    submit(s, 2, ReqPayload::None, |loop_, r, hook| {
+        native::uv_fs_closedir(loop_, r, dir, hook)
+    })
 }
 
 fn directory_tostring(s: LuvStack) -> i32 {
@@ -839,29 +719,22 @@ fn directory_tostring(s: LuvStack) -> i32 {
 }
 
 fn directory_gc(s: LuvStack) -> i32 {
-    let close_handle = s
+    let is_reading = s
         .inner()
-        .with_boxed_mut::<Directory, _>(1, DIRECTORY, |dir| {
-            if dir.reading {
-                dir.close_on_read = true;
-                None
-            } else if !dir.handle.is_null() {
-                Some(take_directory(s, dir))
-            } else {
-                None
+        .with_boxed_mut::<Directory, _>(1, DIRECTORY, |dir| match dir {
+            Directory::Reading { close } => {
+                *close = true;
+                true
             }
+            _ => false,
         })
-        .flatten();
-    if let Some(handle) = close_handle {
-        // SAFETY: no pending read uses `handle`, and `take_directory` prevents double-close.
-        unsafe { uv::close_directory(context(s).get().open_loop(s).as_ptr(), handle) };
-    }
-    let reading = s
-        .inner()
-        .with_boxed_ref::<Directory, _>(1, DIRECTORY, |dir| dir.reading)
         .unwrap_or(false);
-    if !reading {
-        drop(s.inner().take_boxed::<Directory>(1, DIRECTORY));
+    // The end of the read takes the directory and closes it.
+    if !is_reading
+        && let Some(dir) = s.inner().take_boxed::<Directory>(1, DIRECTORY)
+        && let Directory::Open(dir) = *dir
+    {
+        dir.close(context(s).get().open_loop(s));
     }
     0
 }

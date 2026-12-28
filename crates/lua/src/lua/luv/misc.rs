@@ -674,12 +674,12 @@ pub(super) fn luv_clock_gettime(s: LuvStack) -> i32 {
 }
 
 extern "C-unwind" fn random_cb(
-    r: native::Req<'_>,
+    r: native::Done<'_>,
     status: i32,
     _: *mut core::ffi::c_void,
     len: usize,
 ) {
-    let Some(data) = super::req::ReqData::of(r) else {
+    let Some(data) = super::req::ReqData::finished(&r) else {
         return;
     };
     let s = data.stack();
@@ -730,8 +730,9 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
     let loop_ = super::context(s).get().open_loop(s);
     let r = super::req::alloc(s, super::ReqKind::Random, cb_ref);
     super::req::root_data(s, &r, buf_idx);
-    // SAFETY: the request is new, and roots itself and the buffer of this length until the callback.
-    let status = unsafe { native::uv_random(loop_, r.native(), buf, buflen, flags, random_cb) };
+    // SAFETY: the request roots the buffer of this length until the callback.
+    let status = (r.request)
+        .submit(|r| unsafe { native::uv_random(loop_, r, buf, buflen, flags, random_cb) });
     if status < 0 {
         return super::req::finish_submit(s, &r, status);
     }

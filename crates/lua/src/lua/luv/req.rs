@@ -1,56 +1,106 @@
 //! Lua request userdata, registry roots, and the request methods.
+//!
+//! The userdata has the address and the number of a request, whose data is in `LIVE` until it is
+//! detached. A callback finds it by the address that libuv gives it.
 
-use super::native::{self, Req};
+use super::native;
+use super::request::{Done, Request};
 use super::{Ctx, LuaRef, LuvCtx, LuvStack, NOREF, REGISTRY, ReqKind, SafeLuaFn, SafeMethod};
-use crate::ffi::libuv::uv_req_size;
 use core::ffi::{CStr, c_void};
 use core::{
-    cell::{Cell, Ref, RefCell},
-    mem::ManuallyDrop,
-    ptr::{self, NonNull},
+    cell::{Cell, RefCell},
+    ptr,
 };
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 const USERDATA: i32 = 7;
 const UV_REQ: &CStr = c"uv_req";
 const UV_FS_SCANDIR: &CStr = c"uv_fs_scandir";
 
-/// Typed ownership for per-request auxiliary data (replaces raw `libc::malloc` + `MULTIREF` sentinel).
+/// What a request needs until its result is pushed.
 pub(super) enum ReqPayload {
     None,
     SingleRef(LuaRef),
     MultiRef(Vec<LuaRef>),
-    ReadBuf(Vec<u8>),
+    /// The second path of a request that has two.
+    Destination(Vec<u8>),
+    /// The number of entries that a readdir of the new directory reads.
+    Entries(usize),
 }
 
-/// The state of a request. The request holds one count of it until it is detached.
+thread_local! {
+    /// The requests of the loops of this thread that are not detached, by address.
+    static LIVE: RefCell<BTreeMap<usize, Rc<ReqData>>> = const { RefCell::new(BTreeMap::new()) };
+    static LAST_NUMBER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The content of a request userdata. A number is given once, an address is used again.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(super) struct Slot {
+    raw: *mut c_void,
+    number: u64,
+}
+
+impl Slot {
+    pub(super) const EMPTY: Self = Self {
+        raw: ptr::null_mut(),
+        number: 0,
+    };
+
+    pub(super) fn is_empty(self) -> bool {
+        self.raw.is_null()
+    }
+
+    /// The data of the request, unless it was detached.
+    pub(super) fn data(self) -> Option<Rc<ReqData>> {
+        LIVE.with_borrow(|live| live.get(&self.raw.addr()).cloned())
+            .filter(|data| data.number == self.number)
+    }
+}
+
+/// The state of a request.
 pub(super) struct ReqData {
+    pub(super) request: Request,
+    number: u64,
+    /// Of the userdata; `NOREF` when Lua does not see the request.
     pub(super) req_ref: LuaRef,
     pub(super) callback_ref: Cell<LuaRef>,
     payload: RefCell<ReqPayload>,
     ctx: Ctx,
-    held: RefCell<Option<Rc<ReqData>>>,
-    /// The userdata of the request, rooted by `req_ref`.
-    raw: NonNull<c_void>,
 }
 
 impl ReqData {
-    /// The data of a request that `alloc` made and nothing has detached.
-    pub(super) fn of(req: Req<'_>) -> Option<Rc<ReqData>> {
-        let data = native::uv_req_get_data(req).cast::<ReqData>();
-        if data.is_null() {
-            return None;
-        }
-        // SAFETY: `alloc` stored the address of the `Rc`, and `detach` clears it before the count
-        // of the request goes away. `ManuallyDrop` leaves that count where it is.
-        let held = ManuallyDrop::new(unsafe { Rc::from_raw(data) });
-        Some(Rc::clone(&held))
+    /// A request that no callback finds until `list` is called.
+    pub(super) fn new(ctx: Ctx, kind: ReqKind, callback: LuaRef, req_ref: LuaRef) -> Rc<Self> {
+        let number = LAST_NUMBER.get() + 1;
+        LAST_NUMBER.set(number);
+        Rc::new(Self {
+            request: Request::new(kind),
+            number,
+            req_ref,
+            callback_ref: Cell::new(callback),
+            payload: RefCell::new(ReqPayload::None),
+            ctx,
+        })
     }
 
-    /// The request itself. It must not be used after `cleanup`.
-    pub(super) fn native(&self) -> Req<'_> {
-        // SAFETY: `raw` is the storage of the request, rooted in the registry by `req_ref`.
-        unsafe { Req::from_raw(self.raw) }
+    /// Make this request one that callbacks and methods find, and return the content of its
+    /// userdata.
+    pub(super) fn list(self: &Rc<Self>) -> Slot {
+        let raw = self.request.native().as_ptr();
+        LIVE.with_borrow_mut(|live| live.insert(raw.addr(), Rc::clone(self)));
+        Slot {
+            raw,
+            number: self.number,
+        }
+    }
+
+    /// The data of a request that libuv is done with, unless it was detached.
+    pub(super) fn finished(done: &Done<'_>) -> Option<Rc<ReqData>> {
+        let data = LIVE.with_borrow(|live| live.get(&done.address()).cloned())?;
+        data.request.finish(done);
+        Some(data)
     }
 
     pub(super) fn ctx(&self) -> LuvCtx {
@@ -64,9 +114,9 @@ impl ReqData {
 
     /// Invalidate the request's methods.
     pub(super) fn detach(&self) {
-        native::uv_req_set_data(self.native(), ptr::null_mut());
-        let held = self.held.take();
-        drop(held);
+        let address = self.request.native().as_ptr().addr();
+        let listed = LIVE.with_borrow_mut(|live| live.remove(&address));
+        drop(listed);
     }
 
     /// Call the callback with the `nargs` values on the top of the stack.
@@ -94,14 +144,6 @@ impl ReqData {
         self.unref_payload(s);
     }
 
-    /// Whether this request currently roots any Lua registry payload.
-    pub(super) fn has_payload_ref(&self) -> bool {
-        matches!(
-            *self.payload.borrow(),
-            ReqPayload::SingleRef(r) if r != NOREF
-        ) || matches!(&*self.payload.borrow(), ReqPayload::MultiRef(refs) if !refs.is_empty())
-    }
-
     /// Return the single rooted registry reference, or `NOREF` if none.
     pub(super) fn single_ref(&self) -> LuaRef {
         match *self.payload.borrow() {
@@ -113,7 +155,7 @@ impl ReqData {
     /// Release any registry references held by `payload` and reset it to `ReqPayload::None`.
     pub(super) fn unref_payload(&self, s: LuvStack) {
         match self.payload.replace(ReqPayload::None) {
-            ReqPayload::None | ReqPayload::ReadBuf(_) => {}
+            ReqPayload::None | ReqPayload::Destination(_) | ReqPayload::Entries(_) => {}
             ReqPayload::SingleRef(r) => {
                 s.inner().unref_registry(REGISTRY, r);
             }
@@ -130,21 +172,22 @@ impl ReqData {
         self.payload.replace(ReqPayload::MultiRef(refs));
     }
 
-    /// Attach a Safe Rust `Vec<u8>` read buffer and return a raw mutable pointer to its storage.
-    pub(super) fn set_read_buf(&self, buf: Vec<u8>) -> *mut u8 {
-        self.payload.replace(ReqPayload::ReadBuf(buf));
-        match &mut *self.payload.borrow_mut() {
-            ReqPayload::ReadBuf(v) => v.as_mut_ptr(),
-            _ => unreachable!(),
+    pub(super) fn set_payload(&self, payload: ReqPayload) {
+        self.payload.replace(payload);
+    }
+
+    pub(super) fn destination(&self) -> Option<Vec<u8>> {
+        match &*self.payload.borrow() {
+            ReqPayload::Destination(path) => Some(path.clone()),
+            _ => None,
         }
     }
 
-    /// Borrow the first `len` bytes of the attached read buffer (clamped to buffer length).
-    pub(super) fn read_buf_slice(&self, len: usize) -> Ref<'_, [u8]> {
-        Ref::map(self.payload.borrow(), |payload| match payload {
-            ReqPayload::ReadBuf(v) => &v[..len.min(v.len())],
-            _ => &[],
-        })
+    pub(super) fn entry_count(&self) -> usize {
+        match *self.payload.borrow() {
+            ReqPayload::Entries(count) => count,
+            _ => 0,
+        }
     }
 }
 
@@ -159,25 +202,18 @@ pub(super) fn continuation(s: LuvStack, index: i32) -> LuaRef {
     s.ref_registry()
 }
 
-/// Push inline native request storage and transfer `callback` to its metadata.
+/// Push the userdata of a new request that has `callback`.
 #[inline(never)]
 pub(super) fn alloc(s: LuvStack, kind: ReqKind, callback: LuaRef) -> Rc<ReqData> {
     let ctx = super::context(s);
-    let raw = s.inner().new_userdata(uv_req_size(kind as i32));
+    s.inner().push_copy_userdata(Slot::EMPTY);
     s.get_registry_field(UV_REQ);
     s.set_metatable(-2);
     s.push_value(-1);
     let req_ref = s.ref_registry();
-    let data = Rc::new(ReqData {
-        req_ref,
-        callback_ref: Cell::new(callback),
-        payload: RefCell::new(ReqPayload::None),
-        ctx,
-        held: RefCell::default(),
-        raw: NonNull::new(raw).expect("Lua raises an error when it has no memory"),
-    });
-    data.held.replace(Some(Rc::clone(&data)));
-    native::uv_req_set_data(data.native(), Rc::as_ptr(&data).cast_mut().cast());
+    // From here on nothing raises an error.
+    let data = ReqData::new(ctx, kind, callback, req_ref);
+    s.inner().write_copy_userdata(-1, data.list());
     data
 }
 
@@ -201,43 +237,36 @@ pub(super) fn finish_submit(s: LuvStack, req: &ReqData, status: i32) -> i32 {
     1
 }
 
-/// Call `f` with the live request at `index`.
-pub(super) fn with_request<R>(s: LuvStack, index: i32, f: impl FnOnce(Req<'_>) -> R) -> R {
-    let mut wrapped = None;
-    if s.type_at(index) == USERDATA && s.inner().get_metatable(index) {
-        s.get_registry_field(UV_FS_SCANDIR);
-        let is_scandir = s.inner().raw_equal(-1, -2);
-        s.pop(2);
-        if is_scandir {
-            wrapped = s
-                .inner()
-                .read_copy_userdata::<*mut c_void>(index)
-                .and_then(NonNull::new);
-            if wrapped.is_none() {
-                s.arg_error(index, c"Expected uv_req_t");
-            }
-        }
+/// The content of the scandir wrapper at `index`; none for another value.
+pub(super) fn scandir_slot(s: LuvStack, index: i32) -> Option<Slot> {
+    if s.type_at(index) != USERDATA || !s.inner().get_metatable(index) {
+        return None;
     }
-    let raw = wrapped.or_else(|| {
-        let raw = s.inner().check_udata(index, UV_REQ);
-        (s.obj_len(index) >= uv_req_size(ReqKind::Req as i32))
-            .then(|| NonNull::new(raw))
-            .flatten()
-    });
-    let Some(raw) = raw else {
-        s.arg_error(index, c"Expected uv_req_t");
-    };
-    // SAFETY: the metatable is that of `alloc`, or of the wrapper that roots such a request until
-    // it clears its slot. The value on the stack keeps the storage for this call.
-    let req = unsafe { Req::from_raw(raw) };
-    if wrapped.is_none() && native::uv_req_get_data(req).is_null() {
-        s.arg_error(index, c"Expected uv_req_t");
-    }
-    f(req)
+    s.get_registry_field(UV_FS_SCANDIR);
+    let is_scandir = s.inner().raw_equal(-1, -2);
+    s.pop(2);
+    is_scandir
+        .then(|| s.inner().read_copy_userdata(index))
+        .flatten()
+}
+
+/// The content of the request userdata at `index`.
+pub(super) fn request_slot(s: LuvStack, index: i32) -> Option<Slot> {
+    let _ = s.inner().check_udata(index, UV_REQ);
+    s.inner().read_copy_userdata(index)
+}
+
+/// The live request at `index`.
+pub(super) fn check(s: LuvStack, index: i32) -> Rc<ReqData> {
+    let slot = scandir_slot(s, index).or_else(|| request_slot(s, index));
+    slot.and_then(Slot::data)
+        .unwrap_or_else(|| s.arg_error(index, c"Expected uv_req_t"))
 }
 
 fn kind_of(s: LuvStack, index: i32) -> (*mut c_void, i32) {
-    with_request(s, index, |req| (req.as_ptr(), native::uv_req_get_type(req)))
+    let data = check(s, index);
+    let req = data.request.native();
+    (req.as_ptr(), native::uv_req_get_type(req))
 }
 
 fn tostring(s: LuvStack) -> i32 {
@@ -251,7 +280,8 @@ fn tostring(s: LuvStack) -> i32 {
 }
 
 pub(super) fn cancel(s: LuvStack) -> i32 {
-    s.push_result(with_request(s, 1, |req| native::uv_cancel(req)))
+    let status = native::uv_cancel(check(s, 1).request.native());
+    s.push_result(status)
 }
 
 pub(super) fn get_type(s: LuvStack) -> i32 {
@@ -280,42 +310,40 @@ pub(super) fn register_metatables(s: LuvStack, scandir_gc: SafeLuaFn) {
 
 #[cfg(test)]
 mod req_safe_tests {
-    use super::{Ctx, NOREF, ReqData, ReqPayload};
-    use core::{
-        cell::{Cell, RefCell},
-        ptr,
-    };
+    use super::{Ctx, NOREF, ReqData, ReqKind, ReqPayload, Slot};
+    use core::ptr;
+    use std::rc::Rc;
 
-    fn empty_req_data() -> ReqData {
-        ReqData {
-            req_ref: NOREF,
-            callback_ref: Cell::new(NOREF),
-            payload: RefCell::new(ReqPayload::None),
-            ctx: Ctx(ptr::null_mut()),
-            held: RefCell::default(),
-            raw: ptr::NonNull::dangling(),
-        }
+    fn empty_req_data() -> Rc<ReqData> {
+        ReqData::new(Ctx(ptr::null_mut()), ReqKind::Write, NOREF, NOREF)
     }
 
     #[test]
-    fn req_payload_single_multi_and_read_buf_invariants() {
+    fn a_userdata_finds_its_request_until_it_is_detached() {
+        assert!(Slot::EMPTY.data().is_none());
+        let (first, second) = (empty_req_data(), empty_req_data());
+        let (slot, other) = (first.list(), second.list());
+        assert!(slot.data().is_some_and(|data| Rc::ptr_eq(&data, &first)));
+        let stale = Slot {
+            raw: slot.raw,
+            ..other
+        };
+        assert!(stale.data().is_none());
+        first.detach();
+        assert!(slot.data().is_none() && other.data().is_some());
+        second.detach();
+    }
+
+    #[test]
+    fn req_payload_invariants() {
         let d = empty_req_data();
-        assert!(!d.has_payload_ref());
         assert_eq!(d.single_ref(), NOREF);
-        assert_eq!(&*d.read_buf_slice(16), b"");
-
-        d.payload.replace(ReqPayload::SingleRef(42));
-        assert!(d.has_payload_ref());
+        d.set_payload(ReqPayload::SingleRef(42));
         assert_eq!(d.single_ref(), 42);
-
         d.set_multi_refs(vec![7, 8, 9]);
-        assert!(d.has_payload_ref());
         assert_eq!(d.single_ref(), NOREF);
-
-        let ptr_buf = d.set_read_buf(b"hello world".to_vec());
-        assert!(!ptr_buf.is_null());
-        assert!(!d.has_payload_ref());
-        assert_eq!(&*d.read_buf_slice(5), b"hello");
-        assert_eq!(&*d.read_buf_slice(999), b"hello world");
+        d.set_payload(ReqPayload::Destination(b"to".to_vec()));
+        assert_eq!(d.destination().as_deref(), Some(&b"to"[..]));
+        assert_eq!(d.entry_count(), 0);
     }
 }

@@ -31,6 +31,7 @@ mod posix;
 mod prepare;
 mod process;
 mod req;
+mod request;
 mod signal;
 mod stack;
 mod stat;
@@ -176,7 +177,6 @@ impl HandleKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub(super) enum ReqKind {
-    Req = 1,
     Connect = 2,
     Write = 3,
     Shutdown = 4,

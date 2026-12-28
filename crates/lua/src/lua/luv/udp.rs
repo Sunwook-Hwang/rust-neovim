@@ -403,20 +403,18 @@ fn luv_udp_send(s: LuvStack) -> i32 {
     };
     let r = req::alloc(s, ReqKind::UdpSend, reference);
     buffers.retain(s, &r);
-    // SAFETY: the request is new and roots itself and the strings until `complete`. libuv copies
-    // the descriptors and the address.
-    let send = |udp: uv::Open<'_, _>| unsafe {
-        uv::uv_udp_send(
-            r.native(),
-            udp,
-            buffers.as_ptr(),
-            buffers.count(),
-            address.as_ref(),
-            stream::complete,
-        )
+    let (first, count) = (buffers.as_ptr(), buffers.count());
+    let send = || {
+        r.request.submit(|r| {
+            // SAFETY: the request roots the strings until `complete`. libuv copies the descriptors
+            // and the address.
+            udp.submit(r, |r, udp| unsafe {
+                uv::uv_udp_send(r, udp, first, count, address.as_ref(), stream::complete)
+            })
+        })
     };
     let status = match unsent_after_close(&udp, address.is_some()) {
-        None => udp.submit(send),
+        None => send(),
         Some(Unsent::Refused(status)) => status,
         Some(Unsent::Ends(status)) => udp.end_unsent(&r, status, buffers.size()),
     };
@@ -437,7 +435,7 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
         uv::uv_udp_try_send(udp, buffers.as_ptr(), buffers.count(), address.as_ref())
     };
     let status = match unsent_after_close(&udp, address.is_some()) {
-        None => udp.submit(send),
+        None => udp.for_request().map_or(-libc::ECANCELED, send),
         Some(Unsent::Refused(status)) => status,
         Some(Unsent::Ends(status)) if status == -libc::ECANCELED => -libc::EAGAIN,
         Some(Unsent::Ends(status)) => status,

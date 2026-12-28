@@ -21,6 +21,7 @@ use core::{
 use super::REGISTRY;
 use super::posix as libc;
 use super::req;
+use super::request::{Ready, Submitted};
 use super::thread_arg::ThreadArg;
 use crate::event::loop_state::TurnsAreSeen;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
@@ -140,19 +141,28 @@ impl Submits for uv::Udp {
 }
 
 impl<K: Submits> Live<K> {
-    /// The status of `op`, which submits a request.
+    /// The status of `op`, which gives the request `r` to libuv.
     ///
     /// libuv opens a closing handle again for that, runs the request until the handle is closed,
     /// and then frees a handle that the loop still uses. So a second handle runs it. It is closed
     /// when this one is, before the close callback.
-    pub(super) fn submit(&self, op: impl FnOnce(Open<'_, K>) -> i32) -> i32 {
-        if let Some(handle) = self.native().open() {
-            return op(handle);
+    pub(super) fn submit<'r>(
+        &self,
+        r: Ready<'r>,
+        op: impl FnOnce(Ready<'r>, Open<'_, K>) -> Submitted<'r>,
+    ) -> Submitted<'r> {
+        match self.for_request() {
+            Some(handle) => op(r, handle),
+            None => r.refuse(-libc::ECANCELED),
         }
-        self.stand_in.get_or_init(|| self.new_stand_in());
-        self.stand_in()
-            .and_then(Native::open)
-            .map_or(-libc::ECANCELED, op)
+    }
+
+    /// The handle that can take a request now: this one, or its stand-in after close().
+    pub(super) fn for_request(&self) -> Option<Open<'_, K>> {
+        self.native().open().or_else(|| {
+            self.stand_in.get_or_init(|| self.new_stand_in());
+            self.stand_in().and_then(Native::open)
+        })
     }
 
     /// Takes the request of a datagram that ends with `status` when this handle is closed.
@@ -474,8 +484,8 @@ impl Live {
         let s = self.stack();
         for datagram in unsent {
             s.raw_geti(REGISTRY, datagram.req);
-            let end = |r: uv::Req<'_>| super::stream::complete(r, datagram.status);
-            req::with_request(s, s.get_top(), end);
+            let data = req::check(s, s.get_top());
+            super::stream::end(&data, datagram.status);
             s.pop(1);
         }
         true

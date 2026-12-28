@@ -42,7 +42,6 @@ unsafe extern "C" {
     ) -> i32;
     pub fn uv_fs_fstat(loop_: *mut c_void, req: *mut c_void, fd: i32, callback: FsCallback) -> i32;
     pub fn uv_fs_fsync(loop_: *mut c_void, req: *mut c_void, fd: i32, callback: FsCallback) -> i32;
-    pub fn uv_fs_get_path(req: *const c_void) -> *const u8;
     pub fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
     pub fn uv_fs_get_statbuf(req: *mut c_void) -> *mut crate::filesystem::Stat;
     pub fn uv_fs_lstat(
@@ -52,7 +51,6 @@ unsafe extern "C" {
         callback: FsCallback,
     ) -> i32;
     pub fn uv_fs_req_cleanup(req: *mut c_void);
-    pub fn uv_fs_scandir_next(req: *mut c_void, ent: *mut c_void) -> i32;
     pub fn uv_fs_stat(
         loop_: *mut c_void,
         req: *mut c_void,

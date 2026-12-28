@@ -7,6 +7,8 @@
 
 use super::HandleKind;
 use super::posix as libc;
+use super::request::{AddressList, ClosingDirectory, Dirent, Fs, FsMut, Hook, Ready, Submitted};
+pub(super) use super::request::{Done, Req};
 use crate::filesystem::{Stat, operations::Owner};
 use crate::runtime_rs::uv::luv_stream::Buffer;
 use core::{
@@ -155,23 +157,6 @@ impl Address<'_> {
     }
 }
 
-/// A request that lives for `'r`, rooted in the registry of its VM.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-pub(super) struct Req<'r>(NonNull<c_void>, PhantomData<&'r c_void>);
-
-impl Req<'_> {
-    /// # Safety
-    /// `raw` is the zeroed or initialized storage of a libuv request that lives for the lifetime.
-    pub(super) unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData)
-    }
-
-    pub(super) fn as_ptr(self) -> *mut c_void {
-        self.0.as_ptr()
-    }
-}
-
 pub(super) type OnClose = extern "C-unwind" fn(Native<'_>);
 pub(super) type OnEvent<K> = extern "C-unwind" fn(Native<'_, K>);
 pub(super) type OnStatus<K> = extern "C-unwind" fn(Native<'_, K>, i32);
@@ -179,12 +164,13 @@ pub(super) type OnPoll = extern "C-unwind" fn(Native<'_, Poll>, i32, i32);
 pub(super) type OnFsEvent = extern "C-unwind" fn(Native<'_, FsEvent>, Option<Text<'_>>, i32, i32);
 pub(super) type OnFsPoll =
     extern "C-unwind" fn(Native<'_, FsPoll>, i32, Option<&Stat>, Option<&Stat>);
-pub(super) type OnDone = extern "C-unwind" fn(Req<'_>, i32);
+pub(super) type OnDone = extern "C-unwind" fn(Done<'_>, i32);
+pub(super) type OnAddresses = extern "C-unwind" fn(Done<'_>, i32, Option<AddressList>);
 pub(super) type OnAlloc<K> = extern "C-unwind" fn(Native<'_, K>, usize, &mut Buffer);
 pub(super) type OnWalk = extern "C-unwind" fn(Native<'_>, super::LuvStack);
-pub(super) type OnName = extern "C-unwind" fn(Req<'_>, i32, Option<Text<'_>>, Option<Text<'_>>);
-pub(super) type OnRandom = extern "C-unwind" fn(Req<'_>, i32, *mut c_void, usize);
-pub(super) type OnFs = Option<unsafe extern "C-unwind" fn(*mut c_void)>;
+pub(super) type OnName = extern "C-unwind" fn(Done<'_>, i32, Option<Text<'_>>, Option<Text<'_>>);
+pub(super) type OnRandom = extern "C-unwind" fn(Done<'_>, i32, *mut c_void, usize);
+pub(super) type OnFs = extern "C-unwind" fn(Done<'_>);
 pub(super) type OnRead = extern "C-unwind" fn(Native<'_, Stream>, isize, &Buffer);
 pub(super) type OnDatagram =
     extern "C-unwind" fn(Native<'_, Udp>, isize, Option<&Buffer>, Option<Address<'_>>, u32);
@@ -295,23 +281,26 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_is_writable(stream: Native<'_, Stream>) -> i32;
     pub(super) safe fn uv_stream_set_blocking(stream: Native<'_, Stream>, blocking: i32) -> i32;
     pub(super) safe fn uv_stream_get_write_queue_size(stream: Native<'_, Stream>) -> usize;
-    /// For the four calls with a request: it is not in use, and rooted until `callback` ran.
-    pub(super) fn uv_shutdown(r: Req<'_>, stream: Native<'_, Stream>, callback: OnDone) -> i32;
-    pub(super) fn uv_write(
-        r: Req<'_>,
+    pub(super) safe fn uv_shutdown<'r>(
+        r: Ready<'r>,
+        stream: Native<'_, Stream>,
+        callback: OnDone,
+    ) -> Submitted<'r>;
+    pub(super) fn uv_write<'r>(
+        r: Ready<'r>,
         stream: Native<'_, Stream>,
         buffers: *const Buffer,
         count: u32,
         callback: OnDone,
-    ) -> i32;
-    pub(super) fn uv_write2(
-        r: Req<'_>,
+    ) -> Submitted<'r>;
+    pub(super) fn uv_write2<'r>(
+        r: Ready<'r>,
         stream: Native<'_, Stream>,
         buffers: *const Buffer,
         count: u32,
         send: Native<'_, Stream>,
         callback: OnDone,
-    ) -> i32;
+    ) -> Submitted<'r>;
     pub(super) fn uv_try_write(
         stream: Native<'_, Stream>,
         buffers: *const Buffer,
@@ -333,20 +322,20 @@ unsafe extern "C-unwind" {
         len: usize,
         flags: u32,
     ) -> i32;
-    pub(super) fn uv_pipe_connect(
-        r: Req<'_>,
+    pub(super) safe fn uv_pipe_connect<'r>(
+        r: Ready<'r>,
         pipe: Open<'_, Pipe>,
         name: Text<'_>,
         callback: OnDone,
     );
-    pub(super) fn uv_pipe_connect2(
-        r: Req<'_>,
+    pub(super) fn uv_pipe_connect2<'r>(
+        r: Ready<'r>,
         pipe: Open<'_, Pipe>,
         name: *const u8,
         len: usize,
         flags: u32,
         callback: OnDone,
-    ) -> i32;
+    ) -> Submitted<'r>;
     pub(super) fn uv_pipe_getsockname(h: Native<'_, Pipe>, out: *mut u8, len: &mut usize) -> i32;
     pub(super) fn uv_pipe_getpeername(h: Native<'_, Pipe>, out: *mut u8, len: &mut usize) -> i32;
     pub(super) safe fn uv_pipe_pending_instances(pipe: Native<'_, Pipe>, count: i32);
@@ -373,12 +362,12 @@ unsafe extern "C-unwind" {
         address: &libc::sockaddr_storage,
         flags: u32,
     ) -> i32;
-    pub(super) fn uv_tcp_connect(
-        r: Req<'_>,
+    pub(super) safe fn uv_tcp_connect<'r>(
+        r: Ready<'r>,
         tcp: Open<'_, Tcp>,
         address: &libc::sockaddr_storage,
         callback: OnDone,
-    ) -> i32;
+    ) -> Submitted<'r>;
     /// The handle must not be closing.
     pub(super) fn uv_tcp_close_reset(tcp: Open<'_, Tcp>, on_close: OnClose) -> i32;
     pub(super) fn uv_tcp_getsockname(
@@ -441,15 +430,15 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_udp_get_send_queue_size(udp: Native<'_, Udp>) -> usize;
     pub(super) safe fn uv_udp_get_send_queue_count(udp: Native<'_, Udp>) -> usize;
 
-    /// The request is not in use, and rooted until `callback` ran.
-    pub(super) fn uv_udp_send(
-        r: Req<'_>,
+    /// What the buffers show stays until `callback` ran. It is the same for the writes above.
+    pub(super) fn uv_udp_send<'r>(
+        r: Ready<'r>,
         udp: Open<'_, Udp>,
         buffers: *const Buffer,
         count: u32,
         address: Option<&libc::sockaddr_storage>,
         callback: OnDone,
-    ) -> i32;
+    ) -> Submitted<'r>;
     pub(super) fn uv_udp_try_send(
         udp: Open<'_, Udp>,
         buffers: *const Buffer,
@@ -481,261 +470,293 @@ unsafe extern "C-unwind" {
     /// A status of zero ends the loop: no copy of the value is used after it.
     pub(super) fn uv_loop_close(l: Loop) -> i32;
 
-    // Files. For all of them: the request is not in use, it is rooted until the callback ran, and
-    // each pointer is what the libuv function of this name asks for.
-    pub(super) fn uv_fs_access(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+    // Files. Without a callback a call is done when it returns.
+    pub(super) safe fn uv_fs_get_type(r: Fs<'_>) -> i32;
+    pub(super) safe fn uv_fs_get_result(r: Fs<'_>) -> isize;
+    pub(super) safe fn uv_fs_get_statbuf<'r>(r: Fs<'r>) -> &'r Stat;
+    pub(super) safe fn uv_fs_get_path<'r>(r: Fs<'r>) -> Option<Text<'r>>;
+    pub(super) safe fn uv_fs_get_ptr(r: Fs<'_>) -> Option<NonNull<c_void>>;
+    pub(super) safe fn uv_fs_req_cleanup(r: FsMut<'_>);
+    pub(super) safe fn uv_fs_scandir_next<'r>(r: FsMut<'r>, entry: &mut Dirent<'r>) -> i32;
+    pub(super) safe fn uv_fs_access<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         mode: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_chmod(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_chmod<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         mode: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_chown(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_chown<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         uid: Owner,
         gid: Owner,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_close(loop_: *mut c_void, req: *mut c_void, fd: i32, cb: OnFs) -> i32;
-    pub(super) fn uv_fs_closedir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        dir: *mut c_void,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_copyfile(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_close<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        fd: i32,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_closedir<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        dir: Option<ClosingDirectory>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_copyfile<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        from: Text<'_>,
+        to: Text<'_>,
         flags: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_fchmod(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_fchmod<'r>(
+        l: Loop,
+        r: Ready<'r>,
         fd: i32,
         mode: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_fchown(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_fchown<'r>(
+        l: Loop,
+        r: Ready<'r>,
         fd: i32,
         uid: Owner,
         gid: Owner,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_fdatasync(loop_: *mut c_void, req: *mut c_void, fd: i32, cb: OnFs) -> i32;
-    pub(super) fn uv_fs_fstat(loop_: *mut c_void, req: *mut c_void, fd: i32, cb: OnFs) -> i32;
-    pub(super) fn uv_fs_fsync(loop_: *mut c_void, req: *mut c_void, fd: i32, cb: OnFs) -> i32;
-    pub(super) fn uv_fs_ftruncate(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_fdatasync<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        fd: i32,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_fstat<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        fd: i32,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_fsync<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        fd: i32,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_ftruncate<'r>(
+        l: Loop,
+        r: Ready<'r>,
         fd: i32,
         offset: i64,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_futime(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_futime<'r>(
+        l: Loop,
+        r: Ready<'r>,
         fd: i32,
         atime: f64,
         mtime: f64,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_lchown(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_lchown<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         uid: Owner,
         gid: Owner,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_link(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_lstat(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_lutime(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_link<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        from: Text<'_>,
+        to: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_lstat<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_lutime<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         atime: f64,
         mtime: f64,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_mkdir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_mkdir<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         mode: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_mkdtemp(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_mkstemp(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_open(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_mkdtemp<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_mkstemp<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_open<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         flags: i32,
         mode: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_opendir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_read(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_opendir<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    // For the next three: what the pointers show stays until the request is not in use.
+    pub(super) fn uv_fs_read<'r>(
+        l: Loop,
+        r: Ready<'r>,
         fd: i32,
-        buffers: *const c_void,
+        buffers: *const Buffer,
         nbufs: u32,
         offset: i64,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_readdir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        dir: *mut c_void,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_readlink(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_realpath(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_rename(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_rmdir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_scandir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) fn uv_fs_readdir<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        dir: Option<NonNull<c_void>>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_readlink<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_realpath<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_rename<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        from: Text<'_>,
+        to: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_rmdir<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_scandir<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         flags: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_sendfile(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_sendfile<'r>(
+        l: Loop,
+        r: Ready<'r>,
         out_fd: i32,
         in_fd: i32,
         offset: i64,
         length: usize,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_stat(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_statfs(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_symlink(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_stat<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_statfs<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_symlink<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        from: Text<'_>,
+        to: Text<'_>,
         flags: i32,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_unlink(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_utime(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_unlink<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_fs_utime<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        path: Text<'_>,
         atime: f64,
         mtime: f64,
-        cb: OnFs,
-    ) -> i32;
-    pub(super) fn uv_fs_write(
-        loop_: *mut c_void,
-        req: *mut c_void,
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
+    pub(super) fn uv_fs_write<'r>(
+        l: Loop,
+        r: Ready<'r>,
         fd: i32,
-        buffers: *const c_void,
+        buffers: *const Buffer,
         nbufs: u32,
         offset: i64,
-        cb: OnFs,
-    ) -> i32;
+        hook: Hook<'r, OnFs>,
+    ) -> Submitted<'r>;
 
     // Requests.
-    pub(super) safe fn uv_req_get_data(r: Req<'_>) -> *mut c_void;
-    pub(super) safe fn uv_req_set_data(r: Req<'_>, data: *mut c_void);
     pub(super) safe fn uv_req_get_type(r: Req<'_>) -> i32;
-    /// The request is not in use. It and the `len` bytes are rooted until `callback` ran.
-    pub(super) fn uv_random(
+    /// The `len` bytes stay until `callback` ran.
+    pub(super) fn uv_random<'r>(
         l: Loop,
-        r: Req<'_>,
+        r: Ready<'r>,
         bytes: *mut c_void,
         len: usize,
         flags: u32,
         callback: OnRandom,
-    ) -> i32;
-    /// The request is not in use, and rooted until `callback` ran.
-    pub(super) fn uv_getnameinfo(
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_getaddrinfo<'r>(
         l: Loop,
-        r: Req<'_>,
-        callback: Option<OnName>,
+        r: Ready<'r>,
+        hook: Hook<'r, OnAddresses>,
+        node: Option<Text<'_>>,
+        service: Option<Text<'_>>,
+        hints: Option<&libc::addrinfo>,
+    ) -> Submitted<'r>;
+    pub(super) safe fn uv_getnameinfo<'r>(
+        l: Loop,
+        r: Ready<'r>,
+        hook: Hook<'r, OnName>,
         address: &libc::sockaddr_storage,
         flags: i32,
-    ) -> i32;
+    ) -> Submitted<'r>;
     pub(super) safe fn uv_cancel(r: Req<'_>) -> i32;
 }
 

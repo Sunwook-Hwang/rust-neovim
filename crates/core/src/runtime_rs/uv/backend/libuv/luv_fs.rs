@@ -1,13 +1,4 @@
-//! Native filesystem request layout and result access for Lua luv.
-
-use crate::ffi::libuv as ffi;
-use core::{ffi::c_void, ptr};
-
-pub use ffi::uv_fs_get_type as kind;
-pub use ffi::{
-    uv_fs_get_path as path, uv_fs_get_ptr as output, uv_fs_get_result as result,
-    uv_fs_get_statbuf as statbuf, uv_fs_req_cleanup as cleanup, uv_req_get_type as req_kind,
-};
+//! The types of filesystem requests for Lua luv.
 
 pub mod kind {
     pub const OPEN: i32 = 1;
@@ -46,63 +37,4 @@ pub mod kind {
     pub const STATFS: i32 = 34;
     pub const MKSTEMP: i32 = 35;
     pub const LUTIME: i32 = 36;
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Dirent {
-    pub name: *const u8,
-    pub kind: i32,
-}
-
-#[repr(C)]
-struct DirectoryPrefix {
-    entries: *mut Dirent,
-    count: usize,
-}
-
-pub const DIRENT_SIZE: usize = size_of::<Dirent>();
-
-pub unsafe fn directory_entries(dir: *mut c_void, entries: *mut c_void, count: usize) {
-    // SAFETY: this matches the public prefix of uv_dir_t. Lua roots count writable dirents.
-    unsafe {
-        dir.cast::<DirectoryPrefix>().write(DirectoryPrefix {
-            entries: entries.cast(),
-            count,
-        });
-    }
-}
-
-pub unsafe fn directory_entry(dir: *mut c_void, index: usize) -> Dirent {
-    // SAFETY: the caller only reads entries reported initialized by successful uv_fs_readdir,
-    // before request cleanup frees the entry names.
-    unsafe { (*dir.cast::<DirectoryPrefix>()).entries.add(index).read() }
-}
-
-pub unsafe fn scandir_next(req: *mut c_void) -> Result<Option<Dirent>, i32> {
-    let mut entry = Dirent {
-        name: ptr::null(),
-        kind: 0,
-    };
-    // SAFETY: req is a live uv_fs_t. `entry` meets uv_dirent_t's size and alignment.
-    let result = unsafe { ffi::uv_fs_scandir_next(req, (&raw mut entry).cast()) };
-    match result {
-        super::UV_EOF => Ok(None),
-        ..0 => Err(result),
-        _ => Ok(Some(entry)),
-    }
-}
-
-pub unsafe fn close_directory(loop_: *mut c_void, dir: *mut c_void) {
-    // SAFETY: with_request supplies properly aligned storage and cleans it after the synchronous
-    // operation. The caller owns the open directory and transfers ownership back to libuv.
-    unsafe {
-        super::with_request(|req| ffi::uv_fs_closedir(loop_, req, dir, None));
-    }
-}
-
-pub unsafe fn statfs_fields(req: *mut c_void) -> [u64; 8] {
-    // SAFETY: successful uv_fs_statfs stores a uv_statfs_t pointer in req. Its public prefix
-    // contains eight uint64_t fields in this order in the pinned libuv.
-    unsafe { output(req).cast::<[u64; 8]>().read() }
 }

@@ -1,7 +1,7 @@
 //! Methods shared by Lua pipe, TCP, and TTY userdata.
 
 use super::handle::HandleData;
-use super::native::{self as uv, Native, Req, Stream};
+use super::native::{self as uv, Done, Native, Stream};
 use super::posix as libc;
 use super::{CallbackSlot, HandleKind, LuvStack, NOREF, ReqKind, SafeMethod, handle, req};
 use crate::runtime_rs::uv::luv_stream::{Buffer, EOF};
@@ -32,10 +32,14 @@ pub(super) fn is_valid_buffer_count(count: usize) -> bool {
 
 /// Complete a write, shutdown, or connect request on the owning loop.
 /// The one-argument callback sees a live request until it returns.
-pub(super) extern "C-unwind" fn complete(r: Req<'_>, status: i32) {
-    let Some(data) = req::ReqData::of(r) else {
-        return;
-    };
+pub(super) extern "C-unwind" fn complete(r: Done<'_>, status: i32) {
+    if let Some(data) = req::ReqData::finished(&r) {
+        end(&data, status);
+    }
+}
+
+/// Call the callback of a request that libuv does not use, and release it.
+pub(super) fn end(data: &req::ReqData, status: i32) {
     let s = data.stack();
     s.push_status(status);
     data.fulfill(1);
@@ -47,8 +51,7 @@ fn shutdown(s: LuvStack) -> i32 {
     let stream = handle::check::<Stream>(s, 1);
     let cb = req::continuation(s, 2);
     let r = req::alloc(s, ReqKind::Shutdown, cb);
-    // SAFETY: the request is new, and rooted until `complete`.
-    let status = unsafe { uv::uv_shutdown(r.native(), stream.native(), complete) };
+    let status = (r.request).submit(|r| uv::uv_shutdown(r, stream.native(), complete));
     req::finish_submit(s, &r, status)
 }
 
@@ -298,13 +301,11 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
     let r = req::alloc(s, ReqKind::Write, reference);
     bufs.retain(s, &r);
     let status = match &send {
-        // SAFETY: the request is new and roots itself and the strings until `complete`. libuv
-        // copies the descriptors.
-        None => unsafe { uv::uv_write(r.native(), h, first, count, complete) },
+        // SAFETY: the request roots the strings until `complete`. libuv copies the descriptors.
+        None => (r.request).submit(|r| unsafe { uv::uv_write(r, h, first, count, complete) }),
         // SAFETY: as above.
-        Some(send) => unsafe {
-            uv::uv_write2(r.native(), h, first, count, send.native(), complete)
-        },
+        Some(send) => (r.request)
+            .submit(|r| unsafe { uv::uv_write2(r, h, first, count, send.native(), complete) }),
     };
     req::finish_submit(s, &r, status)
 }

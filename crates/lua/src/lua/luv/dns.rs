@@ -1,13 +1,13 @@
 //! Rust `luv` DNS resolution (`uv.getaddrinfo`, `uv.getnameinfo`), matching `luv 1.52.1-0/src/dns.c`.
 
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr;
+use core::ptr::{self, NonNull};
 
-use crate::ffi::libuv;
-use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
+use crate::runtime_rs::uv::luv_req::{UvReqHeader, UvWorkInner};
 
-use super::native::{self, OnName, Req, Text};
+use super::native::{self, Done, OnAddresses, OnName, Text};
 use super::posix as libc;
+use super::request::AddressList;
 use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, req};
 
 const LUA_TSTRING: i32 = 4;
@@ -66,77 +66,68 @@ fn proto_num_to_string(protocol: i32) -> Option<&'static CStr> {
     }
 }
 
+/// Push a table of the addresses in `list`.
 #[inline(never)]
-unsafe fn push_addrinfo_list(s: LuvStack, mut res: *mut libc::addrinfo) {
-    // SAFETY: `res` is a libuv-owned `addrinfo` linked list valid until `uv_freeaddrinfo`.
-    unsafe {
-        s.create_table(0, 0);
-        let mut idx = 1i32;
-        while !res.is_null() {
-            let ai = &*res;
-            if !ai.ai_addr.is_null()
-                && (ai.ai_family == libc::AF_INET || ai.ai_family == libc::AF_INET6)
-            {
-                let mut storage = libc::sockaddr_storage::default();
-                let copy_len = super::udp::sockaddr_copy_len(ai.ai_family);
-                ptr::copy_nonoverlapping(
-                    ai.ai_addr.cast::<u8>(),
-                    (&raw mut storage).cast(),
-                    copy_len,
-                );
-                let mut ip_buf = [0u8; 64];
-                if let Ok((fam, ip_len, port)) =
-                    super::tcp::format_sockaddr_storage(&storage, &mut ip_buf)
-                {
-                    s.create_table(0, 6);
-                    s.set_str_field(c"family", fam.to_bytes());
-                    s.set_str_field(c"addr", &ip_buf[..ip_len]);
-                    if port != 0 {
-                        s.set_int_field(c"port", port as isize);
-                    }
-                    if let Some(st_name) = sock_num_to_string(ai.ai_socktype) {
-                        s.set_str_field(c"socktype", st_name.to_bytes());
-                    }
-                    if let Some(proto_name) = proto_num_to_string(ai.ai_protocol) {
-                        s.set_str_field(c"protocol", proto_name.to_bytes());
-                    }
-                    if !ai.ai_canonname.is_null() {
-                        s.set_str_field(c"canonname", CStr::from_ptr(ai.ai_canonname).to_bytes());
-                    }
-                    s.raw_seti(-2, idx);
-                    idx += 1;
-                }
+fn push_addrinfo_list(s: LuvStack, list: Option<&AddressList>) {
+    s.create_table(0, 0);
+    let mut idx = 1i32;
+    for ai in list.into_iter().flat_map(AddressList::iter) {
+        let Some(storage) = socket_address(ai) else {
+            continue;
+        };
+        let mut ip_buf = [0u8; 64];
+        if let Ok((fam, ip_len, port)) = super::tcp::format_sockaddr_storage(&storage, &mut ip_buf)
+        {
+            s.create_table(0, 6);
+            s.set_str_field(c"family", fam.to_bytes());
+            s.set_str_field(c"addr", &ip_buf[..ip_len]);
+            if port != 0 {
+                s.set_int_field(c"port", port as isize);
             }
-            res = ai.ai_next;
+            if let Some(st_name) = sock_num_to_string(ai.ai_socktype) {
+                s.set_str_field(c"socktype", st_name.to_bytes());
+            }
+            if let Some(proto_name) = proto_num_to_string(ai.ai_protocol) {
+                s.set_str_field(c"protocol", proto_name.to_bytes());
+            }
+            if !ai.ai_canonname.is_null() {
+                // SAFETY: text with a NUL, which lives as long as the list.
+                let name = unsafe { CStr::from_ptr(ai.ai_canonname) };
+                s.set_str_field(c"canonname", name.to_bytes());
+            }
+            s.raw_seti(-2, idx);
+            idx += 1;
         }
     }
 }
 
-unsafe extern "C" fn getaddrinfo_cb(raw_req: Req<'_>, status: i32, res: *mut c_void) {
-    // SAFETY: `raw_req` was created by `req::alloc`; `res` is freed via `uv_freeaddrinfo`.
-    unsafe {
-        let Some(data) = req::ReqData::of(raw_req) else {
-            if !res.is_null() {
-                libuv::uv_freeaddrinfo(res);
-            }
-            return;
-        };
-        let s = data.stack();
-        let nargs = if status < 0 {
-            s.push_status(status);
-            1
-        } else {
-            s.push_nil();
-            push_addrinfo_list(s, res.cast::<libc::addrinfo>());
-            2
-        };
-        data.fulfill(nargs);
-        data.detach();
-        data.cleanup(s);
-        if !res.is_null() {
-            libuv::uv_freeaddrinfo(res);
-        }
-    }
+/// The IPv4 or IPv6 address of `ai`.
+fn socket_address(ai: &libc::addrinfo) -> Option<libc::sockaddr_storage> {
+    let is_ip = ai.ai_family == libc::AF_INET || ai.ai_family == libc::AF_INET6;
+    let from = NonNull::new(ai.ai_addr).filter(|_| is_ip)?;
+    let mut storage = libc::sockaddr_storage::default();
+    let len = super::udp::sockaddr_copy_len(ai.ai_family);
+    // SAFETY: getaddrinfo gives an address of the size of its family, at most that of `storage`.
+    unsafe { ptr::copy_nonoverlapping(from.as_ptr().cast(), (&raw mut storage).cast::<u8>(), len) };
+    Some(storage)
+}
+
+extern "C-unwind" fn getaddrinfo_cb(r: Done<'_>, status: i32, list: Option<AddressList>) {
+    let Some(data) = req::ReqData::finished(&r) else {
+        return;
+    };
+    let s = data.stack();
+    let nargs = if status < 0 {
+        s.push_status(status);
+        1
+    } else {
+        s.push_nil();
+        push_addrinfo_list(s, list.as_ref());
+        2
+    };
+    data.fulfill(nargs);
+    data.detach();
+    data.cleanup(s);
 }
 
 fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
@@ -202,13 +193,7 @@ fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
 }
 
 fn luv_getaddrinfo(s: LuvStack) -> i32 {
-    let optional_string = |idx| {
-        if s.type_at(idx) <= 0 {
-            ptr::null()
-        } else {
-            s.check_cstr_ptr(idx)
-        }
-    };
+    let optional_string = |idx| (s.type_at(idx) > 0).then(|| Text::from(s.check_cstr(idx)));
     let node = optional_string(1);
     let mut service = optional_string(2);
     let has_hints = if s.type_at(3) <= 0 {
@@ -223,49 +208,36 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
     } else {
         false
     };
-    // SAFETY: `s.raw()` is a live Lua state; `node`/`service` are rooted on the stack.
-    unsafe {
-        let loop_ = context(s).get().open_loop(s).as_ptr();
-        if numericserv && service.is_null() {
-            service = c"00".as_ptr().cast();
-        }
-        let hints_ptr: *const c_void = if has_hints {
-            (&raw const hints).cast()
-        } else {
-            ptr::null()
-        };
-        let cb_ref = req::continuation(s, 4);
-        let r = req::alloc(s, ReqKind::GetAddrInfo, cb_ref);
-        let cb = if cb_ref == NOREF {
-            ptr::null()
-        } else {
-            getaddrinfo_cb as *const c_void
-        };
-        let ret = libuv::uv_getaddrinfo(loop_, r.native().as_ptr(), cb, node, service, hints_ptr);
-        if ret < 0 {
-            return req::finish_submit(s, &r, ret);
-        }
-        if cb_ref == NOREF {
-            let ai = (*r.native().as_ptr().cast::<UvGetAddrInfo>()).addrinfo;
-            r.detach();
-            s.set_top(-2);
-            push_addrinfo_list(s, ai.cast());
-            if !ai.is_null() {
-                libuv::uv_freeaddrinfo(ai.cast());
-            }
-            r.cleanup(s);
-        }
+    let loop_ = context(s).get().open_loop(s);
+    if numericserv && service.is_none() {
+        service = Some(c"00".into());
+    }
+    let hints = has_hints.then_some(&hints);
+    let cb_ref = req::continuation(s, 4);
+    let r = req::alloc(s, ReqKind::GetAddrInfo, cb_ref);
+    let cb = (cb_ref != NOREF).then_some(getaddrinfo_cb as OnAddresses);
+    let ret = r.request.run(cb, |r, hook| {
+        native::uv_getaddrinfo(loop_, r, hook, node, service, hints)
+    });
+    if ret < 0 {
+        return req::finish_submit(s, &r, ret);
+    }
+    if cb_ref == NOREF {
+        r.detach();
+        s.set_top(-2);
+        push_addrinfo_list(s, r.request.take_addresses().as_ref());
+        r.cleanup(s);
     }
     1
 }
 
 extern "C-unwind" fn getnameinfo_cb(
-    raw_req: Req<'_>,
+    r: Done<'_>,
     status: i32,
     hostname: Option<Text<'_>>,
     service: Option<Text<'_>>,
 ) {
-    let Some(data) = req::ReqData::of(raw_req) else {
+    let Some(data) = req::ReqData::finished(&r) else {
         return;
     };
     let s = data.stack();
@@ -325,22 +297,25 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         storage.ss_family = fam as _;
     }
 
-    // SAFETY: `s.raw()` is a live Lua state; `storage` is initialized and rooted on stack.
     let loop_ = context(s).get().open_loop(s);
     let cb_ref = req::continuation(s, 2);
     let r = req::alloc(s, ReqKind::GetNameInfo, cb_ref);
     let cb = (cb_ref != NOREF).then_some(getnameinfo_cb as OnName);
-    // SAFETY: the request is new, and rooted until the callback ran. libuv copies the address.
-    let status = unsafe { native::uv_getnameinfo(loop_, r.native(), cb, &storage, 0) };
+    let status = r.request.run(cb, |r, hook| {
+        native::uv_getnameinfo(loop_, r, hook, &storage, 0)
+    });
     if status < 0 {
         return req::finish_submit(s, &r, status);
     }
     if cb_ref == NOREF {
         r.detach();
         s.set_top(-2);
-        // SAFETY: a completed `uv_getnameinfo` request, which the registry roots until `cleanup`.
-        let info = unsafe { &*r.native().as_ptr().cast::<UvGetNameInfo>() };
-        for text in [&info.host[..], &info.service[..]] {
+        let info = r.request.names();
+        for text in info
+            .map(|info| [&info.host[..], &info.service[..]])
+            .into_iter()
+            .flatten()
+        {
             let bytes = text.iter().map(|&c| c as u8).take_while(|&c| c != 0);
             s.push_bytes(&bytes.collect::<Vec<_>>());
         }

@@ -209,15 +209,15 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     let address = check_host_and_port(s);
     let cb_ref = req::continuation(s, 4);
     let r = req::alloc(s, ReqKind::Connect, cb_ref);
-    // SAFETY: the request is new, and rooted until `complete`. libuv copies the address.
-    let connect = |tcp: uv::Open<'_, _>| unsafe {
-        uv::uv_tcp_connect(r.native(), tcp, &address, stream::complete)
-    };
     let closing = tcp.native().open().is_none();
     let status = if closing && stream::is_connecting(handle::check(s, 1).native()) {
         -libc::EALREADY
     } else {
-        tcp.submit(connect)
+        r.request.submit(|r| {
+            tcp.submit(r, |r, tcp| {
+                uv::uv_tcp_connect(r, tcp, &address, stream::complete)
+            })
+        })
     };
     req::finish_submit(s, &r, status)
 }
