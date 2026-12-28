@@ -109,7 +109,10 @@ r!(reovim_upcall_l4e_v_set_tv, (N, &Tv));
 c!(reovim_upcall_l4e_v_set_char, (N));
 c!(reovim_upcall_l4e_v_diff, (U, U, U));
 c!(reovim_upcall_l4e_v_patch, (U, U, U));
-c!(reovim_upcall_l4e_v_charconvert, (U, U, U, U) -> N);
+r!(
+    reovim_upcall_l4e_v_charconvert,
+    (&core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr) -> B
+);
 c!(reovim_upcall_l4e_v_get_var_value, (U) -> *mut u8);
 c!(reovim_upcall_l4e_v_reset_options, ());
 r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
@@ -133,9 +136,9 @@ r!(reovim_upcall_l4e_e_cb_call, (&Cb, &mut [Tv], &mut Tv) -> bool);
 r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 r!(reovim_upcall_l4e_e_cb_mark, (&Cb, i32) -> bool);
 r!(reovim_upcall_l4e_e_tv_check_str_or_nr, (&Tv) -> B);
-c!(
+r!(
     reovim_upcall_l4e_e_tv_dict_watcher_notify,
-    (crate::value::DictHandle, U, *mut Tv, *mut Tv)
+    (&mut Dict, &core::ffi::CStr, Option<&Tv>, Option<&Tv>)
 );
 r!(reovim_upcall_l4e_e_tv_get_lnum, (&Tv) -> N);
 r!(reovim_upcall_l4e_e_tv_get_lnum_buf, (&Tv, Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> N);

@@ -1,7 +1,7 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
+pub(crate) use reovim_storage::fileio_encoding;
 mod encoding {
     use crate::{allocation::reovim_xfree, value::mbyte::reovim_enc_canonize};
-    pub use reovim_storage::fileio_encoding::*;
 
     fn build_enc_cmd(enc: &[u8]) -> Vec<u8> {
         let mut cmd = Vec::with_capacity(8 + enc.len());
@@ -91,7 +91,7 @@ mod encoding {
     }
 }
 pub(crate) mod messages;
-mod names;
+pub(crate) mod names;
 pub use names::modname_bytes;
 #[cfg(windows)]
 pub(crate) use names::reovim_fileio_forward_slash;
@@ -105,7 +105,7 @@ pub(crate) mod read_support;
 mod reload;
 pub mod retired;
 pub use reovim_storage::fileio_stdio as stdio;
-pub use retired::{c_modname, c_vim_rename, rename};
+pub use retired::rename;
 mod timestamps;
 pub(crate) mod upcall_exports;
 

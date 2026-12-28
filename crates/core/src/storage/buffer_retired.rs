@@ -10,11 +10,12 @@
 use super::buffer::reovim_buffer_highest_number;
 use crate::value::window::frame;
 use core::{
-    ffi::c_void,
-    ptr,
-    sync::atomic::{AtomicI32, AtomicPtr, Ordering},
+    cell::RefCell,
+    ffi::{CStr, c_void},
+    sync::atomic::{AtomicI32, Ordering},
 };
 use reovim_base::typed_refs::{BufferTypeKind, LiveBuffer};
+use std::ffi::CString;
 
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_set_icon as ui_call_set_icon,
@@ -36,24 +37,37 @@ fn no_write_error_text(kind: i32) -> Option<&'static core::ffi::CStr> {
 
 /// `static int top_file_num = 1;` (highest file number)
 static top_file_num: AtomicI32 = AtomicI32::new(1);
-/// `static char *lasttitle = NULL;`, `static char *lasticon = NULL;`
-static lasttitle: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-static lasticon: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+thread_local! {
+    /// The title and the icon text that the UIs have: `lasttitle` and `lasticon`.
+    static LAST_TITLES: RefCell<[Option<CString>; 2]> = const { RefCell::new([None, None]) };
+}
 
 // Helpers named by `reovim_window_host`.
 
-pub extern "C" fn reovim_buffer_next_number() -> *mut i32 {
-    top_file_num.as_ptr()
+/// The number of a new buffer, and whether it was the last one: they begin again at 1 then.
+pub(crate) fn take_buffer_number() -> (i32, bool) {
+    let number = top_file_num.load(Ordering::Relaxed);
+    let next = number.wrapping_add(1);
+    top_file_num.store(if next < 0 { 1 } else { next }, Ordering::Relaxed);
+    (number, next < 0)
 }
 /// `CHECK_CURBUF`: a no-op unless `ABORT_ON_INTERNAL_ERROR`, which no build of this tree
 /// defines.
 pub extern "C" fn reovim_buffer_check_current() {}
-pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
-    if icon {
-        lasticon.as_ptr()
-    } else {
-        lasttitle.as_ptr()
-    }
+/// The title or, with `icon`, the icon text that the UIs have.
+pub(crate) fn last_title(icon: bool) -> Option<CString> {
+    LAST_TITLES.with_borrow(|titles| titles[usize::from(icon)].clone())
+}
+/// Keeps `text` as the title or the icon text; whether it is another one than before.
+pub(crate) fn change_last_title(icon: bool, text: Option<&CStr>) -> bool {
+    LAST_TITLES.with_borrow_mut(|titles| {
+        let last = &mut titles[usize::from(icon)];
+        let differs = last.as_deref() != text;
+        if differs {
+            *last = text.map(CStr::to_owned);
+        }
+        differs
+    })
 }
 
 // The `static` callbacks of `reovim_storage_buffer_host`, ported; `buffer.rs` calls them directly.

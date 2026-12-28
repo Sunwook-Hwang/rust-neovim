@@ -64,7 +64,6 @@ upcall_opt!(reovim_upcall_opt_lc_reovim_set_iminsert_global, (buffer: *mut c_voi
 pub extern "C-unwind" fn reovim_upcall_opt_lc_set_init_tablocal() {
     crate::options::lifecycle::reovim_set_init_tablocal()
 }
-upcall_opt_host!(reovim_upcall_opt_or_c_buf_copy_options, (buffer: *mut c_void, flags: i32), crate::options::reovim_buf_copy_options);
 #[unsafe(export_name = "reovim_upcall_opt_or_c_csh_like_shell")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_csh_like_shell() -> i32 {
     crate::options::option_retired::c_csh_like_shell()
@@ -158,7 +157,14 @@ pub fn reovim_upcall_opt_or_c_was_set_insecurely(
 ) -> bool {
     crate::options::was_set_insecurely(window, index, flags)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_buf_copy_options, (buffer: *mut c_void, flags: i32), crate::options::reovim_buf_copy_options);
+/// `buf_copy_options()`: gives `buffer` the values that the global options have for new buffers.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_reovim_buf_copy_options(
+    buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    flags: i32,
+) {
+    crate::options::reovim_buf_copy_options(buffer, flags);
+}
 #[unsafe(export_name = "reovim_upcall_opt_reovim_can_bs")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool {
     crate::options::reovim_can_bs(kind)

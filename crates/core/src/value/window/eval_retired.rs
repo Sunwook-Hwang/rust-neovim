@@ -19,7 +19,7 @@ pub use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_viewport as ui_call_win_viewport,
     reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
-use core::{ffi::c_void, mem::offset_of, ptr};
+use core::{ffi::c_void, mem::offset_of};
 use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
@@ -43,9 +43,6 @@ const CD_CAUSE_AUTO: i32 = 2;
 /// `MAXLNUM` (pos_defs.h) and `READ_BUFFER` (fileio.h).
 const MAXLNUM: i32 = 0x7fff_ffff;
 const READ_BUFFER: i32 = 0x08;
-/// `CASE_INSENSITIVE_FILENAME` is set for macOS and Windows (top-level CMakeLists.txt).
-const CASE_INSENSITIVE_FILENAME: bool = cfg!(any(target_os = "macos", windows));
-
 /// `HAVE_XATTR` (config.h): only probed on Linux.
 pub(crate) const HAS_FILE_XATTR: bool = cfg!(target_os = "linux");
 /// `O_APPEND`, `O_CREAT`, `O_TRUNC`, `O_EXCL`, `O_NOFOLLOW` of the target C library and
@@ -148,10 +145,6 @@ pub(crate) extern "C" fn reovim_window_hide_grid(grid: i32) {
 pub use crate::autocmd::retired::has_event as reovim_window_has_event;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buf_is_changed as reovim_window_buffer_changed;
 pub(crate) use copy_loclist_stack as reovim_window_copy_loclist;
-pub(crate) fn reovim_window_path_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
-    // SAFETY: `a` and `b` are valid NUL-terminated path C strings on the editor main thread.
-    unsafe { pathcmp(a.as_ptr().cast(), b.as_ptr().cast(), -1) }
-}
 pub(crate) fn reovim_window_dirchanged(dir: &core::ffi::CStr, scope: i32, pre: bool) {
     let scope = dirchanged_scope(scope);
     do_autocmd_dirchanged(dir, scope, CD_CAUSE_WINDOW, pre);
@@ -272,11 +265,6 @@ pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
 pub(crate) fn reovim_buffer_chdir_file(name: &core::ffi::CStr) -> i32 {
     crate::paths::file_search::vim_chdirfile(name, CD_CAUSE_AUTO)
 }
-#[cfg(windows)]
-pub(crate) fn reovim_buffer_resolve_shortcut(name: &core::ffi::CStr) -> *mut u8 {
-    // SAFETY: `name` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe { os_resolve_shortcut(name.as_ptr().cast_mut().cast()) }
-}
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf as reovim_buffer_get_line;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len as reovim_buffer_get_line_len;
 pub(crate) use check_arg_idx as reovim_buffer_check_arg_index;
@@ -288,34 +276,25 @@ pub(crate) fn reovim_buffer_read_file(
     flags: i32,
     silent: bool,
 ) -> i32 {
-    let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let args_ptr = args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut());
-    // SAFETY: `full_ptr`/`name_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
-    unsafe {
-        readfile(
-            full_ptr,
-            name_ptr,
-            lines,
-            0,
-            MAXLNUM,
-            args_ptr,
-            flags | READ_BUFFER,
-            silent,
-        )
-    }
-}
-pub(crate) fn reovim_buffer_file_pattern(pattern: &[u8]) -> *mut u8 {
-    let range = pattern.as_ptr_range();
-    // SAFETY: `range.start..range.end` is a valid byte slice range.
-    unsafe { file_pat_to_reg_pat(range.start, range.end, ptr::null_mut(), 0) }
+    crate::fileio::read::readfile(
+        full,
+        name,
+        lines,
+        0,
+        MAXLNUM,
+        args,
+        flags | READ_BUFFER,
+        silent,
+    )
 }
 pub(crate) use aubuflocal_remove as reovim_buffer_remove_local_autocommands;
-pub(crate) fn reovim_buffer_fix_filename_case(name: &mut [u8]) {
-    if CASE_INSENSITIVE_FILENAME && name.last() == Some(&0) {
-        // SAFETY: `name` is a valid mutable NUL-terminated path slice.
-        unsafe { path_fix_case(name.as_mut_ptr()) }
+/// nvim's `path_fix_case()` where names are found whatever their case is: `name` as the directory has it.
+pub(crate) fn reovim_buffer_fix_filename_case(name: std::ffi::CString) -> std::ffi::CString {
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(fixed) = crate::paths::identity::fix_case(&name) {
+        return fixed;
     }
+    name
 }
 pub(crate) use buf_check_timestamp as reovim_buffer_check_timestamp;
 pub(crate) use keymap_init as reovim_buffer_keymap_init;
@@ -351,16 +330,8 @@ pub(crate) fn reovim_write_busy_message(
     live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
     name: &core::ffi::CStr,
 ) {
-    // SAFETY: `live_buf` is a live `buf_T` and `name` is a valid NUL-terminated C string.
-    unsafe {
-        crate::upcalls_l2::reovim_upcall_l2_filemess(
-            live_buf.as_ptr(),
-            name.as_ptr().cast(),
-            c"".as_ptr().cast(),
-        )
-    }
+    crate::fileio::messages::message(Some(live_buf), Some(name), c"");
 }
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_need_conversion as reovim_write_need_conversion;
 
 // The functions eval/window.c exported, bound to this host.
 
@@ -398,27 +369,20 @@ pub use crate::allocation::{xfree, xrealloc};
 pub use crate::autocmd::retired::{
     aubuflocal_remove, block_autocmds, event_ignored, unblock_autocmds,
 };
-#[cfg(windows)]
-use crate::filesystem::windows_links::os_resolve_shortcut;
 pub use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::paths::file_search::grab_file_name;
 use crate::paths::file_search::reovim_file_search_cd_event as do_autocmd_dirchanged;
-pub use crate::paths::retired::entry_fix_fname as fix_fname;
-pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as has_folding;
 pub use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
-    reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat,
     reovim_upcall_l2_shorten_fnames as shorten_fnames,
     reovim_upcall_l2_time_differs as time_differs,
 };
 pub(crate) use crate::upcalls_l2::{
     reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff,
     reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff,
-    reovim_upcall_l2_get_fio_flags as get_fio_flags, reovim_upcall_l2_modname as modname,
-    reovim_upcall_l2_vim_rename as vim_rename, reovim_upcall_l2_vim_tempname as vim_tempname,
 };
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover;
 pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
@@ -447,7 +411,6 @@ pub use crate::upcalls_l6_screen::{
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
 pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
-use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;
 pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer as reovim_api_indirect_reovim_window_create_preview_buffer,
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float as reovim_api_indirect_reovim_window_find_for_float,

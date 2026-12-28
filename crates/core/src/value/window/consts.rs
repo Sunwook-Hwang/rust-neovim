@@ -699,8 +699,6 @@ pub const BUFFER_BINARY: usize = 10136;
 pub const BUFFER_NOEOL_LINE: usize = 11100;
 /// `offsetof(buf_T,b_vars)`
 pub const BUFFER_VARS: usize = 11160;
-/// `offsetof(buf_T,changedtick_di.di_tv)`
-pub const BUFFER_TICK_VALUE: usize = 216;
 /// `offsetof(buf_T,b_p_ar)`
 pub const CLEANUP_B_P_AR: usize = 10848;
 /// `offsetof(buf_T,b_start_fenc)`

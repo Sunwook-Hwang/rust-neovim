@@ -1,7 +1,7 @@
 //! Swap-file lifecycle and portable header fields compose the Rust block tree.
 use super::{selection::select_swap, *};
+use crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail;
 use crate::value::abi_types::VIM_VERSION;
-use crate::{allocation::reovim_xstrdup, upcalls_l5_input::reovim_upcall_l5i_os_char_avail};
 use core::ffi::CStr;
 use memfile::{BlockNr, Dirty, MemFile, MemFileId, OpenMode, SwapError, SwapNames};
 use reovim_base::buffer_store::BufferNumber;
@@ -37,7 +37,7 @@ fn copy_cstr_truncated(dst: &mut [u8], src: &[u8]) {
 }
 
 #[inline]
-fn replace_pathseps_with_percent(bytes: &mut [u8]) {
+pub(crate) fn replace_pathseps_with_percent(bytes: &mut [u8]) {
     let len = nul_terminated_prefix(bytes).len();
     let mut i = 0;
     while i < len {
@@ -253,8 +253,7 @@ pub(crate) fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateK
 }
 
 fn fileformat(buf_ref: LiveBuffer<'_>) -> i32 {
-    // SAFETY: `buf_ref` is a live buffer.
-    unsafe { crate::options::option_retired::c_get_fileformat(buf_ref.as_ptr()) }
+    reovim_base::typed_refs::buffer_file_format(Some(buf_ref)) as i32
 }
 
 /// Block 0 of a buffer that is being opened.
@@ -832,30 +831,6 @@ pub fn reovim_storage_goto_byte(count: i32) {
     crate::value::window::host::check_cursor_live(win_mut.as_ref());
     super::native::mb_adjust_cursor();
 }
-/// # Safety
-/// Directory end is a writable trailing separator; path callbacks allocate owned terminated names.
-pub unsafe extern "C" fn reovim_storage_percent_name(
-    directory: *mut u8,
-    end: *mut u8,
-    name: *const u8,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated path pointers and writable `end` within `directory`.
-    unsafe {
-        let full = super::native::fix_fname(if name.is_null() {
-            c"".as_ptr().cast()
-        } else {
-            name
-        });
-        if full.is_null() {
-            return ptr::null_mut();
-        }
-        let mut copy = CStr::from_ptr(full.cast()).to_bytes_with_nul().to_vec();
-        reovim_xfree(full.cast());
-        replace_pathseps_with_percent(&mut copy);
-        *end.sub(1) = 0;
-        super::native::concat_fnames(directory, copy.as_mut_ptr(), true)
-    }
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileInDirectoryPlan<'a> {
     SamePath,
@@ -902,41 +877,15 @@ fn plan_file_in_directory<'a>(
     }
 }
 
-#[inline]
-fn to_nul_terminated(bytes: &[u8]) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(bytes.len() + 1);
-    buf.extend_from_slice(bytes);
-    buf.push(0);
-    buf
-}
-
-/// # Safety
-/// Filename and directory are valid NUL-terminated path strings.
-pub unsafe extern "C" fn reovim_storage_file_in_directory(
-    name: *mut u8,
-    directory: *mut u8,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated path strings on the main thread.
-    unsafe {
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let dir_bytes = CStr::from_ptr(directory.cast()).to_bytes();
-        match plan_file_in_directory(name_bytes, dir_bytes, reovim_base::paths::HOST_PATH_FLAGS) {
-            FileInDirectoryPlan::SamePath => reovim_xstrdup(name),
-            FileInDirectoryPlan::TwoComponents { dir, tail } => {
-                let dir_z = to_nul_terminated(dir);
-                let tail_z = to_nul_terminated(tail);
-                super::native::concat_fnames(dir_z.as_ptr(), tail_z.as_ptr(), true)
-            }
-            FileInDirectoryPlan::ThreeComponents { prefix, sub, tail } => {
-                let prefix_z = to_nul_terminated(prefix);
-                let sub_z = to_nul_terminated(sub);
-                let tail_z = to_nul_terminated(tail);
-                let temporary =
-                    super::native::concat_fnames(prefix_z.as_ptr(), sub_z.as_ptr(), true);
-                let result = super::native::concat_fnames(temporary, tail_z.as_ptr(), true);
-                reovim_xfree(temporary.cast());
-                result
-            }
+/// nvim's `get_file_in_dir()`: the file of the tail of `name` in `directory`: "." is the directory of
+/// `name`, and "./dir" is one below that.
+pub(crate) fn file_in_directory(name: &[u8], directory: &[u8]) -> Vec<u8> {
+    use crate::paths::native::concat;
+    match plan_file_in_directory(name, directory, reovim_base::paths::HOST_PATH_FLAGS) {
+        FileInDirectoryPlan::SamePath => name.to_vec(),
+        FileInDirectoryPlan::TwoComponents { dir, tail } => concat(dir, tail, true),
+        FileInDirectoryPlan::ThreeComponents { prefix, sub, tail } => {
+            concat(&concat(prefix, sub, true), tail, true)
         }
     }
 }
@@ -955,17 +904,19 @@ pub(super) fn reovim_storage_compare_inode(
     if ic != 0 && is != 0 {
         return ic != is;
     }
-    let current_ptr = current.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let swap_ptr = swap.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let mut c = [0u8; PATH_CAPACITY];
     let mut s = [0u8; PATH_CAPACITY];
-    // SAFETY: `current_ptr`/`swap_ptr` are null or NUL-terminated; `c`/`s` hold `PATH_CAPACITY` writable bytes.
-    let (rc, rs) = unsafe {
-        (
-            super::native::vim_FullName(current_ptr, c.as_mut_ptr(), PATH_CAPACITY, true),
-            super::native::vim_FullName(swap_ptr, s.as_mut_ptr(), PATH_CAPACITY, true),
-        )
+    let full = |name: Option<&CStr>, buf: &mut [u8]| {
+        name.map_or(0, |name| {
+            crate::paths::resolve::full_name_into(
+                name,
+                buf,
+                true,
+                reovim_base::paths::HOST_PATH_FLAGS,
+            )
+        })
     };
+    let (rc, rs) = (full(current, &mut c), full(swap, &mut s));
     if rc == 1 && rs == 1 {
         nul_terminated_prefix(&c) != nul_terminated_prefix(&s)
     } else if is == 0 && ic == 0 && rc == 0 && rs == 0 {

@@ -257,7 +257,15 @@ mod c6b {
     e!(safe reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
     e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), false));
     e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), true));
-    e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, i32::from(ev::charconvert(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast()), CStr::from_ptr(c.cast()), CStr::from_ptr(d.cast()))));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_charconvert(
+        from: &CStr,
+        to: &CStr,
+        input: &CStr,
+        output: &CStr,
+    ) -> B {
+        ev::charconvert(from, to, input, output)
+    }
     e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, ev::variable_text(CStr::from_ptr(a.cast())));
     e!(
         safe reovim_upcall_l4e_v_reset_options,
@@ -347,7 +355,15 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: &Tv) -> B {
         ex::check_str_or_nr_val(a)
     }
-    e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: crate::value::DictHandle, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a.ptr(), b, c, d));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
+        dict: &mut crate::value::Dict,
+        key: &CStr,
+        new: Option<&Tv>,
+        old: Option<&Tv>,
+    ) {
+        ex::tell_watchers(dict, key, new, old);
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_tv_get_lnum(a: &Tv) -> N {
         ex::tv_get_lnum(a)

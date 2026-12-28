@@ -100,13 +100,13 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 cur_b.write(bf::KEEP_FILETYPE, true);
             }
             let old_name = live_buf.read_cstr(bf::FNAME);
-            let status = super::read::reovim_fileio_read(
-                live_buf.text_ptr(bf::FULL_NAME),
-                live_buf.text_ptr(bf::FNAME),
+            let status = super::read::readfile(
+                live_buf.read_cstr(bf::FULL_NAME).as_deref(),
+                old_name.as_deref(),
                 0,
                 0,
                 i32::MAX,
-                (&raw mut ea).cast(),
+                Some(&ea),
                 flags,
                 reovim_base::option_values::shortmess(b'F'),
             );

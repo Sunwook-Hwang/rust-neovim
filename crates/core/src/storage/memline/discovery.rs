@@ -1,7 +1,8 @@
 //! Swap filename selection, symlink traversal and header metadata inspection.
 use super::{lifecycle, native, *};
 use crate::{
-    allocation,
+    fileio::names::{NameDirectory, modname_bytes},
+    paths::native::concat,
     value::{self, Dict},
 };
 use core::ffi::CStr;
@@ -98,89 +99,32 @@ pub(crate) fn resolve_symlink(name: &CStr) -> Option<CString> {
     native::symlink_error(name);
     None
 }
-/// [`resolve_symlink`] of an optional name, NUL-terminated for the swap name builders.
-fn symlink_target(name: Option<&CStr>) -> Option<Vec<u8>> {
-    name.and_then(resolve_symlink)
-        .map(CString::into_bytes_with_nul)
+/// nvim's `makeswapname()`: the swap file in `directory` for the file `name`, or for the file that it
+/// is a link to.
+pub(crate) fn swap_name(name: Option<&CStr>, directory: &NameDirectory<'_>) -> Option<CString> {
+    let target = name.and_then(resolve_symlink);
+    let name = target.as_deref().or(name);
+    let swap = if directory.has_full_names() {
+        let percent = directory.percent_name(name.unwrap_or_default());
+        modname_bytes(Some(&percent), b".swp", false)?
+    } else {
+        let file = modname_bytes(name.map(CStr::to_bytes), b".swp", directory.is_local())?;
+        lifecycle::file_in_directory(&file, directory.path())
+    };
+    CString::new(swap).ok()
 }
-/// # Safety
-/// Names and directory obey makeswapname's mutable path contracts.
-pub(crate) unsafe fn reovim_storage_make_swap(
-    name: *mut u8,
-    directory: *mut u8,
-) -> Option<CString> {
-    // SAFETY: Caller passes valid NUL-terminated `name` and `directory` buffers per `makeswapname`.
-    unsafe {
-        let mut target = symlink_target((!name.is_null()).then(|| CStr::from_ptr(name.cast())));
-        let resolved = target.as_mut().map_or(name, |target| target.as_mut_ptr());
-        let len = string_len(directory) as i32;
-        let end = directory.offset(len as isize);
-        let raw = if len > 1
-            && crate::paths::is_pathsep(i32::from(*end.sub(1)))
-            && *end.sub(1) == *end.sub(2)
-        {
-            let percent = lifecycle::reovim_storage_percent_name(directory, end, resolved);
-            let result = if percent.is_null() {
-                ptr::null_mut()
-            } else {
-                native::modname(percent, c".swp".as_ptr().cast(), false)
-            };
-            allocation::reovim_xfree(percent.cast());
-            result
-        } else {
-            let file = native::modname(
-                resolved,
-                c".swp".as_ptr().cast(),
-                *directory == b'.' && *directory.add(1) == 0,
-            );
-            let result = if file.is_null() {
-                ptr::null_mut()
-            } else {
-                lifecycle::reovim_storage_file_in_directory(file, directory)
-            };
-            allocation::reovim_xfree(file.cast());
-            result
-        };
-        let swap = (!raw.is_null()).then(|| CStr::from_ptr(raw.cast()).to_owned());
-        allocation::reovim_xfree(raw.cast());
-        swap
+/// nvim's `recov_file_names()`: the patterns for the swap files of `path`, in its own directory with
+/// a dot in front of the name too.
+fn recovery_patterns(path: &[u8], local: bool) -> Vec<Vec<u8>> {
+    let plain = [path, b".sw?"].concat();
+    if !local {
+        return vec![plain];
     }
-}
-/// # Safety
-/// Output has two pointer slots; path is terminated. Returned names belong to Native.
-pub unsafe extern "C" fn reovim_storage_recovery_names(
-    names: *mut *mut u8,
-    path: *mut u8,
-    dot: bool,
-) -> i32 {
-    // SAFETY: Caller provides at least two pointer slots in `names` and a NUL-terminated `path`.
-    unsafe {
-        let mut count = 0;
-        if dot {
-            *names = native::modname(path, c".sw?".as_ptr().cast(), true);
-            if (*names).is_null() {
-                return 0;
-            }
-            count = 1;
-        }
-        *names.add(count) =
-            crate::paths::retired::entry_concat_fnames(path, c".sw?".as_ptr().cast(), false);
-        if count > 0 {
-            let mut previous = *names.add(count - 1);
-            let delta =
-                (string_len(previous) as i32).wrapping_sub(string_len(*names.add(count)) as i32);
-            if delta > 0 {
-                previous = previous.add(delta as usize);
-            }
-            if CStr::from_ptr(previous.cast()) != CStr::from_ptr((*names.add(count)).cast()) {
-                count += 1;
-            } else {
-                allocation::reovim_xfree((*names.add(count)).cast());
-            }
-        } else {
-            count += 1;
-        }
-        count as i32
+    match modname_bytes(Some(path), b".sw?", true) {
+        None => Vec::new(),
+        // The name can have been made a full one.
+        Some(dotted) if dotted.ends_with(&plain) => vec![dotted],
+        Some(dotted) => vec![dotted, plain],
     }
 }
 /// # Safety
@@ -251,136 +195,103 @@ pub(crate) fn reovim_storage_find_recovery(
     ordinal: i32,
     chosen: &mut Option<CString>,
 ) -> i32 {
-    let mut target = symlink_target(filename);
-    let filename: *mut u8 =
-        filename.map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast());
-    let name = target
-        .as_mut()
-        .map_or(filename, |target| target.as_mut_ptr());
-    // SAFETY: `filename` is null or NUL-terminated; the lists of names are allocated and freed here.
-    unsafe {
-        reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-        if listing {
-            native::recovery_start();
-        }
-        let directory = reovim_base::option_values::DIRECTORY.read();
-        let dir_bytes = directory.to_bytes();
-        let mut directory_buf = vec![0u8; dir_bytes.len() + 1];
-        let mut rest = dir_bytes;
-        let mut total = 0;
-        while !rest.is_empty() {
-            let (length, mut consumed) =
-                reovim_base::text::copy_option_part_bytes(rest, b",", &mut directory_buf);
-            consumed += reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
-            rest = &rest[consumed..];
-            let directory = directory_buf.as_mut_ptr();
-            let mut names = [ptr::null_mut::<u8>(); 6];
-            let local = *directory == b'.' && *directory.add(1) == 0;
-            let count = if name.is_null() {
-                for (slot, pattern) in names.iter_mut().zip([c"*.sw?", c".*.sw?", c".sw?"]) {
-                    *slot = if local {
-                        allocation::reovim_xstrdup(pattern.as_ptr().cast())
-                    } else {
-                        crate::paths::retired::entry_concat_fnames(
-                            directory,
-                            pattern.as_ptr().cast(),
-                            true,
-                        )
-                    };
-                }
-                3
-            } else if local {
-                reovim_storage_recovery_names(names.as_mut_ptr(), name, true)
-            } else {
-                let end = directory.add(length);
-                let tail = if length > 1
-                    && crate::paths::is_pathsep(i32::from(*end.sub(1)))
-                    && *end.sub(1) == *end.sub(2)
-                {
-                    lifecycle::reovim_storage_percent_name(directory, end, name)
-                } else {
-                    crate::paths::retired::entry_concat_fnames(
-                        directory,
-                        crate::paths::retired::entry_path_tail(name),
-                        true,
-                    )
-                };
-                let count = reovim_storage_recovery_names(names.as_mut_ptr(), tail, false);
-                allocation::reovim_xfree(tail.cast());
-                count
-            };
-            let patterns: Vec<&CStr> = names[..count as usize]
-                .iter()
-                .map(|&name| CStr::from_ptr(name.cast()))
-                .collect();
-            let mut found = if patterns.is_empty() {
-                FoundNames::default()
-            } else {
-                crate::paths::native::expand_wildcards(&patterns, 50).unwrap_or_default()
-            };
-            if rest.is_empty() && total == 0 && found.is_empty() && !filename.is_null() {
-                let swap = native::modname(name, c".swp".as_ptr().cast(), true);
-                if !swap.is_null() {
-                    let swap_name = CStr::from_ptr(swap.cast());
-                    if crate::filesystem::os_path_exists(swap_name) {
-                        found.push(swap_name.to_bytes());
-                    }
-                    allocation::reovim_xfree(swap.cast());
-                }
-            }
-            // Comparing names allocates, so this is a copy.
-            let own = crate::value::window::host::curbuf_live().and_then(lifecycle::swap_file_name);
-            if let Some(own) = own
-                && list.is_none()
-            {
-                let own = own.as_ptr().cast_mut().cast();
-                let itself = found.names().position(|name| {
-                    native::path_full_compare(own, name.as_ptr().cast_mut().cast(), true, false) & 1
-                        != 0
-                });
-                if let Some(itself) = itself {
-                    found.arrange((0..found.len()).filter(|&other| other != itself));
-                }
-            }
-            let new = found.len() as i32;
-            if ordinal > 0 {
-                total += new;
-                if ordinal <= total {
-                    *chosen = found
-                        .get((ordinal - 1 + new - total) as usize)
-                        .map(CStr::to_owned);
-                    rest = &[];
-                }
-            } else if listing {
-                native::recovery_directory(CStr::from_ptr(directory.cast()), filename.is_null());
-                if !found.is_empty() {
-                    for name in found.names() {
-                        total += 1;
-                        native::recovery_file(total, name);
-                    }
-                } else {
-                    native::recovery_none();
-                }
-                native::ui_flush();
-            } else if let Some(list) = list.as_deref_mut() {
-                for file in found.names() {
-                    let name = crate::paths::retired::entry_concat_fnames(
-                        directory,
-                        file.as_ptr().cast(),
-                        true,
-                    );
-                    list.append_allocated_string(name);
-                }
-            } else {
-                total += new;
-            }
-            for name in names.iter().take(count as usize) {
-                allocation::reovim_xfree((*name).cast());
-            }
-        }
-        reovim_base::editor_globals::set_msg_ext_skip_flush(false);
-        total
+    let target = filename.and_then(resolve_symlink);
+    let name = target.as_deref().or(filename).map(CStr::to_bytes);
+    reovim_base::editor_globals::set_msg_ext_skip_flush(true);
+    if listing {
+        native::recovery_start();
     }
+    let option = reovim_base::option_values::DIRECTORY.read();
+    let mut parts = reovim_base::text::option_parts(option.to_bytes());
+    let mut total = 0;
+    while !parts.rest().is_empty() {
+        let part = parts.next().unwrap_or_default();
+        let directory = NameDirectory::new(&part);
+        // Without a name the directory is shown and used as it is in the option.
+        let path = match name {
+            Some(_) => directory.path(),
+            None => &part,
+        };
+        let patterns = match name {
+            None => [b"*.sw?".as_slice(), b".*.sw?", b".sw?"]
+                .map(|pattern| match directory.is_local() {
+                    true => pattern.to_vec(),
+                    false => concat(path, pattern, true),
+                })
+                .into(),
+            Some(name) if directory.is_local() => recovery_patterns(name, true),
+            Some(name) => {
+                let file = if directory.has_full_names() {
+                    directory.percent_name(target.as_deref().or(filename).unwrap_or_default())
+                } else {
+                    concat(path, crate::paths::native::path_tail_slice(name), true)
+                };
+                recovery_patterns(&file, false)
+            }
+        };
+        let patterns: Vec<CString> = patterns
+            .into_iter()
+            .filter_map(|pattern| CString::new(pattern).ok())
+            .collect();
+        let patterns: Vec<&CStr> = patterns.iter().map(CString::as_c_str).collect();
+        let mut found = if patterns.is_empty() {
+            FoundNames::default()
+        } else {
+            crate::paths::native::expand_wildcards(&patterns, 50).unwrap_or_default()
+        };
+        if parts.rest().is_empty()
+            && total == 0
+            && found.is_empty()
+            && filename.is_some()
+            && let Some(swap) = modname_bytes(name, b".swp", true)
+            && let Ok(swap) = CString::new(swap)
+            && crate::filesystem::os_path_exists(&swap)
+        {
+            found.push(swap.to_bytes());
+        }
+        // Comparing names allocates, so this is a copy.
+        let own = crate::value::window::host::curbuf_live().and_then(lifecycle::swap_file_name);
+        if let Some(own) = own
+            && list.is_none()
+        {
+            let itself = found.names().position(|name| {
+                crate::paths::native::full_compare(&own, name, true, false) & 1 != 0
+            });
+            if let Some(itself) = itself {
+                found.arrange((0..found.len()).filter(|&other| other != itself));
+            }
+        }
+        let new = found.len() as i32;
+        if ordinal > 0 {
+            total += new;
+            if ordinal <= total {
+                *chosen = found
+                    .get((ordinal - 1 + new - total) as usize)
+                    .map(CStr::to_owned);
+                break;
+            }
+        } else if listing {
+            let path = CString::new(path).unwrap_or_default();
+            native::recovery_directory(&path, filename.is_none());
+            if !found.is_empty() {
+                for name in found.names() {
+                    total += 1;
+                    native::recovery_file(total, name);
+                }
+            } else {
+                native::recovery_none();
+            }
+            native::ui_flush();
+        } else if let Some(list) = list.as_deref_mut() {
+            for file in found.names() {
+                list.append_bytes(&concat(path, file.to_bytes(), true));
+            }
+        } else {
+            total += new;
+        }
+    }
+    reovim_base::editor_globals::set_msg_ext_skip_flush(false);
+    total
 }
 
 #[cfg(test)]

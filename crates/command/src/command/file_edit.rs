@@ -258,8 +258,7 @@ pub fn do_ecmd(
                     current_mut().write(win::LOCKED, true);
                     lock(buffer, 1);
                     if old.names(Some(live_buffer())) {
-                        // SAFETY: `target` still counts a lock, so no autocommand could free it.
-                        unsafe { super::ex_cmds_retired::buf_copy_options(target.as_ptr(), id(5)) };
+                        crate::options::reovim_buf_copy_options(&mut target.to_mut(), id(5));
                     }
                     crate::storage::undo::reovim_undo_sync(false);
                     let action = if flags & 1 != 0

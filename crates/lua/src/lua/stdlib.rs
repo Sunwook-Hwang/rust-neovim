@@ -499,11 +499,11 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             return 0;
         }
         if watched {
-            value::expression::reovim_tv_dict_watcher_notify(
-                dict,
-                key,
-                ptr::null_mut(),
-                ptr::addr_of_mut!((*item).value),
+            value::expression::tell_watchers(
+                &mut *dict,
+                core::ffi::CStr::from_ptr(key.cast()),
+                None,
+                Some(&(*item).value),
             );
         }
         if let Some(mut gone) = (*dict).remove(key_slice) {
@@ -536,11 +536,11 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
                             );
                         }
                         if watched {
-                            value::expression::reovim_tv_dict_watcher_notify(
-                                dict,
-                                key,
-                                ptr::addr_of_mut!((*item).value),
-                                &mut old,
+                            value::expression::tell_watchers(
+                                &mut *dict,
+                                core::ffi::CStr::from_ptr(key.cast()),
+                                Some(&(*item).value),
+                                Some(&old),
                             );
                             old.clear();
                         }
@@ -555,11 +555,11 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             input.clone_into(&mut (*item).value);
         }
         if watched {
-            value::expression::reovim_tv_dict_watcher_notify(
-                dict,
-                key,
-                &mut input,
-                &mut old,
+            value::expression::tell_watchers(
+                &mut *dict,
+                core::ffi::CStr::from_ptr(key.cast()),
+                Some(&input),
+                Some(&old),
             );
             old.clear();
         }

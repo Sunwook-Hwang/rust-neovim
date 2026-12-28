@@ -3,6 +3,7 @@ use super::{
     discovery::{self, SwapExistsChoice},
     lifecycle, native, report, *,
 };
+use crate::fileio::names::NameDirectory;
 use core::ffi::CStr;
 use reovim_base::{
     buffer_store::BufferNumber,
@@ -163,13 +164,10 @@ pub fn select_swap(
     old: Option<&CStr>,
     found_directory: &mut bool,
 ) -> Option<CString> {
-    let mut directory_buf = parts.next().unwrap_or_default().into_owned();
-    directory_buf.push(0);
-    let file = buffer.get()?.text_ptr(buf::FNAME);
-    // SAFETY: `file` is null or the name of a live buffer, and nothing ran since it was read;
-    // `directory_buf` is writable and ends with a NUL.
+    let part = parts.next().unwrap_or_default().into_owned();
+    let directory = NameDirectory::new(&part);
     let mut candidate =
-        unsafe { discovery::reovim_storage_make_swap(file, directory_buf.as_mut_ptr()) }
+        discovery::swap_name(buffer.get()?.read_cstr(buf::FNAME).as_deref(), &directory)
             .filter(|name| !name.is_empty());
     let mut selected = None;
     while let Some(name) = candidate.take() {
@@ -202,11 +200,11 @@ pub fn select_swap(
         }
         candidate = CString::new(name).ok();
     }
-    let directory = CStr::from_bytes_until_nul(&directory_buf).unwrap_or_default();
-    if native::os_isdir(directory) {
+    let directory = CString::new(directory.path()).unwrap_or_default();
+    if native::os_isdir(&directory) {
         *found_directory = true;
     } else if !*found_directory && parts.rest().is_empty() {
-        native::make_directory(directory);
+        native::make_directory(&directory);
     }
     selected
 }

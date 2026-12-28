@@ -84,16 +84,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
     pub fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_patch(a: U, b: U, c: U);
-    pub fn reovim_upcall_l4e_v_charconvert(a: U, b: U, c: U, d: U) -> N;
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
-    pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
-        a: crate::value::DictHandle,
-        b: U,
-        c: *mut Tv,
-        d: *mut Tv,
-    );
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
@@ -409,6 +402,20 @@ unsafe extern "Rust" {
 unsafe extern "Rust" {
     /// The value of `text`, which must be one expression; `None` after an error.
     pub safe fn reovim_upcall_l4e_e_eval_expr(text: &core::ffi::CStr) -> Option<Tv>;
+    /// Tells the watchers of `dict` that `key` got the value `new`, or lost its value, which was `old`.
+    pub safe fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
+        dict: &mut crate::value::Dict,
+        key: &core::ffi::CStr,
+        new: Option<&Tv>,
+        old: Option<&Tv>,
+    );
+    /// Runs 'charconvert' to make `output` in the encoding `to` from the file `input` in `from`.
+    pub safe fn reovim_upcall_l4e_v_charconvert(
+        from: &core::ffi::CStr,
+        to: &core::ffi::CStr,
+        input: &core::ffi::CStr,
+        output: &core::ffi::CStr,
+    ) -> B;
     /// The value of the argument of `command`; `None` after an error.
     pub safe fn reovim_upcall_l4e_e_eval_argument(
         command: &mut crate::value::ex_command::ExCommand<'_>,
@@ -729,6 +736,23 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_p_var_redir_str(_: &[u8]) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
+        _: &mut crate::value::Dict,
+        _: &core::ffi::CStr,
+        _: Option<&Tv>,
+        _: Option<&Tv>,
+    ) {
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_charconvert(
+        _: &core::ffi::CStr,
+        _: &core::ffi::CStr,
+        _: &core::ffi::CStr,
+        _: &core::ffi::CStr,
+    ) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_with_cleanup(call: &mut dyn FnMut()) {
         call();
     }
@@ -823,13 +847,11 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
         reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
-        reovim_upcall_l4e_e_tv_dict_watcher_notify(crate::value::DictHandle, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
-        reovim_upcall_l4e_v_charconvert(U, U, U, U) -> N;
         reovim_upcall_l4e_v_diff(U, U, U);
         reovim_upcall_l4e_v_get_nr(N) -> i64;
         reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;

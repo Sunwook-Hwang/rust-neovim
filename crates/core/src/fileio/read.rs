@@ -27,7 +27,7 @@ pub(super) struct Reader {
     pub(super) short: *mut u8,
     /// Where the caller has the names. Only to be compared: the prompt about a swap file and the
     /// autocommands can free them, the names to use are copies.
-    given: [*mut u8; 2],
+    given: [*const u8; 2],
     pub(super) silent: bool,
     pub(super) saved_scroll: i32,
     pub(super) kind: FileInputKind,
@@ -125,8 +125,8 @@ impl Reader {
                 buffer: BufferNumber::of_opt(current),
                 full,
                 short,
-                uses_full: self.given.contains(&full),
-                uses_short: self.given.contains(&short),
+                uses_full: self.given.contains(&full.cast_const()),
+                uses_short: self.given.contains(&short.cast_const()),
             };
             reovim_base::editor_globals::set_ex_no_reprint(true);
             reovim_base::editor_globals::set_need_fileinfo(false);
@@ -474,62 +474,61 @@ impl Reader {
         }
     }
 }
-pub unsafe extern "C-unwind" fn reovim_fileio_read(
-    name: *mut u8,
-    short: *mut u8,
+/// Reads the lines `skip` to `skip + count` of the file `name`, or of standard input or a buffer as
+/// `flags` say, below line `from` of the current buffer; 1 when that is done. `short` is the name to
+/// show. Either name may be a field of the buffer itself: the autocommands may change those.
+pub fn readfile(
+    name: Option<&CStr>,
+    short: Option<&CStr>,
     from: i32,
     skip: i32,
     count: i32,
-    cmd: *mut Exarg,
+    cmd: Option<&Exarg>,
     flags: i32,
     silent: bool,
 ) -> i32 {
-    unsafe {
-        let given = [name, short];
-        let copies =
-            given.map(|name| (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned()));
-        let [name, short] = copies.each_ref().map(|copy| {
-            copy.as_ref()
-                .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
-        });
-        let i = Input {
-            name,
-            cmd: cmd.cast(),
-            forced: cmd
-                .as_ref()
-                .map_or_else(ForcedReading::default, |cmd| ForcedReading {
-                    bad_char: cmd.bad_char,
-                    format: cmd.force_ff,
-                    encoding: cmd.forced_encoding().map(CStr::to_owned),
-                }),
-            from,
-            skip,
-            count,
-            flags,
-            fd: retired::stdin_fd().max(0),
-            lines_before: 0,
-            formats: Formats {
-                unix: 0,
-                dos: 0,
-                mac: 0,
-            },
-            set_options: flags & 9 != 0 || (!cmd.is_null() && (*cmd).read_edit != 0),
-        };
-        let mut r = Reader {
-            i,
-            short,
-            given,
-            silent,
-            saved_scroll: reovim_base::editor_globals::msg_scroll(),
-            kind: FileInputKind::Regular,
-            was_empty: false,
-        };
-        if let Err(status) = r.prepare() {
-            return r.end(status);
-        }
-        let out = Stream::new(&mut r.i).run();
-        r.finish(out)
+    let given = [name, short];
+    let copies = given.map(|name| name.map(CStr::to_owned));
+    let given = given.map(|name| name.map_or(ptr::null(), |name| name.as_ptr().cast()));
+    let [name, short] = copies.each_ref().map(|copy| {
+        copy.as_ref()
+            .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+    });
+    let i = Input {
+        name,
+        cmd: cmd.map_or(ptr::null_mut(), |cmd| ptr::from_ref(cmd).cast_mut().cast()),
+        forced: cmd.map_or_else(ForcedReading::default, |cmd| ForcedReading {
+            bad_char: cmd.bad_char,
+            format: cmd.force_ff,
+            encoding: cmd.forced_encoding().map(CStr::to_owned),
+        }),
+        from,
+        skip,
+        count,
+        flags,
+        fd: retired::stdin_fd().max(0),
+        lines_before: 0,
+        formats: Formats {
+            unix: 0,
+            dos: 0,
+            mac: 0,
+        },
+        set_options: flags & 9 != 0 || cmd.is_some_and(|cmd| cmd.read_edit != 0),
+    };
+    let mut r = Reader {
+        i,
+        short,
+        given,
+        silent,
+        saved_scroll: reovim_base::editor_globals::msg_scroll(),
+        kind: FileInputKind::Regular,
+        was_empty: false,
+    };
+    if let Err(status) = r.prepare() {
+        return r.end(status);
     }
+    // SAFETY: the name in `r.i` is null or in `copies`, and its command is null or lent by the caller; both
+    // are there until this function returns. The buffer is the current one after `prepare`.
+    let out = unsafe { Stream::new(&mut r.i) }.run();
+    r.finish(out)
 }
-
-pub use reovim_fileio_read as readfile;

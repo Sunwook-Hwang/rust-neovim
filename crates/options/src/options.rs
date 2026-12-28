@@ -4824,7 +4824,12 @@ fn copy_buffer_tabstops(buffer: &mut LiveBufferMut<'_>) {
     };
     drop(buffer.replace(buf::TABSTOPS, columns.unwrap_or_default()));
 }
-export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
+/// `buf_copy_options()`: gives `buffer` the values that the global options have for new buffers.
+pub fn reovim_buf_copy_options(buffer: &mut LiveBufferMut<'_>, flags: i32) {
+    // SAFETY: the buffer is live, and its fields are what the table of buffer options says.
+    unsafe { copy_options_to(buffer.as_ptr(), flags) }
+}
+export!(copy_options_to, (buffer:*mut c_void,flags:i32) -> (), {
 
     let mut did_keyword = false;
     if reovim_base::option_values::CPOPTIONS.is_initialized() {

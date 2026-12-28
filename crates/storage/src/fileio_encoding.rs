@@ -1,5 +1,5 @@
 //! Input encoding selection and Unicode byte-order marks.
-use crate::upcalls::{reovim_upcall_l2_fileio_enc_canon_props, reovim_upcall_l3_enc_canonize};
+use crate::upcalls::reovim_upcall_l3_enc_canonize;
 use core::ffi::CStr;
 
 pub const LATIN1: i32 = 1;
@@ -54,32 +54,23 @@ pub(crate) fn detect_bom(prefix: &[u8], flags: i32) -> (Option<&'static CStr>, i
     }
 }
 
-pub unsafe extern "C" fn reovim_fileio_encoding_flags(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name; upcalls return valid C strings/props.
-    let props = unsafe {
-        if *name == 0 {
-            reovim_upcall_l2_fileio_enc_canon_props(
-                reovim_base::option_values::ENCODING.read().as_ptr().cast(),
-            )
-        } else {
-            reovim_upcall_l2_fileio_enc_canon_props(name)
-        }
+/// nvim's `get_fio_flags()`: how the encoding `name` is read and written; the one of 'encoding' when
+/// it is empty.
+pub fn encoding_flags(name: &CStr) -> i32 {
+    let props = if name.is_empty() {
+        reovim_base::encoding::props(reovim_base::option_values::ENCODING.read().to_bytes())
+    } else {
+        reovim_base::encoding::props(name.to_bytes())
     };
     encoding_flags_from_props(props)
 }
 
-pub unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8) -> bool {
-    let enc = reovim_base::option_values::ENCODING.read(); // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    let (enc_flags, flags) = unsafe {
-        if *name == 0 || CStr::from_ptr(name.cast()) == &*enc {
-            return false;
-        }
-        (
-            reovim_fileio_encoding_flags(enc.as_ptr().cast()),
-            reovim_fileio_encoding_flags(name),
-        )
-    };
-    conversion_needed(enc_flags, flags)
+/// nvim's `need_conversion()`: whether a file in the encoding `name` is not read as it is.
+pub fn need_conversion(name: &CStr) -> bool {
+    let enc = reovim_base::option_values::ENCODING.read();
+    !name.is_empty()
+        && name != &*enc
+        && conversion_needed(encoding_flags(&enc), encoding_flags(name))
 }
 
 /// Splits the next comma-separated encoding prefix from `bytes`, returning

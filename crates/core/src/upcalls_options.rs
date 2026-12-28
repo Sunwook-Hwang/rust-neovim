@@ -20,7 +20,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index: i32);
     pub fn reovim_upcall_opt_lc_reovim_set_iminsert_global(buffer: *mut c_void);
     pub safe fn reovim_upcall_opt_lc_set_init_tablocal();
-    pub fn reovim_upcall_opt_or_c_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
     pub safe fn reovim_upcall_opt_didset_window_options(
         window: &mut LiveWindowMut<'_>,
@@ -36,7 +35,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_set_init_1(clean: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_2(headless: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_3();
-    pub fn reovim_upcall_opt_reovim_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
     pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
     pub safe fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8;
@@ -119,6 +117,11 @@ unsafe extern "C-unwind" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Gives `buffer` the values that the global options have for new buffers.
+    pub safe fn reovim_upcall_opt_reovim_buf_copy_options(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        flags: i32,
+    );
     /// Whether option `index` got its value from a modeline or in the sandbox.
     pub safe fn reovim_upcall_opt_was_set_insecurely(
         window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
@@ -214,7 +217,7 @@ mod link_test_stubs_split {
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
         reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;
-        reovim_upcall_opt_reovim_buf_copy_options(*mut c_void, i32, *const c_void);
+        reovim_upcall_opt_reovim_buf_copy_options(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32);
         reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
         reovim_upcall_opt_didset_window_options(&mut LiveWindowMut<'_>, bool);
         reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);

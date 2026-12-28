@@ -1,6 +1,6 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{PathPattern, reovim_upcall_l2_path_pattern};
-use core::{ffi::CStr, ptr, slice};
+use core::{ffi::CStr, ptr};
 use reovim_base::{
     allocation::reovim_xstrdup,
     paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
@@ -234,108 +234,100 @@ fn tail_cstr(path: Option<&CStr>) -> &CStr {
         .expect("subslice of CStr with trailing NUL is a valid CStr")
 }
 
-/// # Safety
-/// Caller passes valid NUL-terminated option list, optional file paths, and writable `scratch[..cap]`.
-pub unsafe fn matches_list(
-    list: *mut u8,
-    short: *mut u8,
-    full: *mut u8,
-    scratch: *mut u8,
-    cap: usize,
-) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated option list, optional file paths, and writable `scratch[..cap]`.
-    unsafe {
-        let short = (!short.is_null()).then(|| CStr::from_ptr(short.cast()));
-        let full = (!full.is_null()).then(|| CStr::from_ptr(full.cast()));
-        let tail = tail_cstr(short);
-        let key = CStr::from_ptr(list.cast()).to_bytes();
-        let scratch_buf = if cap == 0 {
-            &mut []
-        } else {
-            slice::from_raw_parts_mut(scratch, cap)
+/// nvim's `match_file_list()`: whether an item of the option value `list` matches the file with the
+/// names `short` and `full`.
+pub fn matches_list(list: &CStr, short: Option<&CStr>, full: Option<&CStr>) -> bool {
+    let tail = tail_cstr(short);
+    let key = list.to_bytes();
+    let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
+    FILEPAT_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.retain(|e| !e.single_call);
+        let pos = match cache
+            .iter()
+            .position(|e| e.key == key && e.compile_opts == compile_opts)
+        {
+            Some(pos) => pos,
+            None => {
+                if cache.len() >= FILEPAT_CACHE_SLOTS {
+                    cache.remove(0);
+                }
+                cache.push(FilePatList {
+                    key: key.to_vec(),
+                    compile_opts,
+                    progs: Vec::new(),
+                    pending: 0,
+                    failed: false,
+                    single_call: false,
+                });
+                cache.len() - 1
+            }
         };
-        let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
-        FILEPAT_CACHE.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            cache.retain(|e| !e.single_call);
-            let pos = match cache
-                .iter()
-                .position(|e| e.key == key && e.compile_opts == compile_opts)
-            {
-                Some(pos) => pos,
-                None => {
-                    if cache.len() >= FILEPAT_CACHE_SLOTS {
-                        cache.remove(0);
-                    }
-                    cache.push(FilePatList {
-                        key: key.to_vec(),
-                        compile_opts,
-                        progs: Vec::new(),
-                        pending: 0,
-                        failed: false,
-                        single_call: false,
-                    });
-                    cache.len() - 1
+        let entry = &mut cache[pos];
+        for compiled in &mut entry.progs {
+            let (hit, replaced) = compiled.matches(full, short, tail);
+            entry.single_call |= replaced;
+            if hit {
+                return true;
+            }
+        }
+        // Parts past the compiled prefix run in order like upstream `match_file_list`:
+        // stop at the first match, and once a part fails, never cache it or anything
+        // after it, so its error is raised again on every call.
+        let mut offset = entry.pending;
+        let mut scratch = vec![
+            0;
+            if offset < key.len() {
+                reovim_base::paths::MAXPATHL
+            } else {
+                0
+            }
+        ];
+        while let Some((part_len, next_offset)) = next_option_part(key, offset, &mut scratch) {
+            let Some((mut pat, has_dirs)) = translate_or_report(
+                &scratch[..part_len],
+                part_len,
+                false,
+                is_fname_char,
+                reovim_base::upcalls::emsg_cstr,
+            ) else {
+                if !entry.failed {
+                    entry.failed = true;
+                    entry.pending = offset;
+                }
+                return false;
+            };
+            pat.push(0);
+            let compiled = CStr::from_bytes_until_nul(&pat)
+                .ok()
+                .and_then(|pat| reovim_upcall_l2_path_pattern(pat, 1))
+                .map(|prog| CompiledProg {
+                    prog,
+                    dirs: has_dirs,
+                });
+            let hit = if entry.failed {
+                compiled.is_some_and(|mut compiled| compiled.matches(full, short, tail).0)
+            } else {
+                entry.single_call |= reovim_base::globals_retired::regex_program_embeds_state();
+                if let Some(mut compiled) = compiled {
+                    entry.pending = next_offset;
+                    let (hit, replaced) = compiled.matches(full, short, tail);
+                    entry.progs.push(compiled);
+                    entry.single_call |= replaced;
+                    hit
+                } else {
+                    entry.failed = true;
+                    entry.pending = offset;
+                    false
                 }
             };
-            let entry = &mut cache[pos];
-            for compiled in &mut entry.progs {
-                let (hit, replaced) = compiled.matches(full, short, tail);
-                entry.single_call |= replaced;
-                if hit {
-                    return true;
-                }
+            offset = next_offset;
+            if hit {
+                return true;
             }
-            // Parts past the compiled prefix run in order like upstream `match_file_list`:
-            // stop at the first match, and once a part fails, never cache it or anything
-            // after it, so its error is raised again on every call.
-            let mut offset = entry.pending;
-            while let Some((part_len, next_offset)) = next_option_part(key, offset, scratch_buf) {
-                let Some((mut pat, has_dirs)) = translate_or_report(
-                    &scratch_buf[..part_len],
-                    part_len,
-                    false,
-                    is_fname_char,
-                    reovim_base::upcalls::emsg_cstr,
-                ) else {
-                    if !entry.failed {
-                        entry.failed = true;
-                        entry.pending = offset;
-                    }
-                    return false;
-                };
-                pat.push(0);
-                let compiled = CStr::from_bytes_until_nul(&pat)
-                    .ok()
-                    .and_then(|pat| reovim_upcall_l2_path_pattern(pat, 1))
-                    .map(|prog| CompiledProg {
-                        prog,
-                        dirs: has_dirs,
-                    });
-                let hit = if entry.failed {
-                    compiled.is_some_and(|mut compiled| compiled.matches(full, short, tail).0)
-                } else {
-                    entry.single_call |= reovim_base::globals_retired::regex_program_embeds_state();
-                    if let Some(mut compiled) = compiled {
-                        entry.pending = next_offset;
-                        let (hit, replaced) = compiled.matches(full, short, tail);
-                        entry.progs.push(compiled);
-                        entry.single_call |= replaced;
-                        hit
-                    } else {
-                        entry.failed = true;
-                        entry.pending = offset;
-                        false
-                    }
-                };
-                offset = next_offset;
-                if hit {
-                    return true;
-                }
-            }
-            false
-        })
-    }
+        }
+        false
+    })
 }
 
 struct CompiledProg {

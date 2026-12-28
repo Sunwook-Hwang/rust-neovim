@@ -177,6 +177,11 @@ pub struct CharBounds {
     pub begin_off: i8,
     pub end_off: i8,
 }
+/// `utf_cp_bounds()`: where the character that has the byte at `offset` begins and ends, both counted from
+/// that byte.
+pub fn cp_bounds(bytes: &[u8], offset: usize) -> CharBounds {
+    cp_bounds_bytes(bytes, offset, bytes.len() - offset)
+}
 #[inline]
 fn cp_bounds_bytes(bytes: &[u8], offset: usize, size: usize) -> CharBounds {
     let invalid = CharBounds {

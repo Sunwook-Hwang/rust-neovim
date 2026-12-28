@@ -17,10 +17,6 @@ macro_rules! check_upcall_l2s {
 }
 
 check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_init_tick,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_buffer_reset_title,
     unsafe extern "C-unwind" fn()
 );
@@ -29,16 +25,8 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_next_number,
-    unsafe extern "C-unwind" fn() -> *mut i32
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_buffer_check_current,
     unsafe extern "C-unwind" fn()
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_last_title_value,
-    unsafe extern "C-unwind" fn(bool) -> *mut *mut u8
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buflist_findnr,
@@ -167,18 +155,6 @@ check_upcall_l2s!(
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_update_header,
     extern "C-unwind" fn(&mut LiveBufferMut<'_>, i32)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_storage_preserve,
-    unsafe extern "C-unwind" fn(*mut c_void, bool)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_storage_percent_name,
-    unsafe extern "C-unwind" fn(*mut u8, *mut u8, *const u8) -> *mut u8
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_storage_file_in_directory,
-    unsafe extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_close_all,

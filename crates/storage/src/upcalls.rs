@@ -163,7 +163,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_ml_open_buffer() -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
         buf: *const c_void,

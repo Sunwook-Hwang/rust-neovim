@@ -1,5 +1,5 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
-use super::{encoding, names, patterns, read, reload};
+use super::{encoding, names, patterns, reload};
 use crate::{
     filesystem::{Stat, operations::reovim_os_rename as os_rename},
     startup::globals_retired,
@@ -611,9 +611,7 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
 pub use super::timestamps::check as c_check_timestamps;
 pub use patterns::translate as c_file_pat_to_reg_pat;
 
-pub use super::names::modname as c_modname;
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
-pub use read::reovim_fileio_read as c_readfile;
 /// Sets 'fileencoding' to the encoding that `++enc` gave to `command`, if any.
 pub fn c_set_forced_fenc(command: &Exarg) {
     encoding::reovim_fileio_set_encoding(command, K_OPT_FILEENCODING);
@@ -731,11 +729,6 @@ pub(crate) fn vim_rename_cstr(
     0
 }
 
-pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `from` and `to` pointers.
-    let (from, to) = unsafe { (CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) };
-    if rename(from, to) { 0 } else { -1 }
-}
 /// `vim_rename()`: moves the file `from` to `to`, by a copy when they are not on one file system.
 pub fn rename(from: &CStr, to: &CStr) -> bool {
     let same_fname = crate::paths::native::same_name(from, to);

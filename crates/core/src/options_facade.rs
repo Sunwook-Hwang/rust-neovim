@@ -143,7 +143,6 @@ pub mod strings {
 pub mod option_retired {
     use super::*;
     pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as c_get_ve_flags;
-    pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;

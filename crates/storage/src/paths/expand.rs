@@ -81,20 +81,10 @@ pub fn expand_wildcards(patterns: &[&CStr], expand: i32, platform: u32) -> Optio
     }
     let wildignore = reovim_base::option_values::WILDIGNORE.read();
     if !wildignore.is_empty() {
-        let mut scratch = vec![0u8; MAXPATHL];
         found.retain(|name| {
-            let mut full = save_full_name_bytes(name, false, platform);
-            // SAFETY: the option, the name and its full form end with a NUL and are only read;
-            // `scratch` has the given size.
-            unsafe {
-                !crate::fileio_patterns::matches_list(
-                    wildignore.as_ptr().cast_mut().cast(),
-                    name.as_ptr().cast_mut().cast(),
-                    full.as_mut_ptr(),
-                    scratch.as_mut_ptr(),
-                    MAXPATHL,
-                )
-            }
+            let full = save_full_name_bytes(name, false, platform);
+            let full = CStr::from_bytes_with_nul(&full).expect("one NUL ends the name");
+            !crate::fileio_patterns::matches_list(&wildignore, Some(name), Some(full))
         });
     }
     if found.len() > 1 && !reovim_base::editor_globals::got_int() {

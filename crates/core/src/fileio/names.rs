@@ -1,13 +1,12 @@
 //! Shortening live buffer names and constructing alternate names for backups.
 use super::retired;
 use crate::{
-    allocation::reovim_xmalloc,
     paths::{HOST_PATH_FLAGS, is_absolute_bytes, with_url_bytes},
     storage::memline::lines_mut,
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::typed_refs::LiveBuffer;
 
 fn is_dev_fd_bytes(path: &[u8]) -> bool {
@@ -133,18 +132,54 @@ pub fn modname_bytes(name: Option<&[u8]>, ext: &[u8], prepend: bool) -> Option<V
     ))
 }
 
-pub unsafe extern "C" fn modname(name: *const u8, extension: *const u8, prepend: bool) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `extension` and nullable `name` pointer.
-    unsafe {
-        let name = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_bytes());
-        let ext = CStr::from_ptr(extension.cast()).to_bytes();
-        let Some(result) = modname_bytes(name, ext, prepend) else {
-            return ptr::null_mut();
-        };
-        let buf = reovim_xmalloc(result.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(result.as_ptr(), buf, result.len());
-        *buf.add(result.len()) = 0;
-        buf
+/// A directory of 'directory' or 'backupdir' in which files get names that are made from the name of
+/// an edited file.
+pub struct NameDirectory<'a> {
+    path: &'a [u8],
+    full_names: bool,
+}
+
+impl<'a> NameDirectory<'a> {
+    /// `part` is an item of the option. When it ends with two separators, the files in it have the
+    /// full name of the edited file, with "%" for every separator.
+    pub fn new(part: &'a [u8]) -> Self {
+        match part {
+            [path @ .., before, last]
+                if before == last
+                    && crate::paths::native::is_after_pathsep_slice(part, part.len()) =>
+            {
+                Self {
+                    path: &part[..path.len() + 1],
+                    full_names: true,
+                }
+            }
+            _ => Self {
+                path: part,
+                full_names: false,
+            },
+        }
+    }
+
+    /// The directory, with one separator at its end when it has two.
+    pub fn path(&self) -> &'a [u8] {
+        self.path
+    }
+
+    /// Whether this is the directory of the edited file.
+    pub fn is_local(&self) -> bool {
+        self.path == b"."
+    }
+
+    pub fn has_full_names(&self) -> bool {
+        self.full_names
+    }
+
+    /// nvim's `make_percent_swname()`: the full name of `name`, with "%" for its separators, in this
+    /// directory.
+    pub fn percent_name(&self, name: &CStr) -> Vec<u8> {
+        let mut full = crate::paths::native::fix_name_text(name).into_bytes();
+        crate::storage::memline::lifecycle::replace_pathseps_with_percent(&mut full);
+        crate::paths::native::concat(self.path, &full, true)
     }
 }
 

@@ -332,12 +332,12 @@ fn reovim_do_filter(
             if output {
                 if !otmp.is_null() {
                     if super::ex_cmds_retired::readfile(
-                        otmp,
-                        ptr::null_mut(),
+                        Some(CStr::from_ptr(otmp.cast())),
+                        None,
                         last,
                         0,
                         i32::MAX,
-                        e.as_mut_ptr(),
+                        Some(e),
                         id(8),
                         false,
                     ) != 1

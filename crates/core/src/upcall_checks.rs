@@ -271,10 +271,6 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*const c_void) -> i32 =
         reovim_storage::upcalls::reovim_upcall_opt_reovim_get_fileformat;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_fileio_enc_canon_props;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_fileio_enc_canon_props;
     let _: unsafe extern "C-unwind" fn(*const c_void, *const c_void) -> i32 =
         reovim_storage::upcalls::reovim_upcall_opt_reovim_get_fileformat_force;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =

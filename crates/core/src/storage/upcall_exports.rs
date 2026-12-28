@@ -36,20 +36,17 @@ macro_rules! upcall_export {
 }
 
 // --- buffer & buffer_retired ---
-upcall_export!(reovim_upcall_l2s_buffer_init_tick, (b: *mut c_void), super::buffer::reovim_storage_buffer_init_tick(b));
 upcall_export!(
     safe reovim_upcall_l2s_buffer_reset_title,
     (),
     super::buffer::reovim_buffer_reset_title()
 );
 upcall_export!(reovim_upcall_l2s_buffer_empty, (b: *mut c_void) -> bool, super::buffer::buf_is_empty(b));
-upcall_export!(safe reovim_upcall_l2s_buffer_next_number, () -> *mut i32, super::buffer_retired::reovim_buffer_next_number());
 upcall_export!(
     safe reovim_upcall_l2s_buffer_check_current,
     (),
     super::buffer_retired::reovim_buffer_check_current()
 );
-upcall_export!(safe reovim_upcall_l2s_buffer_last_title_value, (icon: bool) -> *mut *mut u8, super::buffer_retired::reovim_buffer_last_title_value(icon));
 upcall_export!(safe reovim_upcall_l2s_buflist_findnr, (number: i32) -> *mut c_void, super::buffer_retired::buflist_findnr(number));
 upcall_export!(safe reovim_upcall_l2s_do_modelines, (flags: i32), super::buffer_retired::do_modelines(flags));
 #[unsafe(no_mangle)]
@@ -169,15 +166,6 @@ upcall_export!(safe reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super
 upcall_export!(safe reovim_upcall_l2s_storage_set_name, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_name(b));
 upcall_export!(safe reovim_upcall_l2s_storage_close, (b: &mut LiveBufferMut<'_>, delete: bool), super::memline::lifecycle::close(b, delete));
 upcall_export!(safe reovim_upcall_l2s_storage_update_header, (b: &mut LiveBufferMut<'_>, what: i32), super::memline::lifecycle::update_header(b, super::memline::lifecycle::HeaderUpdateKind::from_raw(what)));
-upcall_export!(
-    reovim_upcall_l2s_storage_preserve,
-    (b: *mut c_void, fsync: bool),
-    if let Some(mut live) = reovim_base::typed_refs::LiveBufferMut::find(b) {
-        super::memline::lifecycle::preserve_before_write(&mut live, fsync);
-    }
-);
-upcall_export!(reovim_upcall_l2s_storage_percent_name, (directory: *mut u8, end: *mut u8, name: *const u8) -> *mut u8, super::memline::lifecycle::reovim_storage_percent_name(directory, end, name));
-upcall_export!(reovim_upcall_l2s_storage_file_in_directory, (name: *mut u8, directory: *mut u8) -> *mut u8, super::memline::lifecycle::reovim_storage_file_in_directory(name, directory));
 upcall_export!(safe reovim_upcall_l2s_ml_close_all, (del_file: bool), super::memline::lifecycle::close_all(del_file));
 upcall_export!(
     safe reovim_upcall_l2s_ml_close_notmod,

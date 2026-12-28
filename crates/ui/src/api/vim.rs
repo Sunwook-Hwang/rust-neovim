@@ -1589,7 +1589,6 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
             crate::value::window::eval_retired::reovim_window_block(false);
             break 'create;
         };
-        let buf = bref.as_ptr();
         if !crate::storage::memline::lifecycle::open(&mut bref) {
             crate::value::window::eval_retired::reovim_window_block(false);
             break 'create;
@@ -1598,8 +1597,7 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
         bref.write(buf::LAST_TICK, tick);
         bref.write(buf::LAST_INSERT_TICK, tick);
         bref.write(buf::LAST_POPUP_TICK, tick);
-        // SAFETY: `buf` is the new buffer, which nothing can have freed yet.
-        unsafe { crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS) };
+        crate::options::reovim_buf_copy_options(&mut bref, COPY_BUFFER_FLAGS);
         if scratch {
             for (index, text) in [
                 (vim_hf::scratch_option_ids()[0], c"hide"),

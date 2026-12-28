@@ -2563,11 +2563,8 @@ pub fn find_offset(
 
 /// Streams lines `start..=end` (1-based) of a `LargeFileStore`-backed buffer directly to `fd`
 /// using 1 MiB `pread` -> `write` chunks for unmodified `LineSpan::File` runs.
-///
-/// # Safety
-/// `buf` must be a live `buf_T*` on the main editor thread and `fd` must be a valid open write fd.
-pub unsafe fn stream_write_fd(
-    buf: *mut c_void,
+pub fn stream_write_fd(
+    buffer: LiveBuffer<'_>,
     fd: i32,
     start: i32,
     end: i32,
@@ -2577,10 +2574,9 @@ pub unsafe fn stream_write_fd(
     if !has_active() || fd < 0 {
         return None;
     }
-    let buffer = LiveBuffer::find(buf)?;
     let fnum = buffer.number();
     STORES.with_borrow(|reg| {
-        let s = reg.get(buf as usize, fnum)?;
+        let s = reg.get(buffer.as_ptr() as usize, fnum)?;
         s.stream_write_range(fd, start, end, want_dos, omit_last_eol)
     })
 }

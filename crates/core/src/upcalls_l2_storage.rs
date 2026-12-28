@@ -12,12 +12,9 @@ use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- buffer & buffer_retired ---
-    pub fn reovim_upcall_l2s_buffer_init_tick(b: *mut c_void);
     pub safe fn reovim_upcall_l2s_buffer_reset_title();
     pub fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_buffer_next_number() -> *mut i32;
     pub safe fn reovim_upcall_l2s_buffer_check_current();
-    pub fn reovim_upcall_l2s_buffer_last_title_value(icon: bool) -> *mut *mut u8;
     pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
     pub safe fn reovim_upcall_l2s_do_modelines(flags: i32);
     pub safe fn reovim_upcall_l2s_maketitle();
@@ -55,16 +52,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_storage_set_name(b: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_storage_close(b: &mut LiveBufferMut<'_>, delete: bool);
     pub safe fn reovim_upcall_l2s_storage_update_header(b: &mut LiveBufferMut<'_>, what: i32);
-    pub fn reovim_upcall_l2s_storage_preserve(b: *mut c_void, fsync: bool);
-    pub fn reovim_upcall_l2s_storage_percent_name(
-        directory: *mut u8,
-        end: *mut u8,
-        name: *const u8,
-    ) -> *mut u8;
-    pub fn reovim_upcall_l2s_storage_file_in_directory(
-        name: *mut u8,
-        directory: *mut u8,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l2s_ml_close_all(del_file: bool);
     pub safe fn reovim_upcall_l2s_ml_close_notmod();
     pub fn reovim_upcall_l2s_ml_sync_all(check_file: i32, check_char: i32, dofsync: bool);

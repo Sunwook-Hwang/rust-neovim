@@ -5,13 +5,7 @@ use crate::value::{
     window::{buf_set_changedtick, buflist_setfpos, otherfile_buf, reovim_do_buffer_ext},
 };
 use core::ffi::c_void;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
-
-// `buf::TICK_VALUE` is the header of a value and `buf::CHANGEDTICK` its
-// number payload; readers of the number must use `CHANGEDTICK` (`changedtick()`), never the header.
-const _: () = assert!(
-    buf::TICK_VALUE.offset() + core::mem::offset_of!(Value, data) == buf::CHANGEDTICK.offset()
-);
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win};
 
 fn no_write_error_code(running_terminal: bool, bang: bool) -> i32 {
     i32::from(!running_terminal) + if bang { 0 } else { 2 }
@@ -34,20 +28,13 @@ pub extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {
     }
 }
 
-/// # Safety
-/// b owns its fixed changedtick dictionary item and b: dictionary; initialized number is read before replacement.
-pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` with initialized `changedtick_di` and `b_vars`.
-    unsafe {
-        if let Some(buf) = LiveBufferMut::find(b) {
-            let tick = buf.as_ref().changedtick();
-            let value = Value::with_lock(TypedPayload::Number(tick), 2);
-            buf.field_ptr(buf::TICK_VALUE).cast::<Value>().write(value);
-            let flags = DictItem::READ_ONLY | DictItem::FIXED;
-            if let Some(mut variables) = crate::value::window::scope_vars::of_buffer(buf.as_ref()) {
-                let _ = variables.add_item(b"changedtick", value, flags);
-            }
-        }
+/// `buf_init_changedtick()`: puts the count of changes in the variables of the buffer.
+pub(crate) fn init_changedtick(buf: &LiveBufferMut<'_>) {
+    let tick = buf.as_ref().changedtick();
+    let value = Value::with_lock(TypedPayload::Number(tick), 2);
+    let flags = DictItem::READ_ONLY | DictItem::FIXED;
+    if let Some(mut variables) = crate::value::window::scope_vars::of_buffer(buf.as_ref()) {
+        let _ = variables.add_item(b"changedtick", value, flags);
     }
 }
 
@@ -127,27 +114,16 @@ pub extern "C-unwind" fn reovim_buffer_no_write(b: *mut c_void, bang: bool) {
     buffer_no_write_live(buf, bang);
 }
 
-/// # Safety
-/// Current live buffer and filename obey otherfile_buf's original contract.
-pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated filename on the main thread.
-    let name = unsafe { (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast())) };
+/// `otherfile()`: whether `name` is not the file of the current buffer.
+pub fn reovim_buffer_otherfile(name: Option<&core::ffi::CStr>) -> bool {
     otherfile_buf(crate::value::window::host::curbuf_live(), name, None, false)
 }
 
 /// Re-emits the retained icon and title strings (icon before title).
 pub extern "C" fn reovim_buffer_reset_title() {
-    // SAFETY: Main-thread read of retained title/icon C strings in static slots; each non-null pointer is NUL-terminated.
-    unsafe {
-        let icon = *crate::storage::buffer_retired::reovim_buffer_last_title_value(true);
-        let title = *crate::storage::buffer_retired::reovim_buffer_last_title_value(false);
-        super::buffer_retired::storage_icon(
-            (!icon.is_null()).then(|| core::ffi::CStr::from_ptr(icon.cast())),
-        );
-        super::buffer_retired::storage_title(
-            (!title.is_null()).then(|| core::ffi::CStr::from_ptr(title.cast())),
-        );
-    }
+    use super::buffer_retired::{last_title, storage_icon, storage_title};
+    storage_icon(last_title(true).as_deref());
+    storage_title(last_title(false).as_deref());
 }
 
 pub extern "C-unwind" fn reovim_buffer_current_no_write() {

@@ -294,79 +294,62 @@ pub(crate) fn getfile(
     {
         return id(7);
     }
-    let mut full = name.map_or(ptr::null_mut(), |name| {
-        name.as_ptr().cast_mut().cast::<u8>()
-    });
-    let mut short = ptr::null_mut();
-    // SAFETY: `full` and `short` are null or NUL-terminated paths; the full name is freed at the end.
-    unsafe {
-        let mut owned = ptr::null_mut();
-        let other = if number == 0 {
-            super::ex_cmds_retired::fname_expand(
-                Some(curbuf_live()),
-                Some(&mut full),
-                Some(&mut short),
-            );
-            owned = full;
-            crate::storage::buffer_retired::otherfile(full)
-        } else {
-            number != curbuf_live().number()
-        };
-        if other {
-            reovim_base::editor_globals::adjust_no_wait_return(1);
-        }
-        if other
-            && !force
-            && curbuf_live().read(buf::WINDOWS) == 1
-            && !super::ex_cmds_retired::buf_hide(Some(curbuf_live()))
-            && crate::value::window::host::is_buffer_changed(curbuf_live())
-            && reovim_cmd_autowrite(curbuf_live(), force) == 0
-        {
-            if reovim_base::option_values::CONFIRM.get() && reovim_base::option_values::WRITE.get()
-            {
-                reovim_cmd_dialog_changed(curbuf_live(), false);
-            }
-            if crate::value::window::host::is_buffer_changed(curbuf_live()) {
-                reovim_base::editor_globals::adjust_no_wait_return(-1);
-                super::ex_cmds_retired::no_write_message();
-                reovim_xfree(owned.cast());
-                return id(8);
-            }
-        }
-        if other {
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
-        }
-        if set_mark {
-            crate::command::ex_docmd_retired::setpcmark();
-        }
-        let result = if !other {
-            if line != 0 {
-                set_current_cursor_line(line);
-            }
-            super::ex_cmds_retired::check_cursor_lnum(curwin_live());
-            crate::command::ex_docmd_retired::beginline(id(11));
-            id(9)
-        } else {
-            let flags =
-                getfile_ecmd_flags(super::ex_cmds_retired::buf_hide(Some(curbuf_live())), force);
-            if super::file_edit::do_ecmd(
-                number,
-                (!full.is_null()).then(|| CStr::from_ptr(full.cast())),
-                (!short.is_null()).then(|| CStr::from_ptr(short.cast())),
-                None,
-                line,
-                flags,
-                Some(curwin_live()),
-            ) == 1
-            {
-                id(10)
-            } else {
-                id(7)
-            }
-        };
-        reovim_xfree(owned.cast());
-        result
+    let names = name
+        .filter(|_| number == 0)
+        .map(|name| super::ex_cmds_retired::fname_expand(Some(curbuf_live()), name, None));
+    let (full, short) = match &names {
+        Some([full, short]) => (Some(full.as_c_str()), Some(short.as_c_str())),
+        None => (name, None),
+    };
+    let other = if number == 0 {
+        crate::storage::buffer_retired::otherfile(full)
+    } else {
+        number != curbuf_live().number()
+    };
+    if other {
+        reovim_base::editor_globals::adjust_no_wait_return(1);
     }
+    if other
+        && !force
+        && curbuf_live().read(buf::WINDOWS) == 1
+        && !super::ex_cmds_retired::buf_hide(Some(curbuf_live()))
+        && crate::value::window::host::is_buffer_changed(curbuf_live())
+        && reovim_cmd_autowrite(curbuf_live(), force) == 0
+    {
+        if reovim_base::option_values::CONFIRM.get() && reovim_base::option_values::WRITE.get() {
+            reovim_cmd_dialog_changed(curbuf_live(), false);
+        }
+        if crate::value::window::host::is_buffer_changed(curbuf_live()) {
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
+            super::ex_cmds_retired::no_write_message();
+            return id(8);
+        }
+    }
+    if other {
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+    }
+    if set_mark {
+        crate::command::ex_docmd_retired::setpcmark();
+    }
+    let result = if !other {
+        if line != 0 {
+            set_current_cursor_line(line);
+        }
+        super::ex_cmds_retired::check_cursor_lnum(curwin_live());
+        crate::command::ex_docmd_retired::beginline(id(11));
+        id(9)
+    } else {
+        let flags =
+            getfile_ecmd_flags(super::ex_cmds_retired::buf_hide(Some(curbuf_live())), force);
+        if super::file_edit::do_ecmd(number, full, short, None, line, flags, Some(curwin_live()))
+            == 1
+        {
+            id(10)
+        } else {
+            id(7)
+        }
+    };
+    result
 }
 
 #[cfg(test)]

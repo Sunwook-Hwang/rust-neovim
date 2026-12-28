@@ -263,17 +263,12 @@ pub fn tell_watchers(
     new: Option<&mut Value>,
     old: Option<&mut Value>,
 ) {
-    let pointer = |value: Option<&mut Value>| value.map_or(ptr::null_mut(), ptr::from_mut);
-    let (new, old) = (pointer(new), pointer(old));
-    // SAFETY: the dictionary is kept by its caller; name and values are borrowed for the call.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
-            super::DictHandle::new(dict_of(dict)),
-            name.as_ptr().cast(),
-            new,
-            old,
-        );
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
+        dict_of(dict),
+        name,
+        new.as_deref(),
+        old.as_deref(),
+    );
 }
 
 /// Tells the watchers of `dict` about the value that `name` has now.

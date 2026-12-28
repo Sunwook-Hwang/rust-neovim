@@ -442,12 +442,12 @@ impl<'a> Stream<'a> {
                 }
             }
             self.fio = 0;
-            s.converted = reovim_fileio_need_conversion(s.encoding);
+            s.converted = need_conversion(CStr::from_ptr(s.encoding.cast()));
             if s.converted {
                 self.fio = if CStr::from_ptr(s.encoding.cast()) == c"ucs-bom" {
                     UCS_BOM
                 } else {
-                    reovim_fileio_encoding_flags(s.encoding)
+                    encoding_flags(CStr::from_ptr(s.encoding.cast()))
                 };
                 if self.fio == 0 && !self.tried_iconv {
                     s.iconv = Iconv::open(
@@ -630,7 +630,7 @@ impl<'a> Stream<'a> {
                         if self.fio == UCS_BOM {
                             -1
                         } else {
-                            reovim_fileio_encoding_flags(s.encoding)
+                            encoding_flags(CStr::from_ptr(s.encoding.cast()))
                         },
                     )
                 };
@@ -711,11 +711,11 @@ impl<'a> Stream<'a> {
                     if self.fio == UCS_BOM {
                         -1
                     } else {
-                        reovim_fileio_encoding_flags(self.state.encoding)
+                        encoding_flags(CStr::from_ptr(self.state.encoding.cast()))
                     },
                 );
                 if let Some(cstr) = bom_name {
-                    if reovim_fileio_need_conversion(cstr.as_ptr().cast()) {
+                    if need_conversion(cstr) {
                         return None;
                     }
                     enc.bom_len = blen as usize;
@@ -725,13 +725,13 @@ impl<'a> Stream<'a> {
                 } else if self.fio == UCS_BOM {
                     enc.not_converted = self.forced;
                     if self.forced || enc.next_cursor.is_empty() {
-                        if reovim_fileio_need_conversion(c"".as_ptr().cast()) {
+                        if need_conversion(c"") {
                             return None;
                         }
                         enc.enc = FastPathEnc::Static(c"");
                     } else {
                         let (raw, owned) = enc.next_cursor.next(&self.fileencodings);
-                        let needs_conv = reovim_fileio_need_conversion(raw);
+                        let needs_conv = need_conversion(CStr::from_ptr(raw.cast()));
                         let copied = if !needs_conv && owned {
                             Some(CStr::from_ptr(raw.cast()).to_bytes().to_vec())
                         } else {

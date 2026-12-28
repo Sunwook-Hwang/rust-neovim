@@ -18,13 +18,6 @@ unsafe extern "C-unwind" {
         allow_dirs: *mut u8,
         no_bslash: i32,
     ) -> *mut u8;
-    pub fn reovim_upcall_l2_match_file_pat_list(
-        list: *mut u8,
-        short: *mut u8,
-        full: *mut u8,
-        scratch: *mut u8,
-        cap: usize,
-    ) -> bool;
     pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
     pub fn reovim_upcall_l2_time_differs(
         file_info: *const c_void,
@@ -32,15 +25,7 @@ unsafe extern "C-unwind" {
         mtime_ns: i64,
     ) -> bool;
     pub safe fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_filemess(buf: *mut c_void, name: *const u8, s: *const u8);
-    pub fn reovim_upcall_l2_need_conversion(fenc: *const u8) -> bool;
     pub fn reovim_upcall_l2_buf_store_file_info(buf: *mut c_void, file_info: *const c_void);
-    pub fn reovim_upcall_l2_get_fio_flags(name: *const u8) -> i32;
-    pub fn reovim_upcall_l2_modname(fname: *const u8, ext: *const u8, prepend_dot: bool)
-    -> *mut u8;
-    pub fn reovim_upcall_l2_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32;
-    pub fn reovim_upcall_l2_vim_rename(from: *const u8, to: *const u8) -> i32;
-    pub fn reovim_upcall_l2_vim_tempname() -> *mut u8;
 
     // --- diff ---
     pub safe fn reovim_upcall_l2_diff_mode_buf(
@@ -87,16 +72,6 @@ unsafe extern "C-unwind" {
 // ABI is used.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l2_shada_write_file(path: Option<&CStr>, nomerge: bool) -> i32;
-    pub fn reovim_upcall_l2_readfile(
-        fname: *mut u8,
-        sfname: *mut u8,
-        from: i32,
-        skip: i32,
-        count: i32,
-        eap: *mut Exarg,
-        flags: i32,
-        silent: bool,
-    ) -> i32;
     /// Fills `command` with the format, encoding and other ways to read a file again as `buffer`.
     pub safe fn reovim_upcall_l2_prep_exarg(
         command: &mut Exarg,

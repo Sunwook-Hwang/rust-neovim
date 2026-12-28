@@ -1,6 +1,5 @@
 //! Direct Rust implementations of collapsed `WindowHost` callbacks.
 use super::*;
-use core::ffi::c_void;
 
 const K_UI_TABLINE: i32 = 2;
 const K_UI_MULTIGRID: i32 = 6;
@@ -145,7 +144,7 @@ pub mod host_fns {
     ) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
         super::frame::buflist_findname_exp(Some(name))
     }
-    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
+    pub(crate) use crate::storage::buffer::init_changedtick;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
@@ -212,7 +211,6 @@ pub mod host_fns {
             let _ = buf;
         }
     }
-    pub(crate) use crate::paths::path_tail as title_path_tail;
     #[inline]
     pub(crate) fn copy_file(name: &CStr, backup: &CStr) -> i32 {
         crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::copyfile(
@@ -232,18 +230,6 @@ pub mod host_fns {
         crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::fchown(
             fd, owner as _, group as _,
         ))
-    }
-    #[inline]
-    pub(crate) fn set_file_acl(name: *mut u8, acl: *mut c_void) {
-        crate::filesystem::attributes::reovim_os_set_acl(name, acl)
-    }
-    #[inline]
-    pub(crate) fn write_get_acl(name: *mut u8) -> *mut c_void {
-        crate::filesystem::attributes::reovim_os_get_acl(name)
-    }
-    #[inline]
-    pub(crate) fn write_free_acl(acl: *mut c_void) {
-        crate::filesystem::attributes::reovim_os_free_acl(acl)
     }
     #[inline]
     pub(crate) fn file_is_writable(name: &CStr) -> bool {
@@ -712,11 +698,9 @@ pub mod host_fns {
     pub(crate) fn window_was_set() -> bool {
         crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW)
     }
-    pub(crate) use crate::options::lifecycle::reovim_get_bkc_flags as write_get_backup_options;
     #[inline]
     pub(crate) fn copy_buffer_options(b: reovim_base::typed_refs::LiveBuffer<'_>) {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe { crate::options::reovim_buf_copy_options(b.as_ptr(), BCO_ENTER | BCO_NOHELP) }
+        crate::options::reovim_buf_copy_options(&mut b.to_mut(), BCO_ENTER | BCO_NOHELP);
     }
     pub(crate) use crate::options::reovim_buf_copy_options as copy_buffer_options_flags;
 
@@ -732,7 +716,6 @@ pub mod host_fns {
     pub(crate) fn shortmessage_readonly() -> bool {
         reovim_base::option_values::shortmess(b'r')
     }
-    pub(crate) use crate::options::reovim_get_fileformat_force as write_file_format;
 
     pub(crate) use crate::options::read_winhighlight;
 
@@ -819,9 +802,6 @@ pub mod host_fns {
     pub(crate) fn memline_timestamp(buffer: &mut LiveBufferMut<'_>) {
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_update_header(buffer, 0)
     }
-    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_storage_file_in_directory as file_in_directory;
-    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_storage_percent_name as percent_swap_name;
-    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve as write_preserve;
     #[inline]
     pub(crate) fn sync_undo() {
         crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false)
@@ -1169,15 +1149,7 @@ pub mod host_fns {
         flags: i32,
         silent: bool,
     ) -> i32 {
-        let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let args_ptr = args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut());
-        // SAFETY: `full_ptr`/`name_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full_ptr, name_ptr, 0, 0, MAXLNUM, args_ptr, flags, silent,
-            )
-        }
+        crate::fileio::read::readfile(full, name, 0, 0, MAXLNUM, args, flags, silent)
     }
     pub use crate::message::filtered_cstr as list_message_filtered;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino as buffer_parse_cino;
@@ -1212,32 +1184,12 @@ pub mod host_fns {
         sfname: Option<&CStr>,
         ffname: Option<&CStr>,
     ) -> bool {
-        let mut buf = [0u8; 4096];
-        let sfname_ptr = sfname.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let ffname_ptr = ffname.map_or(ptr::null_mut(), |f| f.as_ptr().cast_mut().cast());
-        // SAFETY: `list` is NUL-terminated, `sfname_ptr`/`ffname_ptr` are null or NUL-terminated, and `buf` is a 4096-byte scratch buffer.
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_match_file_pat_list(
-                list.as_ptr().cast_mut().cast(),
-                sfname_ptr,
-                ffname_ptr,
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
-        }
+        crate::fileio::patterns::matches_list(list, sfname, ffname)
     }
     pub(crate) use crate::filesystem::operations::os_fsync as write_fsync;
     #[inline]
-    pub(crate) fn write_character_convert(encoding: &CStr, temp: &CStr, name: &CStr) -> i32 {
-        // SAFETY: `encoding`, `temp`, and `name` are valid NUL-terminated C strings on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
-                c"utf-8".as_ptr().cast(),
-                encoding.as_ptr().cast_mut().cast(),
-                temp.as_ptr().cast_mut().cast(),
-                name.as_ptr().cast_mut().cast(),
-            )
-        }
+    pub(crate) fn write_character_convert(encoding: &CStr, temp: &CStr, name: &CStr) -> bool {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(c"utf-8", encoding, temp, name)
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as write_should_abort;
     #[inline]

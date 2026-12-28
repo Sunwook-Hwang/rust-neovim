@@ -5,6 +5,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr::{self, NonNull},
 };
+use std::ffi::CString;
 
 #[repr(C)]
 struct Guid {
@@ -173,9 +174,9 @@ fn has_lnk_extension(path: &[u8]) -> bool {
     path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".lnk")
 }
 
-fn resolve_shortcut(path: &CStr, limit: usize) -> *mut u8 {
+fn resolve_shortcut(path: &CStr, limit: usize) -> Option<CString> {
     if !has_lnk_extension(path.to_bytes()) {
-        return ptr::null_mut();
+        return None;
     }
 
     let mut target = ptr::null_mut();
@@ -216,19 +217,18 @@ fn resolve_shortcut(path: &CStr, limit: usize) -> *mut u8 {
             }
         }
         CoUninitialize();
+        // `utf16_to_utf8` leaves null or a NUL-terminated allocation that is ours.
+        (!target.is_null()).then(|| {
+            let text = CStr::from_ptr(target.cast()).to_owned();
+            xfree(target.cast());
+            text
+        })
     }
-    target
 }
 
-/// # Safety
-/// `path` must be null or point to a valid NUL-terminated UTF-8 string.
-pub unsafe extern "C" fn os_resolve_shortcut(path: *const u8) -> *mut u8 {
-    if path.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: caller guarantees non-null `path` is NUL-terminated.
-    let cstr = unsafe { CStr::from_ptr(path.cast()) };
-    resolve_shortcut(cstr, 260)
+/// `os_resolve_shortcut()`: the file that the shortcut `path` stands for.
+pub fn os_resolve_shortcut(path: &CStr) -> Option<CString> {
+    resolve_shortcut(path, 260)
 }
 
 fn separator(c: u16) -> bool {
@@ -300,12 +300,9 @@ fn is_reparse_point_include(path: &CStr, limit: usize, invalid: u32, reparse: u3
     }
 }
 
-/// # Safety
-/// `path` must point to a valid NUL-terminated UTF-8 string.
-pub unsafe extern "C" fn os_is_reparse_point_include(path: *const u8) -> bool {
-    // SAFETY: caller guarantees `path` is a valid NUL-terminated string.
-    let cstr = unsafe { CStr::from_ptr(path.cast()) };
-    is_reparse_point_include(cstr, 260, u32::MAX, 0x0400)
+/// `os_is_reparse_point_include()`: whether a link is somewhere in `path`.
+pub fn os_is_reparse_point_include(path: &CStr) -> bool {
+    is_reparse_point_include(path, 260, u32::MAX, 0x0400)
 }
 
 pub(crate) use os_is_reparse_point_include as reovim_os_is_reparse_point_include;

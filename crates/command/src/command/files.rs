@@ -58,25 +58,39 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
     if super::ex_docmd_retired::u_save(e.line2, e.line2 + 1) == 0 {
         return;
     }
-    let (full, short) = if e.arg().is_empty() {
+    let result = if e.arg().is_empty() {
         if check_name() == 0 {
             return;
         }
         let current = live_buffer();
-        (
-            current.text_ptr(buf::FULL_NAME),
-            current.text_ptr(buf::FNAME),
+        let (full, short) = (
+            current.read_cstr(buf::FULL_NAME),
+            current.read_cstr(buf::FNAME),
+        );
+        crate::fileio::read::readfile(
+            full.as_deref(),
+            short.as_deref(),
+            e.line2,
+            0,
+            i32::MAX,
+            Some(e),
+            0,
+            false,
         )
     } else {
-        (e.arg_start(), ptr::null_mut())
-    };
-    // SAFETY: 'cpoptions', the argument and the buffer names are NUL-terminated, and `e` is the
-    // running command.
-    let result = unsafe {
-        if !e.arg().is_empty() && reovim_base::option_values::CPOPTIONS.has_flag(ALTERNATE_READ) {
+        if reovim_base::option_values::CPOPTIONS.has_flag(ALTERNATE_READ) {
             super::ex_docmd_retired::setaltfname(Some(e.arg_cstr()), Some(e.arg_cstr()), 1);
         }
-        crate::fileio::read::readfile(full, short, e.line2, 0, i32::MAX, e.as_mut_ptr(), 0, false)
+        crate::fileio::read::readfile(
+            Some(e.arg_cstr()),
+            None,
+            e.line2,
+            0,
+            i32::MAX,
+            Some(e),
+            0,
+            false,
+        )
     };
     if result != 1 {
         if !crate::ex_eval::aborting() {

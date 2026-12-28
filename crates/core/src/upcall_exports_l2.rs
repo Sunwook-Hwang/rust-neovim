@@ -117,14 +117,6 @@ pub extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
     crate::storage::memline::native::ml_open_buffer()
 }
 
-/// Returns canonical encoding properties for `reovim-storage::fileio_encoding`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_enc_canon_props")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated encoding name.
-    let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
-    reovim_base::encoding::props(name.to_bytes())
-}
-
 /// Runs `'charconvert'` conversion for `reovim-storage::fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_convert")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_convert(

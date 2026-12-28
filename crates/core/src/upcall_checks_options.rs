@@ -30,7 +30,6 @@ check_upcall_opt!(
     (*mut c_void)
 );
 check_upcall_opt!(reovim_upcall_opt_lc_set_init_tablocal, ());
-check_upcall_opt!(reovim_upcall_opt_or_c_buf_copy_options, (*mut c_void, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_csh_like_shell, () -> i32);
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> &'static VimOption);
@@ -46,10 +45,10 @@ const _: fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool =
     decls::reovim_upcall_opt_or_c_was_set_insecurely;
 const _: fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool =
     defs::reovim_upcall_opt_or_c_was_set_insecurely;
-check_upcall_opt!(
-    reovim_upcall_opt_reovim_buf_copy_options,
-    (*mut c_void, i32)
-);
+const _: fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32) =
+    decls::reovim_upcall_opt_reovim_buf_copy_options;
+const _: fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32) =
+    defs::reovim_upcall_opt_reovim_buf_copy_options;
 check_upcall_opt!(reovim_upcall_opt_reovim_can_bs, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_check_buf_options, (*mut c_void));
 check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8);

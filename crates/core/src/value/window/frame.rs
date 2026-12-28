@@ -3872,7 +3872,7 @@ fn local_dir_scope() -> i32 {
 
 /// Changes to `dir`. The events are left out when it already is the working directory.
 fn enter_dir(dir: &CStr, scope: fn() -> i32, cwd: &CStr) {
-    let events = eval_retired::reovim_window_path_compare(dir, cwd) != 0;
+    let events = !crate::paths::native::same_path(dir, cwd);
     if events && !reovim_base::option_values::AUTOCHDIR.get() {
         eval_retired::reovim_window_dirchanged(dir, scope(), true);
     }

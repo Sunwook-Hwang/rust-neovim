@@ -7,7 +7,7 @@ use crate::message::{
 use core::ffi::CStr;
 use reovim_base::typed_refs::LiveBuffer;
 
-pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &CStr) {
+pub(crate) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &CStr) {
     let prev = reovim_base::editor_globals::msg_col();
     if reovim_base::editor_globals::msg_silent() != 0 {
         return;

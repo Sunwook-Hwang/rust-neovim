@@ -129,17 +129,8 @@ impl Variables {
 
     /// Tells the watchers of `key` about a change; their callbacks run scripts.
     fn notify(&mut self, key: &String, new: Option<&mut Value>, old: Option<&mut Value>) {
-        let raw = |value: Option<&mut Value>| value.map_or(core::ptr::null_mut(), |v| v);
-        // SAFETY: the dictionary, the NUL-terminated key and both values are live; the values
-        // are copied before the first callback runs.
-        unsafe {
-            expression::reovim_tv_dict_watcher_notify(
-                self.0.as_ptr(),
-                key.data,
-                raw(new),
-                raw(old),
-            );
-        }
+        let name = std::ffi::CString::new(string_bytes(key)).unwrap_or_default();
+        expression::tell_watchers(&mut self.0, &name, new.as_deref(), old.as_deref());
     }
 
     /// The value of `key` as an API object.

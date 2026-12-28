@@ -7,15 +7,12 @@
 //! every one of them (and the callback constants below) against the C headers.
 use super::{
     FirstBlock, ZeroBlock, buf_line_len, buf_line_ptr,
-    discovery::{
-        reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
-    },
+    discovery::{reovim_storage_find_recovery, reovim_storage_swap_dictionary},
     find_line_or_offset,
     lifecycle::{
         FileStat, open_file, reovim_storage_all, reovim_storage_check_swap,
-        reovim_storage_file_in_directory, reovim_storage_goto_byte, reovim_storage_open,
-        reovim_storage_percent_name, reovim_storage_preserve, reovim_storage_set_flags,
-        reovim_storage_sync_all,
+        reovim_storage_goto_byte, reovim_storage_open, reovim_storage_preserve,
+        reovim_storage_set_flags, reovim_storage_sync_all,
     },
     recovery::reovim_storage_recover,
     reovim_ml_allocated, reovim_ml_clear_marked, reovim_ml_decrement, reovim_ml_decrement_skip,
@@ -23,6 +20,7 @@ use super::{
     reovim_ml_increment_skip, reovim_ml_length, reovim_ml_mark, reovim_ml_position,
     reovim_ml_position_char, reovim_ml_position_length, report, selection,
 };
+use crate::fileio::names::NameDirectory;
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
     allocation::xfree,
@@ -32,7 +30,7 @@ use crate::{
 };
 use core::sync::atomic::{AtomicI32, Ordering};
 use core::{
-    ffi::{c_char, c_void},
+    ffi::{CStr, c_char, c_void},
     ptr,
 };
 use reovim_base::typed_refs::{LiveBuffer, buf};
@@ -111,14 +109,13 @@ impl StorageError<'_> {
 
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
-use crate::environment::expand::reovim_expand_env as expand_env;
 pub(crate) use crate::environment::users::current_username;
 use crate::environment::users::entry_os_get_uname as os_get_uname;
 #[cfg(unix)]
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
-pub(super) use crate::fileio::retired::{c_modname as modname, c_readfile as readfile};
+use crate::fileio::read::readfile;
 pub(crate) use crate::fileio::retired::{
-    c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
+    c_vim_deltempdir as vim_deltempdir, c_vim_tempname as vim_tempname,
 };
 use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::startup::main_retired::getout;
@@ -130,17 +127,15 @@ pub(super) use message::reovim_msg_reset_scroll as msg_reset_scroll;
 pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
 pub(super) use crate::filesystem::operations::os_remove;
 pub(super) use crate::filesystem::os_isdir;
-use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
 pub(crate) use crate::os_time::entry_os_time as os_time;
-pub(crate) use crate::paths::retired::{
-    entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
-    entry_path_tail as path_tail, entry_vim_full_name as vim_FullName,
-    entry_vim_ispathsep as vim_ispathsep, same_directory,
-};
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
+};
+pub(crate) use crate::paths::retired::{
+    entry_path_tail as path_tail, entry_vim_full_name as vim_FullName,
+    entry_vim_ispathsep as vim_ispathsep, same_directory,
 };
 use crate::storage::buffer_retired::open_buffer;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
@@ -429,10 +424,7 @@ pub(super) fn recovery_none() {
     crate::message::msg_puts_hl_bytes(b"      -- none --\n", 0, false);
 }
 pub(super) fn expand(source: &core::ffi::CStr, dest: &mut [u8]) {
-    // SAFETY: `source` is NUL-terminated and `dest` provides `dest.len()` writable bytes.
-    unsafe {
-        expand_env(source.as_ptr().cast(), dest.as_mut_ptr(), dest.len() as i32);
-    }
+    crate::environment::expand::expand_env_to(source, dest);
 }
 
 pub(super) fn report_stat_pair(name: &core::ffi::CStr) -> Option<(i64, u64)> {
@@ -624,20 +616,7 @@ pub(super) fn recovery_read(
     count: i32,
     flags: i32,
 ) -> i32 {
-    let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    // SAFETY: `name_ptr` is null or a valid NUL-terminated CStr on the main thread.
-    unsafe {
-        readfile(
-            name_ptr,
-            ptr::null_mut(),
-            line,
-            skip,
-            count,
-            ptr::null_mut(),
-            flags,
-            false,
-        )
-    }
+    readfile(name, None, line, skip, count, None, flags, false)
 }
 pub(super) fn recovery_format(format: i32) {
     set_fileformat(format, OPT_LOCAL);
@@ -848,7 +827,12 @@ entry! {
         dir: *mut u8,
         dir_end: *mut u8,
         name: *const u8
-    ) -> *mut u8 = reovim_storage_percent_name(dir, dir_end, name);
+    ) -> *mut u8 = {
+        let name = if name.is_null() { c"" } else { CStr::from_ptr(name.cast()) };
+        let percent = NameDirectory::new(CStr::from_ptr(dir.cast()).to_bytes()).percent_name(name);
+        *dir_end.sub(1) = 0;
+        crate::value::duplicate_bytes(&percent)
+    };
     "swapfile_dict" fn swapfile_dict(fname: *const u8, d: *mut Dict) =
         reovim_storage_swap_dictionary(fname, d);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
@@ -858,11 +842,16 @@ entry! {
         _ffname: *mut u8,
         _buf: *mut c_void,
         dir_name: *mut u8
-    ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name).map_or(ptr::null_mut(), |name| {
-        crate::allocation::reovim_xstrdup(name.as_ptr().cast())
-    });
+    ) -> *mut u8 = super::discovery::swap_name(
+        (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
+        &NameDirectory::new(CStr::from_ptr(dir_name.cast()).to_bytes()),
+    )
+    .map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(name.to_bytes()));
     "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
-        reovim_storage_file_in_directory(fname, dname);
+        crate::value::duplicate_bytes(&super::lifecycle::file_in_directory(
+            CStr::from_ptr(fname.cast()).to_bytes(),
+            CStr::from_ptr(dname.cast()).to_bytes(),
+        ));
     "ml_find_line_or_offset" fn ml_find_line_or_offset(
         buf: *mut c_void,
         lnum: i32,

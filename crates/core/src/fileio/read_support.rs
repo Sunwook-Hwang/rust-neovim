@@ -34,13 +34,12 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
         } else {
             close(*fd);
             *fd = -1;
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
-                enc,
-                c"utf-8".as_ptr().cast(),
-                name,
-                temp,
-            ) == 0
-            {
+            if !crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
+                CStr::from_ptr(enc.cast()),
+                c"utf-8",
+                CStr::from_ptr(name.cast()),
+                CStr::from_ptr(temp.cast()),
+            ) {
                 Some(1)
             } else {
                 *fd = open_path(CStr::from_ptr(temp.cast()), super::retired::O_RDONLY, 0);
@@ -61,7 +60,7 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
         temp
     }
 }
-pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
+pub(crate) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
     let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
     let apply = |event| {
         crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));

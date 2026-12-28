@@ -4,9 +4,9 @@
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
 use crate::command::{dispatch::NativeModifiers, line_editing::reovim_do_ascii, ranges::Exarg};
+pub(crate) use crate::fileio::read::readfile;
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
-pub(crate) use crate::fileio::retired::c_readfile as readfile;
 pub(super) use crate::fileio::retired::c_set_file_options as set_file_options;
 pub(super) use crate::fileio::retired::c_set_forced_fenc as set_forced_fenc;
 pub(crate) use crate::fileio::retired::c_vim_tempname as vim_tempname;
@@ -31,7 +31,6 @@ fn s(text: &CStr) -> *const u8 {
 use crate::filesystem::operations::os_file_mkdir;
 pub(crate) use crate::filesystem::operations::os_remove;
 pub(super) use crate::fold::retired::entry_foldUpdate as foldUpdate;
-pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 
 pub(super) use crate::arglist::retired::editing_arg_idx;
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;

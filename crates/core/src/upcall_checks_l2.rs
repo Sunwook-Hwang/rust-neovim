@@ -23,16 +23,8 @@ check_upcall_l2!(
     unsafe extern "C-unwind" fn(*const u8, *const u8, *mut u8, i32) -> *mut u8
 );
 check_upcall_l2!(
-    reovim_upcall_l2_match_file_pat_list,
-    unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut u8, *mut u8, usize) -> bool
-);
-check_upcall_l2!(
     reovim_upcall_l2_shorten_fnames,
     unsafe extern "C-unwind" fn(i32)
-);
-check_upcall_l2!(
-    reovim_upcall_l2_readfile,
-    unsafe fn(*mut u8, *mut u8, i32, i32, i32, *mut Exarg, i32, bool) -> i32
 );
 check_upcall_l2!(
     reovim_upcall_l2_time_differs,
@@ -47,36 +39,8 @@ check_upcall_l2!(
     fn(&mut Exarg, reovim_base::typed_refs::LiveBuffer<'_>)
 );
 check_upcall_l2!(
-    reovim_upcall_l2_filemess,
-    unsafe extern "C-unwind" fn(*mut c_void, *const u8, *const u8)
-);
-check_upcall_l2!(
-    reovim_upcall_l2_need_conversion,
-    unsafe extern "C-unwind" fn(*const u8) -> bool
-);
-check_upcall_l2!(
     reovim_upcall_l2_buf_store_file_info,
     unsafe extern "C-unwind" fn(*mut c_void, *const c_void)
-);
-check_upcall_l2!(
-    reovim_upcall_l2_get_fio_flags,
-    unsafe extern "C-unwind" fn(*const u8) -> i32
-);
-check_upcall_l2!(
-    reovim_upcall_l2_modname,
-    unsafe extern "C-unwind" fn(*const u8, *const u8, bool) -> *mut u8
-);
-check_upcall_l2!(
-    reovim_upcall_l2_set_rw_fname,
-    unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32
-);
-check_upcall_l2!(
-    reovim_upcall_l2_vim_rename,
-    unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32
-);
-check_upcall_l2!(
-    reovim_upcall_l2_vim_tempname,
-    unsafe extern "C-unwind" fn() -> *mut u8
 );
 
 /// The same for the upcalls that `crate::storage::$module` answers.

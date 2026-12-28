@@ -73,16 +73,7 @@ pub(super) fn fs_wild_ignorecase() -> bool {
 pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> Option<std::ffi::CString> {
     #[cfg(windows)]
     {
-        // SAFETY: the target is null or a text that the caller frees.
-        unsafe {
-            let target = os_resolve_shortcut(path.as_ptr().cast());
-            if target.is_null() {
-                return None;
-            }
-            let text = core::ffi::CStr::from_ptr(target.cast()).to_owned();
-            crate::allocation::xfree(target.cast());
-            Some(text)
-        }
+        os_resolve_shortcut(path)
     }
     #[cfg(not(windows))]
     {
@@ -94,8 +85,7 @@ pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> Option<std::ffi::CString> {
 pub(super) fn fs_reparse(path: &core::ffi::CStr) -> bool {
     #[cfg(windows)]
     {
-        // SAFETY: `path` is a valid NUL-terminated `CStr` on the main thread.
-        unsafe { os_is_reparse_point_include(path.as_ptr().cast()) }
+        os_is_reparse_point_include(path)
     }
     #[cfg(not(windows))]
     {

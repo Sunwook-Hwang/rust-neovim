@@ -1,5 +1,5 @@
 //! Path operations using the running editor's platform, options and allocator.
-use super::retired::{PATHSEP_BYTE, PATHSEP_CHAR, PLATFORM};
+use super::retired::{PATHSEP_BYTE, PLATFORM};
 
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
@@ -32,14 +32,13 @@ pub fn directory_exists(path: &CStr) -> bool {
 
 /// `name` in the directory `dir`, with a separator between the two where `dir` has none.
 pub fn join(dir: &CStr, name: &CStr) -> CString {
-    let path = super::directory::concat(
-        dir.to_bytes(),
-        name.to_bytes(),
-        true,
-        PLATFORM,
-        PATHSEP_BYTE,
-    );
+    let path = concat(dir.to_bytes(), name.to_bytes(), true);
     CString::new(path).expect("C strings hold no NUL")
+}
+
+/// `second` behind `first`; with `separator`, one stands between the two where `first` has none.
+pub fn concat(first: &[u8], second: &[u8], separator: bool) -> Vec<u8> {
+    super::directory::concat(first, second, separator, PLATFORM, PATHSEP_BYTE)
 }
 
 pub fn native_separator() -> u8 {
@@ -197,11 +196,6 @@ pub fn fnamencmp(a: &CStr, b: &CStr, len: usize) -> i32 {
 /// Whether two parts of file names, of the same length, are the same name.
 pub fn same_name_part(first: &[u8], second: &[u8]) -> bool {
     super::compare::fnamencmp(first, second, second.len(), PLATFORM) == 0
-}
-
-pub unsafe fn concat_fnames(a: *const u8, b: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated path strings.
-    unsafe { super::directory::reovim_path_concat(a, b, true, PLATFORM, PATHSEP_CHAR) }
 }
 
 /// Returns the byte slice after the last path separator in `path` (matching POSIX/platform rules).

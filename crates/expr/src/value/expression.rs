@@ -1775,26 +1775,11 @@ pub(crate) fn notify_watchers(dict: &mut OwnedDict, key: &CStr, change: &OwnedDi
     }
     clear_val(&mut args[1]);
 }
-/// [`notify_watchers`] for callers with raw values.
-///
-/// # Safety
-/// `d` is live, `key` a C string, and each value is null or live.
-pub unsafe extern "C-unwind" fn reovim_tv_dict_watcher_notify(
-    d: *mut Dict,
-    key: *const u8,
-    new_value: *mut Value,
-    old_value: *mut Value,
-) {
-    // SAFETY: the caller's contract.
-    let (mut dict, key, change) = unsafe {
-        let change = watcher_change(new_value.as_ref(), old_value.as_ref());
-        (
-            OwnedDict::share(&mut *d),
-            CStr::from_ptr(key.cast()),
-            change,
-        )
-    };
-    notify_watchers(&mut dict, key, &change);
+/// `tv_dict_watcher_notify()`: tells the watchers of `dict` that `key` got the value `new` or lost its
+/// value, which was `old`. Both are copied before the first callback runs.
+pub fn tell_watchers(dict: &mut Dict, key: &CStr, new: Option<&Value>, old: Option<&Value>) {
+    let change = watcher_change(new, old);
+    notify_watchers(&mut OwnedDict::share(dict), key, &change);
 }
 fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
     if args.get(2).is_some_and(|v| v.kind != UNKNOWN) {

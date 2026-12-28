@@ -88,11 +88,10 @@ pub(super) fn unload(b: BufferNumber, start: &CStr) {
 /// Loads the file `name` into a buffer of its own, which no list shows, and goes back to the
 /// directory `start` when an autocommand has left it. `now` gets the directory it went to.
 pub(crate) fn load(name: &CStr, start: &CStr, now: &mut [u8]) -> Option<BufferNumber> {
-    let new = window::buflist_new(None, None, 1, crate::value::window::DUMMY_CREATION_FLAGS)?;
+    let mut new = window::buflist_new(None, None, 1, crate::value::window::DUMMY_CREATION_FLAGS)?;
     let original = BufferNumber::of(new.as_ref());
     let mut loaded = None;
-    // SAFETY: the buffer was made above, and nothing has run since.
-    unsafe { options::reovim_buf_copy_options(new.as_ptr(), FLAGS[2]) };
+    options::reovim_buf_copy_options(&mut new, FLAGS[2]);
     let opened = original
         .get_mut()
         .is_some_and(|mut new| window::eval_retired::reovim_buffer_open_memline(&mut new));

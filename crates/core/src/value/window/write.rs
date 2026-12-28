@@ -387,15 +387,10 @@ fn emit_err(error: &WriteError, shown: &[u8]) {
     let kind = classify_write_error_kind(error.number.is_some(), error.argument);
     let num_str = error.number.unwrap_or("");
     let msg_str = error.message.as_deref().unwrap_or("");
-    let err_ptr = crate::runtime_rs::uv::error::UvError(error.argument).message_ptr();
-    // SAFETY: `UvError::message_ptr` is null or a NUL-terminated static text.
-    let err_str = unsafe {
-        if err_ptr.is_null() {
-            ""
-        } else {
-            CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-        }
-    };
+    let err_str = crate::runtime_rs::uv::error::UvError(error.argument)
+        .text()
+        .to_str()
+        .unwrap_or("");
     super::host::emit_write_error(kind, num_str, msg_str, shown, err_str);
 }
 #[allow(clippy::too_many_arguments)]
@@ -510,46 +505,34 @@ fn check_mtime(
     }
     1
 }
+/// The name of the backup file of `filename` in the next directory of 'backupdir', which is made when it
+/// is the last one.
 fn buf_get_backup_name(
-    filename_cstr: Option<&CStr>,
+    filename: &CStr,
     directories: &mut reovim_base::text::OptionParts<'_>,
     no_dot: bool,
-    extension_cstr: Option<&CStr>,
-) -> *mut u8 {
-    let directory = directories.next().unwrap_or_default().into_owned();
- let doubled_separator = matches!(directory[..], [.., a, b] if a == b)
-  && crate::paths::native::is_after_pathsep_slice(&directory, directory.len());
- let directory = std::ffi::CString::new(directory).unwrap_or_default();
-    let filename = filename_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let extension = extension_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    extension: &[u8],
+) -> Option<CString> {
+    let part = directories.next().unwrap_or_default();
+    let directory = crate::fileio::names::NameDirectory::new(&part);
     if directories.rest().is_empty()
-        && !crate::runtime_rs::uv::fs::stat(&directory).is_ok_and(|s| s.is_dir())
-        && let Err(error) = super::host::mkdir_backup(&directory)
+        && let Ok(path) = CString::new(&*part)
+        && !crate::runtime_rs::uv::fs::stat(&path).is_ok_and(|s| s.is_dir())
+        && let Err(error) = super::host::mkdir_backup(&path)
     {
         let reason = crate::runtime_rs::uv::error::UvError(error.status).message();
         super::host::mkdir_backup_error(error.failed.to_bytes(), &reason);
     }
-    // SAFETY: `filename`/`extension` are null or NUL-terminated.
-    unsafe {
-        let mut backup = ptr::null_mut();
-  let start = directory.as_ptr().cast_mut().cast::<u8>();
-  if doubled_separator {
-   let end = start.add(directory.as_bytes().len());
-   let name = super::host::percent_swap_name(start, end, filename);
-            if !name.is_null() {
-                backup = eval_retired::modname(name, extension, no_dot);
-                crate::allocation::xfree(name.cast());
-            }
-        }
-        if backup.is_null() {
-            let root = super::host::file_in_directory(filename, start);
-            if !root.is_null() {
-                backup = eval_retired::modname(root, extension, no_dot);
-                crate::allocation::xfree(root.cast());
-            }
-        }
-        backup
-    }
+    let in_directory = if directory.has_full_names() {
+        directory.percent_name(filename)
+    } else {
+        crate::storage::memline::lifecycle::file_in_directory(
+            filename.to_bytes(),
+            directory.path(),
+        )
+    };
+    crate::fileio::modname_bytes(Some(&in_directory), extension, no_dot)
+        .and_then(|name| CString::new(name).ok())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -821,19 +804,15 @@ fn buf_write_make_backup(
     filename_cstr: &CStr,
     append: bool,
     old_info: &crate::filesystem::Stat,
-    acl: *mut c_void,
     permissions: i32,
     backup_options: u32,
     readonly: bool,
     force: bool,
     cpo_warn_readonly: bool,
     copy: &mut bool,
-    backup: &mut *mut u8,
+    backup: &mut Option<CString>,
     error: &mut WriteError,
 ) -> i32 {
-    let filename = filename_cstr.as_ptr().cast_mut().cast::<u8>();
-    // SAFETY: `filename_cstr` is a valid NUL-terminated path and `old_info`/`copy`/`backup` are valid references on the main thread.
-    unsafe {
         if backup_options & super::BACKUPCOPY_YES != 0 || append {
             *copy = true;
         } else if backup_options & super::BACKUPCOPY_AUTO != 0 {
@@ -849,7 +828,13 @@ fn buf_write_make_backup(
                 };
                 #[cfg(not(unix))]
                 let directory_length =
-                    super::host::title_path_tail(filename).offset_from(filename) as usize;
+                    filename_cstr.to_bytes().len()
+                        - reovim_base::paths::tail_bytes(
+                            filename_cstr.to_bytes(),
+                            reovim_base::paths::HOST_PATH_FLAGS,
+                            |b| b.is_ascii_alphabetic(),
+                        )
+                        .len();
                 debug_assert!(directory_length < crate::value::window::PATH_SIZE);
                 let mut temporary = vec![0u8; crate::value::window::PATH_SIZE];
                 temporary[..directory_length]
@@ -914,100 +899,71 @@ fn buf_write_make_backup(
             );
         }
         let backupext = reovim_base::option_values::BACKUPEXT.read();
-        let extension: &core::ffi::CStr = if backupext.is_empty() {
-            c".bak"
+        let extension = if backupext.is_empty() {
+            b".bak"
         } else {
-            &backupext
+            backupext.to_bytes()
         };
-        let extension: *mut u8 = extension.as_ptr().cast_mut().cast();
-        let backupdir = reovim_base::option_values::BACKUPDIR.read();        let mut directories = reovim_base::text::option_parts(backupdir.to_bytes()).at_most(1023);
+        let backupdir = reovim_base::option_values::BACKUPDIR.read();
+        let mut directories = reovim_base::text::option_parts(backupdir.to_bytes()).at_most(1023);
         if *copy {
             let mut allocation_error = false;
             while !directories.rest().is_empty() {
-                *backup = buf_get_backup_name(
-                    Some(filename_cstr),
-                    &mut directories,
-                    false,
-                    (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
-                );
-                if (*backup).is_null() {
+                let Some(name) =
+                    buf_get_backup_name(filename_cstr, &mut directories, false, extension)
+                else {
                     allocation_error = true;
                     break;
+                };
+                let old_backup = crate::runtime_rs::uv::fs::stat(&name).ok();
+                let name = match &old_backup {
+                    Some(info) if info.id() == old_info.id() => None,
+                    Some(_) if !reovim_base::option_values::BACKUP.get() => {
+                        unused_backup_name(name, extension.len())
+                    }
+                    _ => Some(name),
+                };
+                let Some(backup_cstr) = name.as_deref() else {
+                    continue;
+                };
+                let _ = crate::runtime_rs::uv::fs::unlink(backup_cstr);
+                if super::host::copy_file(filename_cstr, backup_cstr) != 0 {
+                    error.set_translated(
+                        Some(c"E509: Cannot create backup file (add ! to override)"),
+                        None,
+                    );
+                    continue;
                 }
-                let mut new_info = crate::filesystem::Stat::default();
-                let mut valid_new_info = false;
-                if let Ok(info) = crate::runtime_rs::uv::fs::stat(CStr::from_ptr((*backup).cast()))
+                let _ = crate::runtime_rs::uv::fs::chmod(backup_cstr, permissions & 0o777);
+                #[cfg(unix)]
                 {
-                    new_info = info;
-                    valid_new_info = true;
-                    if new_info.id() == old_info.id() {
-                        crate::allocation::xfree((*backup).cast());
-                        *backup = ptr::null_mut();
-                    } else if !reovim_base::option_values::BACKUP.get() {
-                        let name_length = CStr::from_ptr((*backup).cast()).to_bytes().len();
-                        let extension_length = CStr::from_ptr(extension.cast()).to_bytes().len();
-                        let replace =
-                            (*backup).add(name_length.saturating_sub(1 + extension_length));
-                        *replace = b'z';
-                        while *replace > b'a'
-                            && crate::runtime_rs::uv::fs::stat(CStr::from_ptr((*backup).cast()))
-                                .is_ok()
-                        {
-                            *replace -= 1;
-                        }
-                        if *replace == b'a' {
-                            crate::allocation::xfree((*backup).cast());
-                            *backup = ptr::null_mut();
-                        }
-                    }
-                }
-                if !(*backup).is_null() {
-                    let backup_cstr = CStr::from_ptr((*backup).cast());
-                    let _ = crate::runtime_rs::uv::fs::unlink(backup_cstr);
-                    if super::host::copy_file(filename_cstr, backup_cstr) != 0 {
-                        error.set_translated(
-                            Some(c"E509: Cannot create backup file (add ! to override)"),
-                            None,
-                        );
-                        crate::allocation::xfree((*backup).cast());
-                        *backup = ptr::null_mut();
-                        continue;
-                    }
-                    let _ = crate::runtime_rs::uv::fs::chmod(backup_cstr, permissions & 0o777);
-                    #[cfg(unix)]
+                    // A nonexistent backup has no initialized pre-copy stat. Query the created
+                    // file before reading its group, rather than reading native uninitialized data.
+                    let new_info =
+                        old_backup.or_else(|| crate::runtime_rs::uv::fs::stat(backup_cstr).ok());
+                    let old_gid = old_info.gid;
+                    if new_info.is_none_or(|info| info.gid != old_gid)
+                        && super::host::set_file_owner(backup_cstr, u64::MAX, old_gid) != 0
                     {
-                        // A nonexistent backup has no initialized pre-copy stat. Query the created
-                        // file before reading its group, rather than reading native uninitialized data.
-                        if !valid_new_info
-                            && let Ok(info) = crate::runtime_rs::uv::fs::stat(backup_cstr)
-                        {
-                            new_info = info;
-                            valid_new_info = true;
-                        }
-                        let old_gid = old_info.gid;
-                        if (!valid_new_info || new_info.gid != old_gid)
-                            && super::host::set_file_owner(backup_cstr, u64::MAX, old_gid) != 0
-                        {
-                            let _ = crate::runtime_rs::uv::fs::chmod(
-                                backup_cstr,
-                                (permissions & 0o707) | ((permissions & 0o7) << 3),
-                            );
-                        }
-                        let _ = crate::runtime_rs::uv::fs::utime(
+                        let _ = crate::runtime_rs::uv::fs::chmod(
                             backup_cstr,
-                            old_info.times[0][0] as f64,
-                            old_info.times[1][0] as f64,
+                            (permissions & 0o707) | ((permissions & 0o7) << 3),
                         );
                     }
-                    super::host::set_file_acl(*backup, acl);
-                    if super::HAS_FILE_XATTR {
-                        super::host::copy_file_xattr(filename_cstr, backup_cstr);
-                    }
-                    error.clear();
-                    break;
+                    let _ = crate::runtime_rs::uv::fs::utime(
+                        backup_cstr,
+                        old_info.times[0][0] as f64,
+                        old_info.times[1][0] as f64,
+                    );
                 }
+                if super::HAS_FILE_XATTR {
+                    super::host::copy_file_xattr(filename_cstr, backup_cstr);
+                }
+                error.clear();
+                *backup = name;
+                break;
             }
-            if (*backup).is_null() && !error.has_message() {
+            if backup.is_none() && !error.has_message() {
                 error.set_translated(
                     Some(c"E509: Cannot create backup file (add ! to override)"),
                     None,
@@ -1023,39 +979,21 @@ fn buf_write_make_backup(
                 return 0;
             }
             while !directories.rest().is_empty() {
-                *backup = buf_get_backup_name(
-                    Some(filename_cstr),
-                    &mut directories,
-                    false,
-                    (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
-                );
-                if !(*backup).is_null()
-                    && !reovim_base::option_values::BACKUP.get()
-                    && crate::runtime_rs::uv::fs::stat(CStr::from_ptr((*backup).cast())).is_ok()
+                let mut name =
+                    buf_get_backup_name(filename_cstr, &mut directories, false, extension);
+                if !reovim_base::option_values::BACKUP.get()
+                    && name
+                        .as_deref()
+                        .is_some_and(|name| crate::runtime_rs::uv::fs::stat(name).is_ok())
                 {
-                    let name_length = CStr::from_ptr((*backup).cast()).to_bytes().len();
-                    let extension_length = CStr::from_ptr(extension.cast()).to_bytes().len();
-                    let replace = (*backup).add(name_length.saturating_sub(1 + extension_length));
-                    *replace = b'z';
-                    while *replace > b'a'
-                        && crate::runtime_rs::uv::fs::stat(CStr::from_ptr((*backup).cast())).is_ok()
-                    {
-                        *replace -= 1;
-                    }
-                    if *replace == b'a' {
-                        crate::allocation::xfree((*backup).cast());
-                        *backup = ptr::null_mut();
-                    }
+                    name = name.and_then(|name| unused_backup_name(name, extension.len()));
                 }
-                if !(*backup).is_null() {
-                    if eval_retired::vim_rename(filename, *backup) == 0 {
-                        break;
-                    }
-                    crate::allocation::xfree((*backup).cast());
-                    *backup = ptr::null_mut();
+                *backup = name.filter(|name| crate::fileio::rename(filename_cstr, name));
+                if backup.is_some() {
+                    break;
                 }
             }
-            if (*backup).is_null() && !force {
+            if backup.is_none() && !force {
                 error.set_translated(
                     Some(c"E510: Can't make backup file (add ! to override)"),
                     None,
@@ -1064,7 +1002,18 @@ fn buf_write_make_backup(
             }
         }
         1
-    }
+}
+
+/// `name` with the first of the letters "z" to "b" in front of its extension that makes it the name of
+/// no file.
+fn unused_backup_name(name: CString, extension_length: usize) -> Option<CString> {
+    let mut name = name.into_bytes();
+    let position = name.len().saturating_sub(1 + extension_length);
+    (b'b'..=b'z').rev().find_map(|letter| {
+        *name.get_mut(position)? = letter;
+        let name = CString::new(&*name).ok()?;
+        crate::runtime_rs::uv::fs::stat(&name).is_err().then_some(name)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1075,18 +1024,12 @@ fn restore_write_backup(
     filename: &CStr,
     new_file: bool,
     end: &mut i32,
-) -> bool {
+) {
     if let Some(backup_cstr) = backup
         && destination_is_filename
     {
         if !copy || crate::runtime_rs::uv::fs::stat(filename).is_err() {
-            // SAFETY: `backup_cstr` and `filename` are valid NUL-terminated path C strings.
-            unsafe {
-                eval_retired::vim_rename(
-                    backup_cstr.as_ptr().cast_mut().cast(),
-                    filename.as_ptr().cast_mut().cast(),
-                );
-            }
+            crate::fileio::rename(backup_cstr, filename);
         }
         if copy && crate::runtime_rs::uv::fs::stat(filename).is_ok() {
             let _ = crate::runtime_rs::uv::fs::unlink(backup_cstr);
@@ -1095,7 +1038,6 @@ fn restore_write_backup(
     if !new_file && crate::runtime_rs::uv::fs::stat(filename).is_err() {
         *end = 0;
     }
-    !destination_is_filename
 }
 fn write_message_append(io_buf: &mut [u8], text: &CStr) {
     let length = CStr::from_bytes_until_nul(io_buf).map_or(io_buf.len(), |s| s.to_bytes().len());
@@ -1136,6 +1078,69 @@ impl WriteName<'_> {
     }
 }
 
+/// Adds the text of line `line` to what is written, `characters` counts what went to the file; `false`
+/// when that fails. NL stands for a NUL, and with `mac` for a CR.
+fn write_line_text(
+    state: &mut WriteBuffer,
+    mut rest: &[u8],
+    line: i32,
+    mac: bool,
+    characters: &mut i64,
+) -> bool {
+    let size = state.capacity();
+    while !rest.is_empty() {
+        WRITE_COPY_OPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let count = rest.len().min(size - state.len);
+        let chunk = &mut state.buffer[state.len..state.len + count];
+        chunk.copy_from_slice(&rest[..count]);
+        if mac {
+            chunk.iter_mut().for_each(|b| {
+                *b = match *b {
+                    b'\n' => 0,
+                    b'\r' => b'\n',
+                    other => other,
+                }
+            });
+        } else {
+            chunk
+                .iter_mut()
+                .for_each(|b| *b = if *b == b'\n' { 0 } else { *b });
+        }
+        rest = &rest[count..];
+        state.len += count;
+        if state.len != size {
+            continue;
+        }
+        if buf_write_bytes(state) == 0 {
+            return false;
+        }
+        *characters = characters.wrapping_add((size - state.len) as i64);
+        state.start_line = line;
+    }
+    true
+}
+
+/// The end of line to write: the `++ff` and `++bin` of the command go before the options of `buffer`.
+fn file_format_of(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    command: Option<&crate::value::abi_types::Exarg>,
+) -> i32 {
+    match command.map_or((0, 0), |command| (command.force_ff, command.force_bin)) {
+        (0, 1) => super::WRITE_EOL_UNIX,
+        (0, 0) => reovim_base::typed_refs::buffer_file_format(Some(buffer)) as i32,
+        (0, _) => match buffer.first_byte(reovim_base::typed_refs::buf::FILEFORMAT) {
+            b'u' => super::WRITE_EOL_UNIX,
+            b'm' => super::WRITE_EOL_MAC,
+            _ => super::WRITE_EOL_DOS,
+        },
+        (format, _) => match u8::try_from(format) {
+            Ok(b'u') => super::WRITE_EOL_UNIX,
+            Ok(b'm') => super::WRITE_EOL_MAC,
+            _ => super::WRITE_EOL_DOS,
+        },
+    }
+}
+
 /// Writes the lines `start` to `end` of a buffer to a file; 0 when that fails.
 #[allow(clippy::too_many_arguments)]
 pub fn buf_write(
@@ -1150,7 +1155,7 @@ pub fn buf_write(
     reset_changed: bool,
     filtering: bool,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+    use reovim_base::typed_refs::buf;
     let live_buf_init = live_buf_init_mut.as_ref();
     let Some(full_text) = full.text(live_buf_init).filter(|name| !name.is_empty()) else {
         return 0;
@@ -1163,9 +1168,8 @@ pub fn buf_write(
         super::host::write_initial_error(true);
         return 0;
     }
-    let mut buffer = live_buf_init_mut.as_ptr();
+    let mut buffer = BufferNumber::of(live_buf_init);
     let short_text = short.and_then(|name| Some((name, name.text(live_buf_init)?)));
-    let args = live_args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut().cast());
     let mut status = 1;
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
     let whole = start == 1 && end == live_buf_init.line_count();
@@ -1177,381 +1181,302 @@ pub fn buf_write(
     };
     let mut state = WriteBuffer::new(super::WRITE_BUFFER_SIZE as usize);
     reovim_base::editor_globals::set_ex_no_reprint(true);
-    // SAFETY: `live_buf_init_mut` and `live_args` are validated live inputs on the main thread, and the names are owned here.
-    unsafe {
-        if super::host::write_check_secure() {
+    if super::host::write_check_secure() {
+        return 0;
+    }
+    let mut previous_interrupt = reovim_base::editor_globals::got_int();
+    let backup_options = match live_buf_init.read(buf::BACKUP_FLAGS) {
+        0 => reovim_base::editor_globals::BKC_FLAGS.get(),
+        flags => flags,
+    };
+    if live_buf_init.text_ptr(buf::FULL_NAME).is_null()
+        && reset_changed
+        && whole
+        && buffer.names(super::host::curbuf_live())
+        && !bt_nofilename_live(live_buf_init)
+        && !filtering
+        && (!append
+            || reovim_base::option_values::CPOPTIONS.has_flag(b'P'))
+        && reovim_base::option_values::CPOPTIONS.has_flag(b'F')
+    {
+        if !crate::fileio::read_support::set_name(
+            Some(&full_text),
+            short_text.as_ref().map(|(_, name)| name.as_c_str()),
+        ) {
             return 0;
         }
-        let mut previous_interrupt = reovim_base::editor_globals::got_int();
-        let backup_options = super::host::write_get_backup_options(buffer);
-        if live_buf_init.text_ptr(buf::FULL_NAME).is_null()
-            && reset_changed
-            && whole
-            && buffer == reovim_base::live_state::current_buffer_ptr()
-            && !bt_nofilename_live(live_buf_init)
-            && !filtering
-            && (!append
-                || reovim_base::option_values::CPOPTIONS.has_flag(b'P'))
-            && reovim_base::option_values::CPOPTIONS.has_flag(b'F')
-        {
-            if crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
-                full_text.as_ptr().cast(),
-                short_text
-                    .as_ref()
-                    .map_or(ptr::null(), |(_, name)| name.as_ptr().cast()),
-            ) == 0
-            {
-                return 0;
-            }
-            buffer = reovim_base::live_state::current_buffer_ptr();
-        }
-        let Some(mut live_buf) = LiveBufferMut::find(buffer) else {
-            return 0;
-        };
-        let (short, short_text) = short_text.unwrap_or_else(|| (full, full_text.clone()));
-        let overwriting = live_buf
-            .read_cstr(buf::FULL_NAME)
-            .is_some_and(|original| super::host::same_name(&full_text, &original));
-        reovim_base::editor_globals::adjust_no_wait_return(1);
-        let original_start = live_buf.read(buf::OP_START);
-        let original_end = live_buf.read(buf::OP_END);
-        let mut start_position = original_start;
-        start_position.line = start;
-        start_position.col = 0;
-        live_buf.write(buf::OP_START, start_position);
-        let mut end_position = original_end;
-        end_position.line = end;
-        end_position.col = 0;
-        live_buf.write(buf::OP_END, end_position);
-        let event_status = buf_write_do_autocmds(
-            live_buf.as_ref(),
-            &short_text,
-            start,
-            &mut end,
-            live_args,
-            append,
-            filtering,
-            reset_changed,
+        buffer = BufferNumber::of_opt(super::host::curbuf_live());
+    }
+    let Some(mut live_buf) = buffer.get_mut() else {
+        return 0;
+    };
+    let (short, short_text) = short_text.unwrap_or_else(|| (full, full_text.clone()));
+    let overwriting = live_buf
+        .read_cstr(buf::FULL_NAME)
+        .is_some_and(|original| super::host::same_name(&full_text, &original));
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    let original_start = live_buf.read(buf::OP_START);
+    let original_end = live_buf.read(buf::OP_END);
+    let mut start_position = original_start;
+    start_position.line = start;
+    start_position.col = 0;
+    live_buf.write(buf::OP_START, start_position);
+    let mut end_position = original_end;
+    end_position.line = end;
+    end_position.col = 0;
+    live_buf.write(buf::OP_END, end_position);
+    let event_status = buf_write_do_autocmds(
+        live_buf.as_ref(),
+        &short_text,
+        start,
+        &mut end,
+        live_args,
+        append,
+        filtering,
+        reset_changed,
+        overwriting,
+        whole,
+        original_start,
+        original_end,
+    );
+    if event_status != 2 {
+        return event_status;
+    }
+    // The autocommands may have changed or removed the names of the buffer.
+    let (full_text, short_text) =
+        (full.text(live_buf.as_ref()), short.text(live_buf.as_ref()));
+    let nameless = if cfg!(unix) {
+        short_text.is_none()
+    } else {
+        full_text.is_none()
+    };
+    let (full_text, short_text) =
+        (full_text.unwrap_or_default(), short_text.unwrap_or_default());
+    #[cfg(unix)]
+    let filename = short_text.as_c_str();
+    #[cfg(not(unix))]
+    let mut filename = full_text.as_c_str();
+    if super::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0 {
+        live_buf.write(buf::OP_START, original_start);
+        live_buf.write(buf::OP_END, original_end);
+    }
+    reovim_base::editor_globals::set_msg_scroll(i32::from(
+        !(reovim_base::option_values::shortmess(super::SHORTMESS_OVERWRITE_FLAG) && !reovim_base::editor_globals::exiting()),
+    ));
+    if !filtering {
+        eval_retired::reovim_write_busy_message(live_buf.as_ref(), &short_text);
+    }
+    reovim_base::editor_globals::set_msg_scroll(0);
+    let mut error = WriteError::default();
+    let mut permissions = 0;
+    let (mut new_file, mut device, mut readonly) = (false, false, false);
+    let mut backup: Option<CString> = None;
+    let mut old_info = crate::filesystem::Stat::default();
+    let mut backup_copy = false;
+    let cpo_warn_readonly = reovim_base::option_values::CPOPTIONS.has_flag(b'W');
+    let success = 'operation: {
+        if get_fileinfo(
+            buffer.get(),
+            Some(filename),
             overwriting,
-            whole,
-            original_start,
-            original_end,
-        );
-        if event_status != 2 {
-            return event_status;
+            force,
+            cpo_warn_readonly,
+            &mut old_info,
+            &mut permissions,
+            &mut device,
+            &mut new_file,
+            &mut readonly,
+            &mut error,
+        ) == 0
+        {
+            break 'operation false;
         }
-        // The autocommands may have changed or removed the names of the buffer.
-        let (full_text, short_text) =
-            (full.text(live_buf.as_ref()), short.text(live_buf.as_ref()));
-        let nameless = if cfg!(unix) {
-            short_text.is_none()
-        } else {
-            full_text.is_none()
-        };
-        let (full_text, short_text) =
-            (full_text.unwrap_or_default(), short_text.unwrap_or_default());
-        let full_name: *mut u8 = full_text.as_ptr().cast_mut().cast();
-        let short_name: *mut u8 = short_text.as_ptr().cast_mut().cast();
-        #[cfg(unix)]
-        let filename = short_name;
-        #[cfg(not(unix))]
-        let mut filename = full_name;
-        if super::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0 {
-            live_buf.write(buf::OP_START, original_start);
-            live_buf.write(buf::OP_END, original_end);
+        let mut do_backup = reovim_base::option_values::WRITEBACKUP.get()
+            || reovim_base::option_values::BACKUP.get()
+            || reovim_base::option_values::PATCHMODE.first_byte() != 0;
+        if do_backup
+            && reovim_base::option_values::BACKUPSKIP.first_byte() != 0
+            && super::host::write_skip_file(
+                &reovim_base::option_values::BACKUPSKIP.read(),
+                Some(&short_text),
+                Some(&full_text),
+            )
+        {
+            do_backup = false;
         }
-        reovim_base::editor_globals::set_msg_scroll(i32::from(
-            !(reovim_base::option_values::shortmess(super::SHORTMESS_OVERWRITE_FLAG) && !reovim_base::editor_globals::exiting()),
-        ));
-        if !filtering {
-            let msg_name = if cfg!(unix) { filename } else { short_name };
-            eval_retired::reovim_write_busy_message(
-                live_buf.as_ref(),
-                CStr::from_ptr(msg_name.cast()),
-            );
-        }
-        reovim_base::editor_globals::set_msg_scroll(0);
-        let mut error = WriteError::default();
-        let mut permissions = 0;
-        let (mut new_file, mut device, mut readonly) = (false, false, false);
-        let (mut backup, mut free_encoding, mut acl) = (
-            ptr::null_mut::<u8>(),
-            ptr::null_mut::<u8>(),
-            ptr::null_mut::<c_void>(),
-        );
-        let mut old_info = crate::filesystem::Stat::default();
-        let mut backup_copy = false;
-        let mut destination = ptr::null_mut();
-        let cpo_warn_readonly = reovim_base::option_values::CPOPTIONS.has_flag(b'W');
-        let success = 'operation: {
-            let fname_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
-            if get_fileinfo(
-                LiveBuffer::find(buffer),
-                fname_cstr,
-                overwriting,
+        previous_interrupt = reovim_base::editor_globals::got_int();
+        reovim_base::editor_globals::set_got_int(false);
+        live_buf.write(buf::SAVING, true);
+        if !(append && reovim_base::option_values::PATCHMODE.first_byte() == 0)
+            && !filtering
+            && permissions >= 0
+            && do_backup
+            && buf_write_make_backup(
+                filename,
+                append,
+                &old_info,
+                permissions,
+                backup_options,
+                readonly,
                 force,
                 cpo_warn_readonly,
-                &mut old_info,
-                &mut permissions,
-                &mut device,
-                &mut new_file,
-                &mut readonly,
+                &mut backup_copy,
+                &mut backup,
                 &mut error,
             ) == 0
-            {
-                break 'operation false;
-            }
-            if !new_file {
-                acl = super::host::write_get_acl(filename);
-            }
-            let mut do_backup = reovim_base::option_values::WRITEBACKUP.get()
-                || reovim_base::option_values::BACKUP.get()
-                || reovim_base::option_values::PATCHMODE.first_byte() != 0;
-            if do_backup
-                && reovim_base::option_values::BACKUPSKIP.first_byte() != 0
-                && super::host::write_skip_file(
-                    &reovim_base::option_values::BACKUPSKIP.read(),
-                    (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast())),
-                    (!full_name.is_null()).then(|| CStr::from_ptr(full_name.cast())),
-                )
-            {
-                do_backup = false;
-            }
-            previous_interrupt = reovim_base::editor_globals::got_int();
-            reovim_base::editor_globals::set_got_int(false);
-            live_buf.write(buf::SAVING, true);
-            if !(append && reovim_base::option_values::PATCHMODE.first_byte() == 0)
-                && !filtering
-                && permissions >= 0
-                && do_backup
-                && buf_write_make_backup(
-                    fname_cstr.unwrap_or(c""),
-                    append,
-                    &old_info,
-                    acl,
-                    permissions,
-                    backup_options,
-                    readonly,
-                    force,
-                    cpo_warn_readonly,
-                    &mut backup_copy,
-                    &mut backup,
-                    &mut error,
-                ) == 0
-            {
-                status = 0;
-                break 'operation false;
-            }
-            #[cfg(unix)]
-            let mut made_writable = false;
-            #[cfg(unix)]
-            if force
-                && permissions >= 0
-                && permissions & 0o200 == 0
-                && old_info.uid == super::host::write_user_id()
-                && !cpo_warn_readonly
-            {
-                permissions |= 0o200;
-                if let Some(fname) = fname_cstr {
-                    let _ = crate::runtime_rs::uv::fs::chmod(fname, permissions);
-                }
-                made_writable = true;
-            }
-            if force
-                && overwriting
-                && !reovim_base::option_values::CPOPTIONS.has_flag(b'Z')
-            {
-                live_buf.write(buf::READONLY, 0);
-                reovim_base::editor_globals::set_need_maketitle(1);
-                super::host::status_redraw_all();
-            }
-            end = end.min(live_buf.read(buf::LINES));
-            if live_buf.as_ref().has_no_lines() {
-                start = end + 1;
-            }
-            if reset_changed && !new_file && overwriting && !(reovim_base::editor_globals::exiting() && !backup.is_null())
-            {
-                let fsync = live_buf.read(buf::FSYNC);
-                super::host::write_preserve(
-                    buffer,
-                    if fsync >= 0 {
-                        fsync
-                    } else {
-                        i32::from(reovim_base::option_values::FSYNC.get())
-                    } != 0,
-                );
-                if reovim_base::editor_globals::got_int() {
-                    error.set_interrupted();
-                    if restore_write_backup(
-                        (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
-                        backup_copy,
-                        destination == filename,
-                        CStr::from_ptr(filename.cast()),
-                        new_file,
-                        &mut end,
-                    ) {
-                        crate::allocation::xfree(destination.cast());
-                    }
-                    break 'operation false;
-                }
-            }
-            destination = filename;
-            let encoding = if let Some(encoding) = live_args
-                .and_then(crate::value::abi_types::Exarg::forced_encoding)
-            {
-                let canonical = crate::value::mbyte::reovim_enc_canonize(
-                    encoding.as_ptr().cast_mut().cast(),
-                );
-                free_encoding = canonical;
-                canonical
+        {
+            status = 0;
+            break 'operation false;
+        }
+        #[cfg(unix)]
+        let mut made_writable = false;
+        #[cfg(unix)]
+        if force
+            && permissions >= 0
+            && permissions & 0o200 == 0
+            && old_info.uid == super::host::write_user_id()
+            && !cpo_warn_readonly
+        {
+            permissions |= 0o200;
+            let _ = crate::runtime_rs::uv::fs::chmod(filename, permissions);
+            made_writable = true;
+        }
+        if force
+            && overwriting
+            && !reovim_base::option_values::CPOPTIONS.has_flag(b'Z')
+        {
+            live_buf.write(buf::READONLY, 0);
+            reovim_base::editor_globals::set_need_maketitle(1);
+            super::host::status_redraw_all();
+        }
+        end = end.min(live_buf.read(buf::LINES));
+        if live_buf.as_ref().has_no_lines() {
+            start = end + 1;
+        }
+        if reset_changed && !new_file && overwriting && !(reovim_base::editor_globals::exiting() && backup.is_some())
+        {
+            let fsync = live_buf.read(buf::FSYNC);
+            let fsync = if fsync >= 0 {
+                fsync
             } else {
-                live_buf.text_ptr(buf::FILEENCODING)
-            };
-            let converted = eval_retired::reovim_write_need_conversion(encoding);
-            if converted {
-                // "CONVERSION ERROR in line N" counts from the last block written: nvim's blocks.
-                state.buffer.truncate(super::WRITE_CONVERSION_BLOCK);
+                i32::from(reovim_base::option_values::FSYNC.get())
+            } != 0;
+            if let Some(mut preserved) = buffer.get_mut() {
+                crate::storage::memline::lifecycle::preserve_before_write(&mut preserved, fsync);
             }
-            let size = state.capacity();
-            let mut write_flags = 0;
-            if converted {
-                write_flags = eval_retired::get_fio_flags(encoding);
-                if write_flags & (FIO_UCS2 | FIO_UCS4 | FIO_UTF16 | FIO_UTF8) != 0 {
-                    let cap = size
-                        * if write_flags & (FIO_UCS2 | FIO_UTF16 | FIO_UTF8) != 0 {
-                            2
-                        } else {
-                            4
-                        };
-                    state.converted = vec![0u8; cap];
-                }
+            if reovim_base::editor_globals::got_int() {
+                error.set_interrupted();
+                restore_write_backup(backup.as_deref(), backup_copy, false, filename, new_file, &mut end);
+                break 'operation false;
             }
-            if converted && write_flags == 0 {
-                state.iconv = Iconv::open(CStr::from_ptr(encoding.cast()).to_bytes(), b"utf-8");
-                if state.iconv.is_some() {
-                    state.converted = vec![0u8; size * super::WRITE_ICONV_MULTIPLIER];
-                    state.first = true;
-                } else if reovim_base::option_values::CHARCONVERT.first_byte() != 0 {
-                    destination = eval_retired::vim_tempname();
-                    if destination.is_null() {
-                        error.set_translated(Some(c"E214: Can't find temp file for writing"), None);
-                        if restore_write_backup(
-                            (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
-                            backup_copy,
-                            destination == filename,
-                            CStr::from_ptr(filename.cast()),
-                            new_file,
-                            &mut end,
-                        ) {
-                            crate::allocation::xfree(destination.cast());
-                        }
-                        break 'operation false;
-                    }
-                }
+        }
+        // The file for 'charconvert' to read, which is written instead of `filename`.
+        let mut temporary: Option<CString> = None;
+        let encoding = live_args
+            .and_then(crate::value::abi_types::Exarg::forced_encoding)
+            .map(|encoding| reovim_base::encoding::canonize(encoding.to_bytes()))
+            .or_else(|| Some(live_buf.read_cstr(buf::FILEENCODING)?.to_bytes().to_vec()))
+            .and_then(|encoding| CString::new(encoding).ok())
+            .unwrap_or_default();
+        let converted = crate::fileio::fileio_encoding::need_conversion(&encoding);
+        if converted {
+            // "CONVERSION ERROR in line N" counts from the last block written: nvim's blocks.
+            state.buffer.truncate(super::WRITE_CONVERSION_BLOCK);
+        }
+        let size = state.capacity();
+        let mut write_flags = 0;
+        if converted {
+            write_flags = crate::fileio::fileio_encoding::encoding_flags(&encoding);
+            if write_flags & (FIO_UCS2 | FIO_UCS4 | FIO_UTF16 | FIO_UTF8) != 0 {
+                let cap = size
+                    * if write_flags & (FIO_UCS2 | FIO_UTF16 | FIO_UTF8) != 0 {
+                        2
+                    } else {
+                        4
+                    };
+                state.converted = vec![0u8; cap];
             }
-            let mut not_converted = false;
-            if converted
-                && write_flags == 0
-                && state.iconv.is_none()
-                && destination == filename
-            {
-                if !force {
-                    error.set_translated(
-                        Some(c"E213: Cannot convert (add ! to write without conversion)"),
-                        None,
-                    );
-                    if restore_write_backup(
-                        (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
-                        backup_copy,
-                        destination == filename,
-                        CStr::from_ptr(filename.cast()),
-                        new_file,
-                        &mut end,
-                    ) {
-                        crate::allocation::xfree(destination.cast());
-                    }
+        }
+        if converted && write_flags == 0 {
+            state.iconv = Iconv::open(encoding.to_bytes(), b"utf-8");
+            if state.iconv.is_some() {
+                state.converted = vec![0u8; size * super::WRITE_ICONV_MULTIPLIER];
+                state.first = true;
+            } else if reovim_base::option_values::CHARCONVERT.first_byte() != 0 {
+                temporary = crate::filesystem::tempdir::next_name();
+                if temporary.is_none() {
+                    error.set_translated(Some(c"E214: Can't find temp file for writing"), None);
+                    restore_write_backup(backup.as_deref(), backup_copy, false, filename, new_file, &mut end);
                     break 'operation false;
                 }
-                not_converted = true;
             }
-            let mut no_eol = false;
-            let mut characters;
-            let mut line;
-            let mut file_format;
-            let mut checking_conversion = true;
-            let mut descriptor;
-            loop {
-                if !converted || do_backup {
-                    checking_conversion = false;
-                }
-                if checking_conversion {
-                    descriptor = -1;
-                    state.fd = -1;
-                } else {
-                    let open_flags = super::WRITE_OPEN_BASE
-                        | if append {
-                            super::WRITE_OPEN_APPEND
-                                | if force { super::WRITE_OPEN_CREATE } else { 0 }
-                        } else {
-                            super::WRITE_OPEN_CREATE | super::WRITE_OPEN_TRUNCATE
-                        };
-                    let mode = if permissions < 0 {
-                        0o666
+        }
+        let mut not_converted = false;
+        if converted
+            && write_flags == 0
+            && state.iconv.is_none()
+            && temporary.is_none()
+        {
+            if !force {
+                error.set_translated(
+                    Some(c"E213: Cannot convert (add ! to write without conversion)"),
+                    None,
+                );
+                restore_write_backup(backup.as_deref(), backup_copy, true, filename, new_file, &mut end);
+                break 'operation false;
+            }
+            not_converted = true;
+        }
+        let mut no_eol = false;
+        let mut characters;
+        let mut line;
+        let mut file_format;
+        let mut checking_conversion = true;
+        let mut descriptor;
+        loop {
+            if !converted || do_backup {
+                checking_conversion = false;
+            }
+            if checking_conversion {
+                descriptor = -1;
+                state.fd = -1;
+            } else {
+                let open_flags = super::WRITE_OPEN_BASE
+                    | if append {
+                        super::WRITE_OPEN_APPEND
+                            | if force { super::WRITE_OPEN_CREATE } else { 0 }
                     } else {
-                        permissions & 0o777
+                        super::WRITE_OPEN_CREATE | super::WRITE_OPEN_TRUNCATE
                     };
-                    loop {
-                        let dst_cstr = CStr::from_ptr(destination.cast());
-                        descriptor = crate::runtime_rs::uv::error::UvError::status(
-                            if nameless && destination == filename {
-                                Err(crate::runtime_rs::uv::error::UvError::INVALID)
+                let mode = if permissions < 0 {
+                    0o666
+                } else {
+                    permissions & 0o777
+                };
+                loop {
+                    let dst_cstr = temporary.as_deref().unwrap_or(filename);
+                    descriptor = crate::runtime_rs::uv::error::UvError::status(
+                        if nameless && temporary.is_none() {
+                            Err(crate::runtime_rs::uv::error::UvError::INVALID)
+                        } else {
+                            crate::runtime_rs::uv::fs::open(dst_cstr, open_flags, mode)
+                        },
+                    );
+                    if descriptor >= 0 {
+                        break;
+                    }
+                    if !error.has_message() {
+                        #[cfg(unix)]
+                        {
+                            if (!new_file && old_info.links > 1)
+                                || crate::runtime_rs::uv::fs::lstat(filename)
+                                .is_ok_and(|info| info.id() != old_info.id())
+                            {
+                                error.set_translated(
+                                    Some(c"E166: Can't open linked file for writing"),
+                                    None,
+                                );
                             } else {
-                                crate::runtime_rs::uv::fs::open(dst_cstr, open_flags, mode)
-                            },
-                        );
-                        if descriptor >= 0 {
-                            break;
-                        }
-                        if !error.has_message() {
-                            #[cfg(unix)]
-                            {
-                                if (!new_file && old_info.links > 1)
-                                    || crate::runtime_rs::uv::fs::lstat(CStr::from_ptr(
-                                        filename.cast(),
-                                    ))
-                                    .is_ok_and(|info| info.id() != old_info.id())
-                                {
-                                    error.set_translated(
-                                        Some(c"E166: Can't open linked file for writing"),
-                                        None,
-                                    );
-                                } else {
-                                    error.set_translated(
-                                        Some(c"E212: Can't open file for writing: %s"),
-                                        Some(descriptor),
-                                    );
-                                    if force
-                                        && !cpo_warn_readonly
-                                        && permissions >= 0
-                                    {
-                                        if permissions & 0o200 == 0 {
-                                            made_writable = true;
-                                        }
-                                        permissions |= 0o200;
-                                        if old_info.uid != super::host::write_user_id()
-                                            || old_info.gid != super::host::write_group_id()
-                                        {
-                                            permissions &= 0o777;
-                                        }
-                                        if !append {
-                                            let _ = crate::runtime_rs::uv::fs::unlink(dst_cstr);
-                                        }
-                                        continue;
-                                    }
-                                }
-                            }
-                            #[cfg(not(unix))]
-                            {
                                 error.set_translated(
                                     Some(c"E212: Can't open file for writing: %s"),
                                     Some(descriptor),
@@ -1560,6 +1485,15 @@ pub fn buf_write(
                                     && !cpo_warn_readonly
                                     && permissions >= 0
                                 {
+                                    if permissions & 0o200 == 0 {
+                                        made_writable = true;
+                                    }
+                                    permissions |= 0o200;
+                                    if old_info.uid != super::host::write_user_id()
+                                        || old_info.gid != super::host::write_group_id()
+                                    {
+                                        permissions &= 0o777;
+                                    }
                                     if !append {
                                         let _ = crate::runtime_rs::uv::fs::unlink(dst_cstr);
                                     }
@@ -1567,543 +1501,504 @@ pub fn buf_write(
                                 }
                             }
                         }
-                        if restore_write_backup(
-                            (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
-                            backup_copy,
-                            destination == filename,
-                            CStr::from_ptr(filename.cast()),
-                            new_file,
-                            &mut end,
-                        ) {
-                            crate::allocation::xfree(destination.cast());
-                        }
-                        break 'operation false;
-                    }
-                    state.fd = descriptor;
-                }
-                error.clear();
-                characters = 0i64;
-                let forced_binary =
-                    live_args.map_or(0, |command| command.force_bin);
-                let binary = if forced_binary != 0 {
-                    i32::from(forced_binary == super::WRITE_FORCE_BINARY)
-                } else {
-                    live_buf.read(buf::BINARY)
-                };
-                if live_buf.read(buf::BOM) != 0 && binary == 0 && (!append || permissions < 0) {
-                    let bom_flags = eval_retired::get_fio_flags(encoding);
-                    state.len = make_bom_bytes(&mut state.buffer[..4], bom_flags);
-                    if state.len > 0 {
-                        state.flags = FIO_NOCONVERT | write_flags;
-                        if buf_write_bytes(&mut state) == 0 {
-                            end = 0;
-                        } else {
-                            characters = characters.wrapping_add(state.len as i64);
+                        #[cfg(not(unix))]
+                        {
+                            error.set_translated(
+                                Some(c"E212: Can't open file for writing: %s"),
+                                Some(descriptor),
+                            );
+                            if force
+                                && !cpo_warn_readonly
+                                && permissions >= 0
+                            {
+                                if !append {
+                                    let _ = crate::runtime_rs::uv::fs::unlink(dst_cstr);
+                                }
+                                continue;
+                            }
                         }
                     }
+                    restore_write_backup(backup.as_deref(), backup_copy, temporary.is_none(), filename, new_file, &mut end);
+                    break 'operation false;
                 }
-                state.start_line = start;
-                undo_file = live_buf.read(buf::UNDOFILE) != 0
-                    && overwriting
-                    && !append
-                    && !filtering
-                    && reset_changed
-                    && !checking_conversion;
-                if undo_file {
-                    super::host::write_hash_start(&mut hash_context);
-                }
-                state.len = 0;
-                state.flags = write_flags;
-                file_format = super::host::write_file_format(buffer, args);
-                let mac = file_format == super::WRITE_EOL_MAC;
-                line = start;
-                #[cfg(unix)]
-                let streamed_large_file = if !checking_conversion
-                    && !undo_file
-                    && write_flags == 0
-                    && state.iconv.is_none()
-                    && state.fd >= 0
-                    && !mac
-                    && start <= end
-                    && LiveBuffer::find(buffer).is_some_and(reovim_storage::large_file::is_active)
-                {
-                    // Flush any buffered header bytes (e.g. BOM) before streaming directly to `fd`.
-                    let mut flush_ok = true;
-                    if state.len > 0 {
-                        let remaining = state.len;
-                        if buf_write_bytes(&mut state) == 0 {
-                            end = 0;
-                            flush_ok = false;
-                        } else {
-                            characters = characters.wrapping_add((remaining - state.len) as i64);
-                            flush_ok = state.len == 0;
-                        }
-                    }
-                    if !flush_ok {
-                        end == 0
+                state.fd = descriptor;
+            }
+            error.clear();
+            characters = 0i64;
+            let forced_binary =
+                live_args.map_or(0, |command| command.force_bin);
+            let binary = if forced_binary != 0 {
+                i32::from(forced_binary == super::WRITE_FORCE_BINARY)
+            } else {
+                live_buf.read(buf::BINARY)
+            };
+            if live_buf.read(buf::BOM) != 0 && binary == 0 && (!append || permissions < 0) {
+                let bom_flags = crate::fileio::fileio_encoding::encoding_flags(&encoding);
+                state.len = make_bom_bytes(&mut state.buffer[..4], bom_flags);
+                if state.len > 0 {
+                    state.flags = FIO_NOCONVERT | write_flags;
+                    if buf_write_bytes(&mut state) == 0 {
+                        end = 0;
                     } else {
-                        let omit_last_eol = (binary != 0 || live_buf.read(buf::FIXEOL) == 0)
-                            && ((binary != 0 && end == live_buf.read(buf::NOEOL_LINE))
-                                || (end == live_buf.read(buf::LINES)
-                                    && live_buf.read(buf::EOL) == 0));
-                        // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
-                        // before streaming directly from its piece-table spans.
-                        if let Some(mut written) = LiveBufferMut::find(buffer) {
-                            reovim_storage::memline::sync_dirty_large_file_line(&mut written);
-                        }
-                        let want_dos = file_format == super::WRITE_EOL_DOS;
-                        match reovim_storage::large_file::stream_write_fd(
-                            buffer,
-                            state.fd,
-                            start,
-                            end,
-                            want_dos,
-                            omit_last_eol,
-                        ) {
-                            Some(Ok(written_bytes)) => {
-                                characters = characters.wrapping_add(written_bytes as i64);
-                                line = end + 1;
-                                if omit_last_eol {
-                                    no_eol = true;
-                                }
-                                true
-                            }
-                            Some(Err(())) => {
-                                end = 0;
-                                true
-                            }
-                            None => false,
-                        }
+                        characters = characters.wrapping_add(state.len as i64);
                     }
-                } else {
-                    false
-                };
-                #[cfg(not(unix))]
-                let streamed_large_file = false;
-                while !streamed_large_file && line <= end {
-                    let input = eval_retired::reovim_buffer_get_line(buffer, line);
-                    let mut rest = CStr::from_ptr(input.cast()).to_bytes();
-                    if undo_file {
-                        let line = CStr::from_ptr(input.cast()).to_bytes_with_nul();
-                        super::host::write_hash_update(&mut hash_context, line);
-                    }
-                    while !rest.is_empty() {
-                        WRITE_COPY_OPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let count = rest.len().min(size - state.len);
-                        let chunk = &mut state.buffer[state.len..state.len + count];
-                        chunk.copy_from_slice(&rest[..count]);
-                        if mac {
-                            chunk.iter_mut().for_each(|b| {
-                                *b = match *b {
-                                    b'\n' => 0,
-                                    b'\r' => b'\n',
-                                    other => other,
-                                }
-                            });
-                        } else {
-                            chunk
-                                .iter_mut()
-                                .for_each(|b| *b = if *b == b'\n' { 0 } else { *b });
-                        }
-                        rest = &rest[count..];
-                        state.len += count;
-                        if state.len != size {
-                            continue;
-                        }
-                        if buf_write_bytes(&mut state) == 0 {
-                            end = 0;
-                            break;
-                        }
-                        characters = characters.wrapping_add((size - state.len) as i64);
-                        state.start_line = line;
-                    }
-                    if end == 0
-                        || (line == end
-                            && (binary != 0 || live_buf.read(buf::FIXEOL) == 0)
-                            && ((binary != 0 && line == live_buf.read(buf::NOEOL_LINE))
-                                || (line == live_buf.read(buf::LINES)
-                                    && live_buf.read(buf::EOL) == 0)))
-                    {
-                        line += 1;
-                        no_eol = true;
-                        break;
-                    }
-                    if file_format == super::WRITE_EOL_UNIX {
-                        state.push_byte(b'\n');
-                    } else {
-                        state.push_byte(b'\r');
-                        if file_format == super::WRITE_EOL_DOS {
-                            if state.len == size {
-                                if buf_write_bytes(&mut state) == 0 {
-                                    end = 0;
-                                    break;
-                                }
-                                characters = characters.wrapping_add((size - state.len) as i64);
-                            }
-                            state.push_byte(b'\n');
-                        }
-                    }
-                    if state.len == size {
-                        if buf_write_bytes(&mut state) == 0 {
-                            end = 0;
-                            break;
-                        }
-                        characters = characters.wrapping_add((size - state.len) as i64);
-                        super::host::buffer_poll();
-                        if reovim_base::editor_globals::got_int() {
-                            end = 0;
-                            break;
-                        }
-                    }
-                    line += 1;
                 }
-                // Lines that could not be read back were written as empty ones: not a complete write.
-                #[cfg(unix)]
-                if end != 0 && reovim_storage::large_file::read_failed(live_buf.as_ref()) {
-                    end = 0;
-                }
-                if state.len > 0 && end > 0 {
+            }
+            state.start_line = start;
+            undo_file = live_buf.read(buf::UNDOFILE) != 0
+                && overwriting
+                && !append
+                && !filtering
+                && reset_changed
+                && !checking_conversion;
+            if undo_file {
+                super::host::write_hash_start(&mut hash_context);
+            }
+            state.len = 0;
+            state.flags = write_flags;
+            file_format = file_format_of(live_buf.as_ref(), live_args);
+            let mac = file_format == super::WRITE_EOL_MAC;
+            line = start;
+            #[cfg(unix)]
+            let streamed_large_file = if !checking_conversion
+                && !undo_file
+                && write_flags == 0
+                && state.iconv.is_none()
+                && state.fd >= 0
+                && !mac
+                && start <= end
+                && buffer.get().is_some_and(reovim_storage::large_file::is_active)
+            {
+                // Flush any buffered header bytes (e.g. BOM) before streaming directly to `fd`.
+                let mut flush_ok = true;
+                if state.len > 0 {
                     let remaining = state.len;
                     if buf_write_bytes(&mut state) == 0 {
                         end = 0;
+                        flush_ok = false;
+                    } else {
+                        characters = characters.wrapping_add((remaining - state.len) as i64);
+                        flush_ok = state.len == 0;
                     }
-                    characters = characters.wrapping_add((remaining - state.len) as i64);
                 }
-                if end != 0 && state.len > 0 {
-                    state.conversion_error = 1;
-                    state.error_line = end;
+                if !flush_ok {
+                    end == 0
+                } else {
+                    let omit_last_eol = (binary != 0 || live_buf.read(buf::FIXEOL) == 0)
+                        && ((binary != 0 && end == live_buf.read(buf::NOEOL_LINE))
+                            || (end == live_buf.read(buf::LINES)
+                                && live_buf.read(buf::EOL) == 0));
+                    // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
+                    // before streaming directly from its piece-table spans.
+                    if let Some(mut written) = buffer.get_mut() {
+                        reovim_storage::memline::sync_dirty_large_file_line(&mut written);
+                    }
+                    let want_dos = file_format == super::WRITE_EOL_DOS;
+                    match reovim_storage::large_file::stream_write_fd(
+                        live_buf.as_ref(),
+                        state.fd,
+                        start,
+                        end,
+                        want_dos,
+                        omit_last_eol,
+                    ) {
+                        Some(Ok(written_bytes)) => {
+                            characters = characters.wrapping_add(written_bytes as i64);
+                            line = end + 1;
+                            if omit_last_eol {
+                                no_eol = true;
+                            }
+                            true
+                        }
+                        Some(Err(())) => {
+                            end = 0;
+                            true
+                        }
+                        None => false,
+                    }
+                }
+            } else {
+                false
+            };
+            #[cfg(not(unix))]
+            let streamed_large_file = false;
+            while !streamed_large_file && line <= end {
+                let written = reovim_storage::memline::with_buf_line_cstr(
+                    live_buf.as_ref(),
+                    line,
+                    |text| {
+                        if undo_file {
+                            super::host::write_hash_update(&mut hash_context, text);
+                        }
+                        let text = &text[..text.len() - 1];
+                        write_line_text(&mut state, text, line, mac, &mut characters)
+                    },
+                );
+                if !written {
                     end = 0;
                 }
-                if live_buf.read(buf::FIXEOL) == 0 && live_buf.read(buf::EOF) != 0 {
-                    super::host::write_bytes_native(state.fd, b"\x1a");
-                }
-                if !checking_conversion || end == 0 {
+                if end == 0
+                    || (line == end
+                        && (binary != 0 || live_buf.read(buf::FIXEOL) == 0)
+                        && ((binary != 0 && line == live_buf.read(buf::NOEOL_LINE))
+                            || (line == live_buf.read(buf::LINES)
+                                && live_buf.read(buf::EOL) == 0)))
+                {
+                    line += 1;
+                    no_eol = true;
                     break;
                 }
-                checking_conversion = false;
-            }
-            if !checking_conversion {
-                let fsync = live_buf.read(buf::FSYNC);
-                if (if fsync >= 0 {
-                    fsync
+                if file_format == super::WRITE_EOL_UNIX {
+                    state.push_byte(b'\n');
                 } else {
-                    i32::from(reovim_base::option_values::FSYNC.get())
-                }) != 0
-                {
-                    let sync_error = super::host::write_fsync(descriptor);
-                    if sync_error != 0 && sync_error != super::WRITE_SYNC_UNSUPPORTED && !device {
-                        error.set_translated(
-                            Some(super::host::write_error_text(1)),
-                            Some(sync_error),
-                        );
-                        end = 0;
-                    }
-                }
-                if !backup_copy && super::HAS_FILE_XATTR && !backup.is_null() {
-                    super::host::copy_file_xattr(
-                        CStr::from_ptr(backup.cast()),
-                        CStr::from_ptr(destination.cast()),
-                    );
-                }
-                #[cfg(unix)]
-                if !backup.is_null() && !backup_copy {
-                    let old_uid = old_info.uid;
-                    let old_gid = old_info.gid;
-                    let dst_cstr = CStr::from_ptr(destination.cast());
-                    let owner_matches = crate::runtime_rs::uv::fs::stat(dst_cstr)
-                        .is_ok_and(|info| info.uid == old_uid && info.gid == old_gid);
-                    if !owner_matches {
-                        super::host::set_descriptor_owner(descriptor, old_uid, old_gid);
-                        if permissions >= 0 {
-                            let _ = crate::runtime_rs::uv::fs::chmod(dst_cstr, permissions);
+                    state.push_byte(b'\r');
+                    if file_format == super::WRITE_EOL_DOS {
+                        if state.len == size {
+                            if buf_write_bytes(&mut state) == 0 {
+                                end = 0;
+                                break;
+                            }
+                            characters = characters.wrapping_add((size - state.len) as i64);
                         }
+                        state.push_byte(b'\n');
                     }
-                    buf_set_file_id(LiveBufferMut::find(buffer));
-                } else if !live_buf.read(buf::FILE_ID_VALID) {
-                    buf_set_file_id(LiveBufferMut::find(buffer));
                 }
-                let close_error = crate::runtime_rs::uv::error::UvError::status(
-                    crate::runtime_rs::uv::fs::close(descriptor),
-                );
-                if close_error != 0 {
-                    error.set_translated(Some(c"E512: Close failed: %s"), Some(close_error));
+                if state.len == size {
+                    if buf_write_bytes(&mut state) == 0 {
+                        end = 0;
+                        break;
+                    }
+                    characters = characters.wrapping_add((size - state.len) as i64);
+                    super::host::buffer_poll();
+                    if reovim_base::editor_globals::got_int() {
+                        end = 0;
+                        break;
+                    }
+                }
+                line += 1;
+            }
+            // Lines that could not be read back were written as empty ones: not a complete write.
+            #[cfg(unix)]
+            if end != 0 && reovim_storage::large_file::read_failed(live_buf.as_ref()) {
+                end = 0;
+            }
+            if state.len > 0 && end > 0 {
+                let remaining = state.len;
+                if buf_write_bytes(&mut state) == 0 {
                     end = 0;
                 }
-                #[cfg(unix)]
-                if made_writable {
-                    permissions &= !0o200;
-                }
-                if permissions >= 0 {
-                    let _ = crate::runtime_rs::uv::fs::chmod(
-                        CStr::from_ptr(destination.cast()),
-                        permissions,
+                characters = characters.wrapping_add((remaining - state.len) as i64);
+            }
+            if end != 0 && state.len > 0 {
+                state.conversion_error = 1;
+                state.error_line = end;
+                end = 0;
+            }
+            if live_buf.read(buf::FIXEOL) == 0 && live_buf.read(buf::EOF) != 0 {
+                super::host::write_bytes_native(state.fd, b"\x1a");
+            }
+            if !checking_conversion || end == 0 {
+                break;
+            }
+            checking_conversion = false;
+        }
+        if !checking_conversion {
+            let fsync = live_buf.read(buf::FSYNC);
+            if (if fsync >= 0 {
+                fsync
+            } else {
+                i32::from(reovim_base::option_values::FSYNC.get())
+            }) != 0
+            {
+                let sync_error = super::host::write_fsync(descriptor);
+                if sync_error != 0 && sync_error != super::WRITE_SYNC_UNSUPPORTED && !device {
+                    error.set_translated(
+                        Some(super::host::write_error_text(1)),
+                        Some(sync_error),
                     );
-                }
-                if !backup_copy {
-                    super::host::set_file_acl(destination, acl);
-                }
-                if destination != filename {
-                    let dst_cstr = CStr::from_ptr(destination.cast());
-                    if end != 0
-                        && super::host::write_character_convert(
-                            CStr::from_ptr(encoding.cast()),
-                            dst_cstr,
-                            CStr::from_ptr(filename.cast()),
-                        ) == 0
-                    {
-                        state.conversion_error = 1;
-                        end = 0;
-                    }
-                    let _ = crate::runtime_rs::uv::fs::unlink(dst_cstr);
-                    crate::allocation::xfree(destination.cast());
+                    end = 0;
                 }
             }
-            if end == 0 {
-                if !error.has_message() {
-                    if state.conversion_error != 0 {
-                        if state.error_line == 0 {
-                            error.set_translated(Some(super::host::write_error_text(2)), None);
-                        } else {
-                            error.set_owned(super::host::write_conversion_error_line(
-                                state.error_line,
-                            ));
-                        }
-                    } else if reovim_base::editor_globals::got_int() {
-                        error.set_interrupted();
-                    } else {
-                        error.set_translated(Some(super::host::write_error_text(3)), None);
+            if !backup_copy
+                && super::HAS_FILE_XATTR
+                && let Some(backup) = &backup
+            {
+                super::host::copy_file_xattr(backup, temporary.as_deref().unwrap_or(filename));
+            }
+            #[cfg(unix)]
+            if backup.is_some() && !backup_copy {
+                let old_uid = old_info.uid;
+                let old_gid = old_info.gid;
+                let dst_cstr = temporary.as_deref().unwrap_or(filename);
+                let owner_matches = crate::runtime_rs::uv::fs::stat(dst_cstr)
+                    .is_ok_and(|info| info.uid == old_uid && info.gid == old_gid);
+                if !owner_matches {
+                    super::host::set_descriptor_owner(descriptor, old_uid, old_gid);
+                    if permissions >= 0 {
+                        let _ = crate::runtime_rs::uv::fs::chmod(dst_cstr, permissions);
                     }
                 }
-                if !backup.is_null() {
-                    if backup_copy {
-                        if reovim_base::editor_globals::got_int() {
-                            super::host::write_interrupt_message();
-                        }
-                        if super::host::copy_file(
-                            CStr::from_ptr(backup.cast()),
-                            CStr::from_ptr(filename.cast()),
-                        ) == 0
-                        {
-                            end = 1;
-                        }
-                    } else if eval_retired::vim_rename(backup, filename) == 0 {
+                buf_set_file_id(buffer.get_mut());
+            } else if !live_buf.read(buf::FILE_ID_VALID) {
+                buf_set_file_id(buffer.get_mut());
+            }
+            let close_error = crate::runtime_rs::uv::error::UvError::status(
+                crate::runtime_rs::uv::fs::close(descriptor),
+            );
+            if close_error != 0 {
+                error.set_translated(Some(c"E512: Close failed: %s"), Some(close_error));
+                end = 0;
+            }
+            #[cfg(unix)]
+            if made_writable {
+                permissions &= !0o200;
+            }
+            if permissions >= 0 {
+                let _ = crate::runtime_rs::uv::fs::chmod(
+                    temporary.as_deref().unwrap_or(filename),
+                    permissions,
+                );
+            }
+            if let Some(temporary) = &temporary {
+                if end != 0
+                    && !super::host::write_character_convert(&encoding, temporary, filename)
+                {
+                    state.conversion_error = 1;
+                    end = 0;
+                }
+                let _ = crate::runtime_rs::uv::fs::unlink(temporary);
+            }
+        }
+        if end == 0 {
+            if !error.has_message() {
+                if state.conversion_error != 0 {
+                    if state.error_line == 0 {
+                        error.set_translated(Some(super::host::write_error_text(2)), None);
+                    } else {
+                        error.set_owned(super::host::write_conversion_error_line(
+                            state.error_line,
+                        ));
+                    }
+                } else if reovim_base::editor_globals::got_int() {
+                    error.set_interrupted();
+                } else {
+                    error.set_translated(Some(super::host::write_error_text(3)), None);
+                }
+            }
+            if let Some(backup) = &backup {
+                if backup_copy {
+                    if reovim_base::editor_globals::got_int() {
+                        super::host::write_interrupt_message();
+                    }
+                    if super::host::copy_file(backup, filename) == 0 {
                         end = 1;
                     }
+                } else if crate::fileio::rename(backup, filename) {
+                    end = 1;
                 }
-                break 'operation false;
             }
-            line -= start;
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
-            #[cfg(not(unix))]
-            {
-                filename = short_name;
-            }
-            if !filtering {
-                let io_buf = &mut messages::quoted(
-                    Some(live_buf.as_ref()),
-                    Some(CStr::from_ptr(filename.cast())),
-                    messages::IOSIZE,
-                );
-                let mut space = false;
-                if state.conversion_error != 0 {
-                    write_message_append(io_buf, c" CONVERSION ERROR");
-                    space = true;
-                    if state.error_line != 0 {
-                        super::host::write_message_conversion_line(
-                            &mut io_buf[..1024],
-                            state.error_line,
-                        );
-                    }
-                } else if not_converted {
-                    write_message_append(io_buf, c"[NOT converted]");
-                    space = true;
-                } else if converted {
-                    write_message_append(io_buf, c"[converted]");
-                    space = true;
-                }
-                if device {
-                    write_message_append(io_buf, c"[Device]");
-                    space = true;
-                } else if new_file {
-                    write_message_append(io_buf, c"[New]");
-                    space = true;
-                }
-                if no_eol {
-                    write_message_append(io_buf, c"[noeol]");
-                    space = true;
-                }
-                if messages::format(io_buf, file_format) {
-                    space = true;
-                }
-                messages::count(io_buf, space, line, characters);
-                if !reovim_base::option_values::shortmess(super::SHORTMESS_WRITE_FLAG) {
-                    let abbreviated =
-                        reovim_base::option_values::shortmess(super::SHORTMESS_ABBREVIATION_FLAG);
-                    write_message_append(
-                        io_buf,
-                        if append {
-                            if abbreviated { c" [a]" } else { c" appended" }
-                        } else if abbreviated {
-                            c" [w]"
-                        } else {
-                            c" written"
-                        },
+            break 'operation false;
+        }
+        line -= start;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+        #[cfg(not(unix))]
+        {
+            filename = &short_text;
+        }
+        if !filtering {
+            let io_buf = &mut messages::quoted(
+                Some(live_buf.as_ref()),
+                Some(filename),
+                messages::IOSIZE,
+            );
+            let mut space = false;
+            if state.conversion_error != 0 {
+                write_message_append(io_buf, c" CONVERSION ERROR");
+                space = true;
+                if state.error_line != 0 {
+                    super::host::write_message_conversion_line(
+                        &mut io_buf[..1024],
+                        state.error_line,
                     );
                 }
-                let io_len = CStr::from_bytes_until_nul(io_buf).map_or(0, |s| s.to_bytes().len());
-                let msg = super::host::write_message_success(&mut io_buf[..io_len + 1]);
-                super::host::fileinfo_keep_message(msg);
+            } else if not_converted {
+                write_message_append(io_buf, c"[NOT converted]");
+                space = true;
+            } else if converted {
+                write_message_append(io_buf, c"[converted]");
+                space = true;
             }
-            if reset_changed
-                && whole
-                && !append
-                && state.conversion_error == 0
-                && (overwriting
-                    || reovim_base::option_values::CPOPTIONS.has_flag(b'+'))
-            {
-                super::host::unchanged_buffer_full(live_buf.as_ref(), true, false);
-                let tick = live_buf.as_ref().changedtick();
-                if live_buf.read(buf::LAST_TICK).wrapping_add(1) == tick {
-                    live_buf.write(buf::LAST_TICK, tick);
-                }
-                super::host::write_undo_unchanged(&mut live_buf);
-                super::host::write_undo_save_number(&mut live_buf);
+            if device {
+                write_message_append(io_buf, c"[Device]");
+                space = true;
+            } else if new_file {
+                write_message_append(io_buf, c"[New]");
+                space = true;
             }
-            if overwriting {
-                super::host::memline_timestamp(&mut live_buf);
-                let flags = live_buf.read(buf::FLAGS);
-                live_buf.write(
-                    buf::FLAGS,
-                    flags
-                        & if append {
-                            !crate::value::window::BUFFER_NEW_FLAG
-                        } else {
-                            !super::BUFFER_WRITE_MASK
-                        },
+            if no_eol {
+                write_message_append(io_buf, c"[noeol]");
+                space = true;
+            }
+            if messages::format(io_buf, file_format) {
+                space = true;
+            }
+            messages::count(io_buf, space, line, characters);
+            if !reovim_base::option_values::shortmess(super::SHORTMESS_WRITE_FLAG) {
+                let abbreviated =
+                    reovim_base::option_values::shortmess(super::SHORTMESS_ABBREVIATION_FLAG);
+                write_message_append(
+                    io_buf,
+                    if append {
+                        if abbreviated { c" [a]" } else { c" appended" }
+                    } else if abbreviated {
+                        c" [w]"
+                    } else {
+                        c" written"
+                    },
                 );
             }
-            if reovim_base::option_values::PATCHMODE.first_byte() != 0 && do_backup {
-                let original = eval_retired::modname(filename, reovim_base::option_values::PATCHMODE.read().as_ptr().cast(), false);
-                if !backup.is_null() {
-                    if original.is_null() {
-                        super::host::write_patch_error(0);
-                    } else if crate::runtime_rs::uv::fs::stat(CStr::from_ptr(original.cast()))
-                        .is_err()
-                    {
-                        eval_retired::vim_rename(backup, original);
-                        crate::allocation::xfree(backup.cast());
-                        backup = ptr::null_mut();
+            let io_len = CStr::from_bytes_until_nul(io_buf).map_or(0, |s| s.to_bytes().len());
+            let msg = super::host::write_message_success(&mut io_buf[..io_len + 1]);
+            super::host::fileinfo_keep_message(msg);
+        }
+        if reset_changed
+            && whole
+            && !append
+            && state.conversion_error == 0
+            && (overwriting
+                || reovim_base::option_values::CPOPTIONS.has_flag(b'+'))
+        {
+            super::host::unchanged_buffer_full(live_buf.as_ref(), true, false);
+            let tick = live_buf.as_ref().changedtick();
+            if live_buf.read(buf::LAST_TICK).wrapping_add(1) == tick {
+                live_buf.write(buf::LAST_TICK, tick);
+            }
+            super::host::write_undo_unchanged(&mut live_buf);
+            super::host::write_undo_save_number(&mut live_buf);
+        }
+        if overwriting {
+            super::host::memline_timestamp(&mut live_buf);
+            let flags = live_buf.read(buf::FLAGS);
+            live_buf.write(
+                buf::FLAGS,
+                flags
+                    & if append {
+                        !crate::value::window::BUFFER_NEW_FLAG
+                    } else {
+                        !super::BUFFER_WRITE_MASK
+                    },
+            );
+        }
+        if reovim_base::option_values::PATCHMODE.first_byte() != 0 && do_backup {
+            let original = crate::fileio::modname_bytes(
+                Some(filename.to_bytes()),
+                reovim_base::option_values::PATCHMODE.read().to_bytes(),
+                false,
+            )
+            .and_then(|name| CString::new(name).ok());
+            if let Some(saved) = &backup {
+                match &original {
+                    None => super::host::write_patch_error(0),
+                    Some(original) if crate::runtime_rs::uv::fs::stat(original).is_err() => {
+                        crate::fileio::rename(saved, original);
+                        backup = None;
                         #[cfg(unix)]
                         {
                             let _ = crate::runtime_rs::uv::fs::utime(
-                                CStr::from_ptr(original.cast()),
+                                original,
                                 old_info.times[0][0] as f64,
                                 old_info.times[1][0] as f64,
                             );
                         }
                     }
-                } else {
-                    let empty_fd = if original.is_null() {
-                        -1
+                    Some(_) => {}
+                }
+            } else if let Some(original) = &original {
+                match crate::runtime_rs::uv::fs::open(
+                    original,
+                    super::WRITE_PATCH_OPEN_FLAGS,
+                    if permissions < 0 {
+                        0o666
                     } else {
-                        crate::runtime_rs::uv::error::UvError::status(
-                            crate::runtime_rs::uv::fs::open(
-                                CStr::from_ptr(original.cast()),
-                                super::WRITE_PATCH_OPEN_FLAGS,
-                                if permissions < 0 {
-                                    0o666
-                                } else {
-                                    permissions & 0o777
-                                },
-                            ),
-                        )
-                    };
-                    if empty_fd < 0 {
-                        super::host::write_patch_error(1);
-                    } else {
+                        permissions & 0o777
+                    },
+                ) {
+                    Ok(empty_fd) => {
                         let _ = crate::runtime_rs::uv::fs::close(empty_fd);
                     }
+                    Err(_) => super::host::write_patch_error(1),
                 }
-                if !original.is_null() {
-                    let orig_perm =
-                        crate::runtime_rs::uv::fs::stat(CStr::from_ptr(filename.cast()))
-                            .map_or_else(|e| e.0, |s| s.mode as i32);
-                    let _ = crate::runtime_rs::uv::fs::chmod(
-                        CStr::from_ptr(original.cast()),
-                        orig_perm & 0o777,
-                    );
-                    crate::allocation::xfree(original.cast());
-                }
+            } else {
+                super::host::write_patch_error(1);
             }
-            if !reovim_base::option_values::BACKUP.get()
-                && !backup.is_null()
-                && state.conversion_error == 0
-                && crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::unlink(
-                    CStr::from_ptr(backup.cast()),
-                )) != 0
-            {
-                super::host::write_patch_error(2);
-            }
-            true
-        };
-        if !success {
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
-        }
-        live_buf.write(buf::SAVING, false);
-        crate::allocation::xfree(backup.cast());
-        crate::allocation::xfree(free_encoding.cast());
-        drop(state);
-        super::host::write_free_acl(acl);
-        if error.has_message() {
-            let msg_name = if cfg!(unix) { filename } else { short_name };
-            let shown = messages::quoted(
-                Some(live_buf.as_ref()),
-                Some(CStr::from_ptr(msg_name.cast())),
-                messages::IOSIZE - 100,
-            );
-            let end_of_name = shown.iter().position(|&b| b == 0).unwrap_or(messages::IOSIZE);
-            emit_err(&error, &shown[..end_of_name]);
-            status = 0;
-            if end == 0 {
-                super::host::write_damage_warning();
-                if let Ok(info) = crate::runtime_rs::uv::fs::stat(CStr::from_ptr(filename.cast())) {
-                    old_info = info;
-                    let (sec, nsec) = old_info.modified_time();
-                    live_buf.write(buf::MTIME, sec);
-                    live_buf.write(buf::MTIME_NS, nsec);
-                    live_buf.write(buf::ORIG_SIZE, old_info.size);
-                    live_buf.write(buf::ORIG_MODE, old_info.mode as i32);
-                    live_buf.write(buf::MTIME_READ, sec);
-                    live_buf.write(buf::MTIME_READ_NS, nsec);
-                }
+            if let Some(original) = &original {
+                let orig_perm = crate::runtime_rs::uv::fs::stat(filename)
+                    .map_or_else(|e| e.0, |s| s.mode as i32);
+                let _ = crate::runtime_rs::uv::fs::chmod(original, orig_perm & 0o777);
             }
         }
-        reovim_base::editor_globals::set_msg_scroll(saved_scroll);
-        if status == 1 && undo_file {
-            let hash = super::host::write_hash_finish(&mut hash_context);
-            if let Some(live_buf) = LiveBuffer::find(buffer) {
-                super::host::write_undo(live_buf, &hash);
-            }
+        if !reovim_base::option_values::BACKUP.get()
+            && state.conversion_error == 0
+            && let Some(backup) = &backup
+            && crate::runtime_rs::uv::fs::unlink(backup).is_err()
+        {
+            super::host::write_patch_error(2);
         }
-        if !super::host::write_should_abort(status) {
-            if let Some(live_buf) = LiveBuffer::find(buffer) {
-                buf_write_do_post_autocmds(
-                    live_buf,
-                    (!nameless).then(|| CStr::from_ptr(filename.cast())),
-                    args.cast::<crate::value::abi_types::Exarg>().as_ref(),
-                    append,
-                    filtering,
-                    reset_changed,
-                    whole,
-                );
-            }
-            if super::host::script_aborting() {
-                status = 0;
-            }
-        }
-        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | previous_interrupt);
-        status
+        true
+    };
+    if !success {
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
     }
+    live_buf.write(buf::SAVING, false);
+    drop(state);
+    if error.has_message() {
+        let shown = messages::quoted(
+            Some(live_buf.as_ref()),
+            Some(&short_text),
+            messages::IOSIZE - 100,
+        );
+        let end_of_name = shown.iter().position(|&b| b == 0).unwrap_or(messages::IOSIZE);
+        emit_err(&error, &shown[..end_of_name]);
+        status = 0;
+        if end == 0 {
+            super::host::write_damage_warning();
+            if let Ok(info) = crate::runtime_rs::uv::fs::stat(filename) {
+                old_info = info;
+                let (sec, nsec) = old_info.modified_time();
+                live_buf.write(buf::MTIME, sec);
+                live_buf.write(buf::MTIME_NS, nsec);
+                live_buf.write(buf::ORIG_SIZE, old_info.size);
+                live_buf.write(buf::ORIG_MODE, old_info.mode as i32);
+                live_buf.write(buf::MTIME_READ, sec);
+                live_buf.write(buf::MTIME_READ_NS, nsec);
+            }
+        }
+    }
+    reovim_base::editor_globals::set_msg_scroll(saved_scroll);
+    if status == 1 && undo_file {
+        let hash = super::host::write_hash_finish(&mut hash_context);
+        if let Some(live_buf) = buffer.get() {
+            super::host::write_undo(live_buf, &hash);
+        }
+    }
+    if !super::host::write_should_abort(status) {
+        if let Some(live_buf) = buffer.get() {
+            buf_write_do_post_autocmds(
+                live_buf,
+                (!nameless).then_some(filename),
+                live_args,
+                append,
+                filtering,
+                reset_changed,
+                whole,
+            );
+        }
+        if super::host::script_aborting() {
+            status = 0;
+        }
+    }
+    reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | previous_interrupt);
+    status
 }
 pub use buf_write as buf_write_entry;
 pub use buf_write as reovim_buf_write;

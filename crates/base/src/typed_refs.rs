@@ -1816,8 +1816,6 @@ pub mod buf {
     pub const PROMPT_INSERT: FieldOffset<BufferTag, i32> =
         FieldOffset::new(window::BUF_PROMPT_INSERT);
     pub const READ_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READ_LOCK);
-    pub const TICK_VALUE: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_TICK_VALUE);
     /// Which buffer of the store this is. This and the state (see `buffer_store`) have the place
     /// of nvim's `b_changelist`, which no code reads by offset any more.
     pub const ID: FieldOffset<BufferTag, Option<crate::arena::BufferId>> = FieldOffset::new(1584);
@@ -2855,10 +2853,6 @@ mod tests {
         assert_eq!(
             buf::READ_LOCK.offset(),
             crate::options_consts::BUFFER_READ_LOCK
-        );
-        assert_eq!(
-            buf::TICK_VALUE.offset(),
-            crate::window_consts::BUFFER_TICK_VALUE
         );
 
         assert_aligned(win::BORDER_ADJ);
