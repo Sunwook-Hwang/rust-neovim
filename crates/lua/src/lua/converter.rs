@@ -1170,7 +1170,6 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
 }
 pub(crate) use pop_value as reovim_lua_pop_value;
 
-/// Pure Safe Rust integer or highlight-group-name reader for `pop_keydict`.
 /// The value of a highlight group: its name or its number.
 fn read_highlight_at(lua: LuaStack, at: Slot) -> Result<i64, ConvError> {
     if lua.type_at(at) != STRING {
