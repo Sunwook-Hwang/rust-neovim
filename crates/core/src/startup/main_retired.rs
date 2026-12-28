@@ -15,6 +15,8 @@ use crate::event::lifecycle::{
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
 use crate::value::abi_types::CallbackReader;
+#[cfg(all(feature = "nvim-main", not(test)))]
+use core::ffi::c_char;
 use core::ffi::{CStr, c_int};
 use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
