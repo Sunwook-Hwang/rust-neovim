@@ -3865,6 +3865,7 @@ pub extern "C" fn reovim_did_set_lines_or_columns(args: &mut OptionSet<'_>) -> *
                 reovim_base::option_values::COLUMNS.get() as i32
             );
             crate::upcalls_l6_screen::reovim_upcall_l6s_check_screensize();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_default_grid_alloc();
             let new_row = (reovim_base::live_state::screen_rows() as i64
                 - reovim_base::option_values::CMDHEIGHT.get().max(1))
                 as i32;

@@ -1604,11 +1604,16 @@ fn set_position(row: i32, scrolled: bool) {
 fn use_grid() -> bool {
     default_grid().has_cells() && !host::ui_ext_messages()
 }
+/// Where the message grid begins without scrolled messages. Without a full screen (`-es`, `-l`)
+/// 'lines' can be less than 'cmdheight'.
+fn first_command_row() -> i32 {
+    (host::rows_val() - host::command_height_val() as i32).max(0)
+}
 fn validate_grid() {
     let g = message_grid();
     g.assign_handle();
     let allocate = use_grid();
-    let maximum = host::rows_val() - host::command_height_val() as i32;
+    let maximum = first_command_row();
     if allocate
         && (g.rows() != host::rows_val() || g.cols() != host::columns_val() || !g.has_cells())
     {
@@ -1776,7 +1781,7 @@ fn reset_scroll() {
     }
     let g = message_grid();
     g.set_throttled(false);
-    set_position(host::rows_val() - host::command_height_val() as i32, false);
+    set_position(first_command_row(), false);
     reovim_base::editor_globals::set_clear_cmdline(true);
     if g.has_cells() {
         let count = scroll_size().min(g.rows()).max(0) as usize;

@@ -4434,7 +4434,7 @@ fn command_height() {
     }
     win_comp_pos();
     reovim_base::editor_globals::set_cmdline_row(
-        super::host::rows_val() - super::host::command_height_val() as i32,
+        (super::host::rows_val() - super::host::command_height_val() as i32).max(0),
     );
     reovim_base::editor_globals::set_redraw_cmdline(true);
     if reovim_base::editor_globals::msg_scrolled() == 0
