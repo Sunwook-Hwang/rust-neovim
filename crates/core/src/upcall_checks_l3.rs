@@ -58,7 +58,7 @@ check_upcall_l3!(
 check_upcall_l3!(reovim_upcall_l3_showmatch, unsafe extern "C-unwind" fn(i32));
 check_upcall_l3!(
     reovim_upcall_l3_spell_option_language,
-    unsafe extern "C-unwind" fn(*mut c_void) -> *const u8
+    unsafe extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>) -> *const u8
 );
 check_upcall_l3!(reovim_upcall_l3_spell_valid_file, fn(&[u8]) -> bool);
 check_upcall_l3!(reovim_upcall_l3_spell_valid_language, fn(&[u8]) -> bool);

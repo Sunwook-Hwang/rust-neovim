@@ -46,8 +46,6 @@ pub extern "C" fn reovim_reset_option_was_set(index: i32) {
 pub extern "C" fn reovim_is_option_hidden(index: i32) -> bool {
     known_option(index).is_some_and(VimOption::is_hidden)
 }
-option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {reovim_base::editor_globals::BKC_FLAGS.get()}});
-option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{WindowRef::from_raw_unchecked(window).as_live().virtual_edit_flags()});
 pub extern "C" fn reovim_check_redraw(flags: u32) {
     check_redraw_for(
         reovim_base::live_state::current_buffer(),
@@ -136,8 +134,6 @@ pub extern "C" fn reovim_set_init_tablocal() {
         reovim_base::option_values::CMDHEIGHT.set(height.get());
     }
 }
-option_cb!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),{reovim_base::option_values::IMINSERT.set(BufferRef::from_raw_unchecked(buffer).read(buf::INSERT_MODE))});
-option_cb!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),{reovim_base::option_values::IMSEARCH.set(BufferRef::from_raw_unchecked(buffer).read(buf::SEARCH_MODE))});
 pub extern "C" fn reovim_reset_modifiable() {
     if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
         buffer.write(buf::MODIFIABLE, 0);

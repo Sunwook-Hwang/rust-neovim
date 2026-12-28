@@ -18,7 +18,6 @@ use reovim_base::typed_refs::{buf, win};
 
 use crate::ffi::libc_ext::{towlower, towupper};
 use crate::message::emsg_cstr;
-pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
 pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;

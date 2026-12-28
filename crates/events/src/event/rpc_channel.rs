@@ -8,7 +8,7 @@ use super::{
     unpacker::{self, NoMessage, Unpacker},
 };
 use crate::runtime_rs::uv::error::UvError;
-use crate::script::api_own::{ApiOwned, OwnedError, OwnedObject, clear_error, set_error};
+use crate::script::api_own::{ApiOwned, OwnedError, OwnedObject, set_error};
 use crate::script::api_value::{ApiValue, array_items, dict_pairs, text_bytes, text_or_null};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
 use crate::upcalls_l6_api::{
@@ -301,12 +301,6 @@ fn string(p: Option<&CStr>) -> String {
         },
     }
 }
-fn error() -> Error {
-    Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    }
-}
 // Native snprintf truncates at 255 bytes, including in the middle of a UTF-8 sequence.
 pub(crate) struct Message {
     pub(crate) bytes: [u8; 256],
@@ -347,15 +341,6 @@ pub(super) fn start(ch: &Rc<Channel>) {
         out.start(Some(Rc::new(move |bytes: &[u8], eof| {
             receive(&ch, bytes, eof)
         })));
-    }
-}
-/// The text at `text`, or `None` for null.
-fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
-    if text.is_null() {
-        None
-    } else {
-        // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
-        Some(unsafe { CStr::from_ptr(text.cast()) })
     }
 }
 pub(crate) fn send_event(channel_id: u64, method: Option<&CStr>, args: &mut [Object]) -> bool {
@@ -584,20 +569,20 @@ impl Reply {
 fn request_event(mut e: Request) {
     let ch = e.channel;
     let handler = e.handler;
-    let mut err = error();
+    let mut err = OwnedError::default();
     if !ch.rpc.closed.get() {
         let function = handler.function.expect("validated handler");
         // SAFETY: the arguments are in the arena of the request, and the handler says whether its
         // result is on the editor heap.
         let mut reply = unsafe {
-            let result = function(ch.id(), &e.args, &mut e.arena, &mut err);
+            let result = function(ch.id(), &e.args, &mut e.arena, err.slot());
             if handler.allocated {
                 Reply::Owned(OwnedObject::from_raw(result))
             } else {
                 Reply::Lent(result)
             }
         };
-        if !e.notification || err.kind != -1 {
+        if !e.notification || err.has_error() {
             serialize_response(
                 &ch,
                 handler,
@@ -610,7 +595,6 @@ fn request_event(mut e: Request) {
     }
     drop(e.arena);
     channel::decref(&ch);
-    clear_error(&mut err);
 }
 pub(crate) fn write_raw(channel_id: u64, bytes: Rc<Vec<u8>>) -> bool {
     channel::find_open_rpc(channel_id).is_some_and(|ch| channel_write(&ch, bytes))
@@ -658,7 +642,7 @@ fn send_error(
     let mut err = OwnedError::default();
     set_error(err.slot(), 0, message.map_or(&[], CStr::to_bytes));
     let mut result = EMPTY;
-    serialize_response(ch, handler, notification, request, err.slot(), &mut result);
+    serialize_response(ch, handler, notification, request, &mut err, &mut result);
 }
 fn broadcast(name: Option<&CStr>, args: &mut [Object]) {
     let rpc_channels = channel::snapshot_rpc();
@@ -793,16 +777,16 @@ fn serialize_response(
     handler: unpacker::Handler,
     notification: bool,
     response: u32,
-    err: &mut Error,
+    err: &mut OwnedError,
     result: &mut Object,
 ) {
-    if err.kind != -1 && notification {
+    if err.has_error() && notification {
         if handler.role == unpacker::Role::Paste {
-            crate::message::semsg_fmt(c"paste: %s", &[opt_cstr(err.message).into()]);
-            clear_error(err);
+            crate::message::semsg_fmt(c"paste: %s", &[err.message().into()]);
+            *err = OwnedError::default();
         } else {
-            let err_msg = opt_cstr(err.message);
-            let mut items = [integer(err.kind as i64), obj_string(string(err_msg))];
+            let err_msg = err.message();
+            let mut items = [integer(err.kind() as i64), obj_string(string(err_msg))];
             serialize_request(
                 core::slice::from_ref(ch),
                 0,
@@ -813,13 +797,13 @@ fn serialize_response(
         return;
     }
     let mut buffer = RpcBuffer::new(core::slice::from_ref(ch));
-    let has_err = err.kind != -1;
+    let has_err = err.has_error();
     let mut prefix = [0u8; 17];
     let prefix_len =
-        encode_response_prefix(response, has_err.then_some(err.kind as i64), &mut prefix);
+        encode_response_prefix(response, has_err.then_some(err.kind() as i64), &mut prefix);
     packer::pack_raw(&prefix[..prefix_len], &mut buffer);
     if has_err {
-        let text = opt_cstr(err.message).map_or(&[][..], CStr::to_bytes);
+        let text = err.message().map_or(&[][..], CStr::to_bytes);
         packer::pack_str(text, &mut buffer);
         packer::pack_raw(&[0xc0], &mut buffer);
     } else {

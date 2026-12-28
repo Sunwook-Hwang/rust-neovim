@@ -125,7 +125,10 @@ c!(
         &mut reovim_base::found_names::NameMatches<'_>,
     ) -> Option<reovim_base::found_names::FoundNames>
 );
-c!(reovim_upcall_l5i_map_check_abbr, rust (N, &[u8], usize, usize) -> B);
+c!(
+    reovim_upcall_l5i_map_check_abbr,
+    rust(N, usize, &mut dyn FnMut(&mut dyn FnMut(&[u8], usize))) -> B
+);
 c!(reovim_upcall_l5i_map_to_exists_mode, rust (&[u8], N, B) -> B);
 c!(reovim_upcall_l5i_map_add, rust (&[u8], &[u8], N, B) -> ());
 c!(reovim_upcall_l5i_map_langmap_init, ());

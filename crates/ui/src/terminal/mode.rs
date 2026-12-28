@@ -16,7 +16,6 @@ use crate::{
         buffer::{map_execute_lua, paste_repeat},
         state::{InputMode, may_trigger_modechanged, reovim_state_enter, state_handle_k_event},
     },
-    options::strings::free_string_option,
     screen::{
         redraw_later, redraw_statuslines, setcursor, show_cursor_info_later, showmode, unshowmode,
         update_screen,

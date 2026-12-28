@@ -20,7 +20,6 @@ pub(crate) fn main_queue_empty() -> bool {
     main_events().is_none_or(Queue::is_empty)
 }
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
-pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
 #[inline]
 pub(crate) fn log_key(key: i32) {
     let _ = key;

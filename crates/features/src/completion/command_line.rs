@@ -42,7 +42,7 @@ pub struct CommandLine {
     pub(super) screen_column: Cell<i32>,
     pub(super) first: Cell<i32>,
     pub(super) indent: Cell<i32>,
-    pub(super) prompt: RefCell<Option<CString>>,
+    pub(super) prompt: RefCell<Option<Rc<CString>>>,
     pub(super) highlight: Cell<i32>,
     pub(super) overstrike: Cell<bool>,
     /// The expansion of the command line loop that is running on this record.

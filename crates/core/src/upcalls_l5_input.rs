@@ -188,13 +188,13 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5i_map_makemap(
         buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     ) -> (Vec<u8>, B);
-    /// Replaces the abbreviation in `line` before `column`, if `character` ends one. What is before
-    /// `minimum` is not part of it.
+    /// Replaces the abbreviation in the line supplied by `with_line` before `column`, if
+    /// `character` ends one. `with_line` borrows the text only while searching, before any
+    /// `<expr>` replacement runs.
     pub safe fn reovim_upcall_l5i_map_check_abbr(
         character: N,
-        line: &[u8],
         column: usize,
-        minimum: usize,
+        with_line: &mut dyn FnMut(&mut dyn FnMut(&[u8], usize)),
     ) -> B;
     /// Whether a mapping of the modes `mode` has `right` in its right side.
     pub safe fn reovim_upcall_l5i_map_to_exists_mode(right: &[u8], mode: N, abbreviation: B) -> B;

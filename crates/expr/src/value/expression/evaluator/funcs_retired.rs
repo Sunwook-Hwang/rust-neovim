@@ -81,7 +81,6 @@ pub mod native {
     }
     pub(crate) use crate::keycodes::retired::entry_vim_strsave_escape_ks as vim_strsave_escape_ks;
     pub(crate) use crate::message::msg_putchar;
-    pub(crate) use crate::options::strings::free_string_option;
     pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
     pub(crate) use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
     pub(crate) use crate::paths::retired::entry_vim_full_name as vim_FullName;

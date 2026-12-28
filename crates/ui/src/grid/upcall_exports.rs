@@ -61,19 +61,6 @@ upcall_export!(
 upcall_export!(safe reovim_upcall_l6g_grid_line_fill, (start_col: i32, end_col: i32, sc: u32, attr: i32) -> i32, abi::reovim_grid_grid_line_fill(start_col, end_col, sc, attr));
 upcall_export!(safe reovim_upcall_l6g_grid_line_put_schar, (col: i32, schar: u32, attr: i32), abi::reovim_grid_grid_line_put_schar(col, schar, attr));
 
-/// # Safety
-/// `text` points to `textlen` readable bytes (when `textlen > 0`) or a NUL-terminated string.
-#[unsafe(export_name = "reovim_upcall_l6g_grid_line_puts")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6g_grid_line_puts(
-    col: i32,
-    text: *const u8,
-    textlen: i32,
-    attr: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees valid `text` bytes per `grid_line_puts` contract.
-    unsafe { abi::reovim_grid_grid_line_puts(col, text, textlen, attr) }
-}
-
 upcall_export!(safe reovim_upcall_l6g_grid_line_mirror, (width: i32), abi::reovim_grid_grid_line_mirror(width));
 upcall_export!(safe reovim_upcall_l6g_grid_line_cursor_goto, (col: i32), abi::reovim_grid_grid_line_cursor_goto(col));
 upcall_export!(safe reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c));

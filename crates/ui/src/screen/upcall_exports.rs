@@ -77,13 +77,10 @@ upcall_export!(
     (),
     super::reovim_status_redraw_all()
 );
-upcall_export!(
-    raw reovim_upcall_l6s_status_redraw_buf,
-    (buffer: *mut c_void),
-    if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buffer) {
-        super::status_redraw_buf(b);
-    }
-);
+#[unsafe(export_name = "reovim_upcall_l6s_status_redraw_buf")]
+pub extern "C-unwind" fn reovim_upcall_l6s_status_redraw_buf(buffer: LiveBuffer<'_>) {
+    super::status_redraw_buf(buffer.raw());
+}
 upcall_export!(
     safe reovim_upcall_l6s_status_redraw_curbuf,
     (),

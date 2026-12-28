@@ -4,7 +4,6 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_screen`.
 
-use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 // SAFETY: Each is defined with this signature in the crate that owns it (`upcall_checks_*`).
@@ -41,7 +40,7 @@ unsafe extern "C-unwind" {
     );
     pub safe fn reovim_upcall_l6s_redraw_buf_status_later(buffer: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l6s_status_redraw_all();
-    pub fn reovim_upcall_l6s_status_redraw_buf(buffer: *mut c_void);
+    pub safe fn reovim_upcall_l6s_status_redraw_buf(buffer: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l6s_status_redraw_curbuf();
     pub safe fn reovim_upcall_l6s_redraw_statuslines();
     pub safe fn reovim_upcall_l6s_win_redraw_last_status();
@@ -109,7 +108,7 @@ mod link_test_stubs {
         reovim_upcall_l6s_showmode() -> i32;
         reovim_upcall_l6s_skip_showmode() -> bool;
         reovim_upcall_l6s_status_redraw_all();
-        reovim_upcall_l6s_status_redraw_buf(*mut c_void);
+        reovim_upcall_l6s_status_redraw_buf(LiveBuffer<'_>);
         reovim_upcall_l6s_status_redraw_curbuf();
         reovim_upcall_l6s_unshowmode(bool);
         reovim_upcall_l6s_update_screen() -> i32;

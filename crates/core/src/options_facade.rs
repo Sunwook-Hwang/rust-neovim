@@ -62,7 +62,6 @@ pub use up::reovim_upcall_opt_reovim_can_bs as reovim_can_bs;
 pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_options;
 pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
 pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
-pub use up::reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat;
 pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force;
 
 pub use up::reovim_upcall_opt_didset_window_options as didset_window_options;
@@ -99,25 +98,17 @@ pub mod lifecycle {
     use super::*;
     pub const COMMAND_HEIGHT_INDEX: i32 = ids::K_OPT_CMDHEIGHT;
     pub use up::reovim_upcall_opt_lc_reovim_check_blending as reovim_check_blending;
-    pub use up::reovim_upcall_opt_lc_reovim_get_bkc_flags as reovim_get_bkc_flags;
-    pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as reovim_get_ve_flags;
     pub use up::reovim_upcall_opt_lc_reovim_option_was_set as reovim_option_was_set;
     pub use up::reovim_upcall_opt_lc_reovim_reset_option_was_set as reovim_reset_option_was_set;
-    pub use up::reovim_upcall_opt_lc_reovim_set_iminsert_global as reovim_set_iminsert_global;
     pub use up::reovim_upcall_opt_lc_set_init_tablocal as set_init_tablocal;
 }
 
 pub use reovim_base::option_lookup as lookup;
 
-pub mod strings {
-    use super::*;
-    pub use up::reovim_upcall_opt_st_reovim_free_string_option as free_string_option;
-    pub use up::reovim_upcall_opt_st_reovim_free_string_option as reovim_free_string_option;
-}
+pub mod strings {}
 
 pub mod option_retired {
     use super::*;
-    pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as c_get_ve_flags;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
@@ -129,7 +120,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_init_2 as c_set_init_2;
     pub use up::reovim_upcall_opt_or_c_set_init_3 as c_set_init_3;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
-    pub use up::reovim_upcall_opt_reovim_get_fileformat as c_get_fileformat;
 
     pub use up::reovim_upcall_opt_reovim_set_fileformat as c_set_fileformat;
     pub use up::reovim_upcall_opt_reovim_set_options_bin as c_set_options_bin;

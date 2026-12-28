@@ -33,7 +33,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     // --- spell ---
-    pub fn reovim_upcall_l3_spell_option_language(w: *mut c_void) -> *const u8;
+    pub safe fn reovim_upcall_l3_spell_option_language(
+        w: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> *const u8;
     pub safe fn reovim_upcall_l3_spell_option() -> *const u8;
     pub safe fn reovim_upcall_l3_spell_reload();
     pub safe fn reovim_upcall_l3_spell_table_init();

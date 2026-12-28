@@ -71,7 +71,7 @@ pub(crate) extern "Rust" fn reovim_upcall_l3_find_path_pattern(
 upcall_export!(safe reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::search::patterns::retired::entry_linewhite(lnum));
 upcall_export!(safe reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
 // --- spell ---
-upcall_export!(safe reovim_upcall_l3_spell_option_language, (w: *mut c_void) -> *const u8, crate::spell::retired::entry_parse_spelllang(w));
+upcall_export!(safe reovim_upcall_l3_spell_option_language, (w: reovim_base::typed_refs::LiveWindow<'_>) -> *const u8, crate::spell::retired::entry_parse_spelllang(w.as_ptr()));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l3_spell_valid_file(value: &[u8]) -> bool {
     crate::spell::characters::is_valid_spellfile(value)

@@ -12,11 +12,8 @@ use reovim_base::typed_refs::LiveWindowMut;
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_dump_set_option_copy_stats();
     pub safe fn reovim_upcall_opt_lc_reovim_check_blending(window: &mut LiveWindowMut<'_>);
-    pub fn reovim_upcall_opt_lc_reovim_get_bkc_flags(buffer: *mut c_void) -> u32;
-    pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(window: *mut c_void) -> u32;
     pub safe fn reovim_upcall_opt_lc_reovim_option_was_set(index: i32) -> bool;
     pub safe fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index: i32);
-    pub fn reovim_upcall_opt_lc_reovim_set_iminsert_global(buffer: *mut c_void);
     pub safe fn reovim_upcall_opt_lc_set_init_tablocal();
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
     pub safe fn reovim_upcall_opt_didset_window_options(
@@ -39,11 +36,6 @@ unsafe extern "C-unwind" {
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
-    pub fn reovim_upcall_opt_reovim_get_fileformat(buffer: *const c_void) -> i32;
-    pub fn reovim_upcall_opt_reovim_get_fileformat_force(
-        buffer: *const c_void,
-        command: *const c_void,
-    ) -> i32;
     pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(
         buffer_options: i32,
     ) -> *mut crate::value::Dict;
@@ -60,12 +52,16 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32);
 
     pub safe fn reovim_upcall_opt_reovim_ui_refresh_options();
-    pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
 }
 
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// File format index for `buffer`, respecting `++ff` / `++bin` from `command`.
+    pub safe fn reovim_upcall_opt_reovim_get_fileformat_force(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        command: Option<&crate::value::abi_types::Exarg>,
+    ) -> i32;
     /// Gives `buffer` the values that the global options have for new buffers.
     pub safe fn reovim_upcall_opt_reovim_buf_copy_options(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -217,17 +213,20 @@ mod link_test_stubs_split {
         core::ptr::null_mut()
     }
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_reovim_get_fileformat_force(
+        _: reovim_base::typed_refs::LiveBuffer<'_>,
+        _: Option<&crate::value::abi_types::Exarg>,
+    ) -> i32 {
+        0
+    }
+
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
-        reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_buf_copy_options(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32);
-        reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
         reovim_upcall_opt_didset_window_options(&mut LiveWindowMut<'_>, bool);
         reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
-
-        reovim_upcall_opt_st_reovim_free_string_option(*mut u8);
     }
     crate::upcall_link_test_stubs! {
         safe:

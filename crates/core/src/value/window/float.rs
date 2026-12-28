@@ -354,7 +354,7 @@ fn reconfig_float_list(windows: &[WindowRef]) {
     }
 }
 
-fn win_float_update_statusline() {
+pub fn win_float_update_statusline() {
     let last_status = super::host::last_status_val();
     let mut cur = super::host::lastwin_live();
     let mut to_reconfig = Vec::<WindowRef>::new();
@@ -379,7 +379,7 @@ export!(
     () -> (),
     { win_float_update_statusline() }
 );
-pub use entry_win_float_update_statusline as reovim_win_float_update_statusline;
+pub use win_float_update_statusline as reovim_win_float_update_statusline;
 
 fn win_float_anchor_laststatus() {
     let mut cur = super::host::firstwin_live_mut();

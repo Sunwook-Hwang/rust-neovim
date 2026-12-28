@@ -153,12 +153,14 @@ impl<'a> TypvalRef<'a> {
         self.as_nonnull_str_bytes() == Some(b"$")
     }
 
-    /// Returns the non-null `*mut List` when `kind == LIST`.
+    /// Returns a borrowed `ListRef` when `kind == LIST` and the pointer is non-null.
     #[inline]
     pub fn as_list(&self) -> Option<ListRef<'a>> {
         self.0.as_list().map(ListRef::from_ref)
     }
 
+    /// Returns the non-null `*mut List` when `kind == LIST`.
+    #[inline]
     pub fn as_list_ptr(&self) -> Option<*mut List> {
         let list = self.0.list_ptr();
         (!list.is_null()).then_some(list)
@@ -204,13 +206,16 @@ impl<'a> TypvalRef<'a> {
         self.get_number_checked().unwrap_or(-1)
     }
 
-    /// Coerces the value to a NUL-terminated C string pointer using `buf` as scratch space,
+    /// Coerces the value to a borrowed `CStr` using `buf` as scratch space,
     /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
     #[inline]
     pub fn to_cstr<'b>(&'b self, buf: &'b mut [u8; 65]) -> Option<&'b CStr> {
         self.0.text(buf)
     }
 
+    /// Coerces the value to a NUL-terminated C string pointer using `buf` as scratch space,
+    /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
+    #[inline]
     pub fn to_cstr_ptr(&self, buf: &mut [u8; 65]) -> Option<*const u8> {
         self.0.text(buf).map(|text| text.as_ptr().cast())
     }

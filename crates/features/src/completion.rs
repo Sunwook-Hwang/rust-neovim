@@ -3334,17 +3334,16 @@ pub(crate) fn reovim_ccheck_abbr(line: &CommandLine, character: i32) -> i32 {
     if reovim_base::option_values::PASTE.get() || reovim_base::editor_globals::no_abbr() {
         return 0;
     }
-    let slice = {
-        let text = line.text();
-        let length = line.length.get().max(0) as usize;
-        text[..text.len().min(length)].to_vec()
-    };
-    let start = abbr_check_start(&slice);
     i32::from(crate::options::host::cmdline_check_abbreviation(
         character,
-        &slice,
         line.position.get().max(0) as usize,
-        start as usize,
+        &mut |look| {
+            let text = line.text();
+            let length = line.length.get().max(0) as usize;
+            let slice = &text[..text.len().min(length)];
+            let start = abbr_check_start(slice) as usize;
+            look(slice, start);
+        },
     ))
 }
 thread_local! {
@@ -4348,11 +4347,8 @@ pub(super) fn reovim_command_line_check(state: &mut CommandLineState) -> i32 {
     1
 }
 fn status_redraw_buf(buffer: Option<LiveBuffer<'_>>) {
-    // SAFETY: `buffer` is a live `buf_T *` (or null) on the editor thread.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_buf(
-            buffer.map_or(ptr::null_mut(), LiveBuffer::as_ptr),
-        );
+    if let Some(buffer) = buffer {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_buf(buffer);
     }
 }
 fn reovim_command_line_toggle_langmap(state: &CommandLineState) {
@@ -4620,13 +4616,8 @@ fn command_content_item(
 fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
     use crate::script::api_build::{Slots, arena_bytes};
     let mut arena = crate::script::api_object::UiArena::new();
-    let chunks = line.colored.borrow().chunks.clone();
-    let text_bytes = line.text().to_vec();
-    let prompt_bytes = line
-        .prompt
-        .borrow()
-        .as_deref()
-        .map_or_else(Vec::new, |p| p.to_bytes().to_vec());
+    let prompt = line.prompt.borrow().clone();
+    let prompt_bytes = prompt.as_deref().map_or(&[][..], |p| p.as_bytes());
     let mut content;
     if reovim_base::editor_globals::cmdline_star() != 0 {
         content = Slots::objects(Some(&mut arena), 1);
@@ -4637,8 +4628,10 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
         };
         let masked = arena_bytes(Some(&mut arena), &vec![b'*'; length]);
         content.push(command_content_item(&mut arena, 0, masked, 0));
-    } else if !chunks.is_empty() {
+    } else if !line.colored.borrow().chunks.is_empty() {
+        let chunks = line.colored.borrow().chunks.clone();
         content = Slots::objects(Some(&mut arena), chunks.len());
+        let text_ref = line.text();
         for chunk in &chunks {
             let attribute = if chunk.highlight == 0 {
                 0
@@ -4646,9 +4639,9 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
                 crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight)
             };
             assert!(chunk.end >= chunk.start);
-            let start = (chunk.start as usize).min(text_bytes.len());
-            let end = (chunk.end as usize).min(text_bytes.len());
-            let text = borrowed_api_string(&text_bytes[start..end]);
+            let start = (chunk.start as usize).min(text_ref.len());
+            let end = (chunk.end as usize).min(text_ref.len());
+            let text = arena_bytes(Some(&mut arena), &text_ref[start..end]);
             content.push(command_content_item(
                 &mut arena,
                 attribute,
@@ -4658,16 +4651,15 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
         }
     } else {
         content = Slots::objects(Some(&mut arena), 1);
-        let nul = text_bytes
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(text_bytes.len());
-        content.push(command_content_item(
-            &mut arena,
-            0,
-            borrowed_api_string(&text_bytes[..nul]),
-            0,
-        ));
+        let text = {
+            let text_ref = line.text();
+            let nul = text_ref
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(text_ref.len());
+            arena_bytes(Some(&mut arena), &text_ref[..nul])
+        };
+        content.push(command_content_item(&mut arena, 0, text, 0));
     }
     let first_byte = line.first.get() as u8;
     let first_arr = [first_byte];
@@ -4676,13 +4668,13 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
     } else {
         &[][..]
     };
-    // SAFETY: `content`, `text_bytes`, `first_slice`, and `prompt_bytes` stay alive across the call.
+    // SAFETY: `content`, `arena`, `first_slice`, and `prompt_bytes` stay alive across the call.
     unsafe {
         crate::options::retired::ui_call_cmdline_show(
             content.into_array(),
             line.position.get() as i64,
             borrowed_api_string(first_slice),
-            borrowed_api_string(&prompt_bytes),
+            borrowed_api_string(prompt_bytes),
             line.indent.get() as i64,
             line.level.get() as i64,
             line.highlight.get() as i64,
@@ -5587,13 +5579,8 @@ fn reovim_cmdpreview_may_show(line: &CommandLine) -> bool {
         }
     }
     if crate::completion::ex_getln_retired::cmdpreview_ns() == 0 {
-        // SAFETY: Empty `ApiString` creates an anonymous namespace.
-        let ns = unsafe {
-            crate::options::host::cmdpreview_create_namespace(crate::decoration::ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            }) as i32
-        };
+        let ns =
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native();
         crate::completion::ex_getln_retired::set_cmdpreview_ns(ns);
     }
     reovim_base::live_state::set_command_preview(true);
@@ -5652,7 +5639,8 @@ pub(crate) fn reovim_getcmdline_prompt(
     let line = command_line::current();
     line.prompt_id
         .set(crate::completion::ex_getln_retired::next_prompt_id());
-    line.prompt.replace(prompt.map(CStr::to_owned));
+    line.prompt
+        .replace(prompt.map(|p| std::rc::Rc::new(p.to_owned())));
     line.highlight.set(highlight);
     line.input_context.set(expand);
     line.input_argument.replace(argument.map(CStr::to_owned));
@@ -6372,11 +6360,7 @@ fn wildmenu_shown_match(found: &FoundNames, index: i32, tail: bool) -> &CStr {
     shown_name(name, tail)
 }
 fn wildmenu_grid_puts(col: i32, text: &[u8], attr: i32) {
-    debug_assert!(text.last() == Some(&0));
-    // SAFETY: `text` is a NUL-terminated buffer live across the synchronous grid draw.
-    unsafe {
-        crate::options::host::completion_grid_puts(col, text.as_ptr(), -1, attr);
-    }
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(col, text, attr);
 }
 fn reovim_redraw_wildmenu(xp: &Expand, found: &FoundNames, mut selected: i32, tail: bool) {
     if found.is_empty() {
@@ -6508,7 +6492,6 @@ fn reovim_redraw_wildmenu(xp: &Expand, found: &FoundNames, mut selected: i32, ta
         buffer.push(b'>');
         cells += 1;
     }
-    buffer.push(0);
     let mut row = reovim_base::editor_globals::cmdline_row() - 1;
     if row >= 0 {
         if reovim_base::editor_globals::wild_menu_showing() == 0 {
@@ -6552,14 +6535,10 @@ fn reovim_redraw_wildmenu(xp: &Expand, found: &FoundNames, mut selected: i32, ta
         if let (Some(start), Some(end)) = (selected_start, selected_end)
             && highlight
         {
-            buffer[end] = 0;
-            // SAFETY: Highlight group constant lookup on the editor thread.
-            let selected_attribute = unsafe {
-                crate::upcalls_l6_grid::reovim_upcall_l6g_stl_global_attribute(
-                    crate::options::COMPLETION_SELECTED_HIGHLIGHT,
-                )
-            };
-            wildmenu_grid_puts(selected_column, &buffer[start..=end], selected_attribute);
+            let selected_attribute = crate::upcalls_l6_grid::reovim_upcall_l6g_stl_global_attribute(
+                crate::options::COMPLETION_SELECTED_HIGHLIGHT,
+            );
+            wildmenu_grid_puts(selected_column, &buffer[start..end], selected_attribute);
         }
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_fill(
             cells,

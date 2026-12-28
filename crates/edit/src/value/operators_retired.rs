@@ -66,7 +66,6 @@ use crate::input::register::{
 };
 use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_msgmore as msgmore;
-use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(crate) use crate::storage::change::retired::appended_lines_mark;
 pub(crate) use crate::storage::change::retired::changed_bytes;
 use crate::storage::change::retired::changed_lines;

@@ -58,7 +58,6 @@ check_upcall_l6g!(reovim_upcall_l6g_grid_line_flush, ());
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_flush_if_valid_row, ());
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_fill, (i32, i32, u32, i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_put_schar, (i32, u32, i32));
-check_upcall_l6g!(reovim_upcall_l6g_grid_line_puts, (i32, *const u8, i32, i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_mirror, (i32));
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_cursor_goto, (i32));
 check_upcall_l6g!(

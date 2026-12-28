@@ -164,18 +164,14 @@ pub use super::reovim_did_set_xhistory as did_set_xhistory;
 pub use initial::reovim_csh_like_shell as c_csh_like_shell;
 pub use initial::reovim_fish_like_shell as c_fish_like_shell;
 pub use lifecycle::reovim_check_redraw as c_check_redraw;
-pub use lifecycle::reovim_get_bkc_flags as c_get_bkc_flags;
 pub use lifecycle::reovim_get_option as c_get_option;
 pub use lifecycle::reovim_get_option_flags as c_get_option_flags;
-pub use lifecycle::reovim_get_ve_flags as c_get_ve_flags;
 pub use lifecycle::reovim_is_option_hidden as c_is_option_hidden;
 pub use lifecycle::reovim_option_has_type as c_option_has_type;
 pub use lifecycle::reovim_option_scope_idx as c_option_scope_idx;
 pub use lifecycle::reovim_option_was_set as c_option_was_set;
 pub use lifecycle::reovim_reset_modifiable as c_reset_modifiable;
 pub use lifecycle::reovim_reset_option_was_set as c_reset_option_was_set;
-pub use lifecycle::reovim_set_iminsert_global as c_set_iminsert_global;
-pub use lifecycle::reovim_set_imsearch_global as c_set_imsearch_global;
 
 #[cfg(test)]
 mod option_ids_tests {

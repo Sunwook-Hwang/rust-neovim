@@ -4,10 +4,6 @@ use crate::typed_refs::{BufferRef, WindowRef, buf, win};
 // Batch 24 z2: former `StringHost` scalar fields, initialized in `options/retired.rs`.
 /// `offsetof(win_T,w_p_cc)`
 pub(crate) const COLORCOLUMN_OFFSET: usize = win::COLORCOLUMN.offset();
-option_cb!(reovim_check_ff_value,(value:*mut u8)->i32,{i32::from(string_flags(bytes(value),super::option_retired::table::OPT_FF_VALUES,false).is_some())});
-option_cb!(reovim_check_string_option,(slot:*mut *mut u8)->(),{if (*slot).is_null() {*slot=crate::options::host::empty()}});
-option_cb!(reovim_free_string_option,(value:*mut u8)->(),{free_option(value)});
-option_cb!(reovim_valid_filetype,(value:*const u8)->bool,{super::parse::is_valid_option_name(bytes(value),b".-_")});
 pub extern "C" fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> *const u8 {
     let value = args.buffer.read_cstr_bytes(buf::HIDDEN);
     if string_flags(&value, super::option_retired::table::OPT_BH_VALUES, false).is_some() {

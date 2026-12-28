@@ -570,8 +570,6 @@ pub(crate) use super::reovim_did_set_winhighlight as did_set_winhighlight;
 pub(crate) use super::reovim_expand_set_chars_option as expand_set_chars_option;
 pub(crate) use super::reovim_expand_set_diffopt as expand_set_diffopt;
 pub(super) use super::reovim_get_eventignore_name as get_eventignore_name;
-pub(crate) use super::strings::reovim_check_ff_value as check_ff_value;
-use super::strings::reovim_check_string_option as check_string_option;
 pub(crate) use super::strings::reovim_did_set_bufhidden as did_set_bufhidden;
 pub(crate) use super::strings::reovim_did_set_cinoptions as did_set_cinoptions;
 pub(crate) use super::strings::reovim_did_set_colorcolumn as did_set_colorcolumn;
@@ -593,7 +591,6 @@ pub(crate) use super::strings::reovim_expand_set_shortmess as expand_set_shortme
 pub(crate) use super::strings::reovim_expand_set_str_generic as expand_set_str_generic;
 pub(crate) use super::strings::reovim_expand_set_whichwrap as expand_set_whichwrap;
 pub(crate) use super::strings::reovim_expand_set_winhighlight as expand_set_winhighlight;
-use super::strings::reovim_free_string_option as free_string_option;
 pub use super::strings::reovim_get_fileformat_name as get_fileformat_name;
 pub(crate) use super::strings::reovim_get_fillchars_name as get_fillchars_name;
 pub(crate) use super::strings::reovim_get_listchars_name as get_listchars_name;

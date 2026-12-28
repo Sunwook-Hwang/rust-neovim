@@ -2,7 +2,6 @@
 
 use crate::screen::upcall_exports as defs;
 use crate::upcalls_l6_screen as decls;
-use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 macro_rules! check_upcall_l6s {
@@ -44,7 +43,7 @@ check_upcall_l6s!(
 );
 check_upcall_l6s!(reovim_upcall_l6s_redraw_buf_status_later, (LiveBuffer<'_>));
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_all, ());
-check_upcall_l6s!(reovim_upcall_l6s_status_redraw_buf, (*mut c_void));
+check_upcall_l6s!(reovim_upcall_l6s_status_redraw_buf, (LiveBuffer<'_>));
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_curbuf, ());
 check_upcall_l6s!(reovim_upcall_l6s_redraw_statuslines, ());
 check_upcall_l6s!(reovim_upcall_l6s_win_redraw_last_status, ());

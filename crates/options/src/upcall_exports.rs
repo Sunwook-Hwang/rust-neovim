@@ -13,26 +13,6 @@ use reovim_state::script::api_object::{
 };
 use reovim_state::value::abi_types::CommandContextRule;
 
-macro_rules! upcall_opt {
-    ($name:ident, ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Link-time downcall ABI caller satisfies target preconditions on the main thread.
-            unsafe { $target($($arg),*) }
-        }
-    };
-}
-
-macro_rules! upcall_opt_host {
-    (drop_host $name:ident, ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Link-time downcall ABI caller satisfies target preconditions.
-            unsafe { $target($($arg,)* ) }
-        }
-    };
-}
-
 #[unsafe(export_name = "reovim_upcall_opt_dump_set_option_copy_stats")]
 pub extern "C-unwind" fn reovim_upcall_opt_dump_set_option_copy_stats() {
     crate::options::dump_set_option_copy_stats()
@@ -43,8 +23,6 @@ pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_check_blending(
 ) {
     crate::options::lifecycle::check_blending(window)
 }
-upcall_opt!(reovim_upcall_opt_lc_reovim_get_bkc_flags, (buffer: *mut c_void) -> u32, crate::options::lifecycle::reovim_get_bkc_flags);
-upcall_opt!(reovim_upcall_opt_lc_reovim_get_ve_flags, (window: *mut c_void) -> u32, crate::options::lifecycle::reovim_get_ve_flags);
 #[unsafe(export_name = "reovim_upcall_opt_lc_reovim_option_was_set")]
 pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_option_was_set(index: i32) -> bool {
     crate::options::lifecycle::reovim_option_was_set(index)
@@ -53,7 +31,6 @@ pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_option_was_set(index: i32) 
 pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index: i32) {
     crate::options::lifecycle::reovim_reset_option_was_set(index)
 }
-upcall_opt!(reovim_upcall_opt_lc_reovim_set_iminsert_global, (buffer: *mut c_void), crate::options::lifecycle::reovim_set_iminsert_global);
 #[unsafe(export_name = "reovim_upcall_opt_lc_set_init_tablocal")]
 pub extern "C-unwind" fn reovim_upcall_opt_lc_set_init_tablocal() {
     crate::options::lifecycle::reovim_set_init_tablocal()
@@ -197,8 +174,13 @@ pub fn reovim_upcall_opt_do_set(argument: &core::ffi::CStr, flags: i32) -> bool 
 pub fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)> {
     crate::options::find_option_end(text)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_fileformat, (buffer: *const c_void) -> i32, crate::options::reovim_get_fileformat);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_fileformat_force, (buffer: *const c_void, command: *const c_void) -> i32, crate::options::reovim_get_fileformat_force);
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_reovim_get_fileformat_force(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    command: Option<&reovim_state::value::abi_types::Exarg>,
+) -> i32 {
+    crate::options::reovim_get_fileformat_force(buffer, command)
+}
 
 #[unsafe(export_name = "reovim_upcall_opt_reovim_get_winbuf_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
@@ -210,8 +192,20 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_magic_isset() -> bool {
     crate::options::reovim_magic_isset()
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_makefoldset, (stream: *mut c_void) -> i32, crate::options::reovim_makefoldset);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_makeset, (stream: *mut c_void, flags: i32, local_only: i32) -> i32, crate::options::reovim_makeset);
+#[unsafe(export_name = "reovim_upcall_opt_reovim_makefoldset")]
+pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_makefoldset(stream: *mut c_void) -> i32 {
+    // SAFETY: Caller passes an open C `FILE *` stream on the main thread.
+    unsafe { crate::options::reovim_makefoldset(stream) }
+}
+#[unsafe(export_name = "reovim_upcall_opt_reovim_makeset")]
+pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_makeset(
+    stream: *mut c_void,
+    flags: i32,
+    local_only: i32,
+) -> i32 {
+    // SAFETY: Caller passes an open C `FILE *` stream on the main thread.
+    unsafe { crate::options::reovim_makeset(stream, flags, local_only) }
+}
 #[unsafe(export_name = "reovim_upcall_opt_reovim_option_has_scope")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool {
     crate::options::reovim_option_has_scope(index, scope)
@@ -306,4 +300,3 @@ pub fn reovim_upcall_opt_ret_get_fileformat_name(
 ) -> *mut u8 {
     crate::options::retired::get_fileformat_name(context, index)
 }
-upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);

@@ -27,14 +27,6 @@ mod upcall_exports {
                 $target($($arg),*)
             }
         };
-        ($up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
-            #[allow(clippy::too_many_arguments)]
-            #[unsafe(export_name = stringify!($up))]
-            pub unsafe extern "C-unwind" fn $up($($arg: $ty),*) $(-> $ret)? {
-                // SAFETY: Caller obeys the Neovim `autocmd` C ABI; checked in `upcall_checks_events`.
-                unsafe { $target($($arg),*) }
-            }
-        };
     }
 
     ac_export!(safe reovim_upcall_ev_ac_autocmd_init, ar::autocmd_init, ());

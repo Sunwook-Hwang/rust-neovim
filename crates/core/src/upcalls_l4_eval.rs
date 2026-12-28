@@ -13,19 +13,14 @@ type V = *mut c_void;
 type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 
-/// Opaque box for parsed command modifiers passed between `reovim-command` and `reovim-features`.
-pub struct PreviewModifiers(Box<dyn core::any::Any>);
+/// Token for parsed preview command modifiers held in `reovim-command`'s thread-local slot.
+#[derive(Default)]
+pub struct PreviewModifiers(());
 
 impl PreviewModifiers {
-    pub fn new<T: 'static>(value: T) -> Self {
-        Self(Box::new(value))
-    }
-
-    pub fn into_inner<T: 'static>(self) -> T {
-        *self
-            .0
-            .downcast::<T>()
-            .expect("PreviewModifiers type mismatch")
+    #[inline]
+    pub const fn new() -> Self {
+        Self(())
     }
 }
 
@@ -69,7 +64,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_cmd_close_terminal(a: LiveBuffer<'_>) -> B;
     pub safe fn reovim_upcall_l4e_autowrite(a: LiveBuffer<'_>, b: B) -> N;
     pub safe fn reovim_upcall_l4e_get_local_additions();
-    pub fn reovim_upcall_l4e_setting_eval(a: *mut u8, b: B, c: B) -> *mut u8;
 
     // C6b-2a: value::expression::text
     pub safe fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
@@ -948,7 +942,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_close_terminal(LiveBuffer<'_>) -> B;
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
-        reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
     }
     crate::upcall_link_test_stubs! {
         safe:

@@ -127,4 +127,3 @@ c!(reovim_upcall_l4e_ex_new_tab, ());
 c!(reovim_upcall_l4e_cmd_close_terminal, (reovim_base::typed_refs::LiveBuffer<'_>) -> B);
 c!(reovim_upcall_l4e_autowrite, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> N);
 c!(reovim_upcall_l4e_get_local_additions, ());
-c!(reovim_upcall_l4e_setting_eval, (*mut u8, B, B) -> *mut u8);

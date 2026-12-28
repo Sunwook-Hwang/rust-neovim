@@ -2184,11 +2184,19 @@ fn find_abbreviation(
     Some(Abbreviation { action, characters })
 }
 
-/// Replaces the abbreviation in `line` before `column`, if `character` ends one: its right side and
-/// `character` are typed. `line` is not read any more when an expression runs.
+/// Replaces the abbreviation in the line lent by `with_line` before `column`, if `character` ends
+/// one: its right side and `character` are typed. The borrow ends before any `<expr>` runs.
 #[unsafe(export_name = "reovim_upcall_l5i_map_check_abbr")]
-pub fn check_abbr(character: i32, line: &[u8], column: usize, minimum: usize) -> bool {
-    let Some(found) = find_abbreviation(character, line, column, minimum) else {
+pub fn check_abbr(
+    character: i32,
+    column: usize,
+    with_line: &mut dyn FnMut(&mut dyn FnMut(&[u8], usize)),
+) -> bool {
+    let mut found = None;
+    with_line(&mut |line, minimum| {
+        found = find_abbreviation(character, line, column, minimum);
+    });
+    let Some(found) = found else {
         return false;
     };
     replace_abbreviation(character, &found);

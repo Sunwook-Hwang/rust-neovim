@@ -28,17 +28,9 @@ macro_rules! e_safe {
     };
 }
 
-macro_rules! e {
-    ($n:ident, $($rest:tt)*) => {
-        e!("C-unwind" $n, $($rest)*);
-    };
-    ($abi:literal $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern $abi fn $n($($a: $t),*) $(-> $r)? {
-            // SAFETY: L4 command link-time downcall shim; caller satisfies editor invariants.
-            unsafe { $body }
-        }
-    };
+thread_local! {
+    static PREVIEW_MODIFIERS: core::cell::RefCell<Vec<cm::dispatch::NativeModifiers>> =
+        const { core::cell::RefCell::new(Vec::new()) };
 }
 
 /// Starts a compiled function body; `None` when the call is too deep.
@@ -159,9 +151,9 @@ pub fn reovim_upcall_l4e_parse_cmdline(
     command: &mut reovim_features::ex_command::ExCommand<'_>,
 ) -> Option<reovim_state::upcalls_l4_eval::PreviewModifiers> {
     let mut info = cp::ParseInfo::default();
-    cp::reovim_parse_cmdline(command, &mut info)
-        .ok()
-        .map(|()| reovim_state::upcalls_l4_eval::PreviewModifiers::new(info.modifiers))
+    cp::reovim_parse_cmdline(command, &mut info).ok()?;
+    PREVIEW_MODIFIERS.with(|slot| slot.borrow_mut().push(info.modifiers));
+    Some(reovim_state::upcalls_l4_eval::PreviewModifiers::new())
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_write_rename(name: &core::ffi::CStr) -> N {
@@ -175,10 +167,13 @@ pub fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N {
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_execute_cmd(
     command: &mut ExCommand<'_>,
-    modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers,
+    _modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers,
     preview: B,
 ) -> N {
-    edr::execute_cmd(command, modifiers.into_inner(), preview)
+    let modifiers = PREVIEW_MODIFIERS
+        .with(|slot| slot.borrow_mut().pop())
+        .expect("PreviewModifiers token without stored modifiers");
+    edr::execute_cmd(command, modifiers, preview)
 }
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
 #[unsafe(no_mangle)]
@@ -197,8 +192,10 @@ pub fn reovim_upcall_l4e_expand_findfunc(
     edr::expand_findfunc(pattern)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_undo_cmdmod(modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers) {
-    let mut modifiers: cm::dispatch::NativeModifiers = modifiers.into_inner();
+pub fn reovim_upcall_l4e_undo_cmdmod(_modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers) {
+    let mut modifiers = PREVIEW_MODIFIERS
+        .with(|slot| slot.borrow_mut().pop())
+        .expect("PreviewModifiers token without stored modifiers");
     edr::undo_cmdmod(&mut modifiers);
 }
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
@@ -263,7 +260,6 @@ e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
 e_safe!(reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));
 e_safe!(reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reovim_cmd_close_terminal(a));
 e_safe!(reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
-e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, crate::value::expression::evaluator::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c));
 
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_cmd_get_arglist_name(a: &reovim_base::expand::Expand, b: N) -> *mut u8 {

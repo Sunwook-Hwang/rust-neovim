@@ -19,14 +19,8 @@ check_upcall_opt!(
     reovim_upcall_opt_lc_reovim_check_blending,
     (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
 );
-check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_bkc_flags, (*mut c_void) -> u32);
-check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_ve_flags, (*mut c_void) -> u32);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_option_was_set, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_reset_option_was_set, (i32));
-check_upcall_opt!(
-    reovim_upcall_opt_lc_reovim_set_iminsert_global,
-    (*mut c_void)
-);
 check_upcall_opt!(reovim_upcall_opt_lc_set_init_tablocal, ());
 check_upcall_opt!(reovim_upcall_opt_or_c_csh_like_shell, () -> i32);
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
@@ -59,8 +53,6 @@ const _: fn() -> Option<&'static core::ffi::CStr> =
 const _: fn() -> Option<&'static core::ffi::CStr> =
     defs::reovim_upcall_opt_reovim_check_chars_options;
 check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat, (*const c_void) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat_force, (*const c_void, *const c_void) -> i32);
 
 check_upcall_opt!(reovim_upcall_opt_reovim_get_winbuf_options, (i32) -> *mut crate::value::Dict);
 check_upcall_opt!(reovim_upcall_opt_reovim_magic_isset, () -> bool);
@@ -83,7 +75,6 @@ const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
     decls::reovim_upcall_opt_ret_get_fileformat_name;
 const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
     defs::reovim_upcall_opt_ret_get_fileformat_name;
-check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 
 macro_rules! check_rust_upcall_opt {
     ($name:ident, $($type:tt)+) => {
@@ -91,6 +82,13 @@ macro_rules! check_rust_upcall_opt {
         const _: $($type)+ = defs::$name;
     };
 }
+check_rust_upcall_opt!(
+    reovim_upcall_opt_reovim_get_fileformat_force,
+    fn(
+        reovim_base::typed_refs::LiveBuffer<'_>,
+        Option<&reovim_state::value::abi_types::Exarg>,
+    ) -> i32
+);
 check_rust_upcall_opt!(
     reovim_upcall_opt_was_set_insecurely,
     fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool

@@ -7,8 +7,6 @@ use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
 use core::ffi::{c_char, c_void};
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow};
 
-pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
-
 // Static C callbacks of the retired file whose C signature differs from the host field.
 
 /// `reovim_cursor_host` of the retired `cursor.c`.

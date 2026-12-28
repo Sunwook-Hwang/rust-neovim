@@ -102,11 +102,10 @@ pub extern "C" fn reovim_window_block(block: bool) {
         unblock_autocmds();
     }
 }
-pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
-    if p.is_null() {
-        redraw_all_later(level);
-    } else if let Some(win) = LiveWindow::find(p) {
-        redraw_later(win, level);
+pub fn reovim_window_redraw_level(window: Option<LiveWindow<'_>>, level: i32) {
+    match window {
+        None => redraw_all_later(level),
+        Some(win) => redraw_later(win, level),
     }
 }
 pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool) -> bool {

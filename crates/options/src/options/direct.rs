@@ -142,11 +142,8 @@ pub(super) mod host_fns {
             ),
         )
     }
-    host_forward!(cmdpreview_create_namespace(name: ApiString) -> i64 => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native);
 
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
-    pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as all_redraw;
-    host_forward!(completion_grid_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts);
     pub use crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd as completion_sign_context;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id as prompt_generation;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum as completion_use_popup;
@@ -158,6 +155,7 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as popup_undisplay;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as cmdwin_hide_popup;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
+    pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as all_redraw;
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
     pub extern "C" fn cmdline_message_check() {
