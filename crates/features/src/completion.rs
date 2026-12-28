@@ -3904,17 +3904,17 @@ fn set_context_with_pattern(xp: &Expand) {
     xp.context.set(expand::PATTERN_IN_BUF);
     xp.search_direction.set(1);
 }
-fn set_search_match(position: &mut crate::value::mbyte::Position) {
+/// Moves `position` from the start of the match to its end. True when that end is behind the last
+/// line: the match then ends at the last column, which only the cursor of the window can tell.
+fn set_search_match(position: &mut crate::value::mbyte::Position) -> bool {
     position.line += reovim_base::live_state::search_match_lines();
     position.col = reovim_base::live_state::search_match_endcol();
     let count = curbuf_live().expect("curbuf is non-null").line_count();
-    if position.line > count {
+    let behind_the_end = position.line > count;
+    if behind_the_end {
         position.line = count;
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(
-            curwin_live().expect("curwin is non-null"),
-            i32::MAX,
-        );
     }
+    behind_the_end
 }
 
 fn finish_incsearch_highlighting(escaped: bool, state: &mut IncsearchState, update: bool) {
@@ -4067,10 +4067,16 @@ fn may_do_incsearch_highlighting(first: i32, count: i32, state: &mut IncsearchSt
     if found != 0 {
         state.match_start = end;
         let mut cursor = end;
-        set_search_match(&mut cursor);
+        let behind_the_end = set_search_match(&mut cursor);
         curwin_live_mut()
             .expect("curwin is non-null")
             .write(win::CURSOR, cursor);
+        if behind_the_end {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(
+                curwin_live().expect("curwin is non-null"),
+                i32::MAX,
+            );
+        }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
             curwin_live().expect("curwin is non-null"),
         );

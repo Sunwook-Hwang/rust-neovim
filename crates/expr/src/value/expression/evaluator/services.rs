@@ -84,7 +84,7 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
     else {
         safe_tv::emit_string_error(
             c"E364: Library call failed for \"%s()\"",
-            &safe_tv::get_string(&args[1]),
+            safe_tv::get_string(&args[1]),
         );
         return;
     };
