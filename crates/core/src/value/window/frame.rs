@@ -5524,7 +5524,7 @@ pub fn win_new_float<'a>(
     live_win.write(
         win::STATUS_HEIGHT,
         i32::from(
-            live_win.has_text(win::STATUSLINE)
+            !live_win.read_cstr_bytes(win::STATUSLINE).is_empty()
                 && (super::host::last_status_val() == 1 || super::host::last_status_val() == 2),
         ),
     );
