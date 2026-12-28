@@ -333,7 +333,7 @@ mod rust_test_stubs {
         _: Option<&mut Arena>,
         _: usize,
     ) -> Dict {
-        crate::script::api_build::empty_dict()
+        crate::script::api_object::empty_dict()
     }
 
     #[unsafe(no_mangle)]
@@ -341,7 +341,7 @@ mod rust_test_stubs {
         _: Option<&mut Arena>,
         _: String,
     ) -> String {
-        crate::script::api_build::empty_string()
+        crate::script::api_object::empty_string()
     }
 }
 

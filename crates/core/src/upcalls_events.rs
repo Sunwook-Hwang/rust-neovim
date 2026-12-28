@@ -512,7 +512,7 @@ mod test_stubs {
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ch_info_native(_: u64, _: Option<&mut Arena>) -> ApiDict {
-        crate::script::api_build::empty_dict()
+        crate::script::api_object::empty_dict()
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ch_all_info_native(_: Option<&mut Arena>) -> Array {
