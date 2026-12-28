@@ -60,7 +60,7 @@ fn parse_fs_event_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 fn start(s: LuvStack) -> i32 {
-    let flags = |s| parse_fs_event_flags(s, 3);
+    let flags = |s: LuvStack<'_>| parse_fs_event_flags(s, 3);
     handle::start_path_watcher(s, callback as OnFsEvent, flags, native::uv_fs_event_start)
 }
 

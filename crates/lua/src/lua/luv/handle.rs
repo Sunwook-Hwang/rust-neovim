@@ -40,7 +40,7 @@ pub(super) enum HandleExtra {
 pub(super) struct HandleData {
     reference: AtomicI32,
     callbacks: [AtomicI32; 2],
-    ctx: AtomicPtr<LuvCtx>,
+    ctx: AtomicPtr<LuvCtx<'static>>,
     pub(super) extra: HandleExtra,
     // Lua can invoke __gc while the registry still owns the userdata.
     rooted_userdata: LuaRef,
@@ -295,12 +295,12 @@ impl HandleData {
         ptr::from_ref(self).cast_mut().cast()
     }
 
-    fn ctx(&self) -> LuvCtx {
+    fn ctx(&self) -> LuvCtx<'static> {
         Ctx(self.ctx.load(Relaxed)).get()
     }
 
     /// The Lua state that runs the callbacks of this handle.
-    pub(super) fn stack(&self) -> LuvStack {
+    pub(super) fn stack(&self) -> LuvStack<'static> {
         self.ctx().state
     }
 

@@ -6,7 +6,6 @@ pub(crate) use crate::ffi::treesitter::{
 pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
     libc_ext::abort,
-    luajit::lua_setfenv,
     treesitter::{
         ts_node_child, ts_node_child_count, ts_node_child_with_descendant,
         ts_node_descendant_for_point_range, ts_node_end_byte, ts_node_end_point, ts_node_eq,
@@ -643,7 +642,7 @@ binding!(reovim_ts_tree_root, (s), {
     lua.create_table(1, 0);
     lua.push_value(1);
     lua.raw_seti(-2, 1);
-    lua_setfenv(s, -2);
+    lua.pop_fenv(-2);
     1
 });
 binding!(reovim_ts_tree_edit, (s), {

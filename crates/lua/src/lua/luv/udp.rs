@@ -269,7 +269,7 @@ fn membership(s: LuvStack, index: i32) -> i32 {
     s.check_option(index, &[c"leave", c"join"])
 }
 
-fn interface_address(s: &LuvStack) -> Option<Text<'_>> {
+fn interface_address<'a>(s: &'a LuvStack<'_>) -> Option<Text<'a>> {
     if s.is_string(3) {
         return Some(s.check_cstr(3).into());
     }

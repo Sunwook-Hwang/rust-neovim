@@ -210,11 +210,11 @@ impl ReqKind {
 /// Public C layout of `luv_ctx_t`. Coroutines look it up in their shared registry.
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct LuvCtx {
+struct LuvCtx<'l> {
     /// None after the loop was closed.
     loop_: Option<Loop>,
     /// The state that runs the callbacks.
-    state: LuvStack,
+    state: LuvStack<'l>,
     event_pcall: Option<CfPcall>,
     thread_pcall: Option<CfPcall>,
     thread_cpcall: Option<CfCpcall>,
@@ -224,16 +224,16 @@ struct LuvCtx {
 
 /// The address of the context of a VM, which owns it for as long as it runs.
 #[derive(Clone, Copy)]
-struct Ctx(*mut LuvCtx);
+struct Ctx(*mut LuvCtx<'static>);
 
 impl Ctx {
-    fn get(self) -> LuvCtx {
+    fn get(self) -> LuvCtx<'static> {
         // SAFETY: only `context` makes the address: it is the VM's registry-owned `LuvCtx`.
         unsafe { self.0.read() }
     }
 }
 
-impl LuvCtx {
+impl LuvCtx<'_> {
     /// The loop for a call that needs one.
     fn open_loop(&self, s: LuvStack) -> Loop {
         self.loop_
@@ -271,19 +271,19 @@ fn context(s: LuvStack) -> Ctx {
         s.inner().to_userdata(-1).cast::<LuvCtx>()
     };
     s.pop(1);
-    Ctx(ctx)
+    Ctx(ctx.cast())
 }
 
 /// Borrow the VM's registry-owned `LuvCtx` mutably without exposing raw `*mut LuvCtx` dereferences.
-fn with_ctx_mut<R>(s: LuvStack, f: impl FnOnce(&mut LuvCtx) -> R) -> R {
+fn with_ctx_mut<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&mut LuvCtx<'l>) -> R) -> R {
     let ctx = context(s);
     // SAFETY: `context(s)` returns the live registry-owned `LuvCtx` for this single-threaded Lua VM.
-    let ctx_ref = unsafe { &mut *ctx.0 };
+    let ctx_ref = unsafe { &mut *ctx.0.cast::<LuvCtx<'l>>() };
     f(ctx_ref)
 }
 
 /// Borrow the VM's registry-owned `LuvCtx` immutably.
-fn with_ctx<R>(s: LuvStack, f: impl FnOnce(&LuvCtx) -> R) -> R {
+fn with_ctx<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&LuvCtx<'l>) -> R) -> R {
     with_ctx_mut(s, |c| f(c))
 }
 

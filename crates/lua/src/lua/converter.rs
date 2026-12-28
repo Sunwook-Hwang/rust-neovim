@@ -1,6 +1,6 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
-use super::stack::{LuaStack, Stack};
+use super::stack::{LuaStack, Slot, Stack};
 use crate::allocation::Arena;
 use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString};
@@ -218,7 +218,7 @@ pub const fn classify_untyped_table_kind(
     }
 }
 
-fn traverse(lua: LuaStack) -> TableProps {
+fn traverse(lua: LuaStack, table: Slot) -> TableProps {
     let mut total = 0usize;
     let mut value_type = 0;
     let mut has_value = false;
@@ -228,17 +228,18 @@ fn traverse(lua: LuaStack) -> TableProps {
         converter_retired::reovim_lua_stack_error(lua.get_top() + 2);
         return result;
     }
+    let (key, value) = (table.above(1), table.above(2));
     lua.push_nil();
-    while lua.next(-2) {
-        match lua.type_at(-2) {
+    while lua.next(table) {
+        match lua.type_at(key) {
             STRING => {
-                if lua.bytes_at(-2).contains(&0) {
+                if lua.bytes_at(key).contains(&0) {
                     result.string_with_nul = true;
                 }
                 result.string_keys += 1;
             }
             NUMBER => {
-                let number = lua.to_number(-2);
+                let number = lua.to_number(key);
                 if let Some(idx) = lua_array_index_key(number) {
                     result.max_index = result.max_index.max(idx);
                 } else {
@@ -246,9 +247,9 @@ fn traverse(lua: LuaStack) -> TableProps {
                 }
             }
             BOOLEAN => {
-                if lua.to_bool(-2) {
-                    if lua.type_at(-1) == NUMBER {
-                        if let Some(kind) = lua_typed_table_kind(lua.to_number(-1)) {
+                if lua.to_bool(key) {
+                    if lua.type_at(value) == NUMBER {
+                        if let Some(kind) = lua_typed_table_kind(lua.to_number(value)) {
                             result.has_type = true;
                             result.kind = kind;
                         } else {
@@ -259,9 +260,9 @@ fn traverse(lua: LuaStack) -> TableProps {
                     }
                 } else {
                     has_value = true;
-                    value_type = lua.type_at(-1);
+                    value_type = lua.type_at(value);
                     if value_type == NUMBER {
-                        result.value = lua.to_number(-1);
+                        result.value = lua.to_number(value);
                     }
                 }
             }
@@ -270,7 +271,7 @@ fn traverse(lua: LuaStack) -> TableProps {
             }
         }
         total += 1;
-        lua.pop(1);
+        lua.cut(value);
     }
     if result.has_type {
         if result.kind == FLOAT_OBJECT && (!has_value || value_type != NUMBER) {
@@ -281,9 +282,9 @@ fn traverse(lua: LuaStack) -> TableProps {
         {
             result.max_index = 0;
             loop {
-                lua.raw_geti(-1, (result.max_index as i32).wrapping_add(1));
-                let empty = lua.type_at(-1) == NIL;
-                lua.pop(1);
+                lua.raw_geti(table, (result.max_index as i32).wrapping_add(1));
+                let empty = lua.type_at(key) == NIL;
+                lua.cut(key);
                 if empty {
                     break;
                 }
@@ -293,12 +294,12 @@ fn traverse(lua: LuaStack) -> TableProps {
     } else {
         result.kind =
             classify_untyped_table_kind(total, result.max_index, other, result.string_keys);
-        if result.kind == ARRAY_OBJECT && total == 0 && lua.get_metatable(-1) {
+        if result.kind == ARRAY_OBJECT && total == 0 && lua.get_metatable(table) {
             lua.push_empty_dict_ref();
-            if lua.raw_equal(-2, -1) {
+            if lua.raw_equal(key, value) {
                 result.kind = DICT_OBJECT;
             }
-            lua.pop(2);
+            lua.cut(key);
         }
     }
     result
@@ -337,14 +338,18 @@ pub(super) fn push_handle(lua: LuaStack, number: i32, _flags: i32) {
     lua.push_number(f64::from(number));
 }
 
-pub(super) fn check_table_type(lua: LuaStack, kind: i32) -> Result<TableProps, ConvError> {
-    if lua.type_at(-1) != TABLE {
+pub(super) fn check_table_type(
+    lua: LuaStack,
+    table: Slot,
+    kind: i32,
+) -> Result<TableProps, ConvError> {
+    if lua.type_at(table) != TABLE {
         return Err(ConvError::TypeMismatch {
             expected_kind: kind,
             is_table: false,
         });
     }
-    let mut props = traverse(lua);
+    let mut props = traverse(lua, table);
     if kind == DICT_OBJECT && props.kind == ARRAY_OBJECT && props.max_index == 0 && !props.has_type
     {
         props.kind = DICT_OBJECT;
@@ -422,7 +427,7 @@ pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
         lua.pop(1);
         return Ok(value);
     }
-    let res = check_table_type(lua, FLOAT_OBJECT).map(|props| props.value);
+    let res = check_table_type(lua, lua.top_slot(), FLOAT_OBJECT).map(|props| props.value);
     lua.pop(1);
     res
 }
@@ -647,37 +652,38 @@ fn nil_object() -> ApiObject {
     }
 }
 
-/// Pure Safe Rust Lua table iterator advancing until the next `STRING` key is on top of the stack.
-fn next_string_key(lua: LuaStack) -> bool {
-    while lua.next(-2) {
-        if lua.type_at(-2) == STRING {
+/// Goes from the key above `table` to the next one that is a String, and pushes its value.
+fn next_string_key(lua: LuaStack, table: Slot) -> bool {
+    let key = table.above(1);
+    while lua.next(table) {
+        if lua.type_at(key) == STRING {
             return true;
         }
-        lua.pop(1);
+        lua.cut(key.above(1));
     }
     false
 }
 
-/// Pure Safe Rust check whether a Lua userdata at stack top equals the `vim.NIL` singleton.
-fn is_lua_nil_userdata(lua: LuaStack) -> bool {
+/// Whether the value in `value`, the top of the stack, is `vim.NIL`.
+fn is_lua_nil_userdata(lua: LuaStack, value: Slot) -> bool {
     lua.push_nil_ref();
-    let nil = lua.raw_equal(-2, -1);
-    lua.pop(1);
+    let nil = lua.raw_equal(value, value.above(1));
+    lua.cut(value.above(1));
     nil
 }
 
 /// Pure Safe Rust scalar Lua-to-`ApiObject` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
-fn pop_scalar_api_object(lua: LuaStack, lua_type: i32) -> Option<ApiObject> {
+fn pop_scalar_api_object(lua: LuaStack, value: Slot, lua_type: i32) -> Option<ApiObject> {
     match lua_type {
         NIL => Some(nil_object()),
         BOOLEAN => Some(ApiObject {
             kind: 1,
             data: ApiData {
-                boolean: lua.to_bool(-1),
+                boolean: lua.to_bool(value),
             },
         }),
         NUMBER => {
-            let number = lua.to_number(-1);
+            let number = lua.to_number(value);
             if let Some(int_val) = lua_number_to_i64(number) {
                 Some(ApiObject {
                     kind: 2,
@@ -694,14 +700,20 @@ fn pop_scalar_api_object(lua: LuaStack, lua_type: i32) -> Option<ApiObject> {
     }
 }
 
-/// Reads the value at the top of the stack. A container stays there, and [`fill`] reads what it holds;
+/// Reads `value`, the top of the stack. A container stays there, and [`fill`] reads what it holds;
 /// everything else is popped, unless it is an error.
-fn begin(lua: LuaStack, reference: bool, arena: Option<&mut Arena>, error: &mut ApiError) -> Node {
-    let lua_type = lua.type_at(-1);
+fn begin(
+    lua: LuaStack,
+    value: Slot,
+    reference: bool,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> Node {
+    let lua_type = lua.type_at(value);
     let object = match lua_type {
-        STRING => api_object::string(arena_bytes(arena, lua.bytes_at(-1))),
+        STRING => api_object::string(arena_bytes(arena, lua.bytes_at(value))),
         TABLE => {
-            let props = traverse(lua);
+            let props = traverse(lua, value);
             match props.kind {
                 ARRAY_OBJECT if props.max_index != 0 => {
                     return Node::Array(Slots::objects(arena, props.max_index));
@@ -728,12 +740,12 @@ fn begin(lua: LuaStack, reference: bool, arena: Option<&mut Arena>, error: &mut 
         FUNCTION if reference => ApiObject {
             kind: 7,
             data: ApiData {
-                lua_ref: lua.global_ref_of_top(),
+                lua_ref: executor::hold(lua, value),
             },
         },
-        USERDATA if is_lua_nil_userdata(lua) => nil_object(),
+        USERDATA if is_lua_nil_userdata(lua, value) => nil_object(),
         _ => {
-            let Some(scalar) = pop_scalar_api_object(lua, lua_type) else {
+            let Some(scalar) = pop_scalar_api_object(lua, value, lua_type) else {
                 let wrong = match lua_type {
                     USERDATA => ConvError::UnsupportedUserdata,
                     _ => ConvError::UnsupportedType,
@@ -744,7 +756,7 @@ fn begin(lua: LuaStack, reference: bool, arena: Option<&mut Arena>, error: &mut 
             scalar
         }
     };
-    lua.pop(1);
+    lua.cut(value);
     Node::Value(object)
 }
 
@@ -753,17 +765,19 @@ fn pop_node(nodes: &mut Option<NodeStack>) -> Option<Node> {
     (nodes.depth() > 0).then(|| nodes.pop())
 }
 
-/// Fills the container `node`, whose table [`begin`] left on the stack, and pops the table. `None` after
+/// Fills the container `node`, whose table [`begin`] left in `table`, and pops the table. `None` after
 /// an error.
 fn fill(
     lua: LuaStack,
+    mut table: Slot,
     mut node: Node,
     reference: bool,
     mut arena: Option<&mut Arena>,
     error: &mut ApiError,
 ) -> Option<ApiObject> {
-    // The key of a dict is above its table.
-    let below = lua.get_top() - 1 - i32::from(matches!(node, Node::Dict(_)));
+    // An element of a list is above its table; of a dict it is the key, and the value above that.
+    let outermost = table;
+    let gap = |node: &Node| if matches!(node, Node::Dict(_)) { 2 } else { 1 };
     // Most tables have no table inside: they do not pay for the place of the others.
     let mut outer: Option<NodeStack> = None;
     let mut deeper = true;
@@ -775,40 +789,45 @@ fn fill(
         let more = match &mut node {
             Node::Value(_) => false,
             Node::Array(items) if items.is_full() => {
-                lua.pop(1);
+                lua.cut(table);
                 false
             }
             Node::Array(items) => {
-                lua.raw_geti(-1, (items.count() as i32).wrapping_add(1));
+                lua.raw_geti(table, (items.count() as i32).wrapping_add(1));
                 true
             }
             Node::Dict(pairs) if pairs.is_full() => {
-                lua.pop(2);
+                lua.cut(table);
                 false
             }
-            Node::Dict(_) if next_string_key(lua) => {
-                node.push_key(arena_bytes(arena.as_deref_mut(), lua.bytes_at(-2)));
+            Node::Dict(_) if next_string_key(lua, table) => {
+                node.push_key(arena_bytes(
+                    arena.as_deref_mut(),
+                    lua.bytes_at(table.above(1)),
+                ));
                 true
             }
             Node::Dict(_) => {
-                lua.pop(1);
+                lua.cut(table);
                 false
             }
         };
         if more {
-            match begin(lua, reference, arena.as_deref_mut(), error) {
+            let value = table.above(gap(&node));
+            match begin(lua, value, reference, arena.as_deref_mut(), error) {
                 Node::Value(value) => node.add(value),
                 inner => {
                     let around = core::mem::replace(&mut node, inner);
                     outer.get_or_insert_default().push(around);
+                    table = value;
                     deeper = true;
                 }
             }
         } else if let Some(around) = pop_node(&mut outer) {
+            table = table.below(gap(&around));
             let full = core::mem::replace(&mut node, around).finish();
             node.add(full);
         } else {
-            debug_assert_eq!(lua.get_top(), below);
             return Some(node.finish());
         }
     }
@@ -823,7 +842,7 @@ fn fill(
             node = around;
         }
     }
-    lua.pop(lua.get_top() - below);
+    lua.cut(outermost);
     None
 }
 
@@ -837,14 +856,15 @@ pub(crate) fn pop_object(
         lua.pop(1);
         return nil_object();
     }
-    match begin(lua, reference, arena.as_deref_mut(), error) {
+    let value = lua.top_slot();
+    match begin(lua, value, reference, arena.as_deref_mut(), error) {
         Node::Value(value) => {
             if error.kind != ERROR_NONE {
                 lua.pop(1);
             }
             value
         }
-        node => fill(lua, node, reference, arena, error).unwrap_or_else(nil_object),
+        node => fill(lua, value, node, reference, arena, error).unwrap_or_else(nil_object),
     }
 }
 pub(crate) use pop_object as reovim_lua_pop_object;
@@ -853,7 +873,8 @@ pub(crate) fn pop_array(
     mut arena: Option<&mut Arena>,
     error: &mut ApiError,
 ) -> ApiArray {
-    let items = match check_table_type(lua, ARRAY_OBJECT) {
+    let table = lua.top_slot();
+    let items = match check_table_type(lua, table, ARRAY_OBJECT) {
         Ok(props) => props.max_index,
         Err(err) => {
             write_conv_error(error, err);
@@ -865,7 +886,8 @@ pub(crate) fn pop_array(
         return empty_api_array();
     }
     let node = Node::Array(Slots::objects(arena.as_deref_mut(), items));
-    match ApiValue::decode(&fill(lua, node, false, arena, error).unwrap_or_else(nil_object)) {
+    match ApiValue::decode(&fill(lua, table, node, false, arena, error).unwrap_or_else(nil_object))
+    {
         Some(ApiValue::Array(array)) => *array,
         _ => empty_api_array(),
     }
@@ -878,7 +900,8 @@ pub(crate) fn pop_dict(
     mut arena: Option<&mut Arena>,
     error: &mut ApiError,
 ) -> ApiDict {
-    let pairs = match check_table_type(lua, DICT_OBJECT) {
+    let table = lua.top_slot();
+    let pairs = match check_table_type(lua, table, DICT_OBJECT) {
         Ok(props) => props.string_keys,
         Err(err) => {
             write_conv_error(error, err);
@@ -892,7 +915,9 @@ pub(crate) fn pop_dict(
     }
     lua.push_nil();
     let node = Node::Dict(Slots::pairs(arena.as_deref_mut(), pairs));
-    match ApiValue::decode(&fill(lua, node, reference, arena, error).unwrap_or_else(nil_object)) {
+    match ApiValue::decode(
+        &fill(lua, table, node, reference, arena, error).unwrap_or_else(nil_object),
+    ) {
         Some(ApiValue::Dict(dict)) => *dict,
         _ => empty_api_dict(),
     }
@@ -995,7 +1020,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
             let mut current = stack.pop();
             if current.container {
                 if current.special || (*current.value).kind == 5 {
-                    if next_string_key(lua) {
+                    if next_string_key(lua, lua.top_slot().below(1)) {
                         let bytes = lua.bytes_at(-2);
                         if current.special {
                             let pair = value::List::alloc_new(2);
@@ -1048,7 +1073,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                             lua.pop(1);
                             reference = lua.global_ref_of_top();
                         }
-                        let props = traverse(lua);
+                        let props = traverse(lua, lua.top_slot());
                         if let Some(parent_value) = find_recursive_parent(lua, &stack) {
                             (*parent_value).clone_into(&mut *current.value);
                             current.container = false;
@@ -1118,7 +1143,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         (*current.value).set_payload(TypedPayload::Func(copy));
                     }
                     USERDATA => {
-                        if is_lua_nil_userdata(lua) {
+                        if is_lua_nil_userdata(lua, lua.top_slot()) {
                             (*current.value).set_payload(TypedPayload::Special(SPECIAL_NULL));
                         } else {
                             let msg = value_error_cstr(USERDATA);
@@ -1201,7 +1226,7 @@ pub(crate) fn pop_keydict(
     {
         if lua.type_at(-1) != TABLE {
             write_conv_error(error, ConvError::ExpectedTable);
-            lua.pop(-1);
+            lua.set_top(0);
             return;
         }
         lua.push_nil();
@@ -1429,27 +1454,39 @@ mod tests {
         let lua = vm.stack();
 
         lua.push_nil();
-        assert_eq!(pop_scalar_api_object(lua, NIL).map(|o| o.kind), Some(0));
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), NIL).map(|o| o.kind),
+            Some(0)
+        );
         assert_eq!(pop_scalar_value(lua, NIL).map(|v| v.kind), Some(8));
         lua.pop(1);
 
         lua.push_bool(true);
-        assert_eq!(pop_scalar_api_object(lua, BOOLEAN).map(|o| o.kind), Some(1));
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), BOOLEAN).map(|o| o.kind),
+            Some(1)
+        );
         assert_eq!(pop_scalar_value(lua, BOOLEAN).map(|v| v.kind), Some(7));
         lua.pop(1);
 
         lua.push_number(12.0);
-        assert_eq!(pop_scalar_api_object(lua, NUMBER).map(|o| o.kind), Some(2));
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), NUMBER).map(|o| o.kind),
+            Some(2)
+        );
         assert_eq!(pop_scalar_value(lua, NUMBER).map(|v| v.kind), Some(1));
         lua.pop(1);
 
         lua.push_number(12.5);
-        assert_eq!(pop_scalar_api_object(lua, NUMBER).map(|o| o.kind), Some(3));
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), NUMBER).map(|o| o.kind),
+            Some(3)
+        );
         assert_eq!(pop_scalar_value(lua, NUMBER).map(|v| v.kind), Some(6));
         lua.pop(1);
 
         lua.push_bytes(b"str");
-        assert!(pop_scalar_api_object(lua, STRING).is_none());
+        assert!(pop_scalar_api_object(lua, lua.top_slot(), STRING).is_none());
         assert!(pop_scalar_value(lua, STRING).is_none());
         lua.pop(1);
     }
@@ -1478,10 +1515,10 @@ mod tests {
 
         // `next_string_key` expects the table at -2 and the previous key at -1.
         lua.push_nil();
-        assert!(next_string_key(lua));
+        assert!(next_string_key(lua, lua.top_slot().below(1)));
         assert_eq!(lua.bytes_at(-2), b"alpha");
         lua.pop(1);
-        assert!(!next_string_key(lua));
+        assert!(!next_string_key(lua, lua.top_slot().below(1)));
         lua.pop(1);
     }
 

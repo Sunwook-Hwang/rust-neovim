@@ -103,12 +103,12 @@ impl ReqData {
         Some(data)
     }
 
-    pub(super) fn ctx(&self) -> LuvCtx {
+    pub(super) fn ctx(&self) -> LuvCtx<'static> {
         self.ctx.get()
     }
 
     /// The Lua state that runs the callback.
-    pub(super) fn stack(&self) -> LuvStack {
+    pub(super) fn stack(&self) -> LuvStack<'static> {
         self.ctx().state
     }
 

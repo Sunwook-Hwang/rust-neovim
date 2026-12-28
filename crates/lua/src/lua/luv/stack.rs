@@ -13,9 +13,9 @@ use crate::runtime_rs::uv::error::UvError;
 /// Typed boundary wrapper around a live `lua_State*` for `luv` callbacks.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-pub(super) struct LuvStack(LuaStack);
+pub(super) struct LuvStack<'l>(LuaStack<'l>);
 
-impl LuvStack {
+impl<'l> LuvStack<'l> {
     /// # Safety
     /// `state` must be a valid, live `lua_State*` for the duration of the enclosing Lua C callback.
     #[inline]
@@ -25,12 +25,12 @@ impl LuvStack {
     }
 
     #[inline]
-    pub(super) fn from_lua(lua: LuaStack) -> Self {
+    pub(super) fn from_lua(lua: LuaStack<'l>) -> Self {
         Self(lua)
     }
 
     #[inline]
-    pub(super) fn inner(self) -> LuaStack {
+    pub(super) fn inner(self) -> LuaStack<'l> {
         self.0
     }
 

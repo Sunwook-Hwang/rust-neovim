@@ -330,7 +330,7 @@ fn push_dirent(s: LuvStack, entry: Dirent<'_>, table: bool) -> i32 {
     1
 }
 
-fn path(s: &LuvStack, index: i32) -> Text<'_> {
+fn path<'a>(s: &'a LuvStack<'_>, index: i32) -> Text<'a> {
     s.check_cstr(index).into()
 }
 

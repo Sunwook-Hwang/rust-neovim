@@ -90,9 +90,9 @@ fn set_active(state: PreviousState) -> PreviousState {
 
 /// Restores the active Lua state when it goes, also when an error unwinds through the wrapper.
 /// The table of lines that a call from Lua returns.
-struct LuaLines(LuaStack);
+struct LuaLines<'l>(LuaStack<'l>);
 
-impl LineTable for LuaLines {
+impl LineTable for LuaLines<'_> {
     #[inline]
     fn start(&mut self, lines: usize) {
         self.0.create_table(lines as i32, 0);

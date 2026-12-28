@@ -5,15 +5,15 @@ use core::ffi::CStr;
 
 /// Pushes the parts of a value on the stack of Lua. A container that is not done has its table there,
 /// with the key of the next value above it.
-struct Pusher {
-    lua: LuaStack,
+struct Pusher<'l> {
+    lua: LuaStack<'l>,
     /// Whether an empty dictionary and nil are the special tables for them.
     special: bool,
     /// How many containers are not done.
     open: usize,
 }
 
-impl Pusher {
+impl Pusher<'_> {
     fn open(&mut self, values: usize, pairs: usize) -> Written {
         let top = self.lua.get_top();
         if !self.lua.check_stack(top + 3) {
@@ -31,7 +31,7 @@ impl Pusher {
     }
 }
 
-impl Sink for Pusher {
+impl Sink for Pusher<'_> {
     const SPECIALS: bool = true;
 
     fn nil(&mut self) {

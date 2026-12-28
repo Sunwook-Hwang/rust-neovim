@@ -30,6 +30,7 @@ pub mod codec;
 pub mod command_text;
 pub mod command_window;
 pub mod conversion;
+pub mod cstr_arg;
 pub mod deleted_text;
 pub mod diff_blocks;
 pub mod diff_external;

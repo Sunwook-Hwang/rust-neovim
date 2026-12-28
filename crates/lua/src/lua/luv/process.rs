@@ -281,7 +281,7 @@ pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
 }
 
 fn kill_process(s: LuvStack) -> i32 {
-    let sig = |s| parse_signal(s, 2);
+    let sig = |s: LuvStack<'_>| parse_signal(s, 2);
     handle::run_arg(s, sig, native::uv_process_kill)
 }
 

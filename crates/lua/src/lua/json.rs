@@ -27,7 +27,7 @@
 use core::cell::RefCell;
 use core::fmt::Write as _;
 
-use crate::lua::stack::LuaStack;
+use crate::lua::stack::{LuaStack, Slot};
 
 const CJSON_MODNAME: &[u8] = b"cjson";
 const CJSON_VERSION: &[u8] = b"2.1.0.11";
@@ -1092,24 +1092,25 @@ pub const fn is_excessively_sparse_array(max: usize, items: usize) -> bool {
     max > items.saturating_mul(DEFAULT_SPARSE_RATIO) && max > DEFAULT_SPARSE_SAFE
 }
 
-fn lua_array_length(lua: LuaStack) -> Result<isize, String> {
+fn lua_array_length(lua: LuaStack, table: Slot) -> Result<isize, String> {
+    let key = table.above(1);
     let mut max: usize = 0;
     let mut items: usize = 0;
 
     lua.push_nil();
-    while lua.next(-2) {
-        if lua.type_at(-2) == LUA_TNUMBER {
-            let k = lua.to_number(-2);
+    while lua.next(table) {
+        if lua.type_at(key) == LUA_TNUMBER {
+            let k = lua.to_number(key);
             if let Some(ku) = json_array_key(k) {
                 if ku > max {
                     max = ku;
                 }
                 items += 1;
-                lua.pop(1);
+                lua.cut(key.above(1));
                 continue;
             }
         }
-        lua.pop(2);
+        lua.cut(key);
         return Ok(-1);
     }
 
@@ -1120,20 +1121,20 @@ fn lua_array_length(lua: LuaStack) -> Result<isize, String> {
     Ok(max as isize)
 }
 
-fn encode_number(lua: LuaStack, index: i32, out: &mut Vec<u8>) -> Result<(), String> {
-    let num = lua.to_number(index);
+fn encode_number(lua: LuaStack, at: Slot, out: &mut Vec<u8>) -> Result<(), String> {
+    let num = lua.to_number(at);
     if num.is_nan() || num.is_infinite() {
         return Err(format!(
             "Cannot serialise {}: must not be NaN or Infinity",
-            lua_type_name(lua.type_at(index))
+            lua_type_name(lua.type_at(at))
         ));
     }
     format_g16(num, out);
     Ok(())
 }
 
-fn encode_string(lua: LuaStack, index: i32, escape_slash: bool, out: &mut Vec<u8>) {
-    let bytes = lua.bytes_at(index);
+fn encode_string(lua: LuaStack, at: Slot, escape_slash: bool, out: &mut Vec<u8>) {
+    let bytes = lua.bytes_at(at);
     out.push(b'"');
     append_escaped_bytes(bytes, escape_slash, out);
     out.push(b'"');
@@ -1141,6 +1142,7 @@ fn encode_string(lua: LuaStack, index: i32, escape_slash: bool, out: &mut Vec<u8
 
 fn encode_array(
     lua: LuaStack,
+    table: Slot,
     opts: &EncodeOptions<'_>,
     depth: usize,
     array_len: usize,
@@ -1158,13 +1160,13 @@ fn encode_array(
             append_newline_and_indent(out, indent, depth);
         }
         if raw {
-            lua.raw_geti(-1, i as i32);
+            lua.raw_geti(table, i as i32);
         } else {
             lua.push_integer(i as isize);
-            lua.get_table(-2);
+            lua.get_table(table);
         }
-        let res = encode_value(lua, opts, depth, out);
-        lua.pop(1);
+        let res = encode_value(lua, table.above(1), opts, depth, out);
+        lua.cut(table.above(1));
         res?;
     }
     if has_items && let Some(indent) = opts.indent {
@@ -1176,22 +1178,24 @@ fn encode_array(
 
 fn encode_object(
     lua: LuaStack,
+    table: Slot,
     opts: &EncodeOptions<'_>,
     depth: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
+    let (key, value) = (table.above(1), table.above(2));
     out.push(b'{');
     let mut has_items = false;
 
     if opts.sort_keys {
         let mut entries: Vec<KeyEntry> = Vec::new();
         lua.push_nil();
-        while lua.next(-2) {
+        while lua.next(table) {
             has_items = true;
-            let keytype = lua.type_at(-2);
+            let keytype = lua.type_at(key);
             let entry = match keytype {
                 LUA_TSTRING => {
-                    let bytes = lua.bytes_at(-2);
+                    let bytes = lua.bytes_at(key);
                     let mut escaped = Vec::with_capacity(bytes.len());
                     append_escaped_bytes(bytes, opts.escape_slash, &mut escaped);
                     KeyEntry {
@@ -1202,11 +1206,11 @@ fn encode_object(
                 }
                 LUA_TNUMBER => {
                     let mut escaped = Vec::with_capacity(24);
-                    if let Err(e) = encode_number(lua, -2, &mut escaped) {
-                        lua.pop(2);
+                    if let Err(e) = encode_number(lua, key, &mut escaped) {
+                        lua.cut(key);
                         return Err(e);
                     }
-                    let num = lua.to_number(-2);
+                    let num = lua.to_number(key);
                     KeyEntry {
                         escaped,
                         order: entries.len(),
@@ -1215,14 +1219,14 @@ fn encode_object(
                 }
                 _ => {
                     let name = lua_type_name(keytype);
-                    lua.pop(2);
+                    lua.cut(key);
                     return Err(format!(
                         "Cannot serialise {name}: table key must be number or string"
                     ));
                 }
             };
             entries.push(entry);
-            lua.pop(1);
+            lua.cut(value);
         }
 
         sort_key_entries(&mut entries);
@@ -1244,15 +1248,15 @@ fn encode_object(
                 KeyRaw::Str(s) => lua.push_bytes(s),
                 KeyRaw::Num(n) => lua.push_number(*n),
             }
-            lua.get_table(-2);
-            let res = encode_value(lua, opts, depth, out);
-            lua.pop(1);
+            lua.get_table(table);
+            let res = encode_value(lua, key, opts, depth, out);
+            lua.cut(key);
             res?;
         }
     } else {
         let mut comma = false;
         lua.push_nil();
-        while lua.next(-2) {
+        while lua.next(table) {
             has_items = true;
             if comma {
                 out.push(b',');
@@ -1261,23 +1265,23 @@ fn encode_object(
             if let Some(indent) = opts.indent {
                 append_newline_and_indent(out, indent, depth);
             }
-            let keytype = lua.type_at(-2);
+            let keytype = lua.type_at(key);
             match keytype {
                 LUA_TNUMBER => {
                     out.push(b'"');
-                    if let Err(e) = encode_number(lua, -2, out) {
-                        lua.pop(2);
+                    if let Err(e) = encode_number(lua, key, out) {
+                        lua.cut(key);
                         return Err(e);
                     }
                     out.extend_from_slice(b"\":");
                 }
                 LUA_TSTRING => {
-                    encode_string(lua, -2, opts.escape_slash, out);
+                    encode_string(lua, key, opts.escape_slash, out);
                     out.push(b':');
                 }
                 _ => {
                     let name = lua_type_name(keytype);
-                    lua.pop(2);
+                    lua.cut(key);
                     return Err(format!(
                         "Cannot serialise {name}: table key must be a number or string"
                     ));
@@ -1286,11 +1290,11 @@ fn encode_object(
             if opts.indent.is_some() {
                 out.push(b' ');
             }
-            if let Err(e) = encode_value(lua, opts, depth, out) {
-                lua.pop(2);
+            if let Err(e) = encode_value(lua, value, opts, depth, out) {
+                lua.cut(key);
                 return Err(e);
             }
-            lua.pop(1);
+            lua.cut(value);
         }
     }
 
@@ -1301,21 +1305,23 @@ fn encode_object(
     Ok(())
 }
 
+/// Writes `at`, the value on the top of the stack, which stays there.
 fn encode_value(
     lua: LuaStack,
+    at: Slot,
     opts: &EncodeOptions<'_>,
     depth: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
-    let kind = lua.type_at(-1);
+    let kind = lua.type_at(at);
     match kind {
         LUA_TSTRING => {
-            encode_string(lua, -1, opts.escape_slash, out);
+            encode_string(lua, at, opts.escape_slash, out);
             Ok(())
         }
-        LUA_TNUMBER => encode_number(lua, -1, out),
+        LUA_TNUMBER => encode_number(lua, at, out),
         LUA_TBOOLEAN => {
-            if lua.to_bool(-1) {
+            if lua.to_bool(at) {
                 out.extend_from_slice(b"true");
             } else {
                 out.extend_from_slice(b"false");
@@ -1338,39 +1344,39 @@ fn encode_value(
             let mut as_array = false;
             let mut raw = true;
 
-            if lua.get_metatable(-1) {
+            if lua.get_metatable(at) {
                 lua.push_empty_dict_ref();
-                if lua.raw_equal(-2, -1) {
+                if lua.raw_equal(at.above(1), at.above(2)) {
                     as_empty_dict = true;
                 }
                 raw = false;
-                lua.pop(2);
+                lua.cut(at.above(1));
 
-                if lua.get_metafield(-1, c"__len") {
-                    lua.push_value(-2);
+                if lua.get_metafield(at, c"__len") {
+                    lua.push_value(at);
                     lua.call(1, 1);
-                    let _len = lua.to_number(-1);
-                    lua.pop(1);
+                    let _len = lua.to_number(at.above(1));
+                    lua.cut(at.above(1));
                     as_array = true;
                 }
             }
 
             if as_array {
-                let len = lua.obj_len(-1);
-                encode_array(lua, opts, next_depth, len, raw, out)
+                let len = lua.obj_len(at);
+                encode_array(lua, at, opts, next_depth, len, raw, out)
             } else {
-                let len = lua_array_length(lua)?;
+                let len = lua_array_length(lua, at)?;
                 if len > 0 || (len == 0 && !as_empty_dict) {
-                    encode_array(lua, opts, next_depth, len as usize, raw, out)
+                    encode_array(lua, at, opts, next_depth, len as usize, raw, out)
                 } else {
-                    encode_object(lua, opts, next_depth, out)
+                    encode_object(lua, at, opts, next_depth, out)
                 }
             }
         }
         LUA_TUSERDATA => {
             lua.push_nil_ref();
-            let is_nil = lua.raw_equal(-2, -1);
-            lua.pop(1);
+            let is_nil = lua.raw_equal(at, at.above(1));
+            lua.cut(at.above(1));
             if is_nil {
                 out.extend_from_slice(b"null");
                 Ok(())
@@ -1468,7 +1474,7 @@ fn encode_argument(lua: LuaStack) -> Result<(), String> {
             indent: indent_bytes.as_deref(),
             sort_keys,
         };
-        encode_value(lua, &opts, 0, &mut guard.0)
+        encode_value(lua, lua.top_slot(), &opts, 0, &mut guard.0)
     };
 
     if result.is_ok() {

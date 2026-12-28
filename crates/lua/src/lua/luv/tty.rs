@@ -76,7 +76,7 @@ fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {
 }
 
 fn set_mode(s: LuvStack) -> i32 {
-    let mode = |s| parse_tty_mode(s, 2);
+    let mode = |s: LuvStack<'_>| parse_tty_mode(s, 2);
     handle::run_arg(s, mode, native::uv_tty_set_mode)
 }
 

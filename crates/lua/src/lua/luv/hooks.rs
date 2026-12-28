@@ -45,7 +45,7 @@ impl WorkerVm {
         Some(vm)
     }
 
-    pub(super) fn stack(&self) -> LuaStack {
+    pub(super) fn stack(&self) -> LuaStack<'_> {
         self.0.stack()
     }
 

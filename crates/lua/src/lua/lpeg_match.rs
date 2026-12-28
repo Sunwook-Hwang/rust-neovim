@@ -10,7 +10,7 @@ const REGISTRY: i32 = -10000;
 const PREPARE: i32 = -10003;
 const METATABLE: i32 = -10004;
 
-impl Stack for LuaStack {
+impl Stack for LuaStack<'_> {
     fn top(self) -> i32 {
         self.get_top()
     }

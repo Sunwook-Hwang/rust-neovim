@@ -285,13 +285,13 @@ thread_local! {
     static DIAG_CHANGED_HOOK: Cell<Option<DiagHookState>> = const { Cell::new(None) };
 }
 
-pub(super) struct DiagHookGuard {
+pub(super) struct DiagHookGuard<'l> {
     prev: Option<DiagHookState>,
-    lua: Option<LuaStack>,
+    lua: Option<LuaStack<'l>>,
     owned_ref: i32,
 }
 
-impl Drop for DiagHookGuard {
+impl Drop for DiagHookGuard<'_> {
     fn drop(&mut self) {
         DIAG_CHANGED_HOOK.with(|c| c.set(self.prev));
         if self.owned_ref != LUA_NOREF
@@ -311,7 +311,7 @@ pub(super) fn has_diag_changed_hook() -> bool {
 /// Temporarily suspends any active `DiagnosticChanged` hook across a callback invocation
 /// so nested autocmds or re-entrant `vim.diagnostic.set()` calls never collide with the outer
 /// event dispatch. Restores the previous hook automatically on return or unwind.
-pub(super) fn suspend_diag_changed_hook() -> DiagHookGuard {
+pub(super) fn suspend_diag_changed_hook() -> DiagHookGuard<'static> {
     let prev = DIAG_CHANGED_HOOK.with(|c| c.replace(None));
     DiagHookGuard {
         prev,

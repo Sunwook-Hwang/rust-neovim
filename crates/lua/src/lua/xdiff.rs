@@ -214,7 +214,7 @@ impl Default for ParsedDiffOptions {
     }
 }
 
-fn read_diff_bytes(lua: &LuaStack, index: i32) -> &[u8] {
+fn read_diff_bytes<'a>(lua: &'a LuaStack<'_>, index: i32) -> &'a [u8] {
     if lua.type_at(index) != STRING {
         lua.arg_error(index, c"expected string");
     }
@@ -232,7 +232,7 @@ fn conv_err_bytes(err: ConvError) -> Vec<u8> {
 }
 
 /// The text of the string at the top of the stack up to its first NUL, or `None` for another type.
-fn option_name(lua: &LuaStack) -> Option<&[u8]> {
+fn option_name<'a>(lua: &'a LuaStack<'_>) -> Option<&'a [u8]> {
     if lua.type_at(-1) != STRING {
         return None;
     }

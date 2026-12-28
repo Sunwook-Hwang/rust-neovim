@@ -5,7 +5,7 @@ use crate::lua::stack::{LuaStack, SafeLuaFn};
 
 // Always inlined: it raises errors, and a frame of its own is one more to unwind.
 #[inline(always)]
-fn source(lua: &LuaStack) -> &[u8] {
+fn source<'a>(lua: &'a LuaStack<'_>) -> &'a [u8] {
     if lua.get_top() < 1 {
         lua.raise_error("Expected 1 argument");
     }

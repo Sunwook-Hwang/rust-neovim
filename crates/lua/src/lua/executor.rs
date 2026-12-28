@@ -5,7 +5,7 @@ use crate::api::incoming::{
 };
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::filesystem::buffered::BufferedFile;
-use crate::lua::stack::{LuaStack, OwnedLuaState, late_error_waits};
+use crate::lua::stack::{At, LuaStack, OwnedLuaState, late_error_waits};
 use crate::script::{Call, Keep, api_build::Slots, api_own::set_error, api_value::truncate_at_nul};
 use crate::value::TypedPayload;
 use crate::value::ex_command::ExCommand;
@@ -19,7 +19,7 @@ const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
 /// The state in `slot`, which is null until Lua starts.
-fn state_of(slot: &'static reovim_base::SyncCell<*mut State>) -> Option<LuaStack> {
+fn state_of(slot: &'static reovim_base::SyncCell<*mut State>) -> Option<LuaStack<'static>> {
     // SAFETY: Lua entry points run on the main thread, which owns the slots; what is in them is null or
     // a live state.
     unsafe {
@@ -30,12 +30,12 @@ fn state_of(slot: &'static reovim_base::SyncCell<*mut State>) -> Option<LuaStack
 
 /// The state of the editor; `None` until Lua starts.
 #[inline]
-pub(super) fn global_lua_stack() -> Option<LuaStack> {
+pub(super) fn global_lua_stack() -> Option<LuaStack<'static>> {
     state_of(&retired::global_lstate)
 }
 
 /// The state that runs: that of the editor or a coroutine.
-fn active_lua_stack() -> Option<LuaStack> {
+fn active_lua_stack() -> Option<LuaStack<'static>> {
     state_of(&retired::active_lstate)
 }
 
@@ -43,7 +43,7 @@ fn active_lua_stack() -> Option<LuaStack> {
 static REFERENCES: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
 /// Holds the value at `index` of the main state until [`release`].
-pub(crate) fn hold(lua: LuaStack, index: i32) -> i32 {
+pub(crate) fn hold(lua: LuaStack, index: impl At) -> i32 {
     lua.push_value(index);
     let reference = lua.ref_registry(REGISTRY);
     if reference > 0 {
@@ -65,7 +65,7 @@ fn release(lua: LuaStack, reference: i32) {
 
 /// The global Lua state; the callers hold a reference to one of its values or run Lua code, which
 /// only exist between its start and its end.
-fn running_lua() -> LuaStack {
+fn running_lua() -> LuaStack<'static> {
     global_lua_stack().expect("Lua is not running")
 }
 
@@ -85,7 +85,7 @@ pub struct Module {
 ///
 /// C calls `__tostring` unprotected. An error in it goes to the `pcall` around the function of the
 /// editor that Lua called ([`LuaStack::raise_late`]); without one LuaJIT ends the process.
-fn get_error_bytes(lua: &LuaStack) -> Option<&[u8]> {
+fn get_error_bytes<'a>(lua: &'a LuaStack<'_>) -> Option<&'a [u8]> {
     if lua.get_metafield(-1, c"__tostring") {
         if lua.type_at(-1) == 6 {
             lua.push_value(-2);
@@ -259,8 +259,7 @@ fn thread_call(lua: LuaStack, nargs: i32, nresults: i32, flags: i32, place: LuvP
     }
     if status == retired::LUA_ERRMEM && flags & retired::LUVF_CALLBACK_NOEXIT == 0 {
         eprintln!("{}", reovim_base::errors::E_OUTOFMEM.to_string_lossy());
-        drop(OwnedLuaState::from_stack(lua));
-        retired::end_thread();
+        lua.close_and_end(retired::end_thread);
     }
     let text = owned_error(lua.is_string(-1).then(|| lua.bytes_at(-1)));
     crate::event::loop_state::defer(move || show_luv_error(place, text.as_deref()));
@@ -521,7 +520,7 @@ fn call_with_values(
     special: bool,
     result: &mut Value,
 ) {
-    let push = |lua| {
+    let push = |lua: LuaStack<'_>| {
         push_values(lua, args, special);
         args.len() as i32
     };
@@ -1793,14 +1792,13 @@ pub extern "Rust" fn reovim_lua_init(args: &[&CStr]) {
         return no_lua("interpreter");
     };
     vm.open_libs();
-    let lua = vm.stack();
-    if !state_init(lua) {
+    if !state_init(vm.stack()) {
         return no_lua("builtin Lua modules");
     }
     crate::lua::luv::luv_set_thread_vm(acquire_worker);
     set_global_state(vm);
     retired::reovim_lua_record_main_thread();
-    init_argv(lua, args);
+    init_argv(running_lua(), args);
 }
 
 /// Ends an editor that cannot start Lua.
