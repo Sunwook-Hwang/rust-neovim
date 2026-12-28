@@ -14,7 +14,7 @@ use core::cell::{Cell, RefCell};
 use core::mem::ManuallyDrop;
 use core::ptr;
 use reovim_base::line_source::BodyState;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 /// The frames of calls that are over, for the next ones: a call makes nothing new. They hold no value of
 /// a script; in `a:` is nothing but [`Call::fixed`].
@@ -46,20 +46,6 @@ impl SpareCalls {
     }
 }
 
-/// A call that is over and that closures still had when it ended.
-struct KeptCall {
-    call: Weak<Call>,
-    /// The garbage collector took what was in its scopes, which only led back to the call.
-    emptied: bool,
-}
-
-/// The calls in the order in which they ended. Those that are gone leave the list when it is twice as
-/// long as after the last time.
-struct KeptCalls {
-    calls: Vec<KeptCall>,
-    limit: usize,
-}
-
 thread_local! {
     // They stay at the end of the thread: the end of a frame would ask for the others again.
     static CURRENT: ManuallyDrop<RefCell<Option<CallRef>>> =
@@ -67,8 +53,10 @@ thread_local! {
     /// The calls that wait while a script or an autocommand runs, which is in no function.
     static WAITING: ManuallyDrop<RefCell<Vec<Option<CallRef>>>> =
         const { ManuallyDrop::new(RefCell::new(Vec::new())) };
-    static KEPT: ManuallyDrop<RefCell<KeptCalls>> =
-        const { ManuallyDrop::new(RefCell::new(KeptCalls { calls: Vec::new(), limit: 64 })) };
+    /// The calls that are over, but whose scopes or closures something still had when they ended. They
+    /// and their functions stay until a garbage collection finds that nothing leads there any more.
+    static KEPT: ManuallyDrop<RefCell<Vec<CallRef>>> =
+        const { ManuallyDrop::new(RefCell::new(Vec::new())) };
     static SPARE: ManuallyDrop<RefCell<SpareCalls>> =
         const { ManuallyDrop::new(RefCell::new(SpareCalls::NONE)) };
 }
@@ -233,19 +221,34 @@ fn own_items(list: &mut List) {
 pub(super) fn finish(mut call: CallRef) {
     let caller = call.caller.take();
     set_current_call(caller);
-    let Some(frame) = Rc::get_mut(&mut call) else {
+    let emptied = if let Some(frame) = Rc::get_mut(&mut call) {
+        empty_scopes(frame)
+    } else {
         own_arguments(&mut call.args.clone());
         own_items(&mut call.varargs.clone());
-        count_kept_frame();
-        KEPT.with(|kept| kept.borrow_mut().add(&call));
-        return;
+        false
     };
-    let mut shared = false;
+    if !emptied {
+        count_kept_frame();
+        KEPT.with(|kept| kept.borrow_mut().push(call));
+        return;
+    }
+    if let Some(frame) = Rc::get_mut(&mut call) {
+        frame.function = None;
+    }
+    let surplus = SPARE.with(|spare| spare.borrow_mut().keep(call));
+    drop(surplus);
+}
+
+/// Empties the scopes that nobody else has. False when somebody has one: it stays as it is, with values
+/// of its own.
+#[inline]
+fn empty_scopes(frame: &mut Call) -> bool {
+    let mut emptied = true;
     if frame.locals.refs == 1 {
         frame.locals.clear_variables(true);
     } else {
-        frame.locals = OwnedDict::new();
-        shared = true;
+        emptied = false;
     }
     if frame.args.refs == 1 {
         let places = frame.fixed.get();
@@ -263,24 +266,16 @@ pub(super) fn finish(mut call: CallRef) {
         }
     } else {
         own_arguments(&mut frame.args);
-        frame.args = OwnedDict::new();
-        frame.fixed.set(None);
-        shared = true;
+        emptied = false;
     }
     if frame.varargs.refs == 1 {
         // They belong to the caller of the function.
         frame.varargs.items = ListItems::default();
     } else {
         own_items(&mut frame.varargs);
-        frame.varargs = OwnedList::new();
-        shared = true;
+        emptied = false;
     }
-    frame.function = None;
-    if shared {
-        count_kept_frame();
-    }
-    let surplus = SPARE.with(|spare| spare.borrow_mut().keep(call));
-    drop(surplus);
+    emptied
 }
 
 /// Asks for a garbage collection when much was kept of calls that are over.
@@ -296,19 +291,6 @@ fn count_kept_frame() {
         reovim_base::editor_globals::set_want_garbage_collect(true);
     } else {
         fn_host::set_made_copy_val(copies);
-    }
-}
-
-impl KeptCalls {
-    fn add(&mut self, call: &CallRef) {
-        if self.calls.len() >= self.limit {
-            self.calls.retain(|kept| kept.call.strong_count() > 0);
-            self.limit = (2 * self.calls.len()).max(64);
-        }
-        self.calls.push(KeptCall {
-            call: Rc::downgrade(call),
-            emptied: false,
-        });
     }
 }
 
@@ -365,34 +347,28 @@ pub fn mark_running_calls(id: i32) {
 pub fn mark_kept_calls(id: i32) {
     // Nothing marks the scopes of these.
     drop(SPARE.with(|spare| spare.replace(SpareCalls::NONE)));
-    for call in kept_calls(|_| true) {
-        call.copy_id.set(id + 1);
-        mark_scopes(&call, id + 1);
-    }
-}
-
-/// The kept calls that are not gone and for which `choose` says so.
-fn kept_calls(mut choose: impl FnMut((&Call, &mut bool)) -> bool) -> Vec<CallRef> {
     KEPT.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        let live = kept.calls.iter_mut().filter_map(|kept| {
-            let call = kept.call.upgrade()?;
-            choose((&call, &mut kept.emptied)).then_some(call)
-        });
-        live.collect()
-    })
+        for call in kept.borrow().iter() {
+            call.copy_id.set(id + 1);
+            mark_scopes(call, id + 1);
+        }
+    });
 }
 
-/// Empties the calls that are over and that nothing but their own scopes led to, which frees them.
+/// Empties and lets go the calls that are over and that nothing but their own scopes led to.
 pub fn reovim_user_free_unref_funccal(id: i32, testing: i32) -> bool {
-    let unreached = kept_calls(|(call, emptied)| {
-        let marked = [
-            call.copy_id.get(),
-            call.locals.copy_id.get(),
-            call.args.copy_id.get(),
-            call.varargs.copy_id.get(),
-        ];
-        !marked.contains(&id) && !core::mem::replace(emptied, true)
+    let unreached: Vec<CallRef> = KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let unreached = kept.extract_if(.., |call| {
+            let marked = [
+                call.copy_id.get(),
+                call.locals.copy_id.get(),
+                call.args.copy_id.get(),
+                call.varargs.copy_id.get(),
+            ];
+            !marked.contains(&id)
+        });
+        unreached.collect()
     });
     for call in &unreached {
         call.locals.clone().clear_variables(true);
