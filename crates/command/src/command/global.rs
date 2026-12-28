@@ -240,12 +240,9 @@ fn old_file_count() -> Option<i32> {
 }
 
 /// The name at `index` in `v:oldfiles` as it is now: showing a name can run a callback that
-/// changes the list.
+/// changes the list. A negative index counts from the end.
 pub(super) fn old_file(index: i32) -> Option<CString> {
     with_old_files(|list| {
-        if !(0..list.len()).contains(&index) {
-            return None;
-        }
         let value = list.find(index)?;
         let mut numbuf = [0u8; 65];
         let bytes = ValueRef::from_value(value)
@@ -292,7 +289,7 @@ pub(crate) fn reovim_ex_oldfiles(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_quit_more(false);
     let number = super::services::prompt_for_input(None, 0, false);
     msg_starthere_safe();
-    let Some(name) = number.checked_sub(1).and_then(old_file) else {
+    let Some(name) = (number > 0).then(|| old_file(number - 1)).flatten() else {
         return;
     };
     let name = crate::environment::expand::expand_env_owned(&name);

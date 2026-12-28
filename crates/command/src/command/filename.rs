@@ -372,7 +372,15 @@ pub fn reovim_eval_filename(src: &CStr, empty_error: bool) -> Result<SpecialName
                     found.used = 1;
                     return Ok(found);
                 }
-                super::global::old_file(n - 1).ok_or(c"")?.into_bytes()
+                let index = n.wrapping_sub(1);
+                let Some(name) = super::global::old_file(index) else {
+                    crate::message::semsg_fmt(
+                        c"E684: List index out of range: %lld",
+                        &[crate::message::FormatArg::Signed(index.into())],
+                    );
+                    return Err(c"");
+                };
+                name.into_bytes()
             } else {
                 if n == 0 && is_oldfiles && used > 1 {
                     found.used = 1;
