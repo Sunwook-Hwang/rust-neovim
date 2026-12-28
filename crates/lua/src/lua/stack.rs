@@ -748,31 +748,6 @@ impl<'l> LuaStack<'l> {
     }
 
     #[inline]
-    pub(crate) fn push_raw_cclosure(
-        self,
-        f: unsafe extern "C-unwind" fn(*mut State) -> i32,
-        n: i32,
-    ) {
-        // SAFETY: Only Lua calls `f`, with a live state, and `LuaStack` is `#[repr(transparent)]`
-        // over that pointer.
-        let f = unsafe {
-            core::mem::transmute::<unsafe extern "C-unwind" fn(*mut State) -> i32, SafeLuaFn>(f)
-        };
-        self.push_cclosure(f, n);
-    }
-
-    #[inline]
-    pub(crate) fn register_raw_fn(
-        self,
-        at: impl At,
-        name: &CStr,
-        f: unsafe extern "C-unwind" fn(*mut State) -> i32,
-    ) {
-        self.push_raw_cclosure(f, 0);
-        self.set_field(at, name);
-    }
-
-    #[inline]
     pub(crate) fn pcall(self, nargs: i32, nresults: i32, errfunc: i32) -> i32 {
         if late_error_waits() {
             return self.pcall_apart(nargs, nresults, errfunc);

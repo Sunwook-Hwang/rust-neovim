@@ -220,10 +220,7 @@ fn resize(args: ApiArray) {
     }
 }
 fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut err = ApiError::NONE;
     let mut key = empty_key_highlight();
     let mut url = false;
     if !retired::reovim_ui_client_parse_highlight(d, &mut key, &mut err, &mut url) {

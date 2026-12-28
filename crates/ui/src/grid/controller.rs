@@ -1508,24 +1508,6 @@ pub(crate) fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, at
         col - start
     })
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 {
-    if len == 0 {
-        return 0;
-    }
-    // SAFETY: Caller passes valid `text` bytes (for `len` bytes if `len > 0`, or NUL-terminated if `len < 0`).
-    let bytes = unsafe {
-        if len > 0 {
-            let raw = core::slice::from_raw_parts(text, len as usize);
-            let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-            &raw[..nul]
-        } else {
-            core::ffi::CStr::from_ptr(text.cast()).to_bytes()
-        }
-    };
-    grid_line_puts_slice(col, bytes, len >= 0, attr)
-}
 /// Performs in-place Arabic glyph shaping over a slice of line-buffer screen characters.
 pub(crate) fn line_do_arabic_shape(cells: &mut [u32]) {
     // Branch-free (vectorizable) prescan: an all-ASCII row has nothing to shape.

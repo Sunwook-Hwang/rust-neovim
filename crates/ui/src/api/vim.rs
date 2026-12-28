@@ -2396,10 +2396,7 @@ mod vim_api_safe_tests {
 
     #[test]
     fn strwidth_rejects_oversized_and_valid_mark_bytes_validates() {
-        let mut err = super::Error {
-            kind: -1,
-            message: core::ptr::null_mut(),
-        };
+        let mut err = super::Error::NONE;
         assert_eq!(super::strwidth(None, &mut err), 0);
         assert_eq!(err.kind, 1);
         super::helpers::clear_error(&mut err);

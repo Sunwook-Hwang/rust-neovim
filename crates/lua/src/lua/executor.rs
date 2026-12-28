@@ -616,10 +616,7 @@ pub extern "Rust" fn reovim_lua_call_ref(
         None
     };
     let nresults = if call.keep == Keep::All { -1 } else { 1 };
-    let mut unread = ApiError {
-        kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
-    };
+    let mut unread = ApiError::NONE;
     if call.fast {
         if fast_call(lua, nargs, nresults, -1) < 0 {
             let error = error.unwrap_or(&mut unread);
@@ -1731,11 +1728,23 @@ fn state_init(lua: LuaStack) -> bool {
     retired::nlua_treesitter_init(lua);
     super::stdlib::add_stdlib(lua, false);
     #[cfg(feature = "selftest")]
-    lua.register_raw_fn(
-        -2,
-        c"_rvi_selftest",
-        crate::api::selftest::nlua_rvi_selftest,
-    );
+    {
+        extern "C-unwind" fn nlua_rvi_selftest(lua: LuaStack) -> i32 {
+            let cmd = String::from_utf8_lossy(lua.bytes_at(1)).into_owned();
+            let (ok, text) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::api::selftest::run_command(&cmd)
+            })) {
+                Ok(Ok(text)) => (true, text),
+                Ok(Err(text)) => (false, text),
+                Err(_) => (false, "selftest panicked".to_owned()),
+            };
+            drop(cmd);
+            lua.push_bytes(text.as_bytes());
+            drop(text);
+            if ok { 1 } else { lua.rethrow_error() }
+        }
+        lua.register_fn(c"_rvi_selftest", nlua_rvi_selftest);
+    }
     crate::lua::rvim_explorer::register_on_vim(lua);
     crate::lua::rvim_whichkey::register_on_vim(lua);
     super::treesitter::highlight::register_on_vim(lua);

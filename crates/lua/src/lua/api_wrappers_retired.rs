@@ -71,10 +71,7 @@ fn empty_echo_options() -> reovim_ui::api::vim::EchoOptions {
     reovim_ui::api::vim::EchoOptions::default()
 }
 
-const NO_ERROR: ApiError = ApiError {
-    kind: -1,
-    message: core::ptr::null_mut(),
-};
+const NO_ERROR: ApiError = ApiError::NONE;
 
 const NO_ARENA: Arena = Arena::new();
 

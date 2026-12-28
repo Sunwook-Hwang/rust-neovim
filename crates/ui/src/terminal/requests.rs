@@ -307,10 +307,7 @@ pub(super) fn reovim_terminal_buf_set_term_title(mut buffer: LiveBufferMut<'_>, 
         data: name.as_ptr().cast_mut(),
         size: name.len(),
     };
-    let mut err = crate::decoration::ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut err = crate::decoration::ApiError::NONE;
     buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) + 1);
     if let Some(dict) = crate::value::window::scope_vars::of_buffer(buffer.as_ref()) {
         Variables::from(dict).set(&key, obj_string(title), false, None, &mut err);

@@ -1,7 +1,14 @@
-//! Centralized `Tree-sitter` external C bindings.
+//! Centralized `Tree-sitter` external C bindings and typed RAII handles.
 
-use core::ffi::c_void;
-use reovim_base::SyncCell;
+use core::{
+    cell::UnsafeCell,
+    ffi::{CStr, c_void},
+    marker::{PhantomData, PhantomPinned},
+    ops::Deref,
+    ptr::{self, NonNull},
+    slice,
+};
+use reovim_base::{SyncCell, cstr_arg::CStrArg, heap_text::HeapText};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,6 +67,33 @@ pub struct QueryMatch {
     pub captures: *const Capture,
 }
 
+impl QueryMatch {
+    pub const fn empty() -> Self {
+        Self {
+            id: 0,
+            pattern: 0,
+            count: 0,
+            captures: ptr::null(),
+        }
+    }
+
+    /// Borrows the match's capture array as lifetime-bound [`LiveCapture`]s.
+    ///
+    /// # Safety
+    /// `self` must come from a live `TSQueryCursor` over a tree alive for `'t`, and all
+    /// `Capture::node` entries must be valid non-null nodes of that tree.
+    #[inline]
+    pub unsafe fn live_captures<'t>(&self) -> &[LiveCapture<'t>] {
+        if self.count == 0 || self.captures.is_null() {
+            &[]
+        } else {
+            // SAFETY: `LiveCapture<'t>` has identical `#[repr(C)]` layout to `Capture`, and
+            // caller guarantees each capture node belongs to a tree alive for `'t`.
+            unsafe { slice::from_raw_parts(self.captures.cast(), self.count as usize) }
+        }
+    }
+}
+
 #[repr(C)]
 pub struct PredicateStep {
     pub kind: i32,
@@ -94,137 +128,894 @@ pub struct Metadata {
     pub patch: u8,
 }
 
+/// Opaque Tree-sitter `TSLanguage` table (static lifetime, immutable).
+#[repr(C)]
+pub struct TsLanguage {
+    _data: UnsafeCell<[u8; 0]>,
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// Opaque Tree-sitter `TSParser`.
+#[repr(C)]
+pub struct TsParser {
+    _data: UnsafeCell<[u8; 0]>,
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// Opaque Tree-sitter `TSTree`.
+#[repr(C)]
+pub struct TsTree {
+    _data: UnsafeCell<[u8; 0]>,
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// Opaque Tree-sitter `TSQuery`.
+#[repr(C)]
+pub struct TsQuery {
+    _data: UnsafeCell<[u8; 0]>,
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// Opaque Tree-sitter `TSQueryCursor`.
+#[repr(C)]
+pub struct TsQueryCursor {
+    _data: UnsafeCell<[u8; 0]>,
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// Private linear (non-`Copy`) raw handle returned by Tree-sitter constructors and consumed by
+/// value on drop so `ts_*_delete` can be declared `safe fn` honestly.
+#[repr(transparent)]
+pub struct RawHandle<T>(NonNull<T>);
+
+/// Safe linear destructor for opaque Tree-sitter objects.
+pub trait TsDelete: Sized {
+    fn delete(raw: RawHandle<Self>);
+}
+
+impl TsDelete for TsParser {
+    #[inline]
+    fn delete(raw: RawHandle<Self>) {
+        ts_parser_delete(raw);
+    }
+}
+
+impl TsDelete for TsTree {
+    #[inline]
+    fn delete(raw: RawHandle<Self>) {
+        ts_tree_delete(raw);
+    }
+}
+
+impl TsDelete for TsQuery {
+    #[inline]
+    fn delete(raw: RawHandle<Self>) {
+        ts_query_delete(raw);
+    }
+}
+
+impl TsDelete for TsQueryCursor {
+    #[inline]
+    fn delete(raw: RawHandle<Self>) {
+        ts_query_cursor_delete(raw);
+    }
+}
+
+/// Generic RAII owner of a uniquely owned Tree-sitter C handle (`TsParser`, `TsTree`, `TsQuery`,
+/// `TsQueryCursor`), freeing it linearly via `TsDelete` on drop.
+pub struct OwnedHandle<T: TsDelete>(Option<RawHandle<T>>);
+
+impl<T: TsDelete> OwnedHandle<T> {
+    #[inline]
+    const fn from_option(raw: Option<RawHandle<T>>) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    fn as_ref_opt(&self) -> Option<&T> {
+        // SAFETY: `RawHandle<T>` uniquely owns a live Tree-sitter C object until `Drop`.
+        self.0.as_ref().map(|r| unsafe { r.0.as_ref() })
+    }
+
+    #[inline]
+    fn into_raw_ptr(mut self) -> *mut c_void {
+        self.0
+            .take()
+            .map_or(ptr::null_mut(), |r| r.0.as_ptr().cast())
+    }
+}
+
+impl<T: TsDelete> Drop for OwnedHandle<T> {
+    fn drop(&mut self) {
+        if let Some(raw) = self.0.take() {
+            T::delete(raw);
+        }
+    }
+}
+
+pub type OwnedTsParser = OwnedHandle<TsParser>;
+pub type OwnedTsQuery = OwnedHandle<TsQuery>;
+pub type OwnedTsCursor = OwnedHandle<TsQueryCursor>;
+
+/// Non-null Tree-sitter `TSNode` borrowing a live [`TsTree`] for `'t`.
+///
+/// Safe code cannot construct a `LiveNode<'t>` directly; every instance comes from a live
+/// `&'t TsTree` or an audited FFI/Lua userdata boundary, so all `ts_node_*` queries are sound.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct LiveNode<'t>(Node, PhantomData<&'t TsTree>);
+
+/// Capture entry whose node is a valid [`LiveNode<'t>`]; layout-identical to [`Capture`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LiveCapture<'t> {
+    pub node: LiveNode<'t>,
+    pub index: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<LiveNode<'_>>() == core::mem::size_of::<Node>());
+const _: () = assert!(core::mem::size_of::<LiveCapture<'_>>() == core::mem::size_of::<Capture>());
+const _: () = assert!(core::mem::align_of::<LiveCapture<'_>>() == core::mem::align_of::<Capture>());
+
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    pub fn ts_language_abi_version(language: *const c_void) -> u32;
-    pub fn ts_language_field_count(language: *const c_void) -> u32;
-    pub fn ts_language_field_name_for_id(language: *const c_void, id: u16) -> *const u8;
-    pub fn ts_language_is_wasm(language: *const c_void) -> bool;
-    pub fn ts_language_metadata(language: *const c_void) -> *const Metadata;
-    pub fn ts_language_state_count(language: *const c_void) -> u32;
-    pub fn ts_language_subtypes(
-        language: *const c_void,
-        symbol: u16,
-        length: *mut u32,
-    ) -> *const u16;
-    pub fn ts_language_supertypes(language: *const c_void, length: *mut u32) -> *const u16;
-    pub fn ts_language_symbol_count(language: *const c_void) -> u32;
-    pub fn ts_language_symbol_name(language: *const c_void, symbol: u16) -> *const u8;
-    pub fn ts_language_symbol_type(language: *const c_void, symbol: u16) -> i32;
-    pub fn ts_node_child(node: Node, index: u32) -> Node;
-    pub fn ts_node_child_count(node: Node) -> u32;
-    pub fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
-    pub fn ts_node_descendant_count(node: Node) -> u32;
-    pub fn ts_node_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
-    pub fn ts_node_end_byte(node: Node) -> u32;
-    pub fn ts_node_end_point(node: Node) -> Point;
-    pub fn ts_node_eq(left: Node, right: Node) -> bool;
-    pub fn ts_node_field_name_for_child(node: Node, index: u32) -> *const u8;
-    pub fn ts_node_has_changes(node: Node) -> bool;
-    pub fn ts_node_has_error(node: Node) -> bool;
-    pub fn ts_node_is_extra(node: Node) -> bool;
-    pub fn ts_node_is_missing(node: Node) -> bool;
-    pub fn ts_node_is_named(node: Node) -> bool;
-    pub fn ts_node_is_null(node: Node) -> bool;
-    pub fn ts_node_named_child(node: Node, index: u32) -> Node;
-    pub fn ts_node_named_child_count(node: Node) -> u32;
-    pub fn ts_node_named_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
-    pub fn ts_node_next_named_sibling(node: Node) -> Node;
-    pub fn ts_node_next_sibling(node: Node) -> Node;
-    pub fn ts_node_parent(node: Node) -> Node;
-    pub fn ts_node_prev_named_sibling(node: Node) -> Node;
-    pub fn ts_node_prev_sibling(node: Node) -> Node;
-    pub fn ts_node_start_byte(node: Node) -> u32;
-    pub fn ts_node_start_point(node: Node) -> Point;
-    pub fn ts_node_string(node: Node) -> *mut u8;
-    pub fn ts_node_symbol(node: Node) -> u16;
-    pub fn ts_node_type(node: Node) -> *const u8;
-    pub fn ts_parser_delete(parser: *mut c_void);
-    pub fn ts_parser_included_ranges(parser: *const c_void, length: *mut u32) -> *const Range;
-    pub fn ts_parser_language(parser: *const c_void) -> *const c_void;
-    pub fn ts_parser_logger(parser: *const c_void) -> Logger;
-    pub fn ts_parser_new() -> *mut c_void;
+    safe fn ts_language_abi_version(language: &TsLanguage) -> u32;
+    safe fn ts_language_field_count(language: &TsLanguage) -> u32;
+    safe fn ts_language_field_name_for_id(
+        language: &TsLanguage,
+        id: u16,
+    ) -> Option<CStrArg<'static>>;
+    safe fn ts_language_is_wasm(language: &TsLanguage) -> bool;
+    safe fn ts_language_metadata(language: &TsLanguage) -> Option<&'static Metadata>;
+    safe fn ts_language_state_count(language: &TsLanguage) -> u32;
+    fn ts_language_subtypes(language: &TsLanguage, symbol: u16, length: &mut u32) -> *const u16;
+    safe fn ts_language_supertypes(language: &TsLanguage, length: &mut u32) -> *const u16;
+    safe fn ts_language_symbol_count(language: &TsLanguage) -> u32;
+    safe fn ts_language_symbol_name(language: &TsLanguage, symbol: u16)
+    -> Option<CStrArg<'static>>;
+    fn ts_language_symbol_type(language: &TsLanguage, symbol: u16) -> i32;
+
+    safe fn ts_node_child(node: LiveNode<'_>, index: u32) -> Node;
+    safe fn ts_node_child_count(node: LiveNode<'_>) -> u32;
+    safe fn ts_node_child_with_descendant(node: LiveNode<'_>, descendant: LiveNode<'_>) -> Node;
+    safe fn ts_node_descendant_count(node: LiveNode<'_>) -> u32;
+    safe fn ts_node_descendant_for_point_range(
+        node: LiveNode<'_>,
+        start: Point,
+        end: Point,
+    ) -> Node;
+    safe fn ts_node_end_byte(node: LiveNode<'_>) -> u32;
+    safe fn ts_node_end_point(node: LiveNode<'_>) -> Point;
+    safe fn ts_node_eq(left: LiveNode<'_>, right: LiveNode<'_>) -> bool;
+    safe fn ts_node_field_name_for_child(
+        node: LiveNode<'_>,
+        index: u32,
+    ) -> Option<CStrArg<'static>>;
+    safe fn ts_node_has_changes(node: LiveNode<'_>) -> bool;
+    safe fn ts_node_has_error(node: LiveNode<'_>) -> bool;
+    safe fn ts_node_is_extra(node: LiveNode<'_>) -> bool;
+    safe fn ts_node_is_missing(node: LiveNode<'_>) -> bool;
+    safe fn ts_node_is_named(node: LiveNode<'_>) -> bool;
+    safe fn ts_node_named_child(node: LiveNode<'_>, index: u32) -> Node;
+    safe fn ts_node_named_child_count(node: LiveNode<'_>) -> u32;
+    safe fn ts_node_named_descendant_for_point_range(
+        node: LiveNode<'_>,
+        start: Point,
+        end: Point,
+    ) -> Node;
+    safe fn ts_node_next_named_sibling(node: LiveNode<'_>) -> Node;
+    safe fn ts_node_next_sibling(node: LiveNode<'_>) -> Node;
+    safe fn ts_node_parent(node: LiveNode<'_>) -> Node;
+    safe fn ts_node_prev_named_sibling(node: LiveNode<'_>) -> Node;
+    safe fn ts_node_prev_sibling(node: LiveNode<'_>) -> Node;
+    safe fn ts_node_start_byte(node: LiveNode<'_>) -> u32;
+    safe fn ts_node_start_point(node: LiveNode<'_>) -> Point;
+    safe fn ts_node_string(node: LiveNode<'_>) -> Option<HeapText>;
+    safe fn ts_node_symbol(node: LiveNode<'_>) -> u16;
+    safe fn ts_node_type(node: LiveNode<'_>) -> Option<CStrArg<'static>>;
+
+    safe fn ts_parser_delete(parser: RawHandle<TsParser>);
+    safe fn ts_parser_included_ranges(parser: &TsParser, length: &mut u32) -> *const Range;
+    safe fn ts_parser_language(parser: &TsParser) -> Option<&'static TsLanguage>;
+    safe fn ts_parser_logger(parser: &TsParser) -> Logger;
+    safe fn ts_parser_new() -> Option<RawHandle<TsParser>>;
     pub fn ts_parser_parse(
-        parser: *mut c_void,
-        old_tree: *const c_void,
+        parser: &TsParser,
+        old_tree: Option<&TsTree>,
         input: Input,
-    ) -> *mut c_void;
-    pub fn ts_parser_parse_string(
-        parser: *mut c_void,
-        old_tree: *const c_void,
+    ) -> Option<RawHandle<TsTree>>;
+    fn ts_parser_parse_string(
+        parser: &TsParser,
+        old_tree: Option<&TsTree>,
         text: *const u8,
         length: u32,
-    ) -> *mut c_void;
+    ) -> Option<RawHandle<TsTree>>;
     pub fn ts_parser_parse_with_options(
-        parser: *mut c_void,
-        old_tree: *const c_void,
+        parser: &TsParser,
+        old_tree: Option<&TsTree>,
         input: Input,
         options: ParseOptions,
-    ) -> *mut c_void;
-    pub fn ts_parser_reset(parser: *mut c_void);
-    pub fn ts_parser_set_included_ranges(
-        parser: *mut c_void,
-        ranges: *const Range,
-        length: u32,
-    ) -> bool;
-    pub fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
-    pub fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
-    pub fn ts_query_capture_count(query: *const c_void) -> u32;
-    pub fn ts_query_capture_name_for_id(
-        query: *const c_void,
-        id: u32,
-        length: *mut u32,
-    ) -> *const u8;
-    pub fn ts_query_cursor_delete(cursor: *mut c_void);
-    pub fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: Node);
-    pub fn ts_query_cursor_new() -> *mut c_void;
+    ) -> Option<RawHandle<TsTree>>;
+    safe fn ts_parser_reset(parser: &TsParser);
+    fn ts_parser_set_included_ranges(parser: &TsParser, ranges: *const Range, length: u32) -> bool;
+    safe fn ts_parser_set_language(parser: &TsParser, language: &'static TsLanguage) -> bool;
+    pub fn ts_parser_set_logger(parser: &TsParser, logger: Logger);
+
+    safe fn ts_query_capture_count(query: &TsQuery) -> u32;
+    fn ts_query_capture_name_for_id(query: &TsQuery, id: u32, length: &mut u32) -> *const u8;
+    safe fn ts_query_cursor_delete(cursor: RawHandle<TsQueryCursor>);
+    pub fn ts_query_cursor_exec(cursor: &TsQueryCursor, query: &TsQuery, node: LiveNode<'_>);
+    safe fn ts_query_cursor_new() -> Option<RawHandle<TsQueryCursor>>;
     pub fn ts_query_cursor_next_capture(
-        cursor: *mut c_void,
-        matched: *mut QueryMatch,
-        index: *mut u32,
+        cursor: &TsQueryCursor,
+        matched: &mut QueryMatch,
+        index: &mut u32,
     ) -> bool;
-    pub fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut QueryMatch) -> bool;
-    pub fn ts_query_cursor_remove_match(cursor: *mut c_void, id: u32);
-    pub fn ts_query_cursor_set_match_limit(cursor: *mut c_void, limit: u32);
-    pub fn ts_query_cursor_set_max_start_depth(cursor: *mut c_void, depth: u32);
-    pub fn ts_query_cursor_set_point_range(cursor: *mut c_void, start: Point, end: Point) -> bool;
-    pub fn ts_query_delete(query: *mut c_void);
-    pub fn ts_query_disable_capture(query: *mut c_void, name: *const u8, length: u32);
-    pub fn ts_query_disable_pattern(query: *mut c_void, index: u32);
-    pub fn ts_query_new(
-        language: *const c_void,
+    pub fn ts_query_cursor_next_match(cursor: &TsQueryCursor, matched: &mut QueryMatch) -> bool;
+    safe fn ts_query_cursor_remove_match(cursor: &TsQueryCursor, id: u32);
+    safe fn ts_query_cursor_set_match_limit(cursor: &TsQueryCursor, limit: u32);
+    safe fn ts_query_cursor_set_max_start_depth(cursor: &TsQueryCursor, depth: u32);
+    safe fn ts_query_cursor_set_point_range(
+        cursor: &TsQueryCursor,
+        start: Point,
+        end: Point,
+    ) -> bool;
+    safe fn ts_query_delete(query: RawHandle<TsQuery>);
+    fn ts_query_disable_capture(query: &TsQuery, name: *const u8, length: u32);
+    safe fn ts_query_disable_pattern(query: &TsQuery, index: u32);
+    fn ts_query_new(
+        language: &'static TsLanguage,
         source: *const u8,
         length: u32,
-        offset: *mut u32,
-        kind: *mut i32,
-    ) -> *mut c_void;
-    pub fn ts_query_pattern_count(query: *const c_void) -> u32;
-    pub fn ts_query_predicates_for_pattern(
-        query: *const c_void,
+        offset: &mut u32,
+        kind: &mut i32,
+    ) -> Option<RawHandle<TsQuery>>;
+    safe fn ts_query_pattern_count(query: &TsQuery) -> u32;
+    fn ts_query_predicates_for_pattern(
+        query: &TsQuery,
         index: u32,
-        length: *mut u32,
+        length: &mut u32,
     ) -> *const PredicateStep;
-    pub fn ts_query_string_value_for_id(
-        query: *const c_void,
-        id: u32,
-        length: *mut u32,
-    ) -> *const u8;
+    safe fn ts_query_string_count(query: &TsQuery) -> u32;
+    fn ts_query_string_value_for_id(query: &TsQuery, id: u32, length: &mut u32) -> *const u8;
+
     pub fn ts_set_allocator(
         malloc: unsafe extern "C" fn(usize) -> *mut c_void,
         calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
         realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
         free: unsafe extern "C" fn(*mut c_void),
     );
-    pub fn ts_tree_copy(tree: *const c_void) -> *mut c_void;
-    pub fn ts_tree_delete(tree: *mut c_void);
-    pub fn ts_tree_edit(tree: *mut c_void, edit: *const Edit);
-    pub fn ts_tree_get_changed_ranges(
-        old_tree: *const c_void,
-        new_tree: *const c_void,
-        length: *mut u32,
+
+    safe fn ts_tree_copy(tree: &TsTree) -> Option<RawHandle<TsTree>>;
+    safe fn ts_tree_delete(tree: RawHandle<TsTree>);
+    safe fn ts_tree_edit(tree: &TsTree, edit: &Edit);
+    safe fn ts_tree_get_changed_ranges(
+        old_tree: &TsTree,
+        new_tree: &TsTree,
+        length: &mut u32,
     ) -> *mut Range;
-    pub fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
-    pub fn ts_tree_root_node(tree: *const c_void) -> Node;
+    safe fn ts_tree_included_ranges(tree: &TsTree, length: &mut u32) -> *mut Range;
+    safe fn ts_tree_root_node(tree: &TsTree) -> Node;
+}
+
+impl<'t> LiveNode<'t> {
+    /// Wraps a raw `Node` whose `tree` stays alive for `'t`; returns `None` if `node.id` is null.
+    ///
+    /// # Safety
+    /// If `node.id` is non-null, `node` must be a valid Tree-sitter node whose `node.tree` is a
+    /// live `TSTree` for `'t`.
+    #[inline]
+    pub unsafe fn from_raw(node: Node) -> Option<Self> {
+        (!node.id.is_null()).then_some(Self(node, PhantomData))
+    }
+
+    #[inline]
+    fn from_same_tree(node: Node) -> Option<Self> {
+        (!node.id.is_null()).then_some(Self(node, PhantomData))
+    }
+
+    #[inline]
+    pub const fn into_raw(self) -> Node {
+        self.0
+    }
+
+    #[inline]
+    pub fn id_addr(self) -> usize {
+        self.0.id as usize
+    }
+
+    #[inline]
+    pub fn tree(self) -> &'t TsTree {
+        // SAFETY: `LiveNode<'t>` invariant guarantees `self.0.tree` points to a live `TSTree` for `'t`.
+        unsafe { &*self.0.tree.cast::<TsTree>() }
+    }
+
+    #[inline]
+    pub fn start_byte(self) -> u32 {
+        ts_node_start_byte(self)
+    }
+    #[inline]
+    pub fn end_byte(self) -> u32 {
+        ts_node_end_byte(self)
+    }
+    #[inline]
+    pub fn start_point(self) -> Point {
+        ts_node_start_point(self)
+    }
+    #[inline]
+    pub fn end_point(self) -> Point {
+        ts_node_end_point(self)
+    }
+    #[inline]
+    pub fn symbol(self) -> u16 {
+        ts_node_symbol(self)
+    }
+    #[inline]
+    pub fn kind(self) -> &'static CStr {
+        CStrArg::text_or_empty(ts_node_type(self))
+    }
+    #[inline]
+    pub fn sexpr(self) -> Option<HeapText> {
+        ts_node_string(self)
+    }
+    #[inline]
+    pub fn eq_node(self, other: LiveNode<'_>) -> bool {
+        ts_node_eq(self, other)
+    }
+    #[inline]
+    pub fn is_extra(self) -> bool {
+        ts_node_is_extra(self)
+    }
+    #[inline]
+    pub fn is_named(self) -> bool {
+        ts_node_is_named(self)
+    }
+    #[inline]
+    pub fn is_missing(self) -> bool {
+        ts_node_is_missing(self)
+    }
+    #[inline]
+    pub fn has_changes(self) -> bool {
+        ts_node_has_changes(self)
+    }
+    #[inline]
+    pub fn has_error(self) -> bool {
+        ts_node_has_error(self)
+    }
+    #[inline]
+    pub fn descendant_count(self) -> u32 {
+        ts_node_descendant_count(self)
+    }
+    #[inline]
+    pub fn child_count(self) -> u32 {
+        ts_node_child_count(self)
+    }
+    #[inline]
+    pub fn named_child_count(self) -> u32 {
+        ts_node_named_child_count(self)
+    }
+    #[inline]
+    pub fn field_name_for_child(self, index: u32) -> Option<&'static CStr> {
+        ts_node_field_name_for_child(self, index).map(CStrArg::text)
+    }
+    #[inline]
+    pub fn child(self, index: u32) -> Option<Self> {
+        Self::from_same_tree(ts_node_child(self, index))
+    }
+    #[inline]
+    pub fn named_child(self, index: u32) -> Option<Self> {
+        Self::from_same_tree(ts_node_named_child(self, index))
+    }
+    #[inline]
+    pub fn parent(self) -> Option<Self> {
+        Self::from_same_tree(ts_node_parent(self))
+    }
+    #[inline]
+    pub fn next_sibling(self) -> Option<Self> {
+        Self::from_same_tree(ts_node_next_sibling(self))
+    }
+    #[inline]
+    pub fn prev_sibling(self) -> Option<Self> {
+        Self::from_same_tree(ts_node_prev_sibling(self))
+    }
+    #[inline]
+    pub fn next_named_sibling(self) -> Option<Self> {
+        Self::from_same_tree(ts_node_next_named_sibling(self))
+    }
+    #[inline]
+    pub fn prev_named_sibling(self) -> Option<Self> {
+        Self::from_same_tree(ts_node_prev_named_sibling(self))
+    }
+    #[inline]
+    pub fn child_with_descendant(self, descendant: LiveNode<'_>) -> Option<Self> {
+        Self::from_same_tree(ts_node_child_with_descendant(self, descendant))
+    }
+    #[inline]
+    pub fn descendant_for_point_range(self, start: Point, end: Point) -> Option<Self> {
+        Self::from_same_tree(ts_node_descendant_for_point_range(self, start, end))
+    }
+    #[inline]
+    pub fn named_descendant_for_point_range(self, start: Point, end: Point) -> Option<Self> {
+        Self::from_same_tree(ts_node_named_descendant_for_point_range(self, start, end))
+    }
+}
+
+/// Owned `Range` array returned by `ts_tree_included_ranges` / `ts_tree_get_changed_ranges`,
+/// freed via `reovim_xfree` on drop.
+pub struct TsRanges {
+    ptr: *mut Range,
+    len: usize,
+}
+
+impl TsRanges {
+    fn from_parts(ptr: *mut Range, len: u32) -> Self {
+        Self {
+            ptr,
+            len: if ptr.is_null() { 0 } else { len as usize },
+        }
+    }
+}
+
+impl Deref for TsRanges {
+    type Target = [Range];
+
+    #[inline]
+    fn deref(&self) -> &[Range] {
+        if self.ptr.is_null() || self.len == 0 {
+            &[]
+        } else {
+            // SAFETY: `ts_tree_{included,get_changed}_ranges` allocated `self.len` `Range` items.
+            unsafe { slice::from_raw_parts(self.ptr, self.len) }
+        }
+    }
+}
+
+impl Drop for TsRanges {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            // SAFETY: Allocated by tree-sitter via `xmalloc`; uniquely owned by `self`.
+            unsafe { reovim_base::allocation::reovim_xfree(self.ptr.cast()) };
+            self.ptr = ptr::null_mut();
+            self.len = 0;
+        }
+    }
+}
+
+/// Validated handle to a static immutable `TSLanguage`.
+#[derive(Clone, Copy)]
+pub struct TsLanguageRef(&'static TsLanguage);
+
+// SAFETY: `TSLanguage` is a static immutable descriptor table safe to share across threads.
+unsafe impl Send for TsLanguageRef {}
+unsafe impl Sync for TsLanguageRef {}
+
+impl TsLanguageRef {
+    #[inline]
+    pub const fn new(lang: &'static TsLanguage) -> Self {
+        Self(lang)
+    }
+
+    #[inline]
+    pub fn abi_version(self) -> u32 {
+        ts_language_abi_version(self.0)
+    }
+
+    #[inline]
+    pub fn field_count(self) -> u32 {
+        ts_language_field_count(self.0)
+    }
+
+    #[inline]
+    pub fn field_name_for_id(self, id: u16) -> Option<&'static CStr> {
+        ts_language_field_name_for_id(self.0, id).map(CStrArg::text)
+    }
+
+    #[inline]
+    pub fn is_wasm(self) -> bool {
+        ts_language_is_wasm(self.0)
+    }
+
+    #[inline]
+    pub fn metadata(self) -> Option<&'static Metadata> {
+        ts_language_metadata(self.0)
+    }
+
+    #[inline]
+    pub fn state_count(self) -> u32 {
+        ts_language_state_count(self.0)
+    }
+
+    #[inline]
+    pub fn symbol_count(self) -> u32 {
+        ts_language_symbol_count(self.0)
+    }
+
+    #[inline]
+    pub fn symbol_name(self, symbol: u16) -> Option<&'static CStr> {
+        ts_language_symbol_name(self.0, symbol).map(CStrArg::text)
+    }
+
+    /// Returns `TSSymbolType` (`3` Auxiliary when `symbol >= symbol_count()`).
+    #[inline]
+    pub fn symbol_type(self, symbol: u16) -> i32 {
+        if u32::from(symbol) >= self.symbol_count() {
+            return 3;
+        }
+        // SAFETY: `symbol < symbol_count()` bounds the `symbol_metadata` table lookup.
+        unsafe { ts_language_symbol_type(self.0, symbol) }
+    }
+
+    #[inline]
+    pub fn supertypes(self) -> &'static [u16] {
+        let mut len = 0u32;
+        let ptr = ts_language_supertypes(self.0, &mut len);
+        if ptr.is_null() || len == 0 {
+            &[]
+        } else {
+            // SAFETY: Static `supertype_symbols` slice of `len` elements inside `TSLanguage`.
+            unsafe { slice::from_raw_parts(ptr, len as usize) }
+        }
+    }
+
+    #[inline]
+    pub fn subtypes(self, symbol: u16) -> &'static [u16] {
+        if u32::from(symbol) >= self.symbol_count() {
+            return &[];
+        }
+        let mut len = 0u32;
+        // SAFETY: `symbol < symbol_count()` bounds `ts_language_symbol_metadata`; returned slice
+        // points into static `supertype_map_entries` of `TSLanguage`.
+        unsafe {
+            let ptr = ts_language_subtypes(self.0, symbol, &mut len);
+            if ptr.is_null() || len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(ptr, len as usize)
+            }
+        }
+    }
+
+    /// Compiles a Tree-sitter query from `source`, returning `(error_offset, error_kind)` on failure.
+    pub fn compile_query(self, source: &[u8]) -> Result<OwnedTsQuery, (u32, i32)> {
+        let mut offset = 0u32;
+        let mut kind = 0i32;
+        // SAFETY: `source` is valid for `source.len()` bytes during `ts_query_new`.
+        let raw = unsafe {
+            ts_query_new(
+                self.0,
+                source.as_ptr(),
+                source.len() as u32,
+                &mut offset,
+                &mut kind,
+            )
+        };
+        match raw {
+            Some(q) => Ok(OwnedHandle::from_option(Some(q))),
+            None => Err((offset, kind)),
+        }
+    }
+}
+
+impl TsTree {
+    #[inline]
+    pub fn copy(&self) -> OwnedTsTree {
+        OwnedTsTree::from_option(ts_tree_copy(self))
+    }
+
+    #[inline]
+    pub fn root_node(&self) -> Option<LiveNode<'_>> {
+        LiveNode::from_same_tree(ts_tree_root_node(self))
+    }
+
+    #[inline]
+    pub fn descendant_count(&self) -> u32 {
+        self.root_node().map_or(0, LiveNode::descendant_count)
+    }
+
+    #[inline]
+    pub fn edit(&self, edit: &Edit) {
+        ts_tree_edit(self, edit);
+    }
+
+    #[inline]
+    pub fn included_ranges(&self) -> TsRanges {
+        let mut len = 0u32;
+        let ptr = ts_tree_included_ranges(self, &mut len);
+        TsRanges::from_parts(ptr, len)
+    }
+
+    #[inline]
+    pub fn changed_ranges(&self, new_tree: &TsTree) -> TsRanges {
+        let mut len = 0u32;
+        let ptr = ts_tree_get_changed_ranges(self, new_tree, &mut len);
+        TsRanges::from_parts(ptr, len)
+    }
+}
+
+/// RAII owner of an exclusively owned `TSTree*` (or empty/null), movable across threads.
+pub struct OwnedTsTree(OwnedHandle<TsTree>);
+
+// SAFETY: Exclusively owned `TSTree*` may move across threads (async parse + reaper).
+unsafe impl Send for OwnedTsTree {}
+
+impl OwnedTsTree {
+    pub const fn from_option(raw: Option<RawHandle<TsTree>>) -> Self {
+        Self(OwnedHandle::from_option(raw))
+    }
+
+    pub const fn empty() -> Self {
+        Self(OwnedHandle::from_option(None))
+    }
+
+    /// # Safety
+    /// `ptr` must be null or an exclusively owned `TSTree*` allocated by tree-sitter.
+    pub unsafe fn from_raw(ptr: *mut c_void) -> Self {
+        Self(OwnedHandle::from_option(
+            NonNull::new(ptr.cast()).map(RawHandle),
+        ))
+    }
+
+    #[inline]
+    pub fn is_null(&self) -> bool {
+        self.0.0.is_none()
+    }
+
+    #[inline]
+    pub fn as_tree(&self) -> Option<&TsTree> {
+        self.0.as_ref_opt()
+    }
+
+    #[inline]
+    pub fn into_raw(self) -> *mut c_void {
+        self.0.into_raw_ptr()
+    }
+
+    #[inline]
+    pub fn descendant_count(&self) -> u32 {
+        self.as_tree().map_or(0, TsTree::descendant_count)
+    }
+}
+
+impl TsParser {
+    #[inline]
+    pub fn reset(&self) {
+        ts_parser_reset(self);
+    }
+
+    #[inline]
+    pub fn language(&self) -> Option<TsLanguageRef> {
+        ts_parser_language(self).map(TsLanguageRef)
+    }
+
+    #[inline]
+    pub fn logger(&self) -> Logger {
+        ts_parser_logger(self)
+    }
+
+    /// Clears any installed parser logger (`callback = None`).
+    #[inline]
+    pub fn clear_logger(&self) {
+        // SAFETY: A `Logger` with `callback: None` never dereferences `payload`.
+        unsafe {
+            ts_parser_set_logger(
+                self,
+                Logger {
+                    payload: ptr::null_mut(),
+                    callback: None,
+                },
+            );
+        }
+    }
+
+    #[inline]
+    pub fn included_ranges(&self) -> &[Range] {
+        let mut len = 0u32;
+        let ptr = ts_parser_included_ranges(self, &mut len);
+        if ptr.is_null() || len == 0 {
+            &[]
+        } else {
+            // SAFETY: `ts_parser_included_ranges` borrows `len` ranges owned by `self`.
+            unsafe { slice::from_raw_parts(ptr, len as usize) }
+        }
+    }
+
+    #[inline]
+    pub fn set_included_ranges(&self, ranges: &[Range]) -> bool {
+        // SAFETY: `ranges` is valid for `ranges.len()` items; tree-sitter copies them.
+        unsafe { ts_parser_set_included_ranges(self, ranges.as_ptr(), ranges.len() as u32) }
+    }
+
+    #[inline]
+    pub fn parse_string(&self, old_tree: Option<&TsTree>, text: &[u8]) -> OwnedTsTree {
+        // SAFETY: `text` is readable for `text.len()` bytes during `ts_parser_parse_string`.
+        let raw =
+            unsafe { ts_parser_parse_string(self, old_tree, text.as_ptr(), text.len() as u32) };
+        OwnedTsTree::from_option(raw)
+    }
+}
+
+impl OwnedTsParser {
+    /// Allocates a new `TSParser` and binds `lang`, freeing the parser if binding fails.
+    pub fn new_with_language(lang: TsLanguageRef) -> Option<Self> {
+        let parser = Self::from_option(Some(ts_parser_new()?));
+        if !ts_parser_set_language(&parser, lang.0) {
+            return None;
+        }
+        Some(parser)
+    }
+}
+
+impl Deref for OwnedTsParser {
+    type Target = TsParser;
+
+    #[inline]
+    fn deref(&self) -> &TsParser {
+        self.as_ref_opt().expect("live TsParser")
+    }
+}
+
+impl TsQuery {
+    #[inline]
+    pub fn as_addr(&self) -> usize {
+        ptr::from_ref(self) as usize
+    }
+
+    #[inline]
+    pub fn pattern_count(&self) -> u32 {
+        ts_query_pattern_count(self)
+    }
+
+    #[inline]
+    pub fn capture_count(&self) -> u32 {
+        ts_query_capture_count(self)
+    }
+
+    #[inline]
+    pub fn string_count(&self) -> u32 {
+        ts_query_string_count(self)
+    }
+
+    #[inline]
+    pub fn disable_pattern(&self, index: u32) {
+        ts_query_disable_pattern(self, index);
+    }
+
+    #[inline]
+    pub fn disable_capture(&self, name: &[u8]) {
+        // SAFETY: `name` is valid for `name.len()` bytes during `ts_query_disable_capture`.
+        unsafe { ts_query_disable_capture(self, name.as_ptr(), name.len() as u32) };
+    }
+
+    fn query_slice_by_id<T>(
+        &self,
+        id: u32,
+        limit: u32,
+        fetch: unsafe extern "C-unwind" fn(&TsQuery, u32, &mut u32) -> *const T,
+    ) -> &[T] {
+        if id >= limit {
+            return &[];
+        }
+        let mut len = 0u32;
+        // SAFETY: `id < limit` bounds the query table lookup; returned slice is owned by `self`.
+        unsafe {
+            let ptr = fetch(self, id, &mut len);
+            if ptr.is_null() || len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(ptr, len as usize)
+            }
+        }
+    }
+
+    #[inline]
+    pub fn capture_name(&self, id: u32) -> &[u8] {
+        self.query_slice_by_id(id, self.capture_count(), ts_query_capture_name_for_id)
+    }
+
+    #[inline]
+    pub fn string_value(&self, id: u32) -> &[u8] {
+        self.query_slice_by_id(id, self.string_count(), ts_query_string_value_for_id)
+    }
+
+    #[inline]
+    pub fn predicates_for_pattern(&self, pattern: u32) -> &[PredicateStep] {
+        self.query_slice_by_id(
+            pattern,
+            self.pattern_count(),
+            ts_query_predicates_for_pattern,
+        )
+    }
+}
+
+impl Deref for OwnedTsQuery {
+    type Target = TsQuery;
+
+    #[inline]
+    fn deref(&self) -> &TsQuery {
+        self.as_ref_opt().expect("live TsQuery")
+    }
+}
+
+impl TsQueryCursor {
+    #[inline]
+    pub fn set_point_range(&self, start: Point, end: Point) -> bool {
+        ts_query_cursor_set_point_range(self, start, end)
+    }
+
+    #[inline]
+    pub fn set_match_limit(&self, limit: u32) {
+        ts_query_cursor_set_match_limit(self, limit);
+    }
+
+    #[inline]
+    pub fn set_max_start_depth(&self, depth: u32) {
+        ts_query_cursor_set_max_start_depth(self, depth);
+    }
+
+    #[inline]
+    pub fn remove_match(&self, id: u32) {
+        ts_query_cursor_remove_match(self, id);
+    }
+}
+
+impl OwnedTsCursor {
+    pub fn new() -> Option<Self> {
+        Some(Self::from_option(Some(ts_query_cursor_new()?)))
+    }
+
+    /// Starts a lifetime-checked query execution borrowing `self`, `query`, and `node`'s tree.
+    pub fn exec<'c, 'q, 't>(
+        &'c mut self,
+        query: &'q TsQuery,
+        node: LiveNode<'t>,
+    ) -> QueryExec<'c, 'q, 't> {
+        // SAFETY: `QueryExec<'c, 'q, 't>` holds exclusive borrow of `self` and shared borrows
+        // of `query` (`'q`) and `node`'s tree (`'t`), keeping both alive for every step.
+        unsafe { ts_query_cursor_exec(self, query, node) };
+        QueryExec {
+            cursor: self,
+            _query: PhantomData,
+            _tree: PhantomData,
+        }
+    }
+}
+
+impl Deref for OwnedTsCursor {
+    type Target = TsQueryCursor;
+
+    #[inline]
+    fn deref(&self) -> &TsQueryCursor {
+        self.as_ref_opt().expect("live TsQueryCursor")
+    }
+}
+
+/// Lifetime-bound cursor execution guaranteeing `query` and `tree` outlive every step.
+pub struct QueryExec<'c, 'q, 't> {
+    cursor: &'c mut OwnedTsCursor,
+    _query: PhantomData<&'q TsQuery>,
+    _tree: PhantomData<&'t TsTree>,
+}
+
+impl<'t> QueryExec<'_, '_, 't> {
+    /// Advances to the next match, returning `(match_id, pattern_index, captures)`.
+    /// The returned capture slice borrows `self`, preventing aliasing across the next step.
+    pub fn next_match(&mut self) -> Option<(u32, u16, &[LiveCapture<'t>])> {
+        let mut matched = QueryMatch::empty();
+        // SAFETY: `self` keeps both `query` and `tree` alive for `'q`/`'t`, and the returned
+        // capture slice borrows `&mut self` until dropped before the next step.
+        unsafe {
+            if !ts_query_cursor_next_match(self.cursor, &mut matched) {
+                return None;
+            }
+            let ptr = matched.captures.cast::<LiveCapture<'t>>();
+            let captures = if matched.count == 0 || ptr.is_null() {
+                &[]
+            } else {
+                slice::from_raw_parts(ptr, matched.count as usize)
+            };
+            Some((matched.id, matched.pattern, captures))
+        }
+    }
 }
 
 /// Verified `buf_T` field offsets shared by Lua and native Tree-sitter input callbacks.
@@ -401,24 +1192,14 @@ pub fn ts_parser_progress_exceeded(start_ns: u64, budget_ns: u64, now_ns: u64) -
     now_ns.wrapping_sub(start_ns) >= budget_ns
 }
 
-/// # Safety
-/// Payload has the two Native parser callback `u64` timing fields (`[start_ns, budget_ns]`).
-#[inline(always)]
-pub unsafe extern "C" fn reovim_ts_parser_progress(
-    payload: *const u64,
-    clock: unsafe extern "C" fn() -> u64,
-) -> bool {
-    // SAFETY: `payload` points to two readable `u64` fields (`start_ns`, `budget_ns`).
-    unsafe { ts_parser_progress_exceeded(*payload, *payload.add(1), clock()) }
-}
-
 /// Shared Tree-sitter `TSParseOptions::progress_callback`.
 ///
 /// # Safety
 /// `state` must be non-null with `state.payload` pointing to `[start_ns, budget_ns]`.
 pub unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
     // SAFETY: `state` and `state.payload` follow Tree-sitter progress callback ABI.
-    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
+    let [start_ns, budget_ns] = unsafe { *(*state).payload.cast::<[u64; 2]>() };
+    ts_parser_progress_exceeded(start_ns, budget_ns, crate::os_time::reovim_os_hrtime())
 }
 
 #[cfg(test)]

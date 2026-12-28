@@ -47,7 +47,7 @@ pub(crate) fn evaluator_input_feed(keys: &[u8], flags: Option<&[u8]>) {
     );
 }
 
-callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error(&mut error);window});
+callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error::NONE;let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error(&mut error);window});
 callback!(reovim_api_indirect_reovim_window_find_for_float,safe,(handle:i32,error:&mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_window_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_window_find_preview_buffer,safe,(handle:i32,error:&mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_window_create_preview_buffer,safe,(error:&mut Error)->i32,{vim::create_buffer(false,true,error)});

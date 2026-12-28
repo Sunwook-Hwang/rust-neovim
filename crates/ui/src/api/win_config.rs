@@ -268,10 +268,7 @@ fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
     }
     border.hl_ids = [0; 8];
     if text == b"shadow" {
-        let mut hl_err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
+        let mut hl_err = Error::NONE;
         let blend = helpers::hl_id(
             &string_object(cstr_api_string(c"FloatShadow")),
             b"shadow",
@@ -1465,10 +1462,7 @@ mod tests {
             footer: Some(text),
             ..FloatConfig::default()
         };
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
+        let mut err = Error::NONE;
         apply_border_preset(b"none", &mut cfg, &mut err);
         assert!(cfg.border.is_none());
         assert!(cfg.title.is_none());
@@ -1495,10 +1489,7 @@ mod tests {
         ));
 
         let mut cfg = FloatConfig::default();
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
+        let mut err = Error::NONE;
         assert!(!apply_winborder(&mut cfg, b"a,b,c", &mut err));
         assert!(cfg.border.is_none());
         assert_eq!(err.kind, -1);

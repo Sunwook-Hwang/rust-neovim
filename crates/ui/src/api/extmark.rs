@@ -2209,10 +2209,10 @@ fn place_semantic_token(
 
 /// Validates that `decor_state` has an active decoration provider window matching `buf`
 /// and that `ns` is initialized, returning `(buf_ptr, line_count)` for ephemeral highlight insertion.
-pub fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void, i32)> {
+pub fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(LiveBuffer<'static>, i32)> {
     let b = resolve_live_buf_and_ns(buf, ns)?;
     decor_state_draws_buf(b).then_some(())?;
-    Some((b.as_ptr(), b.line_count()))
+    Some((b, b.line_count()))
 }
 
 /// Inserts a single ephemeral tree-sitter highlight/spell range directly into `decor_state`.

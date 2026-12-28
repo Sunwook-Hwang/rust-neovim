@@ -530,7 +530,7 @@ pub fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
     };
     let mut error = ApiError {
         kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
+        message: None,
     };
     crate::value::window::eval_retired::reovim_window_block(true);
     let Some(mut live_win) = win_new_float(None, false, &cfg, &mut error) else {

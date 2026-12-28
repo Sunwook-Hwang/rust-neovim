@@ -35,8 +35,17 @@ pub struct ApiObject {
 #[repr(C)]
 pub struct ApiError {
     pub kind: i32,
-    pub message: *mut u8,
+    pub message: Option<reovim_base::heap_text::HeapText>,
 }
+
+impl ApiError {
+    pub const NONE: Self = Self {
+        kind: -1,
+        message: None,
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<ApiError>() == core::mem::size_of::<(i32, *mut u8)>());
 impl Default for ApiArray {
     fn default() -> Self {
         super::api_build::empty_array()

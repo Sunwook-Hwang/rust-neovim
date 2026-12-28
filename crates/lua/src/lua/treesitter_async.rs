@@ -8,21 +8,18 @@
 //! O(1), or discards and frees it if edits or `:bwipeout!` invalidated the generation.
 
 use super::{
-    OwnedTsParser, OwnedTsTree, TsLanguageRef, TsMeta, check_udata, large_tree_gc_step_kib,
-    push_ranges, reovim_ts_parser_check, reovim_ts_push_tree,
+    OwnedTsParser, OwnedTsTree, TsLanguageRef, large_tree_gc_step_kib, push_ranges,
+    reovim_ts_push_tree, with_parser, with_tree_opt,
 };
 use crate::ffi::{
     libuv,
     treesitter::{
-        Input, ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_included_ranges,
-        ts_parser_language, ts_parser_parse_with_options, ts_parser_set_included_ranges,
-        ts_tree_copy, ts_tree_get_changed_ranges, ts_tree_included_ranges,
+        Input, ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_parse_with_options,
     },
 };
 use crate::lua::stack::LuaStack;
 use core::ffi::c_void;
 use core::ptr;
-use core::slice;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -151,65 +148,45 @@ fn run_job(job: TsAsyncJob) {
         },
     };
 
+    let Some(parser) = OwnedTsParser::new_with_language(job.lang) else {
+        store_and_wake(
+            job.job_id,
+            TsAsyncResult::failed(job.bytes),
+            &job.cancel,
+            job.async_raw,
+        );
+        return;
+    };
+    if !job.ranges.is_empty() {
+        let _ = parser.set_included_ranges(&job.ranges);
+    }
+    let input = Input {
+        payload: (&text as *const Vec<u8>).cast_mut().cast(),
+        read: mem_input_read,
+        encoding: 0,
+        decode: None,
+    };
+    let options = ParseOptions {
+        payload: Arc::as_ptr(&job.cancel).cast_mut().cast(),
+        progress: async_progress_cb,
+    };
     // SAFETY: Dedicated per-job `OwnedTsParser`, immutable `TSLanguage`, owned `old_tree` copy,
-    // and self-contained `text` slice. RAII guards free parser and trees on every exit path.
-    let result = unsafe {
-        let Some(parser) = OwnedTsParser::new_with_language(job.lang) else {
-            store_and_wake(
-                job.job_id,
-                TsAsyncResult::failed(job.bytes),
-                &job.cancel,
-                job.async_raw,
-            );
-            return;
-        };
-        if !job.ranges.is_empty() {
-            let _ = ts_parser_set_included_ranges(
-                parser.as_ptr(),
-                job.ranges.as_ptr(),
-                job.ranges.len() as u32,
-            );
-        }
-        let input = Input {
-            payload: (&text as *const Vec<u8>).cast_mut().cast(),
-            read: mem_input_read,
-            encoding: 0,
-            decode: None,
-        };
-        let options = ParseOptions {
-            payload: Arc::as_ptr(&job.cancel).cast_mut().cast(),
-            progress: async_progress_cb,
-        };
-        let new_tree = OwnedTsTree::from_raw(ts_parser_parse_with_options(
-            parser.as_ptr(),
-            job.old_tree.as_ptr(),
-            input,
-            options,
-        ));
-        drop(parser);
+    // and self-contained `text` slice alive across `ts_parser_parse_with_options`.
+    let new_tree = OwnedTsTree::from_option(unsafe {
+        ts_parser_parse_with_options(&parser, job.old_tree.as_tree(), input, options)
+    });
+    drop(parser);
 
-        if job.cancel.load(Ordering::Acquire) {
-            return;
-        }
-        if new_tree.is_null() {
-            TsAsyncResult::failed(job.bytes)
-        } else {
-            let mut changed_len = 0u32;
-            let changed_alloc = crate::lua::OwnedCAlloc::from_xmalloc(if job.old_tree.is_null() {
-                ts_tree_included_ranges(new_tree.as_ptr(), &mut changed_len)
-            } else {
-                ts_tree_get_changed_ranges(
-                    job.old_tree.as_ptr(),
-                    new_tree.as_ptr(),
-                    &mut changed_len,
-                )
-            });
-            let changed = if changed_alloc.is_null() || changed_len == 0 {
-                Vec::new()
-            } else {
-                slice::from_raw_parts(changed_alloc.as_ptr(), changed_len as usize).to_vec()
+    if job.cancel.load(Ordering::Acquire) {
+        return;
+    }
+    let result = match new_tree.as_tree() {
+        None => TsAsyncResult::failed(job.bytes),
+        Some(tree_ref) => {
+            let changed = match job.old_tree.as_tree() {
+                None => tree_ref.included_ranges().to_vec(),
+                Some(old) => old.changed_ranges(tree_ref).to_vec(),
             };
-            drop(changed_alloc);
             let fresh_gc_step_kib = if was_fresh {
                 large_tree_gc_step_kib(new_tree.descendant_count())
             } else {
@@ -289,7 +266,6 @@ fn snapshot_buffer_text(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> Ve
 
 /// `vim.rvim.ts_parse_async_start(parser, old_tree, bufnr, bytes, async_handle) -> job_id | nil`
 extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
-    let p = reovim_ts_parser_check(lua, 1);
     let bufnr = lua.to_integer(3) as i32;
     let bytes = lua.get_top() >= 4 && lua.to_bool(4);
     let async_raw = if lua.get_top() >= 5 && lua.type_at(5) == LUA_TUSERDATA {
@@ -297,74 +273,48 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
     } else {
         0
     };
-    let old_tree = if lua.type_at(2) == LUA_TNIL {
-        ptr::null()
-    } else {
-        let _ = check_udata(lua, 2, TsMeta::Tree);
-        lua.read_copy_userdata::<*const c_void>(2)
-            .unwrap_or(ptr::null())
+    let Some((lang, ranges)) = with_parser(lua, 1, |p| {
+        let lang = p.language()?;
+        Some((lang, p.included_ranges().to_vec()))
+    }) else {
+        lua.push_nil();
+        return 1;
     };
-
-    // SAFETY: Called from Lua on the main editor thread; parser/tree userdata and buffer handle
-    // are validated before dereferencing.
-    let prepared = unsafe {
-        let lang = ts_parser_language(p);
-        if lang.is_null() {
-            return {
-                lua.push_nil();
-                1
-            };
-        }
-        let Some(live_buf) =
-            reovim_base::typed_refs::LiveBuffer::from_raw(crate::api::helpers::find_buffer(bufnr))
-        else {
-            return {
-                lua.push_nil();
-                1
-            };
-        };
-        let buffer = live_buf.as_ptr();
-
-        let mut rlen = 0u32;
-        let rptr = ts_parser_included_ranges(p, &mut rlen);
-        let ranges = if rptr.is_null() || rlen == 0 {
-            Vec::new()
-        } else {
-            slice::from_raw_parts(rptr, rlen as usize).to_vec()
-        };
-
-        let text = if crate::storage::large_file::is_active(live_buf) {
-            use reovim_base::typed_refs::buf;
-            let count = live_buf.line_count();
-            let binary = live_buf.read(buf::BINARY);
-            let fixed = live_buf.read(buf::FIXEOL);
-            let eol = live_buf.read(buf::EOL);
-            let no_eol = live_buf.read(buf::NOEOL_LINE);
-            let omit_last_eol =
-                count > 0 && !line_has_eol(count, count, binary, fixed, eol, no_eol);
-            crate::storage::memline::ml_flush_live(&mut live_buf.to_mut(), false);
-            if count > 0
-                && let Some(snap) = crate::storage::large_file::search_snapshot(buffer, 1, count)
-            {
-                TsTextSource::LargeSnapshot {
-                    snap,
-                    omit_last_eol,
-                }
-            } else {
-                TsTextSource::Owned(snapshot_buffer_text(live_buf))
+    let old_tree = if lua.type_at(2) == LUA_TNIL {
+        OwnedTsTree::empty()
+    } else {
+        with_tree_opt(lua, 2, |t| t.copy()).unwrap_or_else(OwnedTsTree::empty)
+    };
+    let Some(live_buf) =
+        reovim_base::typed_refs::LiveBuffer::from_raw(crate::api::helpers::find_buffer(bufnr))
+    else {
+        lua.push_nil();
+        return 1;
+    };
+    let buffer = live_buf.as_ptr();
+    let text = if crate::storage::large_file::is_active(live_buf) {
+        use reovim_base::typed_refs::buf;
+        let count = live_buf.line_count();
+        let binary = live_buf.read(buf::BINARY);
+        let fixed = live_buf.read(buf::FIXEOL);
+        let eol = live_buf.read(buf::EOL);
+        let no_eol = live_buf.read(buf::NOEOL_LINE);
+        let omit_last_eol = count > 0 && !line_has_eol(count, count, binary, fixed, eol, no_eol);
+        crate::storage::memline::ml_flush_live(&mut live_buf.to_mut(), false);
+        if count > 0
+            && let Some(snap) = crate::storage::large_file::search_snapshot(buffer, 1, count)
+        {
+            TsTextSource::LargeSnapshot {
+                snap,
+                omit_last_eol,
             }
         } else {
             TsTextSource::Owned(snapshot_buffer_text(live_buf))
-        };
-        let old_copy = if old_tree.is_null() {
-            OwnedTsTree::empty()
-        } else {
-            OwnedTsTree::from_raw(ts_tree_copy(old_tree))
-        };
-        (TsLanguageRef::from_raw(lang), ranges, text, old_copy)
+        }
+    } else {
+        TsTextSource::Owned(snapshot_buffer_text(live_buf))
     };
 
-    let (lang, ranges, text, old_tree) = prepared;
     let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let cancel = Arc::new(AtomicBool::new(false));
     IN_FLIGHT.with_borrow_mut(|m| {

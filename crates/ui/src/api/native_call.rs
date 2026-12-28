@@ -36,10 +36,7 @@ pub fn dump_dispatch_stats() {
 #[cfg(not(test))]
 pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     DISPATCHED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut err = ApiError::NONE;
     let handler = lookup(name.as_bytes(), &mut err);
     if err.kind != -1 {
         return Err(take_error_message(&mut err, "API call failed"));

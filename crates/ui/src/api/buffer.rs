@@ -57,10 +57,7 @@ use reovim_state::typed_refs::{
 };
 
 const fn empty_error() -> Error {
-    Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    }
+    Error::NONE
 }
 
 fn normalize_col(col: i64, line_len: i32) -> Option<usize> {

@@ -355,10 +355,7 @@ pub fn apply_tree_mark_specs(
 }
 
 fn set_row_tracking_extmark(buf: i64, row_ns: i64, row: i64) -> Option<i64> {
-    let mut err = ApiError {
-        kind: -1,
-        message: std::ptr::null_mut(),
-    };
+    let mut err = ApiError::NONE;
     let mark_opts = ExtmarkSetOptions {
         invalidate: true,
         ..ExtmarkSetOptions::default()

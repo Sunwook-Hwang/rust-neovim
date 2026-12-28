@@ -1049,7 +1049,7 @@ pub mod host_fns {
         };
         if api_err.kind == -1 {
             api_err.kind = 0; // kErrorTypeException
-            api_err.message = crate::value::duplicate_bytes(text.to_bytes());
+            api_err.message = Some(reovim_base::heap_text::HeapText::copy_of(text.to_bytes()));
         }
     }
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as script_aborting;

@@ -219,8 +219,20 @@ pub unsafe extern "C" fn entry_grid_line_puts(
     textlen: i32,
     attr: i32,
 ) -> i32 {
-    // SAFETY: Caller satisfies `grid_line_puts` byte-buffer contract.
-    unsafe { abi::reovim_grid_grid_line_puts(col, text, textlen, attr) }
+    if textlen == 0 {
+        return 0;
+    }
+    // SAFETY: Caller passes valid `text` bytes (`textlen` bytes if `textlen > 0`, or NUL-terminated if `textlen < 0`).
+    let bytes = unsafe {
+        if textlen > 0 {
+            let raw = core::slice::from_raw_parts(text, textlen as usize);
+            let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+            &raw[..nul]
+        } else {
+            core::ffi::CStr::from_ptr(text.cast()).to_bytes()
+        }
+    };
+    controller::grid_line_puts_slice(col, bytes, textlen >= 0, attr)
 }
 
 entry!(safe "grid_line_fill",entry_grid_line_fill,(start_col:i32,end_col:i32,sc:u32,attr:i32)->i32,

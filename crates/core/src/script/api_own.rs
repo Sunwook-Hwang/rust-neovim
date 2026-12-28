@@ -1,7 +1,7 @@
 //! Owners, copies and errors of API values.
 pub mod lua_call;
 
-use super::api_build::{Slots, alloc_nul_bytes, array, copy_string_in};
+use super::api_build::{Slots, array, copy_string_in};
 use super::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString, boolean, dictionary,
     integer, string,
@@ -11,11 +11,11 @@ use crate::{
     allocation::{self, Arena},
     value::Value,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
+use core::ffi::{CStr, c_void};
+use reovim_base::{
+    heap_text::{HeapText, SizedText},
+    options_consts::HeldValue,
 };
-use reovim_base::{heap_text::SizedText, options_consts::HeldValue};
 
 /// Something an API value owns besides its plain data.
 enum Owned {
@@ -199,11 +199,7 @@ fn release_reference(owned: &Owned) {
     }
 }
 pub fn clear_error(e: &mut ApiError) {
-    if !e.message.is_null() {
-        // SAFETY: `e.message` is heap-allocated (`xstrdup`/`alloc_nul_bytes`) when non-null.
-        unsafe { allocation::reovim_xfree(e.message.cast()) };
-        e.message = ptr::null_mut();
-    }
+    e.message = None;
     e.kind = -1;
 }
 /// A copy of `o` in `arena` (the editor heap when `None`), with its own Lua and script references.
@@ -259,11 +255,8 @@ pub fn copy_pairs(d: &ApiDict, mut arena: Option<&mut Arena>) -> ApiDict {
 }
 /// Takes the raw C error message out of `err` (preserving arbitrary non-UTF8 bytes) and clears `err`.
 pub fn take_error_cstr(err: &mut ApiError) -> Option<std::ffi::CString> {
-    let msg = (!err.message.is_null()).then(|| {
-        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
-        unsafe { CStr::from_ptr(err.message.cast()) }.to_owned()
-    });
-    clear_error(err);
+    let msg = err.message.take().map(|text| CStr::to_owned(&text));
+    err.kind = -1;
     msg
 }
 pub fn take_error_message(err: &mut ApiError, fallback: &str) -> std::string::String {
@@ -275,17 +268,14 @@ pub fn take_error_message(err: &mut ApiError, fallback: &str) -> std::string::St
 pub fn set_error(err: &mut ApiError, kind: i32, message: &[u8]) {
     assert_ne!(kind, -1);
     let n = message.len().min(1024 * 1024 - 1);
-    err.message = alloc_nul_bytes(&message[..n]);
+    err.message = Some(HeapText::copy_of(&message[..n]));
     err.kind = kind;
 }
 /// An API error that is released with its owner, for calls whose error is not reported.
 pub struct OwnedError(ApiError);
 impl Default for OwnedError {
     fn default() -> Self {
-        Self(ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        })
+        Self(ApiError::NONE)
     }
 }
 
@@ -304,11 +294,8 @@ impl OwnedError {
 
     /// The text of the error, if there is one.
     pub fn message(&self) -> Option<&CStr> {
-        // SAFETY: an error has no message or one that ends with a NUL, which goes with `self`.
-        self.has_error().then(|| match self.0.message.is_null() {
-            true => c"",
-            false => unsafe { CStr::from_ptr(self.0.message.cast()) },
-        })
+        self.has_error()
+            .then(|| self.0.message.as_deref().unwrap_or(c""))
     }
 
     pub fn take_message(&mut self, fallback: &str) -> std::string::String {

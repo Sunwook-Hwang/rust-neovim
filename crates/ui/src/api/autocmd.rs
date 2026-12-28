@@ -939,10 +939,7 @@ pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
 }
 
 fn no_error() -> Error {
-    Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    }
+    Error::NONE
 }
 
 /// `Ok` when `e` holds no error; otherwise its message (and `e` is cleared).

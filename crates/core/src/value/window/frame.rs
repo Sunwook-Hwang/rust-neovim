@@ -3222,7 +3222,7 @@ pub fn window_layout_locked_err_live(command: i32, error: &mut ApiError) -> bool
 fn window_layout_locked(command: i32) -> bool {
     let mut error = ApiError {
         kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
+        message: None,
     };
     let locked = window_layout_locked_err_live(command, &mut error);
     if error.kind != super::ERROR_NONE {
@@ -3256,7 +3256,7 @@ pub fn check_split_disallowed_err_live(
 pub(super) fn check_split_disallowed_live(window: Option<LiveWindow<'_>>) -> i32 {
     let mut error = ApiError {
         kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
+        message: None,
     };
     let allowed = check_split_disallowed_err_live(window, &mut error);
     if error.kind != super::ERROR_NONE {
@@ -4463,7 +4463,7 @@ pub fn win_alloc_aucmd_win(slot: reovim_base::aucmd_windows::AucmdSlot) {
     };
     let mut error = ApiError {
         kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
+        message: None,
     };
     let Some(mut window) = win_new_float(None, true, &cfg, &mut error) else {
         return;
@@ -6505,7 +6505,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                     };
                     let mut error = ApiError {
                         kind: super::ERROR_NONE,
-                        message: ptr::null_mut(),
+                        message: None,
                     };
                     if win_new_float(super::host::curwin_live_mut(), false, &cfg, &mut error)
                         .is_none()

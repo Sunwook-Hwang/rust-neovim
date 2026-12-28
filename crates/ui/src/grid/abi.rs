@@ -21,8 +21,6 @@ pub fn reovim_grid_schar_high(sc: u32) -> bool {
 pub use super::schar_cache_clear as reovim_grid_schar_cache_clear;
 pub use super::schar_cache_clear_if_full as reovim_grid_schar_cache_clear_if_full;
 
-pub use super::grid_line_puts as reovim_grid_grid_line_puts;
-
 pub use super::schar_cells as reovim_grid_schar_cells;
 
 pub use super::grid_free_all_mem as reovim_grid_grid_free_all_mem;

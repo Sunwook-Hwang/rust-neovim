@@ -327,26 +327,44 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_regex_line(lua: LuaStack) -> i32 
     if row >= live_buf.line_count() {
         lua.raise_error("invalid row");
     }
-    let slice_result: Result<std::ffi::CString, RegexLineRangeError> =
-        crate::storage::memline::with_buf_line(live_buf, row.wrapping_add(1), |raw| {
-            let range = validate_regex_line_range(raw.len() as i32, start, end)?;
-            let slice = &raw[range.start..range.end.unwrap_or(raw.len())];
-            let text = crate::storage::memline::line_text(slice);
-            Ok(std::ffi::CString::new(text).expect("line_text has no interior NUL"))
-        });
-    let text = match slice_result {
-        Ok(text) => text,
+    let matched = crate::storage::memline::with_buf_line_cstr(
+        live_buf,
+        row.wrapping_add(1),
+        |raw_with_nul| {
+            let raw_len = raw_with_nul.len() - 1;
+            let range = validate_regex_line_range(raw_len as i32, start, end)?;
+            let owned;
+            let text = match range.end {
+                Some(e) if e < raw_len => {
+                    let slice = crate::storage::memline::line_text(&raw_with_nul[range.start..e]);
+                    let mut buf = Vec::with_capacity(slice.len() + 1);
+                    buf.extend_from_slice(slice);
+                    buf.push(0);
+                    owned = buf;
+                    core::ffi::CStr::from_bytes_until_nul(&owned).unwrap_or(c"")
+                }
+                _ => core::ffi::CStr::from_bytes_until_nul(&raw_with_nul[range.start..])
+                    .unwrap_or(c""),
+            };
+            Ok(
+                lua.with_boxed_mut::<Option<Program>, _>(1, c"nvim_regex", |program| {
+                    let mut m = Match::new(None, false);
+                    let found = m.is_match_with(program, text);
+                    (m.range(0).filter(|_| found), program.is_some())
+                }),
+            )
+        },
+    );
+    match matched {
+        Ok(Some((Some((s, e)), true))) => {
+            lua.push_integer(s as isize);
+            lua.push_integer(e as isize);
+            2
+        }
+        Ok(Some((None, true))) => 0,
+        Ok(_) => lua.raise_error("regex: internal error"),
         Err(RegexLineRangeError::InvalidStart) => lua.raise_error("invalid start"),
         Err(RegexLineRangeError::InvalidEnd) => lua.raise_error("invalid end"),
-    };
-    let outcome = lua.with_boxed_mut::<Option<Program>, _>(1, c"nvim_regex", |program| {
-        let result = match_text(lua, program, &text);
-        (result, program.is_some())
-    });
-    drop(text);
-    match outcome {
-        Some((result, true)) => result,
-        _ => lua.raise_error("regex: internal error"),
     }
 }
 pub(crate) extern "C-unwind" fn reovim_lua_std_regex_gc(lua: LuaStack) -> i32 {
