@@ -961,8 +961,7 @@ fn open_window_inner(
             let flags = c.split.split_flags(parent.is_null()) | 512i32;
             let vertical = flags & 2 != 0;
             let size = if vertical { c.width } else { c.height };
-            let mut saved = helpers::TryState::default();
-            helpers::try_enter(&mut saved);
+            let saved = helpers::try_enter();
             let created = if parent.is_null() || parent == curwin_ptr {
                 window::win_split_ins(size, flags, None, 0, None)
             } else {
@@ -974,7 +973,7 @@ fn open_window_inner(
                 window::restore_win(&mut switched, true);
                 created
             };
-            helpers::try_leave(&saved, e);
+            helpers::try_leave(saved, e);
             if let Some(created_ref) = LiveWindow::from_raw(created) {
                 if let Some(id) = WindowId::from_ptr(created) {
                     id.set_config(c.clone());
@@ -1025,7 +1024,7 @@ fn open_window_inner(
             window::win_set_buf(
                 reovim_base::typed_refs::LiveWindow::from_raw(win),
                 Some(b),
-                Some(e),
+                e,
             );
             if !c.noautocmd {
                 tab = window::win_find_tabpage(wref.raw());
@@ -1313,8 +1312,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
             reovim_base::live_state::current_tab,
             window::win_find_tabpage,
         );
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
+        let saved = helpers::try_enter();
         let need_switch = parent.is_some()
             && crate::value::window::host::curwin_live().map(LiveWindow::raw) != parent;
         let mut switched = window::SwitchWin::default();
@@ -1333,7 +1331,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
         if need_switch {
             window::restore_win(&mut switched, true);
         }
-        helpers::try_leave(&saved, e);
+        helpers::try_leave(saved, e);
         if !success {
             if was_split {
                 window::winframe_restore(wref, direction, unflat);

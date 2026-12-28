@@ -1,22 +1,10 @@
 //! Ex exception state and message ownership on Native storage.
 use crate::value::{Value, reovim_tv_free};
-use core::{
-    ffi::c_void,
-    ptr,
-    sync::atomic::{AtomicPtr, Ordering},
-};
-#[repr(C)]
-pub struct Message {
-    pub next: *mut Message,
-    pub message: *mut u8,
-    pub throw_message: *mut u8,
-    pub source: *mut u8,
-    pub source_line: i32,
-    pub multiline: bool,
-}
+use core::{cell::RefCell, mem::ManuallyDrop};
+use std::rc::Rc;
 /// The exception and error state of the commands that run.
 pub struct ExceptionState {
-    current: *mut lifecycle::Exception,
+    current: Option<Rc<lifecycle::Exception>>,
     thrown: bool,
     rethrow: bool,
     try_level: i32,
@@ -47,35 +35,16 @@ pub(crate) fn reovim_discard_pending_return(value: Option<Value>) {
         crate::safe_facade::TypvalMut::from_mut(&mut value).clear();
     }
 }
-/// Frees a list of messages; null is the empty one.
-pub(crate) fn reovim_free_msglist(mut messages: *mut Message) {
-    while !messages.is_null() {
-        // SAFETY: Each entry and its texts have this one owner, and `next` is read before the free.
-        unsafe {
-            let next = (*messages).next;
-            reovim_base::allocation::ops::free((*messages).message.cast());
-            reovim_base::allocation::ops::free((*messages).source.cast());
-            reovim_base::allocation::ops::free(messages.cast());
-            messages = next;
-        }
-    }
-}
-pub fn reovim_free_global_msglist() {
-    // SAFETY: The global names the message slot of the command loop that runs.
-    let slot = unsafe { &mut **retired::exc::messages() };
-    reovim_free_msglist(core::mem::replace(slot, ptr::null_mut()));
-}
 impl ExceptionState {
     /// Takes the state of the commands that run now, so that others start without one.
     pub fn set_aside() -> Self {
         let state = Self {
-            current: current_exception(),
+            current: replace_current_exception(None),
             thrown: reovim_base::editor_globals::did_throw(),
             rethrow: reovim_base::editor_globals::need_rethrow(),
             try_level: reovim_base::editor_globals::trylevel(),
             errors: reovim_base::editor_globals::did_emsg(),
         };
-        set_current_exception(ptr::null_mut());
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_need_rethrow(false);
         reovim_base::editor_globals::set_trylevel(0);
@@ -131,23 +100,26 @@ pub(crate) fn missing_end(open: &conditionals::Conditional) -> &'static core::ff
     }
 }
 
-/// Lends the exception that is thrown now to `read`, which must not end it.
-pub(crate) fn with_current_exception<R>(
-    read: impl FnOnce(Option<&lifecycle::Exception>) -> R,
-) -> R {
-    // SAFETY: The current exception is null or live, and it stays so while `read` looks at it.
-    read(unsafe { current_exception().as_ref() })
+thread_local! {
+    /// The exception that is thrown now. The end of the thread drops nothing.
+    static CURRENT: ManuallyDrop<RefCell<Option<Rc<lifecycle::Exception>>>> =
+        const { ManuallyDrop::new(RefCell::new(None)) };
 }
 
-/// The exception that is thrown now, or null.
-static CURRENT: AtomicPtr<lifecycle::Exception> = AtomicPtr::new(ptr::null_mut());
-
-pub fn current_exception() -> *mut lifecycle::Exception {
-    CURRENT.load(Ordering::Relaxed)
+/// The exception that is thrown now.
+pub fn current_exception() -> Option<Rc<lifecycle::Exception>> {
+    CURRENT.with(|current| current.borrow().clone())
 }
 
-pub fn set_current_exception(exception: *mut lifecycle::Exception) {
-    CURRENT.store(exception, Ordering::Relaxed);
+pub fn set_current_exception(exception: Option<Rc<lifecycle::Exception>>) {
+    drop(replace_current_exception(exception));
+}
+
+/// Makes `exception` the one that is thrown now and gives the one from before.
+pub fn replace_current_exception(
+    exception: Option<Rc<lifecycle::Exception>>,
+) -> Option<Rc<lifecycle::Exception>> {
+    CURRENT.with(|current| current.replace(exception))
 }
 
 /// Whether `text` starts with a command name that is no modifier, as most lines do. The other
@@ -231,8 +203,6 @@ const MODIFIERS: &[(&[u8], usize, bool)] = &[
     (b"vertical", 4, false),
 ];
 
-/// # Safety
-/// Source is a valid Native NUL-terminated command string.
 /// Returns the byte length of a leading Ex command modifier (with optional
 /// leading count for count-accepting modifiers), or `0` if `source` does not
 /// start with a valid modifier.
@@ -279,13 +249,8 @@ pub fn modifier_len(source: &[u8]) -> usize {
     0
 }
 
-pub extern "C" fn reovim_modifier_len(source: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated Ex command string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    modifier_len(bytes) as i32
-}
-
 pub mod lifecycle;
+pub mod messages;
 
 pub mod pending;
 

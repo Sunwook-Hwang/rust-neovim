@@ -40,14 +40,6 @@ callback!(reovim_api_indirect_reovim_provider_bool,(ret:Object,default_true:bool
 callback!(reovim_api_indirect_reovim_parser_list_object,(tv:*mut Value,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(converter::vim_to_object(&mut *tv,None,false))});
 callback!(reovim_api_indirect_reovim_parser_string_object,(text:*const u8,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(Object{kind:4,data:ApiData{string:helpers::cstr(text)}})});
 callback!(reovim_api_indirect_reovim_evaluator_input_feed,(keys:*const u8,flags:*const u8)->(),{let borrowed=|p:*const u8|String{data:p.cast_mut(),size:if p.is_null(){0}else{core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()}};vim::feedkeys(borrowed(keys),borrowed(flags),true)});
-callback!(reovim_api_indirect_reovim_window_try_enter,(state:*mut core::ffi::c_void)->(),{helpers::try_enter(&mut *state.cast())});
-callback!(reovim_api_indirect_reovim_lua_try_enter,(state:*mut core::ffi::c_void)->(),{helpers::try_enter(&mut *state.cast())});
-callback!(reovim_api_indirect_reovim_std_try_enter,(state:*mut core::ffi::c_void)->(),{helpers::try_enter(&mut *state.cast())});
-callback!(reovim_api_indirect_reovim_command_try_enter,(state:*mut core::ffi::c_void)->(),{helpers::try_enter(&mut *state.cast())});
-callback!(reovim_api_indirect_reovim_window_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
-callback!(reovim_api_indirect_reovim_lua_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
-callback!(reovim_api_indirect_reovim_std_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
-callback!(reovim_api_indirect_reovim_command_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
 callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error(&mut error);window});
 callback!(reovim_api_indirect_reovim_window_find_for_float,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_window_by_handle(handle,&mut *error)});
 callback!(reovim_api_indirect_reovim_window_find_preview_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,&mut *error)});
@@ -89,7 +81,6 @@ fn format_single_percent_s(template: &[u8], arg: Option<&[u8]>) -> Vec<u8> {
 
 callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(&mut *error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{reovim_base::errors::E_CMDWIN.as_ptr().cast()};helpers::set_error(&mut *error,0,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_window_switch_error,(error:*mut Error,handle:i32)->(),{helpers::set_error(&mut *error,0,format!("Failed to switch to window {handle}").as_bytes())});
 callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{helpers::set_error(&mut *error,0,format!("Invalid attribute id: {id}").as_bytes())});
 callback!(reovim_api_indirect_reovim_hl_dictionary_error,(error:*mut Error,code:i32,key:*const u8,text:*const u8)->(),{match code{
 0=>helpers::invalid_cstr(&mut *error,c"highlight color",(!text.is_null()).then(||helpers::bytes(text)),0,true),

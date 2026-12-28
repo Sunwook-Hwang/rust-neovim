@@ -180,10 +180,9 @@ fn ft_buffer(
         if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return Some(b);
         }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
+        let saved = helpers::try_enter();
         let did = do_filetype_autocmd(raw_b, true);
-        helpers::try_leave(&saved, e);
+        helpers::try_leave(saved, e);
         if !id.is_live() {
             if e.kind == -1 {
                 fail(e, 0, b"Internal buffer was deleted");

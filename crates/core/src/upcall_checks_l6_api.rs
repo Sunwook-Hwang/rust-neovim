@@ -44,6 +44,10 @@ check_upcall_l6a!(
     rust(LiveBuffer<'_>, usize, i32, Option<&mut Arena>) -> Array
 );
 check_upcall_l6a!(
+    reovim_upcall_l6a_try_call,
+    rust(&mut Error, &mut dyn FnMut()) -> ()
+);
+check_upcall_l6a!(
     reovim_upcall_l6a_call_script_ref,
     rust(ScriptEngine, i32, &mut [crate::value::Value], &mut crate::value::Value) -> ()
 );
@@ -102,14 +106,6 @@ check_upcall_l6a!(
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste,
     (String, A, E)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter,
-    (V)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave,
-    (V, E)
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, rust(&core::ffi::CStr, &mut Error) -> crate::script::api_own::ApiOwned<String>);
 check_upcall_l6a!(
@@ -174,18 +170,6 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_previ
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error,
     (E, bool)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error,
-    (E, i32)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter,
-    (V)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave,
-    (V, E)
 );
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_hl_group_set, (V, String, i64));
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());

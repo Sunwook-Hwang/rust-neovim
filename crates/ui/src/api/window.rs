@@ -203,10 +203,9 @@ fn tabpage_has_win_live(tab: TabpageId, target: WindowRef) -> bool {
 }
 
 fn with_try<R>(e: &mut Error, f: impl FnOnce() -> R) -> R {
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     let result = f();
-    helpers::try_leave(&saved, e);
+    helpers::try_leave(saved, e);
     result
 }
 
@@ -224,7 +223,7 @@ fn emit_cmdwin_error(e: &mut Error) {
 }
 
 fn win_set_buf_live(win: LiveWindow<'_>, buf: LiveBuffer<'_>, e: &mut Error) {
-    window::win_set_buf(Some(win), Some(buf), Some(e));
+    window::win_set_buf(Some(win), Some(buf), e);
 }
 
 fn redraw_window_later(win: &mut LiveWindowMut<'_>, kind: i32) {
@@ -555,19 +554,18 @@ fn close(id: i32, force: bool, e: &mut Error) {
     with_try(e, || editing::close_window(force, target.win, other_tab));
 }
 
-/// State of one `nvim_win_call`. `try_enter` publishes the address of
-/// `saved`'s message list, so this lives in the caller's frame and
-/// [`WinCallGuard`] only borrows it: the guard may move, the state cannot.
+/// State of one `nvim_win_call`: [`WinCallGuard`] borrows it.
 struct WinCallFrame {
     context: window::ExecuteContext,
-    saved: helpers::TryState,
+    /// From the start of the call to its end.
+    saved: Option<helpers::TryState>,
 }
 
 impl WinCallFrame {
     fn new() -> Self {
         Self {
             context: window::ExecuteContext::default(),
-            saved: helpers::TryState::default(),
+            saved: None,
         }
     }
 }
@@ -583,7 +581,7 @@ impl<'a> WinCallGuard<'a> {
         tab: Option<TabpageId>,
         frame: &'a mut WinCallFrame,
     ) -> (Self, bool) {
-        helpers::try_enter(&mut frame.saved);
+        frame.saved = Some(helpers::try_enter());
         let entered = window::win_execute_before(&mut frame.context, win, tab);
         (
             Self {
@@ -596,7 +594,9 @@ impl<'a> WinCallGuard<'a> {
 
     fn restore(&mut self, err: &mut Error) {
         window::win_execute_after(&mut self.frame.context);
-        helpers::try_leave(&self.frame.saved, err);
+        if let Some(saved) = self.frame.saved.take() {
+            helpers::try_leave(saved, err);
+        }
     }
 
     fn finish(mut self, err: &mut Error) {

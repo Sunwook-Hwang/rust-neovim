@@ -56,7 +56,7 @@ const _: () = {
         upcalls::reovim_upcall_l4e_x_eval_condition,
         reovim_expr::upcall_exports::reovim_upcall_l4e_x_eval_condition,
     ];
-    type Text = fn(&mut ExCommand<'_>) -> *mut u8;
+    type Text = fn(&mut ExCommand<'_>) -> Option<std::ffi::CString>;
     const _: [Text; 2] = [
         upcalls::reovim_upcall_l4e_x_eval_string,
         reovim_expr::upcall_exports::reovim_upcall_l4e_x_eval_string,

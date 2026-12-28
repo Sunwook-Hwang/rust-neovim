@@ -72,10 +72,8 @@ pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
             }
         }
         if reovim_base::live_state::current_buffer_ptr() != b && *field::<i32>(b, nw) == 0 {
-            let mut saved = retired::empty_ex_cleanup();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup((&raw mut saved).cast());
-            window::wipe_buffer(reovim_base::typed_refs::LiveBufferMut::from_raw(b), true);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup((&raw mut saved).cast());
+            let buffer = reovim_base::typed_refs::LiveBufferMut::from_raw(b);
+            crate::ex_eval::cleanup::with_cleanup(|| window::wipe_buffer(buffer, true));
             if !start.is_null() {
                 restore(start);
             }

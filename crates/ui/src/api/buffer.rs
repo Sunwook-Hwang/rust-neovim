@@ -716,10 +716,9 @@ fn mutate_after_undo(
     Some(extra)
 }
 fn with_try<R>(e: &mut Error, f: impl FnOnce(&mut Error) -> R) -> R {
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     let out = f(e);
-    helpers::try_leave(&saved, e);
+    helpers::try_leave(saved, e);
     out
 }
 
@@ -1225,18 +1224,17 @@ fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: Option<&mut Arena>, e: &m
     let items = [helpers::integer(line as i64), helpers::integer(col as i64)];
     helpers::arena_array_of(arena, &items)
 }
-/// State of one `nvim_buf_call`. `try_enter` publishes the address of
-/// `saved`'s message list, so this lives in the caller's frame and
-/// [`BufCallGuard`] only borrows it: the guard may move, the state cannot.
+/// State of one `nvim_buf_call`: [`BufCallGuard`] borrows it.
 struct BufCallFrame {
     scratch: AutoCommandSave,
-    saved: helpers::TryState,
+    /// From the start of the call to its end.
+    saved: Option<helpers::TryState>,
 }
 impl BufCallFrame {
     fn new() -> Self {
         Self {
             scratch: AutoCommandSave::default(),
-            saved: helpers::TryState::default(),
+            saved: None,
         }
     }
 }
@@ -1246,7 +1244,7 @@ struct BufCallGuard<'a> {
 }
 impl<'a> BufCallGuard<'a> {
     fn enter(b: LiveBuffer<'_>, frame: &'a mut BufCallFrame) -> Self {
-        helpers::try_enter(&mut frame.saved);
+        frame.saved = Some(helpers::try_enter());
         aucmd_prepbuf(&mut frame.scratch, b);
         Self {
             frame,
@@ -1255,7 +1253,9 @@ impl<'a> BufCallGuard<'a> {
     }
     fn restore(&mut self, err: &mut Error) {
         aucmd_restbuf(&mut self.frame.scratch);
-        helpers::try_leave(&self.frame.saved, err);
+        if let Some(saved) = self.frame.saved.take() {
+            helpers::try_leave(saved, err);
+        }
     }
     fn finish(mut self, err: &mut Error) {
         self.restored = true;

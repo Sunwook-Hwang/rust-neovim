@@ -4873,21 +4873,18 @@ export!(safe reovim_may_trigger_win_scrolled_resized,may_trigger_win_scrolled_re
 pub fn win_set_buf(
     live_win: Option<LiveWindow<'_>>,
     live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
-    error: Option<&mut ApiError>,
+    error: &mut ApiError,
 ) {
     use reovim_base::typed_refs::buf;
     let handle = live_win.map_or(0, LiveWindow::handle);
     let buf_num = live_buf.map_or(0, |b| b.read(buf::NUMBER));
-    let error_ptr = error.map_or(ptr::null_mut(), |e| e as *mut ApiError);
-    // SAFETY: `live_win`/`live_buf` are null or live and `error_ptr` is null or writable on the main thread.
-    unsafe {
-        let win_ref = live_win.map(LiveWindow::raw);
-        let tab = win_ref.and_then(win_find_tabpage);
-        let _redraw_guard = super::host::disable_redrawing();
-        let mut switch = SwitchWin::default();
-        let mut state = [0usize; 16];
-        eval_retired::reovim_api_indirect_reovim_window_try_enter(state.as_mut_ptr().cast());
-        let result = switch_win_noblock(&mut switch, win_ref, tab, true);
+    let win_ref = live_win.map(LiveWindow::raw);
+    let tab = win_ref.and_then(win_find_tabpage);
+    let _redraw_guard = super::host::disable_redrawing();
+    let mut switch = SwitchWin::default();
+    let mut result = 0;
+    crate::upcalls_l6_api::reovim_upcall_l6a_try_call(error, &mut || {
+        result = switch_win_noblock(&mut switch, win_ref, tab, true);
         if result != 0 {
             let saved_acd = reovim_base::option_values::AUTOCHDIR.get();
             if !switch.same {
@@ -4898,18 +4895,15 @@ pub fn win_set_buf(
                 reovim_base::option_values::AUTOCHDIR.set(saved_acd);
             }
         }
-        eval_retired::reovim_api_indirect_reovim_window_try_leave(
-            state.as_mut_ptr().cast(),
-            error_ptr.cast(),
-        );
-        if result == 0 && !error_ptr.is_null() && (*error_ptr).kind == super::ERROR_NONE {
-            eval_retired::reovim_api_indirect_reovim_window_switch_error(error_ptr.cast(), handle);
-        }
-        if let Some(current) = super::host::curwin_live() {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(current);
-        }
-        restore_win_noblock(&mut switch, true);
+    });
+    if result == 0 && error.kind == super::ERROR_NONE {
+        let text = format!("Failed to switch to window {handle}");
+        crate::script::api_own::set_error(error, 0, text.as_bytes());
     }
+    if let Some(current) = super::host::curwin_live() {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(current);
+    }
+    restore_win_noblock(&mut switch, true);
 }
 /// Pure Safe Rust formatter for `<command><count>\0` into a fixed buffer.
 /// Returns the number of bytes written excluding the trailing NUL.

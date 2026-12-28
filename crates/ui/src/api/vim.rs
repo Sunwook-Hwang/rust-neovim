@@ -828,10 +828,9 @@ fn set_current_buffer(id: i32, err: &mut Error) {
         return;
     };
     let num = b.number();
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     window::reovim_do_buffer_ext(BUFFER_ACTION, BUFFER_FIRST, 1, num, 0);
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
 }
 fn set_current_window(id: i32, err: &mut Error) {
     let Some(win) = helpers::find_window_live(id, err) else {
@@ -843,8 +842,7 @@ fn set_current_window(id: i32, err: &mut Error) {
     let cur_buf =
         crate::value::window::host::curbuf_live().map(reovim_state::typed_refs::LiveBuffer::as_ptr);
     let tab = window::win_find_tabpage(win.raw());
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     if win_buf != cur_buf {
         // This is the existing input owner service, not the original API body.
         crate::value::window::eval_retired::reset_VIsual_and_resel();
@@ -852,16 +850,15 @@ fn set_current_window(id: i32, err: &mut Error) {
     if let Some(tab) = tab {
         window::goto_tabpage_win(tab, win.raw());
     }
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
 }
 fn set_current_tab(id: i32, err: &mut Error) {
     let Some(tab) = helpers::find_tab_live(id, err) else {
         return;
     };
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     window::goto_tabpage_tp(Some(tab), true, true);
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
 }
 fn current_line() -> (i32, i64) {
     let line = crate::value::window::host::curwin_live()
@@ -883,8 +880,7 @@ fn del_current_line(arena: Option<&mut Arena>, err: &mut Error) {
 fn runtime_file(name: String, all: bool, mut arena: Option<&mut Arena>, err: &mut Error) -> Array {
     let mut items = Vec::with_capacity(16);
     let flags = vim_hf::runtime_flags()[0] | if all { vim_hf::runtime_flags()[1] } else { 0 };
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     crate::runtime::reovim_do_in_runtimepath(&helpers::c_text(&name), flags, &mut |names, all| {
         let wanted = if all { names.len() } else { 1 };
         items.extend(
@@ -894,7 +890,7 @@ fn runtime_file(name: String, all: bool, mut arena: Option<&mut Arena>, err: &mu
                 .map(|name| string(helpers::arena_bytes(arena.as_deref_mut(), name.to_bytes()))),
         );
     });
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
     helpers::arena_array_of(arena, &items)
 }
 fn runtime_paths(arena: Option<&mut Arena>, err: &mut Error) -> Array {
@@ -903,10 +899,9 @@ fn runtime_paths(arena: Option<&mut Arena>, err: &mut Error) -> Array {
 /// Gives the entries of 'runtimepath' to `visit`, without a copy in an arena.
 pub fn for_each_runtime_path(visit: &mut dyn FnMut(&[&CStr]), err: &mut Error) {
     let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     crate::runtime::reovim_do_in_runtimepath(c"", flags, &mut |names, _| visit(names));
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
 }
 fn runtime_inspect(arena: Option<&mut Arena>) -> Array {
     crate::runtime::named::reovim_runtime_inspect(arena)
@@ -952,13 +947,12 @@ fn current_dir(dir_bytes: &[u8], scratch: &mut [u8], err: &mut Error) {
         helpers::set_invalid_bytes(err, b"directory name", Some(b"(too long)"), 0, true);
         return;
     }
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     crate::command::directories::change_directory_to(
         crate::script::api_value::truncate_at_nul(scratch),
         CD_GLOBAL,
     );
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
 }
 
 fn list_uis(arena: Option<&mut Arena>) -> Array {
@@ -1169,8 +1163,7 @@ fn put_text(lines: Array, type_: String, after: bool, follow: bool, err: &mut Er
         many = src_lines.iter().map(text).collect::<Vec<_>>();
         &many
     };
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     let visual = reovim_base::editor_globals::visual_active();
     reovim_base::editor_globals::add_msg_silent(1);
     register::put_as(
@@ -1181,7 +1174,7 @@ fn put_text(lines: Array, type_: String, after: bool, follow: bool, err: &mut Er
     );
     reovim_base::editor_globals::add_msg_silent(-1);
     reovim_base::editor_globals::set_visual_active(visual);
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
 }
 
 extern "C" fn term_pause(_pause: bool, _data: *mut c_void) {}
@@ -1606,8 +1599,7 @@ fn complete_set(
 
 pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32 {
     let mut result = 0;
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     'create: {
         crate::value::window::eval_retired::reovim_window_block(true);
         let made = window::buflist_new(
@@ -1679,7 +1671,7 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
         }
         result = bref.read(buf::NUMBER);
     }
-    helpers::try_leave(&saved, err);
+    helpers::try_leave(saved, err);
     if result == 0 && err.kind == -1 {
         helpers::set_error(err, 0, b"Failed to create buffer");
     }

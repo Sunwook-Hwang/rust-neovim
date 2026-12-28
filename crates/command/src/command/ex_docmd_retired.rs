@@ -212,11 +212,6 @@ fn set_filetype_indent(value: i32) {
 }
 
 #[inline]
-fn commandline_recursive_ptr() -> *mut i32 {
-    EX_DOCMD_STATE.with(|s| s.commandline_recursive.as_ptr())
-}
-
-#[inline]
 pub(super) const fn empty_value() -> Value {
     Value::new(TypedPayload::Unknown)
 }
@@ -403,8 +398,6 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-pub(super) use crate::value::expression::evaluator::parser::reovim_v_exception as v_exception;
-pub(super) use crate::value::expression::evaluator::parser::reovim_v_throwpoint as v_throwpoint;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
 pub(super) use crate::value::expression::evaluator::userfunc::scriptlocal_function_name;
 pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
@@ -445,8 +438,6 @@ pub(crate) use crate::autocmd::retired::do_autocmd;
 pub(crate) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::event::channel::reovim_channel_close_native;
 pub(super) use crate::event::server::{start as server_start, stop as server_stop};
-pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
-pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
 use crate::message::reovim_emsg_multiline as emsg_multiline;
 pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
@@ -1158,9 +1149,14 @@ pub(crate) mod commandline_native {
     pub(crate) use crate::value::expression::evaluator::debugger::retired::{
         dbg_find_breakpoint as find_breakpoint, entry_dbg_breakpoint as breakpoint,
     };
+    /// How many command loops run a command now.
     #[inline]
-    pub(crate) fn recursive() -> *mut i32 {
-        commandline_recursive_ptr()
+    pub(crate) fn depth() -> i32 {
+        EX_DOCMD_STATE.with(|state| state.commandline_recursive.get())
+    }
+    #[inline]
+    pub(crate) fn add_depth(more: i32) {
+        EX_DOCMD_STATE.with(|state| state.commandline_recursive.set(depth() + more));
     }
     pub(crate) use crate::message::reovim_wait_return as wait_return;
 }
@@ -1214,7 +1210,6 @@ use crate::command::settings::reovim_filetype_maybe_enable;
 use crate::command::settings::reovim_filetype_plugin_enable;
 use crate::command::settings::reovim_set_no_hlsearch;
 use crate::command::ui::reovim_ex_tabs;
-use crate::ex_eval::reovim_modifier_len;
 
 use crate::command::parser::reovim_verify_command;
 use crate::command::ranges::{

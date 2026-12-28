@@ -108,7 +108,7 @@ pub fn reovim_upcall_l4e_x_eval_condition(command: &mut ExCommand<'_>, skip: B) 
     ee::command_condition(command, skip)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_x_eval_string(command: &mut ExCommand<'_>) -> *mut u8 {
+pub fn reovim_upcall_l4e_x_eval_string(command: &mut ExCommand<'_>) -> Option<std::ffi::CString> {
     ee::command_string(command)
 }
 #[unsafe(no_mangle)]

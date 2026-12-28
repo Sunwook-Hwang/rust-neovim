@@ -553,9 +553,9 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_l4e_do_in_runtimepath
 );
 check_upcall_same!(
-    reovim_upcall_l4e_enter_cleanup,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup,
-    reovim_features::reovim_upcall_l4e_enter_cleanup
+    reovim_upcall_l4e_with_cleanup,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_with_cleanup,
+    reovim_features::reovim_upcall_l4e_with_cleanup
 );
 check_upcall_same!(
     reovim_upcall_l4e_expand_packadd_dir,
@@ -581,11 +581,6 @@ check_upcall_same!(
     reovim_upcall_l4e_init_incsearch,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch,
     reovim_features::upcall_exports::reovim_upcall_l4e_init_incsearch
-);
-check_upcall_same!(
-    reovim_upcall_l4e_leave_cleanup,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup,
-    reovim_features::reovim_upcall_l4e_leave_cleanup
 );
 check_upcall_same!(
     reovim_upcall_l4e_list_version,

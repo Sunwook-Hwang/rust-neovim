@@ -419,14 +419,13 @@ fn edit_argument(
 fn close_failed_split() {
     let hide = host::is_buffer_changed(live_buffer()) && live_buffer().read(buf::WINDOWS) <= 1;
     if !hide || frame::buf_hide(host::curbuf_live()) {
-        let mut cleanup = crate::ex_eval::cleanup::Cleanup::default();
-        super::ex_docmd_retired::enter_cleanup(&mut cleanup);
-        frame::win_close(
-            host::curwin_live(),
-            !hide && !frame::buf_hide(host::curbuf_live()),
-            false,
-        );
-        super::ex_docmd_retired::leave_cleanup(&mut cleanup);
+        crate::ex_eval::cleanup::with_cleanup(|| {
+            frame::win_close(
+                host::curwin_live(),
+                !hide && !frame::buf_hide(host::curbuf_live()),
+                false,
+            );
+        });
     }
 }
 

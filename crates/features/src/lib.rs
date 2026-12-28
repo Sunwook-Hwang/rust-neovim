@@ -510,17 +510,9 @@ pub fn reovim_upcall_l4e_cause_errthrow(
 ) -> bool {
     crate::ex_eval::pending::reovim_cause_errthrow(message, multiline, concat, severe, ignore)
 }
-#[unsafe(export_name = "reovim_upcall_l4e_enter_cleanup")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_enter_cleanup(csp: *mut core::ffi::c_void) {
-    // SAFETY: Caller passes a valid `cleanup_T` pointer on the editor main thread.
-    let cleanup = unsafe { &mut *csp.cast::<crate::ex_eval::cleanup::Cleanup>() };
-    crate::ex_eval::cleanup::reovim_enter_cleanup(cleanup)
-}
-#[unsafe(export_name = "reovim_upcall_l4e_leave_cleanup")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_leave_cleanup(csp: *mut core::ffi::c_void) {
-    // SAFETY: Caller passes a previously entered `cleanup_T` pointer on the editor main thread.
-    let cleanup = unsafe { &mut *csp.cast::<crate::ex_eval::cleanup::Cleanup>() };
-    crate::ex_eval::cleanup::reovim_leave_cleanup(cleanup)
+#[unsafe(export_name = "reovim_upcall_l4e_with_cleanup")]
+pub fn reovim_upcall_l4e_with_cleanup(call: &mut dyn FnMut()) {
+    crate::ex_eval::cleanup::with_cleanup(call)
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_aborting")]
 pub extern "C-unwind" fn reovim_upcall_feat_ex_aborting() -> bool {

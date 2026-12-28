@@ -983,8 +983,7 @@ pub mod host_fns {
             Some(argument),
         )
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup as cleanup_enter;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup as cleanup_leave;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_with_cleanup as with_cleanup;
     #[inline]
     pub(crate) fn modeline_push(line: i32) {
         use crate::value::execution_stack::{Kind, Name, push};

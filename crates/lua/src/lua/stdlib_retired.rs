@@ -7,7 +7,6 @@
 use super::*;
 pub(super) use crate::api::incoming::{
     reovim_api_direct_api_clear_error, reovim_api_direct_dict_check_writable,
-    reovim_api_indirect_reovim_std_try_enter, reovim_api_indirect_reovim_std_try_leave,
 };
 
 pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
@@ -27,22 +26,13 @@ pub(super) const MODIFIER_FLAGS: [i32; 11] = [
 ];
 /// `RE_AUTO | RE_MAGIC | RE_STRICT | RE_NOBREAK` (regexp.h).
 pub(super) const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
-/// `TryState` storage for `TRY_WRAP` (`sizeof(TryState)` is 40, alignment 8).
-#[repr(C, align(16))]
-struct TryStorage([u8; 512]);
-
 pub(super) fn reovim_lua_std_regcomp(
     text: &core::ffi::CStr,
     error: &mut ApiError,
 ) -> Option<crate::regex::Program> {
-    let mut state = TryStorage([0u8; 512]);
-    // SAFETY: `TryStorage` satisfies `TryState` size/alignment; `text` is NUL-terminated and `error` is live.
-    unsafe {
-        reovim_api_indirect_reovim_std_try_enter(state.0.as_mut_ptr().cast());
-        let result = crate::regex::Program::compile(text, REGCOMP_FLAGS);
-        reovim_api_indirect_reovim_std_try_leave(state.0.as_mut_ptr().cast(), error);
-        result
-    }
+    crate::api::helpers::with_errors_caught(error, || {
+        crate::regex::Program::compile(text, REGCOMP_FLAGS)
+    })
 }
 
 // `static` Lua C functions of the retired file; directly alias their `extern "C-unwind"` owners.

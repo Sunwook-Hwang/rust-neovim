@@ -413,16 +413,14 @@ fn del(id: i64, e: &mut Error) {
 }
 
 fn group_del_name(name: String, e: &mut Error) {
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     // SAFETY: Main-thread augroup deletion with valid NUL-terminated `ApiString` `name`.
     unsafe { augroup_del(name.data, false) };
-    helpers::try_leave(&saved, e);
+    helpers::try_leave(saved, e);
 }
 
 fn group_del_id(id: i64, e: &mut Error) {
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let saved = helpers::try_enter();
     // SAFETY: Main-thread augroup name lookup and deletion.
     unsafe {
         let name = if id == 0 {
@@ -432,7 +430,7 @@ fn group_del_id(id: i64, e: &mut Error) {
         };
         augroup_del(name, false);
     }
-    helpers::try_leave(&saved, e);
+    helpers::try_leave(saved, e);
 }
 
 fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> i64 {

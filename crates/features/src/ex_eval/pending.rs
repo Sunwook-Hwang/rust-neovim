@@ -1,11 +1,13 @@
 //! Deferred error collection and finally-clause diagnostics.
-use super::retired::{exc, life, pend};
-use super::{Message, lifecycle::reovim_discard_current_exception, with_current_exception};
-use crate::allocation::{reovim_xmalloc, reovim_xrealloc, reovim_xstrdup};
-use crate::garray::string_len as length;
+use super::retired::exc;
+use super::{
+    current_exception,
+    lifecycle::{Exception, ExceptionKind, reovim_discard_current_exception},
+    messages,
+};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
 use crate::value::Value;
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use std::ffi::CString;
 /// Pure Safe Rust prefix check for `"Vim E###: "` error messages: returns byte offset `4`
 /// to strip the leading `"Vim "` prefix, or `0` otherwise.
@@ -21,8 +23,8 @@ pub(crate) fn strip_vim_error_prefix_offset(bytes: &[u8]) -> usize {
     }
 }
 
-/// # Safety
-/// Native globals, mutable messages and ignore pointer obey cause_errthrow's contract.
+/// Whether the error `message` becomes an exception, or is dropped when `ignore` is set after it.
+/// `E_INTERR` is known by its address.
 pub(crate) fn reovim_cause_errthrow(
     message: &CStr,
     multiline: bool,
@@ -30,66 +32,32 @@ pub(crate) fn reovim_cause_errthrow(
     severe: bool,
     ignore: &mut bool,
 ) -> bool {
-    let message: *const u8 = message.as_ptr().cast();
-    // SAFETY: `message` is NUL-terminated, and the list of messages is the main thread's own.
-    unsafe {
-        if reovim_base::editor_globals::suppress_errthrow() {
-            return false;
-        }
-        if reovim_base::editor_globals::did_emsg() == 0 {
-            exc::set_cause_abort(reovim_base::editor_globals::force_abort());
-            reovim_base::editor_globals::set_force_abort(false);
-        }
-        if ((reovim_base::editor_globals::trylevel() == 0 && !exc::get_cause_abort())
-            || reovim_base::editor_globals::emsg_silent() != 0)
-            && !reovim_base::editor_globals::did_throw()
-        {
-            return false;
-        }
-        if message == (pend::interrupt_message())() {
-            *ignore = true;
-            return true;
-        }
-        exc::set_cause_abort(true);
-        if reovim_base::editor_globals::did_throw() {
-            if with_current_exception(|thrown| thrown.is_some_and(|thrown| thrown.kind == 2)) {
-                reovim_base::editor_globals::set_got_int(false);
-            }
-            reovim_discard_current_exception();
-        }
-        if !(pend::errors_throw())() {
-            return false;
-        }
-        if !(*exc::messages()).is_null() {
-            let mut list = *exc::messages();
-            while !(*list).is_null() {
-                if (**list).next.is_null() && concat {
-                    let old_length = length((**list).message);
-                    let added = length(message);
-                    (**list).message =
-                        reovim_xrealloc((**list).message.cast(), old_length + added + 1).cast();
-                    ptr::copy_nonoverlapping(message, (**list).message.add(old_length), added + 1);
-                    (**list).throw_message = (**list).message;
-                    return true;
-                }
-                list = ptr::addr_of_mut!((**list).next);
-            }
-            let entry = reovim_xmalloc(size_of::<Message>()).cast::<Message>();
-            (*entry).message = reovim_xstrdup(message);
-            (*entry).multiline = multiline;
-            (*entry).next = ptr::null_mut();
-            (*entry).throw_message = ptr::null_mut();
-            *list = entry;
-            if list == *exc::messages() || severe {
-                let text = (*entry).message;
-                let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-                let off = strip_vim_error_prefix_offset(text_bytes);
-                (***exc::messages()).throw_message = text.add(off);
-            }
-            ((*entry).source, (*entry).source_line) = super::retired::source_place();
-        }
-        true
+    if reovim_base::editor_globals::suppress_errthrow() {
+        return false;
     }
+    if reovim_base::editor_globals::did_emsg() == 0 {
+        exc::set_cause_abort(reovim_base::editor_globals::force_abort());
+        reovim_base::editor_globals::set_force_abort(false);
+    }
+    if ((reovim_base::editor_globals::trylevel() == 0 && !exc::get_cause_abort())
+        || reovim_base::editor_globals::emsg_silent() != 0)
+        && !reovim_base::editor_globals::did_throw()
+    {
+        return false;
+    }
+    if message.as_ptr() == reovim_base::errors::E_INTERR.as_ptr() {
+        *ignore = true;
+        return true;
+    }
+    exc::set_cause_abort(true);
+    if reovim_base::editor_globals::did_throw() {
+        if current_exception().is_some_and(|thrown| thrown.kind() == ExceptionKind::Interrupt) {
+            reovim_base::editor_globals::set_got_int(false);
+        }
+        reovim_discard_current_exception();
+    }
+    messages::collect(message, multiline, concat, severe);
+    true
 }
 /// What a `:finally` clause holds back until it ends.
 #[derive(Clone, Copy)]
@@ -146,6 +114,7 @@ fn say(action: &'static CStr, held: Held<'_>, debugging: bool) {
         crate::message::reovim_verbose_enter();
     }
     let owned;
+    let thrown;
     let text = match held {
         Held::Nothing => None,
         Held::Break => Some(c":break"),
@@ -155,13 +124,10 @@ fn say(action: &'static CStr, held: Held<'_>, debugging: bool) {
             owned = CString::new(get_return_cmd(value)).unwrap_or_default();
             Some(&*owned)
         }
-        Held::Exception => match with_current_exception(|thrown| Some(thrown?.text().to_owned())) {
-            Some(value) => {
-                owned = value;
-                Some(&*owned)
-            }
-            None => None,
-        },
+        Held::Exception => {
+            thrown = current_exception();
+            thrown.as_deref().map(Exception::text)
+        }
         Held::Error => Some(c"Error"),
         Held::Interrupt => Some(c"Interrupt"),
         Held::ErrorAndInterrupt => Some(c"Error and interrupt"),

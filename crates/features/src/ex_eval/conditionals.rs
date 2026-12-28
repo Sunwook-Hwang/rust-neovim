@@ -1,7 +1,8 @@
 //! The open `:if`, `:while`, `:for` and `:try` commands of one command loop.
 use super::lifecycle::Exception;
 use crate::value::Value;
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
+use std::rc::Rc;
 
 /// What a [`Conditional`] is and how far it ran.
 pub mod flag {
@@ -60,7 +61,7 @@ pub struct Conditional {
     /// For `:try`: what goes on after `:endtry`.
     pub pending: i8,
     /// For `:try`: the exception it caught or that is pending.
-    pub exception: *mut Exception,
+    pub exception: Option<Rc<Exception>>,
     /// For `:try`: the value of a pending `:return`.
     pub returned: Option<Value>,
     /// For a loop: the line it starts at, -1 before the first round.
@@ -75,7 +76,7 @@ impl Conditional {
         Self {
             flags,
             pending: pending::NONE,
-            exception: ptr::null_mut(),
+            exception: None,
             returned: None,
             line: -1,
             items: None,

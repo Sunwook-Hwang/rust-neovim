@@ -1427,8 +1427,7 @@ fn execute(
                 reovim_base::editor_globals::redir_off(),
                 reovim_base::editor_globals::msg_col(),
             );
-            let mut saved = helpers::TryState::default();
-            helpers::try_enter(&mut saved);
+            let saved = helpers::try_enter();
             if opts.output {
                 reovim_base::editor_globals::add_msg_silent(1);
                 reovim_base::editor_globals::set_redir_off(false);
@@ -1443,7 +1442,7 @@ fn execute(
                 reovim_base::editor_globals::set_redir_off(old_redir);
                 reovim_base::editor_globals::set_msg_col(old_col);
             }
-            helpers::try_leave(&saved, e);
+            helpers::try_leave(saved, e);
             if e.kind == -1
                 && let Some(output) = output.filter(|output| output.len() > 1)
             {

@@ -3,7 +3,7 @@ use super::{
     arguments::check_nextcmd_offset, ex_docmd_retired::normal_native as native,
     filename::filename_error_cstr, lifecycle::reovim_cmd_expression_locked, ranges::Exarg,
 };
-use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
+use crate::ex_eval::lifecycle::{CaughtExceptions, Exception, ExceptionKind};
 use crate::value::abi_types::OperatorArguments;
 use crate::value::execution_stack::{self, Kind, Name};
 use crate::{
@@ -19,6 +19,7 @@ use native::id;
 use reovim_base::line_source::{LineSource, SourceKind};
 use reovim_features::ex_command::{ExCommand, InCommandLoop};
 use reovim_state::typed_refs::{buf, win};
+use std::{ffi::CString, rc::Rc};
 
 /// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
 /// continuation byte equal to `special` (`K_SPECIAL`), inserts `[esc1, esc2]` after it.
@@ -215,37 +216,20 @@ pub struct SavedState {
     pub typeahead: reovim_base::key_input::SavedTypeahead,
 }
 
-#[repr(C)]
+/// The error and exception state that is set aside while commands of the debugger run.
 pub struct DebugState {
-    pub try_level: i32,
-    pub force_abort: i32,
-    pub caught: *mut c_void,
-    pub exception: *mut u8,
-    pub throwpoint: *mut u8,
-    pub errors: i32,
-    pub interrupted: i32,
-    pub thrown: bool,
-    pub rethrow: i32,
-    pub check_stack: i32,
-    pub current: *mut c_void,
-}
-
-impl Default for DebugState {
-    fn default() -> Self {
-        Self {
-            try_level: 0,
-            force_abort: 0,
-            caught: ptr::null_mut(),
-            exception: ptr::null_mut(),
-            throwpoint: ptr::null_mut(),
-            errors: 0,
-            interrupted: 0,
-            thrown: false,
-            rethrow: 0,
-            check_stack: 0,
-            current: ptr::null_mut(),
-        }
-    }
+    try_level: i32,
+    force_abort: bool,
+    caught: CaughtExceptions,
+    /// `v:exception` and `v:throwpoint`, which keep their values meanwhile.
+    exception: CString,
+    throwpoint: CString,
+    errors: i32,
+    interrupted: bool,
+    thrown: bool,
+    rethrow: bool,
+    check_stack: bool,
+    current: Option<Rc<Exception>>,
 }
 pub fn save_current_state() -> SavedState {
     let saved = SavedState {
@@ -279,58 +263,47 @@ pub fn restore_current_state(saved: SavedState) {
     native::set_state(saved.state);
     super::ex_docmd_retired::ui_cursor_shape();
 }
-/// # Safety
-/// Debugger state stores each active global; Native variable setters transfer borrowed values as before.
-pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
-    // SAFETY: `saved` points to valid `DebugState` storage and main-thread debug globals are live.
-    unsafe {
-        ptr::addr_of_mut!((*saved).try_level).write(reovim_base::editor_globals::trylevel());
-        reovim_base::editor_globals::set_trylevel(0);
-        ptr::addr_of_mut!((*saved).force_abort)
-            .write(i32::from(reovim_base::editor_globals::force_abort()));
-        reovim_base::editor_globals::set_force_abort(false);
-        ptr::addr_of_mut!((*saved).caught).write((*ex_life::caught()).cast());
-        *ex_life::caught() = ptr::null_mut();
-        ptr::addr_of_mut!((*saved).exception)
-            .write(super::ex_docmd_retired::v_exception(ptr::null_mut()));
-        ptr::addr_of_mut!((*saved).throwpoint)
-            .write(super::ex_docmd_retired::v_throwpoint(ptr::null_mut()));
-        ptr::addr_of_mut!((*saved).errors).write(reovim_base::editor_globals::did_emsg());
-        reovim_base::editor_globals::set_did_emsg(0);
-        ptr::addr_of_mut!((*saved).interrupted)
-            .write(i32::from(reovim_base::editor_globals::got_int()));
-        reovim_base::editor_globals::set_got_int(false);
-        ptr::addr_of_mut!((*saved).thrown).write(reovim_base::editor_globals::did_throw());
-        reovim_base::editor_globals::set_did_throw(false);
-        ptr::addr_of_mut!((*saved).rethrow)
-            .write(i32::from(reovim_base::editor_globals::need_rethrow()));
-        reovim_base::editor_globals::set_need_rethrow(false);
-        ptr::addr_of_mut!((*saved).check_stack)
-            .write(i32::from(reovim_base::editor_globals::check_cstack()));
-        reovim_base::editor_globals::set_check_cstack(false);
-        ptr::addr_of_mut!((*saved).current).write(crate::ex_eval::current_exception().cast());
-        crate::ex_eval::set_current_exception(ptr::null_mut());
-    }
+/// `VV_EXCEPTION` and `VV_THROWPOINT`
+const V_EXCEPTION: i32 = 30;
+const V_THROWPOINT: i32 = 31;
+pub fn reovim_save_debug() -> DebugState {
+    use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text as v_text;
+    use reovim_base::editor_globals as globals;
+    let saved = DebugState {
+        try_level: globals::trylevel(),
+        force_abort: globals::force_abort(),
+        caught: CaughtExceptions::set_aside(),
+        exception: v_text(V_EXCEPTION),
+        throwpoint: v_text(V_THROWPOINT),
+        errors: globals::take_did_emsg(),
+        interrupted: globals::take_got_int(),
+        thrown: globals::did_throw(),
+        rethrow: globals::need_rethrow(),
+        check_stack: globals::check_cstack(),
+        current: crate::ex_eval::replace_current_exception(None),
+    };
+    globals::set_trylevel(0);
+    globals::set_force_abort(false);
+    globals::set_did_throw(false);
+    globals::set_need_rethrow(false);
+    globals::set_check_cstack(false);
+    saved
 }
-/// # Safety
-/// Debugger storage follows the original struct dbg_stuff layout and matching save lifetime.
-pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
-    // SAFETY: `saved` came from `reovim_save_debug` on the editor main thread.
-    unsafe {
-        let saved = &*saved;
-        reovim_base::editor_globals::set_suppress_errthrow(false);
-        reovim_base::editor_globals::set_trylevel(saved.try_level);
-        reovim_base::editor_globals::set_force_abort(saved.force_abort != 0);
-        *ex_life::caught() = saved.caught.cast();
-        super::ex_docmd_retired::v_exception(saved.exception);
-        super::ex_docmd_retired::v_throwpoint(saved.throwpoint);
-        reovim_base::editor_globals::set_did_emsg(saved.errors);
-        reovim_base::editor_globals::set_got_int(saved.interrupted != 0);
-        reovim_base::editor_globals::set_did_throw(saved.thrown);
-        reovim_base::editor_globals::set_need_rethrow(saved.rethrow != 0);
-        reovim_base::editor_globals::set_check_cstack(saved.check_stack != 0);
-        crate::ex_eval::set_current_exception(saved.current.cast());
-    }
+pub fn reovim_restore_debug(saved: DebugState) {
+    use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text as set_v_text;
+    use reovim_base::editor_globals as globals;
+    globals::set_suppress_errthrow(false);
+    globals::set_trylevel(saved.try_level);
+    globals::set_force_abort(saved.force_abort);
+    saved.caught.restore();
+    set_v_text(V_EXCEPTION, Some(saved.exception.to_bytes()));
+    set_v_text(V_THROWPOINT, Some(saved.throwpoint.to_bytes()));
+    globals::set_did_emsg(saved.errors);
+    globals::set_got_int(saved.interrupted);
+    globals::set_did_throw(saved.thrown);
+    globals::set_need_rethrow(saved.rethrow);
+    globals::set_check_cstack(saved.check_stack);
+    crate::ex_eval::set_current_exception(saved.current);
 }
 pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
     let old_len = typeahead_len();
@@ -559,72 +532,39 @@ pub(super) fn reovim_ex_profile_command(e: &mut ExCommand<'_>, source: Option<&d
     }
 }
 
-enum ThrownPayload {
-    Text(Vec<u8>),
-    Messages(*mut crate::ex_eval::Message),
-    Empty,
-}
-
-/// # Safety
-/// Exception/message ownership transfers exactly once; diagnostics can reenter and change the live exception stack.
+/// Reports the exception that no `:catch` took, and ends it.
 pub extern "C-unwind" fn reovim_handle_did_throw() {
-    // SAFETY: Main-thread exception globals and stack state are initialized and non-null on throw.
-    unsafe {
-        let current_ptr = crate::ex_eval::current_exception();
-        assert!(!current_ptr.is_null());
-        let exception = &mut *current_ptr.cast::<crate::ex_eval::lifecycle::Exception>();
-        let payload = match exception.kind {
-            0 => {
-                let val_bytes = if exception.value.is_null() {
-                    &[][..]
-                } else {
-                    CStr::from_ptr(exception.value.cast()).to_bytes()
-                };
-                ThrownPayload::Text(format_uncaught_exception(
-                    val_bytes,
-                    crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1,
-                ))
-            }
-            1 => {
-                let msgs = exception.messages;
-                exception.messages = ptr::null_mut();
-                ThrownPayload::Messages(msgs)
-            }
-            _ => ThrownPayload::Empty,
-        };
-        let name = (!exception.throw_name.is_null())
-            .then(|| Name::Shared(CStr::from_ptr(exception.throw_name.cast()).into()));
-        execution_stack::push(Kind::Exception, name, exception.throw_line);
-        crate::ex_eval::lifecycle::reovim_discard_current_exception();
-        if reovim_base::editor_globals::emsg_silent() == 0 {
-            reovim_base::editor_globals::set_suppress_errthrow(true);
-            reovim_base::editor_globals::set_force_abort(true);
-        }
-        match payload {
-            ThrownPayload::Messages(mut messages) => {
-                while !messages.is_null() {
-                    let next = (*messages).next;
-                    crate::message::reovim_emsg_multiline(
-                        CStr::from_ptr((*messages).message.cast()),
-                        Some(reovim_base::message_kind::MessageKind::Emsg.into()),
-                        super::ex_docmd_retired::HLF_E,
-                        (*messages).multiline,
-                    );
-                    reovim_xfree((*messages).message.cast());
-                    reovim_xfree((*messages).source.cast());
-                    reovim_xfree(messages.cast());
-                    messages = next;
-                }
-            }
-            ThrownPayload::Text(msg) => {
-                if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
-                    emsg_cstr(cstr);
-                }
-            }
-            ThrownPayload::Empty => {}
-        }
-        execution_stack::pop();
+    let Some(exception) = crate::ex_eval::current_exception() else {
+        panic!("nothing is thrown");
+    };
+    let (name, line) = exception.place();
+    execution_stack::push(Kind::Exception, Some(Name::Shared(name.into())), line);
+    crate::ex_eval::lifecycle::reovim_discard_current_exception();
+    if reovim_base::editor_globals::emsg_silent() == 0 {
+        reovim_base::editor_globals::set_suppress_errthrow(true);
+        reovim_base::editor_globals::set_force_abort(true);
     }
+    match exception.kind() {
+        ExceptionKind::User => {
+            let room = crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1;
+            let text = format_uncaught_exception(exception.text().to_bytes(), room);
+            if let Ok(text) = CStr::from_bytes_with_nul(&text) {
+                emsg_cstr(text);
+            }
+        }
+        ExceptionKind::Error => {
+            for (text, multiline) in exception.take_messages().into_texts() {
+                crate::message::reovim_emsg_multiline(
+                    &text,
+                    Some(reovim_base::message_kind::MessageKind::Emsg.into()),
+                    super::ex_docmd_retired::HLF_E,
+                    multiline,
+                );
+            }
+        }
+        ExceptionKind::Interrupt => {}
+    }
+    execution_stack::pop();
 }
 
 #[cfg(test)]

@@ -615,12 +615,6 @@ pub struct CommandExprAst {
     pub root: *mut c_void,
 }
 
-#[repr(C)]
-pub struct ExCleanup {
-    pub pending: i32,
-    pub exception: *mut c_void,
-}
-
 /// The version of Vim that is written to swap files, the first of [`Versions`].
 pub(crate) const VIM_VERSION: &CStr = c"8.1";
 

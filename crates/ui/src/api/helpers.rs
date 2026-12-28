@@ -2,6 +2,7 @@
 pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
 pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
 use super::keyset::{KeyDict, KeySlot, KeyValue};
+use crate::ex_eval::messages::Collecting;
 use crate::value::script_table::is_lua as script_is_lua;
 use crate::{
     allocation::{self, Arena},
@@ -24,31 +25,17 @@ use core::{
 use reovim_base::arena::TabpageId;
 use reovim_base::{buffer_store, window_store};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveRef, LiveWindow, WindowRef};
-#[repr(C)]
-pub struct TryState {
-    pub exception: *mut crate::ex_eval::lifecycle::Exception,
-    pub private_messages: *mut c_void,
-    pub messages: *mut *mut c_void,
-    pub interrupted: i32,
-    pub throwing: bool,
-    pub rethrow: i32,
-    pub emsg: i32,
+use std::rc::Rc;
+/// What was on its way when an API call started to catch the errors of what it runs.
+pub(crate) struct TryState {
+    exception: Option<Rc<crate::ex_eval::lifecycle::Exception>>,
+    messages: Collecting,
+    interrupted: bool,
+    throwing: bool,
+    rethrow: bool,
+    emsg: i32,
 }
 
-impl Default for TryState {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            exception: ptr::null_mut(),
-            private_messages: ptr::null_mut(),
-            messages: ptr::null_mut(),
-            interrupted: 0,
-            throwing: false,
-            rethrow: 0,
-            emsg: 0,
-        }
-    }
-}
 #[repr(C)]
 pub struct Key {
     pub name: *const u8,
@@ -75,12 +62,6 @@ pub mod helpers_hf {
     #[inline(always)]
     pub(crate) fn max_column() -> i64 {
         i32::MAX as i64
-    }
-    #[inline(always)]
-    pub(crate) fn messages() -> *mut *mut *mut c_void {
-        crate::startup::globals_retired::msg_list
-            .get()
-            .cast::<*mut *mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn internal_vim() -> u64 {
@@ -773,15 +754,15 @@ pub fn free_keydict_refs(options: &dyn KeyDict) {
 
 /// Runs `call`; its messages and exceptions become `error`, also when it unwinds.
 pub fn with_errors_caught<R>(error: &mut Error, call: impl FnOnce() -> R) -> R {
-    struct Caught<'a>(&'a mut TryState, &'a mut Error);
+    struct Caught<'a>(Option<TryState>, &'a mut Error);
     impl Drop for Caught<'_> {
         fn drop(&mut self) {
-            try_leave(self.0, self.1);
+            if let Some(state) = self.0.take() {
+                try_leave(state, self.1);
+            }
         }
     }
-    let mut state = TryState::default();
-    try_enter(&mut state);
-    let _caught = Caught(&mut state, error);
+    let _caught = Caught(Some(try_enter()), error);
     call()
 }
 
@@ -790,78 +771,53 @@ pub(crate) fn c_text(s: &String) -> std::ffi::CString {
     std::ffi::CString::new(text_bytes(s)).unwrap_or_default()
 }
 
-pub(crate) fn try_enter(s: &mut TryState) {
-    // SAFETY: Exception/message editor globals are live on the main thread; `s` outlives the try block.
-    unsafe {
-        *s = TryState {
-            exception: crate::ex_eval::current_exception(),
-            private_messages: ptr::null_mut(),
-            messages: *helpers_hf::messages(),
-            interrupted: i32::from(reovim_base::editor_globals::got_int()),
-            throwing: reovim_base::editor_globals::did_throw(),
-            rethrow: i32::from(reovim_base::editor_globals::need_rethrow()),
-            emsg: reovim_base::editor_globals::did_emsg(),
-        };
-        *helpers_hf::messages() = ptr::addr_of_mut!(s.private_messages);
-        crate::ex_eval::set_current_exception(ptr::null_mut());
-        reovim_base::editor_globals::set_got_int(false);
-        reovim_base::editor_globals::set_did_throw(false);
-        reovim_base::editor_globals::set_need_rethrow(false);
-        reovim_base::editor_globals::set_did_emsg(0);
-        reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() + 1);
-    }
+pub(crate) fn try_enter() -> TryState {
+    use reovim_base::editor_globals as globals;
+    let state = TryState {
+        exception: crate::ex_eval::replace_current_exception(None),
+        messages: Collecting::start(),
+        interrupted: globals::take_got_int(),
+        throwing: globals::did_throw(),
+        rethrow: globals::need_rethrow(),
+        emsg: globals::take_did_emsg(),
+    };
+    globals::set_did_throw(false);
+    globals::set_need_rethrow(false);
+    globals::set_trylevel(globals::trylevel() + 1);
+    state
 }
-pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
-    // SAFETY: Exception/message editor globals are live on the main thread and `s` was populated by `try_enter`.
-    unsafe {
-        assert!(reovim_base::editor_globals::trylevel() > 0);
-        reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() - 1);
-        reovim_base::editor_globals::set_did_emsg(0);
-        reovim_base::editor_globals::set_force_abort(false);
-        if reovim_base::editor_globals::got_int() {
-            if reovim_base::editor_globals::did_throw() {
-                crate::ex_eval::lifecycle::reovim_discard_current_exception();
-            }
-            set_error(err, 0, b"Keyboard interrupt");
-            reovim_base::editor_globals::set_got_int(false);
-        } else if !(*helpers_hf::messages()).is_null() && !(*(*helpers_hf::messages())).is_null() {
-            let mut release = false;
-            let p = crate::ex_eval::lifecycle::reovim_get_exception_string(
-                *(*helpers_hf::messages()),
-                1,
-                ptr::null(),
-                &mut release,
-            );
-            set_error(err, 0, bytes(p));
-            crate::ex_eval::reovim_free_global_msglist();
-            if release {
-                allocation::reovim_xfree(p.cast());
-            }
-        } else if reovim_base::editor_globals::did_throw()
-            || reovim_base::editor_globals::need_rethrow()
-        {
-            let ex = &*crate::ex_eval::current_exception();
-            let name = if ex.throw_name.is_null() {
-                b"".as_slice()
-            } else {
-                bytes(ex.throw_name)
-            };
-            let value = if ex.value.is_null() {
-                b"".as_slice()
-            } else {
-                bytes(ex.value)
-            };
-            let out = format_exception_error(name, ex.throw_line, value);
-            set_error(err, 0, &out);
-            crate::ex_eval::lifecycle::reovim_discard_current_exception();
+pub(crate) fn try_leave(state: TryState, err: &mut Error) {
+    use crate::ex_eval::{
+        current_exception, lifecycle::reovim_discard_current_exception, messages,
+        set_current_exception,
+    };
+    use reovim_base::editor_globals as globals;
+    assert!(globals::trylevel() > 0);
+    globals::set_trylevel(globals::trylevel() - 1);
+    globals::set_did_emsg(0);
+    globals::set_force_abort(false);
+    if globals::got_int() {
+        if globals::did_throw() {
+            reovim_discard_current_exception();
         }
-        *helpers_hf::messages() = s.messages;
-        crate::ex_eval::set_current_exception(s.exception);
-        reovim_base::editor_globals::set_got_int(s.interrupted != 0);
-        reovim_base::editor_globals::set_did_throw(s.throwing);
-        reovim_base::editor_globals::set_need_rethrow(s.rethrow != 0);
-        reovim_base::editor_globals::set_did_emsg(s.emsg);
+        set_error(err, 0, b"Keyboard interrupt");
+        globals::set_got_int(false);
+    } else if let Some(errors) = messages::take() {
+        set_error(err, 0, errors.exception_text(None).to_bytes());
+    } else if globals::did_throw() || globals::need_rethrow() {
+        if let Some(exception) = current_exception() {
+            let (name, line) = exception.place();
+            let text = exception.text().to_bytes();
+            set_error(err, 0, &format_exception_error(name.to_bytes(), line, text));
+        }
+        reovim_discard_current_exception();
     }
+    drop(state.messages);
+    set_current_exception(state.exception);
+    globals::set_got_int(state.interrupted);
+    globals::set_did_throw(state.throwing);
+    globals::set_need_rethrow(state.rethrow);
+    globals::set_did_emsg(state.emsg);
 }
 pub fn find_buffer(handle: i32) -> *mut c_void {
     buffer_store::by_handle(handle).map_or(ptr::null_mut(), |buf| buf.as_ptr())
@@ -1263,18 +1219,6 @@ mod tests {
         let metadata = super::unpack_metadata();
         assert_eq!(metadata.object.kind, 6);
         assert!(!metadata._memory.is_empty());
-    }
-
-    #[test]
-    fn try_state_default_is_zeroed() {
-        let state = super::TryState::default();
-        assert!(state.exception.is_null());
-        assert!(state.private_messages.is_null());
-        assert!(state.messages.is_null());
-        assert_eq!(state.interrupted, 0);
-        assert!(!state.throwing);
-        assert_eq!(state.rethrow, 0);
-        assert_eq!(state.emsg, 0);
     }
 
     #[test]

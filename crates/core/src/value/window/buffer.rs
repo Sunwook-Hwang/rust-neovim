@@ -2341,12 +2341,8 @@ pub fn set_curbuf(
 pub fn handle_swap_exists(old_buffer: BufferNumber) {
     use reovim_base::typed_refs::buf;
     let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
-    let mut cleanup = [0usize; 16];
-    let cleanup = cleanup.as_mut_ptr().cast();
-    // SAFETY: Main-thread swap file cleanup on the current buffer.
-    unsafe {
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
-            super::host::cleanup_enter(cleanup);
+            super::host::with_cleanup(&mut || {
             reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
             reovim_base::editor_globals::set_swap_exists_did_quit(true);
             close_buffer(
@@ -2371,17 +2367,16 @@ pub fn handle_swap_exists(old_buffer: BufferNumber) {
                     check_colorcolumn(None, super::host::curwin_live_mut().as_mut());
                 }
             }
-            super::host::cleanup_leave(cleanup);
+            });
         } else if reovim_base::editor_globals::swap_exists_action() == super::SWAP_RECOVER {
-            super::host::cleanup_enter(cleanup);
+            super::host::with_cleanup(&mut || {
             reovim_base::editor_globals::set_msg_scroll(1);
             eval_retired::reovim_buffer_recover();
             crate::message::msg_puts_bytes(b"\n");
             reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             do_modelines(0);
-            super::host::cleanup_leave(cleanup);
+            });
         }
-    }
     reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
 }
 pub fn reovim_goto_buffer(
@@ -2418,16 +2413,11 @@ pub fn reovim_goto_buffer(
     if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT
         && split
     {
-        let mut cleanup = [0usize; 16];
-        let cleanup = cleanup.as_mut_ptr().cast();
-        // SAFETY: `cleanup` is valid stack `cleanup_T` storage on the editor main thread.
-        unsafe {
-            super::host::cleanup_enter(cleanup);
+        super::host::with_cleanup(&mut || {
             win_close(super::host::curwin_live(), true, false);
             reovim_base::editor_globals::set_swap_exists_action(previous_action);
             reovim_base::editor_globals::set_swap_exists_did_quit(true);
-            super::host::cleanup_leave(cleanup);
-        }
+        });
     } else {
         handle_swap_exists(reference);
     }
@@ -3469,13 +3459,12 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
                 if reovim_base::editor_globals::swap_exists_action()
                     == crate::value::window::SWAP_QUIT
                 {
-                    let mut cleanup = [0usize; 16];
-                    super::host::cleanup_enter(cleanup.as_mut_ptr().cast());
-                    win_close(super::host::curwin_live(), true, false);
-                    open_windows -= 1;
-                    reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
-                    reovim_base::editor_globals::set_swap_exists_did_quit(true);
-                    super::host::cleanup_leave(cleanup.as_mut_ptr().cast());
+                    super::host::with_cleanup(&mut || {
+                        win_close(super::host::curwin_live(), true, false);
+                        open_windows -= 1;
+                        reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
+                        reovim_base::editor_globals::set_swap_exists_did_quit(true);
+                    });
                 } else {
                     handle_swap_exists(reovim_base::buffer_store::BufferNumber::NONE);
                 }

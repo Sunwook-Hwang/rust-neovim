@@ -24,8 +24,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
-    pub fn reovim_upcall_l4e_enter_cleanup(a: V);
-    pub fn reovim_upcall_l4e_leave_cleanup(a: V);
     pub fn reovim_upcall_l4e_put_eol(a: V) -> N;
     pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
     pub safe fn reovim_upcall_l4e_profile_dump();
@@ -261,6 +259,9 @@ unsafe extern "Rust" {
     ) -> Option<std::ffi::CString>;
     /// Adds `text` to the messages that `:redir =>` puts into a variable.
     pub safe fn reovim_upcall_l4e_p_var_redir_str(text: &[u8]);
+    /// Runs `call`, which cleans up after a command, without the error, interrupt or exception that
+    /// may be on its way; that goes on afterwards unless `call` raised its own.
+    pub safe fn reovim_upcall_l4e_with_cleanup(call: &mut dyn FnMut());
     /// Whether the error `message` becomes an exception, or is dropped when `ignore` is set after it.
     /// `E_INTERR` is known by its address.
     pub safe fn reovim_upcall_l4e_cause_errthrow(
@@ -643,6 +644,10 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_v_set_text(_: N, _: Option<&[u8]>) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_p_var_redir_str(_: &[u8]) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_with_cleanup(call: &mut dyn FnMut()) {
+        call();
+    }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_cause_errthrow(_: &core::ffi::CStr, _: B, _: B, _: B, _: &mut B) -> B {
         false

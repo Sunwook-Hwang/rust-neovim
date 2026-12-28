@@ -1631,24 +1631,6 @@ pub(super) fn set_reg_var(register: i32) {
         }
     });
 }
-
-/// Pure Safe Rust reader/replacer for a runtime-owned `STRING` `Value` slot.
-#[inline]
-fn swap_string_value_slot(value: &mut Value, old: *mut u8) -> *mut u8 {
-    if old.is_null() {
-        TypvalRef::from_ref(value)
-            .as_str_ptr()
-            .map_or(ptr::null_mut(), <*const u8>::cast_mut)
-    } else {
-        ValueMut::from_value(value).set_owned_string(old);
-        ptr::null_mut()
-    }
-}
-
-#[inline]
-fn swap_vim_var_string(slot: VimVarSlot, old: *mut u8) -> *mut u8 {
-    with_vim_var(slot, |value| swap_string_value_slot(value, old))
-}
 fn set_vcount(count: i64, count1: i64, previous: bool) {
     if previous {
         let cur = vars::vim_var_number(VimVarSlot::Count as i32);
@@ -2091,16 +2073,6 @@ pub unsafe fn reovim_do_unlet(name: *const u8, _len: usize, force: bool) -> i32 
 }
 pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
     set_reg_var(register);
-}
-/// # Safety
-/// Caller upholds `reovim_v_exception` contract.
-pub unsafe extern "C-unwind" fn reovim_v_exception(old: *mut u8) -> *mut u8 {
-    swap_vim_var_string(VimVarSlot::Exception, old)
-}
-/// # Safety
-/// Caller upholds `reovim_v_throwpoint` contract.
-pub unsafe extern "C-unwind" fn reovim_v_throwpoint(old: *mut u8) -> *mut u8 {
-    swap_vim_var_string(VimVarSlot::Throwpoint, old)
 }
 pub extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
     set_vcount(count, count1, previous);
@@ -2649,9 +2621,8 @@ mod fold_option_index_tests {
     }
 
     #[test]
-    fn swap_string_value_slot_and_let_string_op_match_vim_rules() {
+    fn let_string_op_matches_vim_rules() {
         use super::LetStringOp;
-        use crate::value::{STRING, TypedPayload, Value};
 
         assert_eq!(
             super::parse_let_string_op_bytes(None),
@@ -2668,27 +2639,5 @@ mod fold_option_index_tests {
         for op in [b"+".as_slice(), b"-", b"*", b"/", b"%"] {
             assert_eq!(super::parse_let_string_op_bytes(Some(op)), Err(()));
         }
-
-        let mut initial = *b"err1\0";
-        let mut next = *b"err2\0";
-        let mut slot = Value::new(TypedPayload::Text(initial.as_mut_ptr()));
-        assert_eq!(
-            super::swap_string_value_slot(&mut slot, core::ptr::null_mut()),
-            initial.as_mut_ptr()
-        );
-        assert_eq!(
-            super::swap_string_value_slot(&mut slot, next.as_mut_ptr()),
-            core::ptr::null_mut()
-        );
-        assert_eq!(
-            super::swap_string_value_slot(&mut slot, core::ptr::null_mut()),
-            next.as_mut_ptr()
-        );
-
-        let mut null_slot = Value::new(TypedPayload::Text(core::ptr::null_mut()));
-        assert_eq!(
-            super::swap_string_value_slot(&mut null_slot, core::ptr::null_mut()),
-            core::ptr::null_mut()
-        );
     }
 }

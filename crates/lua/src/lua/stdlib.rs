@@ -34,14 +34,6 @@ fn modifier_flags() -> [i32; 11] {
     retired::MODIFIER_FLAGS
 }
 #[inline(always)]
-fn try_enter() -> unsafe extern "C-unwind" fn(*mut c_void) {
-    retired::reovim_api_indirect_reovim_std_try_enter
-}
-#[inline(always)]
-fn try_leave() -> unsafe extern "C-unwind" fn(*mut c_void, *mut ApiError) {
-    retired::reovim_api_indirect_reovim_std_try_leave
-}
-#[inline(always)]
 fn internal_functions() -> [(
     &'static core::ffi::CStr,
     unsafe extern "C-unwind" fn(*mut State) -> i32,
@@ -668,8 +660,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let mut tried = ScopeStorage([0u8; 512]);
-    (try_enter())(tried.0.as_mut_ptr().cast());
+    let (status, results) = crate::api::helpers::with_errors_caught(&mut error, || {
     let mut context = crate::value::abi_types::AutoCommandSave::default();
     let live_buffer = reovim_base::typed_refs::LiveBuffer::from_raw(buffer);
     let mut status = 0;
@@ -696,7 +687,8 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
             crate::autocmd::context::aucmd_restbuf(&mut context);
         }
     }
-    (try_leave())(tried.0.as_mut_ptr().cast(), &mut error);
+    (status, results)
+    });
     crate::command::ex_docmd_retired::undo_cmdmod(&mut *command_modifiers().cast());
     ptr::copy_nonoverlapping(
         saved.0.as_ptr().cast::<u8>(),

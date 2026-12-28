@@ -88,8 +88,7 @@ macro_rules! rfr {
 }
 cfr!(reovim_upcall_l4e_should_abort, (N) -> B);
 rfr!(reovim_upcall_l4e_cause_errthrow, (&core::ffi::CStr, B, B, B, &mut B) -> B);
-cfr!(reovim_upcall_l4e_enter_cleanup, (V));
-cfr!(reovim_upcall_l4e_leave_cleanup, (V));
+rfr!(reovim_upcall_l4e_with_cleanup, (&mut dyn FnMut()));
 cfr!(reovim_upcall_l4e_profile_dump, ());
 cfr!(reovim_upcall_l4e_time_finish, ());
 cfr!(reovim_upcall_l4e_profile_passed_limit, (u64) -> B);

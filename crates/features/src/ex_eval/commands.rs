@@ -281,8 +281,7 @@ pub fn reovim_ex_throw(command: &mut ExCommand<'_>) {
         return;
     }
     let text = reovim_upcall_l4e_x_eval_string(command);
-    let thrown = !text.is_null() && throw_text(text);
-    if thrown {
+    if text.is_some_and(throw_text) {
         reovim_do_throw(command.conditionals());
     }
 }

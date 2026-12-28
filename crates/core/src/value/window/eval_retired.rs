@@ -486,10 +486,7 @@ pub use crate::upcalls_l5_input::{
     reovim_upcall_l5i_nm_end_visual_mode as end_visual_mode,
     reovim_upcall_l5i_nm_reset_visual_and_resel as reset_VIsual_and_resel,
 };
-pub(crate) use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window as reovim_api_indirect_reovim_window_find_api_window,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter as reovim_api_indirect_reovim_window_try_enter,
-};
+pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window as reovim_api_indirect_reovim_window_find_api_window;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
 pub use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
@@ -503,8 +500,6 @@ pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float as reovim_api_indirect_reovim_window_find_for_float,
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer as reovim_api_indirect_reovim_window_find_preview_buffer,
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error as reovim_api_indirect_reovim_window_float_error,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error as reovim_api_indirect_reovim_window_switch_error,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave as reovim_api_indirect_reovim_window_try_leave,
 };
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
 pub extern "C" fn terminal_running(a0: *const c_void) -> bool {

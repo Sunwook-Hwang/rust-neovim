@@ -108,10 +108,8 @@ pub(super) unsafe fn reovim_do_one_cmd(
     let known = usize::try_from(e.cmdidx)
         .ok()
         .filter(|_| e.cmdidx != super::lookup::count());
-    let name = known.map_or(ptr::null(), |at| {
-        super::lookup::commands()[at].name.as_ptr()
-    });
-    reovim_do_errthrow(Some(e.conditionals()), name.cast());
+    let name = known.map(|at| super::lookup::commands()[at].name);
+    reovim_do_errthrow(Some(e.conditionals()), name);
     if let Some(mut mods) = restore_modifiers(saved_mods) {
         reovim_undo_cmdmod(&mut mods);
     }

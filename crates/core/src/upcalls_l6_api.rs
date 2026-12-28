@@ -26,6 +26,9 @@ type T = *mut Value;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Runs `call`; the errors and exceptions in it become `error`, and what was thrown or pending
+    /// before is so again afterwards.
+    pub safe fn reovim_upcall_l6a_try_call(error: &mut Error, call: &mut dyn FnMut());
     /// Calls the function `id` of `engine` with `args`.
     pub safe fn reovim_upcall_l6a_call_script_ref(
         engine: ScriptEngine,
@@ -122,8 +125,6 @@ unsafe extern "C-unwind" {
         arena: A,
         error: E,
     );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(state: V);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(state: V, error: E);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
         keys: *const u8,
         flags: *const u8,
@@ -195,9 +196,6 @@ unsafe extern "C-unwind" {
         error: E,
     ) -> V;
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(error: E, last: bool);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error(error: E, handle: i32);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter(state: V);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(state: V, error: E);
     pub fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
     pub safe fn reovim_upcall_l6a_remote_ui_wait_for_attach();
     pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(value: *mut u8, e: E) -> bool;
@@ -212,6 +210,10 @@ pub use rust_test_stubs::*;
 mod rust_test_stubs {
     use super::*;
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_try_call(_: &mut Error, call: &mut dyn FnMut()) {
+        call();
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_echo_progress(
         _: &[u8],
@@ -310,8 +312,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(u64, E, bool);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(V);
         reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(String, A, E);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(V);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(V, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(E, i32, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);

@@ -562,7 +562,7 @@ pub fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
         win_set_buf(
             Some(live_win.as_ref()),
             Some(live_buf.as_ref()),
-            Some(&mut error),
+            &mut error,
         );
         if error.kind != super::ERROR_NONE {
             return handle_error_and_cleanup(Some(live_win), &mut error);

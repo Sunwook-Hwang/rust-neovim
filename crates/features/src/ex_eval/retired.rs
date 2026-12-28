@@ -7,19 +7,14 @@ use crate::value::owned::OwnedList;
 use crate::value::{TypedPayload, Value};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-pub use super::cleanup::{
-    reovim_do_throw as c_do_throw, reovim_enter_cleanup as c_enter_cleanup,
-    reovim_leave_cleanup as c_leave_cleanup,
-};
+pub use super::cleanup::reovim_do_throw as c_do_throw;
 pub use super::lifecycle::reovim_discard_current_exception as c_discard_current_exception;
 use super::{
-    Message,
     commands::{
         reovim_ex_break, reovim_ex_continue, reovim_ex_else, reovim_ex_endfunction,
         reovim_ex_endif, reovim_ex_endwhile, reovim_ex_eval, reovim_ex_if, reovim_ex_throw,
         reovim_ex_try, reovim_ex_while,
     },
-    lifecycle::Exception,
     try_commands::{reovim_ex_catch, reovim_ex_endtry, reovim_ex_finally},
 };
 pub use super::{
@@ -61,13 +56,9 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as fin
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as reovim_exception_handle_throw;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as reovim_pending_return_command;
 
-/// Where the script is now: its name, which the caller frees and which is null outside of one, and
-/// the line.
-pub(super) fn source_place() -> (*mut u8, i32) {
+/// Where the script is now: its name, `None` outside of one, and the line.
+pub(super) fn source_place() -> (Option<std::ffi::CString>, i32) {
     let name = estack_sfile(crate::value::execution_stack::SourceName::Here);
-    let name = name.map_or(core::ptr::null_mut(), |name| {
-        reovim_base::line_source::SourceLine::copy_of(name.to_bytes()).into_raw()
-    });
     (name, crate::value::execution_stack::line())
 }
 
@@ -110,7 +101,6 @@ pub(super) fn exception_text(kind: i32) -> &'static core::ffi::CStr {
         1 => c"Exception finished: %s",
         2 => c"Exception discarded: %s",
         5 => c"E608: Cannot :throw exceptions with 'Vim' prefix",
-        6 => c"E41: Out of memory!",
         7 => c"Exception caught: %s",
         8 => c"%s made pending",
         9 => c"%s resumed",
@@ -120,22 +110,6 @@ pub(super) fn exception_text(kind: i32) -> &'static core::ffi::CStr {
         13 => c"Error",
         _ => c"Interrupt",
     }
-}
-
-use crate::message::reovim_verbose_enter as reovim_exception_verbose_enter;
-
-use crate::message::reovim_verbose_leave as reovim_exception_verbose_leave;
-
-extern "C" fn reovim_exception_interrupt_throws() -> bool {
-    true
-}
-
-extern "C" fn reovim_pending_interrupt() -> *const u8 {
-    reovim_base::errors::E_INTERR.as_ptr().cast()
-}
-
-extern "C" fn reovim_pending_errors_throw() -> bool {
-    true
 }
 
 pub(super) fn reovim_ex_command_debug(e: &mut ExCommand<'_>) -> bool {
@@ -225,55 +199,11 @@ pub mod exc {
     pub(crate) fn set_cause_abort(val: bool) {
         super::CAUSE_ABORT.store(val, super::Ordering::Relaxed);
     }
-    #[inline(always)]
-    pub fn messages() -> *mut *mut *mut Message {
-        crate::startup::globals_retired::msg_list
-            .get()
-            .cast::<*mut *mut Message>()
-    }
 }
 
 pub mod life {
-    use super::*;
-    #[inline(always)]
-    pub fn caught() -> *mut *mut Exception {
-        crate::startup::globals_retired::caught_stack
-            .get()
-            .cast::<*mut Exception>()
-    }
     pub(crate) use super::set_exception_text as set_text;
-    #[inline(always)]
-    pub(crate) fn verbose_enter() -> unsafe extern "C-unwind" fn() {
-        reovim_exception_verbose_enter
-    }
-    #[inline(always)]
-    pub(crate) fn verbose_leave() -> unsafe extern "C-unwind" fn() {
-        reovim_exception_verbose_leave
-    }
-    #[inline(always)]
-    pub(crate) fn interrupt_throws() -> extern "C" fn() -> bool {
-        reovim_exception_interrupt_throws
-    }
-}
-
-pub mod pend {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn interrupt_message() -> extern "C" fn() -> *const u8 {
-        reovim_pending_interrupt
-    }
-    #[inline(always)]
-    pub(crate) fn errors_throw() -> extern "C" fn() -> bool {
-        reovim_pending_errors_throw
-    }
-}
-
-pub mod clean {
-    use super::*;
-    #[inline(always)]
-    pub(crate) fn policy_checks() -> u8 {
-        0
-    }
 }
 
 // Exported C entry points of the retired `ex_eval.c`.

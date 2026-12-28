@@ -696,18 +696,18 @@ pub fn command_condition(command: &mut ExCommand<'_>, skip: bool) -> Option<bool
     }
 }
 /// The argument of `command` as an owned string, NULL when the command is skipped or it failed.
-pub fn command_string(command: &mut ExCommand<'_>) -> *mut u8 {
+pub fn command_string(command: &mut ExCommand<'_>) -> Option<std::ffi::CString> {
     let skip = command.skip != 0;
     let _emsg_skip = EmsgSkipGuard::enter(skip);
     let mut ret = empty_value();
     if !eval_argument(&EvaluatorFrame::new(), command, 0, &mut ret) || skip {
-        return ptr::null_mut();
+        return None;
     }
     let mut buf = [0u8; 65];
     let text = safe_tv::get_string_buf(&ret, &mut buf).unwrap_or(c"");
-    let string = duplicate_bytes(text.to_bytes());
+    let string = text.to_owned();
     safe_tv::clear_val(&mut ret);
-    string
+    Some(string)
 }
 /// Whether `value`, which is released, is true; `None` after an error.
 fn take_condition(mut value: Value) -> Option<bool> {

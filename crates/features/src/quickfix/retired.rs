@@ -25,7 +25,7 @@ use crate::{
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::{
         Callback, TypedPayload, Value,
-        abi_types::{AutoCommandSave, EvalFuncData, ExCleanup, Exarg},
+        abi_types::{AutoCommandSave, EvalFuncData, Exarg},
     },
 };
 use core::{
@@ -311,14 +311,6 @@ pub(super) const fn empty_callback() -> Callback {
 #[inline]
 pub(super) const fn empty_value() -> Value {
     Value::new(TypedPayload::Unknown)
-}
-
-#[inline]
-pub(super) const fn empty_ex_cleanup() -> ExCleanup {
-    ExCleanup {
-        pending: 0,
-        exception: ptr::null_mut(),
-    }
 }
 
 // Static callback shims matching the retired `quickfix.c` helpers.

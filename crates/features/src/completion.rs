@@ -3556,12 +3556,12 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
         command_line::with_current(|line| line.level.get()).unwrap_or(0) as i64,
     );
     event.set_keys_readonly();
-    let mut try_state = [0usize; 16];
-    crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
-    let name = CStr::from_bytes_until_nul(&name).ok();
+    let mut event = Some(event);
+    crate::upcalls_l6_api::reovim_upcall_l6a_try_call(&mut error, &mut || {
+        let name = CStr::from_bytes_until_nul(&name).ok();
         crate::autocmd::fire(crate::autocmd::AutoEvent::current(crate::options::COMMAND_CHANGED_EVENT).named(name).file(name));
-    drop(event);
-    crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(),&mut error);
+        drop(event.take());
+    });
     if error.kind != -1 {
         if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::message::reovim_msg_putchar(b'\n' as i32); }
         reovim_base::editor_globals::set_msg_scroll(1);
@@ -4112,11 +4112,11 @@ safe_export!(reovim_cmdpreview_open_win, (buffer:*mut c_void) -> *mut c_void, {
     if crate::value::window::reovim_win_split(reovim_base::option_values::CMDWINHEIGHT.get() as i32,crate::value::window::SPLIT_BOTTOM)==0 { return ptr::null_mut(); }
     let preview = curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-    let mut tried=[0usize; 16];
-    crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
     let buf_num = LiveBuffer::find(buffer).map_or(0, LiveBuffer::number);
-    let result=crate::value::window::reovim_do_buffer_ext(crate::options::CMDPREVIEW_GOTO_BUFFER,crate::options::CMDPREVIEW_FIRST_BUFFER,1,buf_num,0);
-    crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
+    let mut result=0;
+    crate::upcalls_l6_api::reovim_upcall_l6a_try_call(&mut error, &mut || {
+        result=crate::value::window::reovim_do_buffer_ext(crate::options::CMDPREVIEW_GOTO_BUFFER,crate::options::CMDPREVIEW_FIRST_BUFFER,1,buf_num,0);
+    });
     if error.kind!= -1 || result==0 { crate::options::host::command_clear_error(&mut error);return ptr::null_mut(); }
     if let Some(mut current) = curwin_live_mut() {
         current.write(win::CURSORLINE, 0);
@@ -4327,10 +4327,10 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     if *namespace==0 { *namespace=crate::options::host::cmdpreview_create_namespace(crate::decoration::ApiString{data:ptr::null_mut(),size:0}) as i32; }
     reovim_base::live_state::set_command_preview(true);
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-    let mut tried=[0usize; 16];
-    crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
-    let mut preview=crate::options::retired::execute_cmd((&raw mut command).cast(),parsed,true);
-    crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
+    let mut preview=0;
+    crate::upcalls_l6_api::reovim_upcall_l6a_try_call(&mut error, &mut || {
+        preview=crate::options::retired::execute_cmd((&raw mut command).cast(),parsed,true);
+    });
     if error.kind!= -1 { crate::options::host::command_clear_error(&mut error);preview=0; }
     if split && preview==2 {
         window=reovim_cmdpreview_open_win(buffer);
@@ -4544,13 +4544,13 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
         let mut callback=line.highlight_callback.as_ptr();
         if !(*callback).is_none() { assert!(line.from_input.get()); }
         else if line.first.get()==58 {
-            let mut tried=[0usize; 16];
-            crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
             error_kind=8;
-            let found=crate::options::host::cmdline_color_global_dictionary().ptr().as_mut().map_or(Some(Callback::None),|dictionary| dictionary.callback(b"Nvim_color_cmdline"));
+            let mut found=None;
+            crate::upcalls_l6_api::reovim_upcall_l6a_try_call(&mut error, &mut || {
+                found=crate::options::host::cmdline_color_global_dictionary().ptr().as_mut().map_or(Some(Callback::None),|dictionary| dictionary.callback(b"Nvim_color_cmdline"));
+            });
             let ok=found.is_some();
             global=found.unwrap_or_default();
-            crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
             callback=&raw mut global;
             if error.kind!= -1 || !ok { failed=true;break 'work; }
         } else if line.first.get()==61 { chunks=reovim_color_expr_cmdline(line); }
@@ -4562,12 +4562,12 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
             arg.set_owned_string(crate::allocation::xmemdupz(text.cast(), length as usize));
         }
         *crate::completion::ex_getln_retired::c_reovim_cmdline_color_interrupted()=false;
-        let mut tried=[0usize; 16];
-        crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
         error_kind=7;
+        let mut ok=false;
+        crate::upcalls_l6_api::reovim_upcall_l6a_try_call(&mut error, &mut || {
         let column = reovim_base::editor_globals::msg_col();
         reovim_base::editor_globals::add_msg_silent(1);
-        let ok = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+        ok = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
             &*callback,
             &mut [arg, crate::value::Value::unknown()],
             &mut value,
@@ -4575,7 +4575,7 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
         reovim_base::editor_globals::add_msg_silent(-1);
         reovim_base::editor_globals::set_msg_col(column);
         if reovim_base::editor_globals::got_int() { *crate::completion::ex_getln_retired::c_reovim_cmdline_color_interrupted()=true; }
-        crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
+        });
         if error.kind!= -1 || !ok { failed=true;break 'work; }
         let value_ref = TypvalRef::from_ref(&value);
         if value_ref.kind() != TypvalKind::List { command_color_error(0,0,0,0,0,0, crate::message::FormatArg::Null);failed=true;break 'work; }
@@ -5616,7 +5616,7 @@ fn command_prompt_event(
     event: i32,
     name: &[u8; 2],
     leaving: bool,
-    error: *mut crate::decoration::ApiError,
+    error: &mut crate::decoration::ApiError,
 ) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
@@ -5628,17 +5628,19 @@ fn command_prompt_event(
             v_event.add_bool(b"abort", state_load::<bool>(state, 18));
             crate::options::host::cmdline_set_variable_character(state_load(state, 3));
         }
-        let mut try_state = [0usize; 16];
-        crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
-        let name = CStr::from_bytes_until_nul(name).ok();
-        crate::autocmd::fire(
-            crate::autocmd::AutoEvent::current(event)
-                .named(name)
-                .file(name),
-        );
-        // An event that is not left is over here; `abort` is read before the other one is.
-        let v_event = leaving.then_some(v_event);
-        crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(), error);
+        let mut v_event = Some(v_event);
+        crate::upcalls_l6_api::reovim_upcall_l6a_try_call(error, &mut || {
+            let name = CStr::from_bytes_until_nul(name).ok();
+            crate::autocmd::fire(
+                crate::autocmd::AutoEvent::current(event)
+                    .named(name)
+                    .file(name),
+            );
+            // An event that is not left is over here; `abort` is read before the other one is.
+            if !leaving {
+                v_event = None;
+            }
+        });
         if v_event.is_some_and(|event| event.number(b"abort").unwrap_or(0) != 0) {
             *state_field::<bool>(state, 18) = true;
         }

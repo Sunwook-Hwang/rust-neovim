@@ -102,7 +102,8 @@ struct ExecCaptureGuard<'a> {
     redirect: bool,
     column: i32,
     context: crate::value::abi_types::ScriptContext,
-    state: &'a helpers::TryState,
+    /// Until the end.
+    state: Option<helpers::TryState>,
     err: &'a mut Error,
     result: &'a mut ApiOwned<String>,
     completed: bool,
@@ -112,7 +113,7 @@ impl<'a> ExecCaptureGuard<'a> {
     fn enter(
         id: u64,
         output: bool,
-        state: &'a helpers::TryState,
+        state: helpers::TryState,
         err: &'a mut Error,
         result: &'a mut ApiOwned<String>,
     ) -> Self {
@@ -132,7 +133,7 @@ impl<'a> ExecCaptureGuard<'a> {
             redirect,
             column,
             context,
-            state,
+            state: Some(state),
             err,
             result,
             completed: false,
@@ -149,7 +150,9 @@ impl Drop for ExecCaptureGuard<'_> {
             capture.finish()
         });
         reovim_base::editor_globals::CURRENT_SCRIPT.set(self.context);
-        end(self.state, self.err);
+        if let Some(state) = self.state.take() {
+            end(state, self.err);
+        }
         if let Some(text) = text.filter(|text| text.len() > 1)
             && self.completed
             && self.err.kind == -1
@@ -171,11 +174,10 @@ pub(crate) fn run_for_output(command: &CStr, e: &mut Error) -> ApiOwned<String> 
     exec_impl(id, src, &ExecOptions { output: true }, e)
 }
 pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<String> {
-    let mut state = helpers::TryState::default();
-    begin(&mut state);
+    let state = begin();
     let mut result = ApiOwned::default();
     {
-        let mut guard = ExecCaptureGuard::enter(id, o.output, &state, e, &mut result);
+        let mut guard = ExecCaptureGuard::enter(id, o.output, state, e, &mut result);
         // SAFETY: `src.data` is null for an empty text, or ends in a NUL.
         let text = unsafe { (!src.data.is_null()).then(|| CStr::from_ptr(src.data.cast())) };
         source_text(text.unwrap_or_default(), c"nvim_exec2()");
@@ -193,8 +195,7 @@ fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<Dict> 
 }
 
 pub(crate) fn command(cmd: String, e: &mut Error) {
-    let mut s = helpers::TryState::default();
-    begin(&mut s);
+    let s = begin();
     let text = if cmd.data.is_null() {
         c""
     } else {
@@ -202,7 +203,7 @@ pub(crate) fn command(cmd: String, e: &mut Error) {
         unsafe { core::ffi::CStr::from_ptr(cmd.data.cast()) }
     };
     crate::command::services::run_command(text);
-    end(&s, e);
+    end(s, e);
 }
 
 const EVAL_ERROR_PREFIX: &[u8] = b"Failed to evaluate expression: '";
@@ -247,8 +248,7 @@ impl Drop for OwnedValue {
 /// Evaluates the expression `expr` into an owned `Value` via `reovim_eval0`.
 fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Option<OwnedValue> {
     let mut owned = OwnedValue::new(true);
-    let mut s = helpers::TryState::default();
-    begin(&mut s);
+    let s = begin();
     // SAFETY: an API string is NUL-terminated and `EVALARG_EVALUATE` is live on the main editor thread.
     let ok = unsafe {
         evaluator::reovim_eval0(
@@ -260,7 +260,7 @@ fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Optio
                 .cast::<EvalArg>(),
         )
     };
-    end(&s, e);
+    end(s, e);
     if e.kind != -1 {
         return None;
     }
@@ -343,8 +343,7 @@ fn call(
         selfdict: selfdict.and_then(|value| value.share_dict()),
         ..evaluator::FuncExec::at_line(cursor_line())
     };
-    let mut s = helpers::TryState::default();
-    begin(&mut s);
+    let s = begin();
     evaluator::userfunc::call_func(
         helpers::string_bytes(name),
         &mut values.values,
@@ -352,7 +351,7 @@ fn call(
         &mut out.value,
         &mut execution,
     );
-    end(&s, e);
+    end(s, e);
     if e.kind == -1 {
         converter::vim_to_object(&mut out.value, a, false)
     } else {
