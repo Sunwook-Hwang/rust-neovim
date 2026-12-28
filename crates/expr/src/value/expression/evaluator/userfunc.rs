@@ -35,10 +35,9 @@ mod frames;
 mod vm;
 use frames::{InsteadOfCurrent, has_current_call, scope_around, with_current_call};
 pub use frames::{
-    current_call, mark_kept_calls, mark_running_calls, reovim_user_free_unref_funccal,
-    reovim_user_get_funccal_args_dict, reovim_user_get_funccal_local_dict,
-    reovim_user_restore_funccal, reovim_user_save_funccal, set_current_call,
-    set_ref_in_func_scoped,
+    args_in_view, current_call, locals_in_view, mark_kept_calls, mark_running_calls,
+    reovim_user_free_unref_funccal, reovim_user_restore_funccal, reovim_user_save_funccal,
+    set_current_call, set_ref_in_func_scoped,
 };
 
 // The flags of nvim end at FC_LUAREF (0x800); `FC_NATIVE_REF` is for the other script engine.
@@ -819,7 +818,7 @@ pub(super) fn find_in_closures(name: &[u8], autoload: bool) -> Option<(ScopeDict
     loop {
         set_current_call(Some(around.clone()));
         if let Some(place) = scope_of(name).filter(|(_, key)| !key.is_empty())
-            && let Some(variable) = find_in_scope(name, place, autoload)
+            && let Some(variable) = find_in_scope(name, &place, autoload)
         {
             return Some((place.0, variable));
         }

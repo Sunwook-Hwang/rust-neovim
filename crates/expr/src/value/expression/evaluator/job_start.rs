@@ -318,7 +318,11 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             };
             let prev_locked = buf_mut.read(buf::LOCKED);
             buf_mut.write(buf::LOCKED, prev_locked.wrapping_add(1));
-            let vars_dict = buf_mut.read(buf::VARS).cast::<Dict>();
+            // It stays while the watchers of the two variables run.
+            let variables = crate::value::window::scope_vars::of_buffer(buf_mut.as_ref());
+            let vars_dict = variables
+                .as_ref()
+                .map_or(ptr::null_mut(), OwnedDict::as_ptr);
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
                 crate::value::DictHandle::new(vars_dict),
                 c"terminal_job_id".as_ptr().cast(),

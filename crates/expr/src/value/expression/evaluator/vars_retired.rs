@@ -45,11 +45,16 @@ const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {
     VimVar { name, kind, flags }
 }
 
+fn new_editor_scope(kind: i32) -> ManuallyDrop<OwnedDict> {
+    let dict = Box::leak(Box::new(Dict::empty()));
+    dict.start_scope(kind);
+    ManuallyDrop::new(OwnedDict::share(dict))
+}
+
 thread_local! {
-    static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
-        const { core::cell::UnsafeCell::new(Dict::empty()) };
-    static VIMVARDICT: core::cell::UnsafeCell<Dict> =
-        const { core::cell::UnsafeCell::new(Dict::empty()) };
+    /// `g:` and `v:`. They count as shared for good, so they are never freed.
+    static GLOBALS: ManuallyDrop<OwnedDict> = new_editor_scope(2);
+    static VIM_VARIABLES: ManuallyDrop<OwnedDict> = new_editor_scope(1);
     static REOVIM_VARS_COMPLETION: core::cell::Cell<VarCompletion> =
         core::cell::Cell::new(VarCompletion::default());
     /// The last name that [`prefixed_name`] made.
@@ -325,8 +330,8 @@ pub(super) const EXPR_VARIABLES: [i32; 7] = [16, 17, 18, 19, 20, 21, 35];
 /// 'charconvert', 'diffexpr', 'patchexpr' and 'spellsuggest'.
 pub(super) const EXPR_OPTIONS: [i32; 4] = [36, 72, 215, 288];
 
-/// The `s:` dictionary of the running script, null outside a script.
-pub(in super::super) fn current_script_dict() -> *mut Dict {
+/// The `s:` dictionary of the running script, none outside a script.
+pub(in super::super) fn current_script_dict() -> Option<OwnedDict> {
     script_table::variables(reovim_base::editor_globals::CURRENT_SCRIPT.id())
 }
 
@@ -371,13 +376,23 @@ pub(crate) use crate::search::patterns::retired::entry_set_search_direction as r
 pub mod eval_host_fns {
     use super::*;
 
+    /// `g:`.
+    #[inline(always)]
+    pub fn global_scope() -> OwnedDict {
+        GLOBALS.with(|scope| OwnedDict::clone(scope))
+    }
+    /// `v:`.
+    #[inline(always)]
+    pub fn vim_scope() -> OwnedDict {
+        VIM_VARIABLES.with(|scope| OwnedDict::clone(scope))
+    }
     #[inline(always)]
     pub fn global_dict() -> *mut Dict {
-        GLOBVARDICT.with(core::cell::UnsafeCell::get)
+        GLOBALS.with(|scope| scope.as_ptr())
     }
     #[inline(always)]
     pub fn vim_dict() -> *mut Dict {
-        VIMVARDICT.with(core::cell::UnsafeCell::get)
+        VIM_VARIABLES.with(|scope| scope.as_ptr())
     }
     #[inline(always)]
     pub(crate) fn illvar() -> *const u8 {

@@ -25,10 +25,7 @@ use crate::{
     event_args::ApiValue,
     highlight_group::color_by_name,
     options::{GivenValue, ids::K_OPT_BUFTYPE, set_value},
-    value::{
-        Dict, abi_types::AutoCommandSave, event::EventScope,
-        expression::evaluator::vars::get_globvar_dict, window::host,
-    },
+    value::{Dict, abi_types::AutoCommandSave, event::EventScope, window::host},
 };
 use reovim_base::{
     Position,
@@ -69,9 +66,12 @@ fn config_color(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Color> {
     (rgb != -1).then(|| Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
 }
 fn config_string(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Vec<u8>> {
-    for dict in [buffer.read(buf::VARS).cast::<Dict>(), get_globvar_dict()] {
-        // SAFETY: the variables of a live buffer and the global ones, on the main thread.
-        let Some(found) = unsafe { dict.as_mut() }.and_then(|dict| dict.find_value_mut(key)) else {
+    let scopes = [
+        crate::value::window::scope_vars::of_buffer(buffer),
+        Some(crate::value::expression::evaluator::eval_host::global_scope()),
+    ];
+    for mut dict in scopes.into_iter().flatten() {
+        let Some(found) = dict.find_value_mut(key) else {
             continue;
         };
         let value = OwnedObject::of(found);

@@ -9,7 +9,6 @@ use reovim_base::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef, buf, win,
 };
 pub mod retired;
-pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
 
 /// What to go back to after a function that works on another buffer.
 struct CobState {

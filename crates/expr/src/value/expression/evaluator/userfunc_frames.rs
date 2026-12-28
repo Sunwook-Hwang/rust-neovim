@@ -151,21 +151,21 @@ fn call_in_view() -> Option<CallRef> {
 }
 
 #[inline]
-fn scope_in_view(scope: impl FnOnce(&Call) -> *mut Dict) -> *mut Dict {
+fn scope_in_view(scope: impl FnOnce(&Call) -> OwnedDict) -> Option<OwnedDict> {
     if reovim_base::editor_globals::debug_backtrace_level() > 0 {
-        return call_in_view().map_or(ptr::null_mut(), |call| scope(&call));
+        return call_in_view().map(|call| scope(&call));
     }
-    with_current_call(scope).unwrap_or(ptr::null_mut())
+    with_current_call(scope)
 }
 
-/// `l:`, or null outside of a function.
-pub fn reovim_user_get_funccal_local_dict() -> *mut Dict {
-    scope_in_view(|call| call.locals.as_ptr())
+/// `l:`, none outside of a function.
+pub fn locals_in_view() -> Option<OwnedDict> {
+    scope_in_view(|call| call.locals.clone())
 }
 
-/// `a:`, or null outside of a function.
-pub fn reovim_user_get_funccal_args_dict() -> *mut Dict {
-    scope_in_view(|call| call.args.as_ptr())
+/// `a:`, none outside of a function.
+pub fn args_in_view() -> Option<OwnedDict> {
+    scope_in_view(|call| call.args.clone())
 }
 
 /// The call in which the closure was made that `call` runs.

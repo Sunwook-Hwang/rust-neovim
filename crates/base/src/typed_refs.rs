@@ -346,6 +346,9 @@ impl<T> FieldOffset<WindowTag, T> {
     }
 }
 
+/// The owner of the variables of a buffer or a window, none before it has any and after its end.
+pub type ScopeOwner = Option<std::rc::Rc<Box<dyn core::any::Any>>>;
+
 /// A field that names another record, or none.
 ///
 /// A link is made from a live handle only, and the records it can name (windows, buffers and the
@@ -1750,7 +1753,9 @@ pub mod buf {
     pub const TEXTWIDTH: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUF_TEXTWIDTH);
     pub const UNDO_SYNCED: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_UNDO_SYNCED);
-    pub const VARS: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_VARS);
+    /// The owner of the `b:` variables. Its type is in the core crate.
+    pub const VARS: FieldOffset<BufferTag, super::ScopeOwner> =
+        FieldOffset::new(window::BUFFER_VARS);
     pub const BACKUPCOPY: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_BACKUPCOPY);
     pub const BACKUP_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(oc::BUFFER_BACKUP_FLAGS);
@@ -2379,7 +2384,8 @@ pub mod win {
     pub const HSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HSEP);
     pub const LOCKED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_LOCKED);
     pub const ROW_OFFSET: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ROW_OFFSET);
-    pub const VARS: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_VARS);
+    /// The owner of the `w:` variables. Its type is in the core crate.
+    pub const VARS: FieldOffset<WindowTag, super::ScopeOwner> = FieldOffset::new(window::WIN_VARS);
     pub const VIEWPORT_INVALID: FieldOffset<WindowTag, bool> =
         FieldOffset::new(window::WIN_VIEWPORT_INVALID);
     pub const VSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VSEP);

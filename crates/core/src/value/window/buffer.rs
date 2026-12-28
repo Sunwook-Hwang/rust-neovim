@@ -966,14 +966,16 @@ pub fn buf_set_changedtick(live_buf: Option<reovim_base::typed_refs::LiveBufferM
         let value = b.field_ptr(buf::TICK_VALUE).cast::<Value>();
         let mut old = *value;
         (*value).set_number(tick);
-        let dictionary = b.read(buf::VARS).cast::<Dict>();
-        if let Some(shown) = (*dictionary).find_known_mut(b"changedtick") {
+        let Some(mut dictionary) = scope_vars::of_buffer(b.as_ref()) else {
+            return;
+        };
+        if let Some(shown) = dictionary.find_known_mut(b"changedtick") {
             shown.set_number(tick);
         }
-        if (*dictionary).is_watched() {
+        if dictionary.is_watched() {
             b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
-                crate::value::DictHandle::new(dictionary),
+                crate::value::DictHandle::new(dictionary.as_ptr()),
                 c"changedtick".as_ptr().cast(),
                 value,
                 &mut old,
@@ -1165,8 +1167,9 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
             free_buf_options_live(b, true);
             crate::garray::reovim_ga_clear(b.field_ptr(buf::LANGUAGES).cast());
         }
-        let dictionary = b.read(buf::VARS).cast::<Dict>();
-        (*dictionary).clear_variables(true);
+        if let Some(mut variables) = scope_vars::of_buffer(b.as_ref()) {
+            variables.clear_variables(true);
+        }
         if flags & 2 != 0 {
             super::host::init_changedtick(b.as_ptr());
         }
@@ -1912,16 +1915,15 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
     let Some(mut live_buf) = live_buf else {
         return;
     };
-    // SAFETY: Caller transfers ownership of a live `buf_T` being torn down on the main thread.
-    unsafe {
         reovim_base::buffer_store::unlist_handle(live_buf.read(buf::NUMBER));
         free_buffer_stuff_live(&mut live_buf, 1);
-        let dictionary = live_buf.read(buf::VARS).cast::<Dict>();
-        if (*dictionary).refs > super::DICT_KEEP_THRESHOLD {
+        if let Some(mut variables) = scope_vars::of_buffer(live_buf.as_ref())
+            && variables.is_scope_shared()
+        {
             let tick = Value::new(TypedPayload::Number(live_buf.as_ref().changedtick()));
-            let _ = (*dictionary).add_item(b"changedtick", tick, 0);
+            let _ = variables.add_item(b"changedtick", tick, 0);
         }
-        drop((*dictionary).leave_scope());
+        scope_vars::end_buffer(&mut live_buf);
         eval_retired::reovim_buffer_remove_local_autocommands(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
         live_buf.set_text(buf::PROMPT_TEXT, None);
         crate::option_callbacks::release_buffer(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
@@ -1937,7 +1939,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
                 reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::find(ptr::null_mut()));
             }
         }
-    }
+    
 }
 fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
     use reovim_base::typed_refs::{buf, win};
@@ -2819,9 +2821,7 @@ pub fn buflist_new<'a>(
         if buffer != reovim_base::live_state::current_buffer_ptr() || (reovim_base::live_state::current_buffer_ptr()).is_null() {
             buffer = BufferId::alloc().as_ptr();
             let mut new_buf = LiveBufferMut::find(buffer).expect("allocated buffer");
-            let variables = Dict::alloc_new(0);
-            new_buf.write(buf::VARS, ptr::from_mut(variables).cast());
-            variables.start_scope(1);
+            scope_vars::start_buffer(&mut new_buf);
             super::host::init_changedtick(new_buf.as_ptr());
         }
         let mut live_buf = LiveBufferMut::find(buffer).expect("live buffer");

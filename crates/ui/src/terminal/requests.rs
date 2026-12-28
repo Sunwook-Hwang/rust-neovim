@@ -312,9 +312,8 @@ pub(super) fn reovim_terminal_buf_set_term_title(mut buffer: LiveBufferMut<'_>, 
         message: ptr::null_mut(),
     };
     buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) + 1);
-    // SAFETY: the buffer is locked, so its variables live as long as this block.
-    if let Some(mut variables) = unsafe { Variables::from_raw(buffer.read(buf::VARS).cast()) } {
-        variables.set(&key, obj_string(title), false, None, &mut err);
+    if let Some(dict) = crate::value::window::scope_vars::of_buffer(buffer.as_ref()) {
+        Variables::from(dict).set(&key, obj_string(title), false, None, &mut err);
     }
     buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) - 1);
     clear_error(&mut err);

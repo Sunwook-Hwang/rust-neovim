@@ -99,14 +99,9 @@ pub fn name(id: i32) -> Option<Rc<CStr>> {
     with(id, |script| script.name.clone()).flatten()
 }
 
-/// The `s:` variables of the script `id`, null when there is no such script.
+/// The `s:` variables of the script `id`, none when there is no such script.
 #[inline]
-pub fn variables(id: i32) -> *mut Dict {
-    with(id, |script| script.variables.as_ptr()).unwrap_or(core::ptr::null_mut())
-}
-
-/// A reference to the `s:` variables of the script `id`.
-pub fn shared_variables(id: i32) -> Option<OwnedDict> {
+pub fn variables(id: i32) -> Option<OwnedDict> {
     with(id, |script| script.variables.clone())
 }
 
@@ -168,7 +163,7 @@ mod tests {
         let id = add(None, false);
         assert_eq!((id, count()), (1, 1));
         assert!(name(id).is_none() && find(0).is_none() && find(-1).is_none() && find(2).is_none());
-        assert!(!variables(id).is_null() && variables(2).is_null());
+        assert!(variables(id).is_some() && variables(2).is_none());
         assert!(!is_lua(id) && is_lua(-8));
     }
 

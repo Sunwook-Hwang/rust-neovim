@@ -5,11 +5,10 @@ use super::vars::retired::{
 };
 use super::{eval_host, safe_tv, userfunc};
 use crate::value::owned::OwnedDict;
-use crate::value::window::{host, tab_scope};
+use crate::value::window::{host, scope_vars};
 use crate::value::{Dict, dict_item::DictItem};
-use core::ptr::{self, NonNull};
+use core::ptr::NonNull;
 use reovim_base::hash::hash_bytes;
-use reovim_state::typed_refs::{buf, win};
 
 /// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
 const NAME_WITHOUT_SCOPE: &[u8] = b"version";
@@ -46,20 +45,17 @@ impl VarScope {
     /// The dictionary of this scope; `None` when it has none now, as `l:` outside a function.
     #[inline]
     pub(super) fn dict(self) -> Option<ScopeDict> {
-        ScopeDict::new(match self {
-            Self::Global => eval_host::global_dict(),
-            Self::Vim => eval_host::vim_dict(),
-            Self::Buffer => {
-                host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast())
-            }
-            Self::Window => {
-                host::curwin_live().map_or(ptr::null_mut(), |w| w.read(win::VARS).cast())
-            }
-            Self::Tab => tab_scope::current_dict(),
-            Self::Args => userfunc::reovim_user_get_funccal_args_dict(),
-            Self::Local => userfunc::reovim_user_get_funccal_local_dict(),
+        let dict = match self {
+            Self::Global => Some(eval_host::global_scope()),
+            Self::Vim => Some(eval_host::vim_scope()),
+            Self::Buffer => host::curbuf_live().and_then(scope_vars::of_buffer),
+            Self::Window => host::curwin_live().and_then(scope_vars::of_window),
+            Self::Tab => scope_vars::of_current_tab(),
+            Self::Args => userfunc::args_in_view(),
+            Self::Local => userfunc::locals_in_view(),
             Self::Script => current_script_dict(),
-        })
+        };
+        dict.map(ScopeDict)
     }
 
     /// The variable that `g:`, `b:` and so on is itself.
@@ -69,49 +65,48 @@ impl VarScope {
     }
 }
 
-/// The dictionary of a scope, which lives as long as its buffer, window, tab page, script, function
-/// call or the editor. It is looked up for one use and not kept while script code runs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct ScopeDict(NonNull<Dict>);
+/// The dictionary of a scope. It stays while this is there, but script code can change it.
+#[derive(Clone)]
+pub(super) struct ScopeDict(OwnedDict);
 
 impl ScopeDict {
     #[inline]
-    fn new(dict: *mut Dict) -> Option<Self> {
-        NonNull::new(dict).map(Self)
+    pub(super) fn is_vim(&self) -> bool {
+        self.0.as_ptr() == eval_host::vim_dict()
     }
 
     #[inline]
-    pub(super) const fn as_ptr(self) -> *mut Dict {
-        self.0.as_ptr()
+    fn is_global(&self) -> bool {
+        self.0.as_ptr() == eval_host::global_dict()
     }
 
-    #[inline]
-    pub(super) fn is_vim(self) -> bool {
-        self.as_ptr() == eval_host::vim_dict()
+    /// Whether this is the dictionary that `scope` has now.
+    pub(super) fn is_of(&self, scope: VarScope) -> bool {
+        scope
+            .dict()
+            .is_some_and(|dict| dict.0.as_ptr() == self.0.as_ptr())
     }
 
     /// Runs `f` on the dictionary, which it only reads.
     #[inline]
-    pub(super) fn with<R>(self, f: impl FnOnce(&Dict) -> R) -> R {
-        // SAFETY: the scope is live, see the type.
-        f(unsafe { self.0.as_ref() })
+    pub(super) fn with<R>(&self, f: impl FnOnce(&Dict) -> R) -> R {
+        f(&self.0)
     }
 
     /// Runs `f`, which runs no script code and shows no message, on the dictionary.
     #[inline]
-    pub(super) fn with_mut<R>(mut self, f: impl FnOnce(&mut Dict) -> R) -> R {
-        // SAFETY: the scope is live, see the type, and nothing else reaches it while `f` runs.
-        f(unsafe { self.0.as_mut() })
+    pub(super) fn with_mut<R>(&self, f: impl FnOnce(&mut Dict) -> R) -> R {
+        f(&mut self.0.clone())
     }
 
     /// A reference that keeps the dictionary while script code runs.
-    pub(super) fn share(self) -> OwnedDict {
-        self.with_mut(OwnedDict::share)
+    pub(super) fn share(&self) -> OwnedDict {
+        self.0.clone()
     }
 
     /// The variable with the name `key`, which has no scope in front.
     #[inline]
-    pub(super) fn find(self, key: &[u8]) -> Option<Variable> {
+    pub(super) fn find(&self, key: &[u8]) -> Option<Variable> {
         let find = |dict: &Dict| Some(NonNull::from(&**dict.table.find(key, hash_bytes(key))?));
         self.with(find).map(Variable)
     }
@@ -212,14 +207,14 @@ pub(super) fn scope_of(name: &[u8]) -> Option<(ScopeDict, &[u8])> {
 #[inline]
 pub(super) fn find_in_scope(
     name: &[u8],
-    (scope, key): (ScopeDict, &[u8]),
+    (scope, key): &(ScopeDict, &[u8]),
     autoload: bool,
 ) -> Option<Variable> {
     if key.is_empty() {
         return VarScope::from_byte(*name.first()?)?.item();
     }
     let found = scope.find(key);
-    if found.is_some() || !autoload || scope.as_ptr() != eval_host::global_dict() {
+    if found.is_some() || !autoload || !scope.is_global() {
         return found;
     }
     if !crate::runtime::retired::c_script_autoload(key, false) || safe_tv::is_aborting() {
@@ -233,7 +228,7 @@ pub(super) fn find_in_scope(
 #[inline]
 pub(super) fn find_with_scope(name: &[u8], autoload: bool) -> Option<(ScopeDict, Variable)> {
     let place = scope_of(name)?;
-    let found = find_in_scope(name, place, autoload)
+    let found = find_in_scope(name, &place, autoload)
         .or_else(|| userfunc::find_in_closures(name, autoload).map(|(_, variable)| variable));
     Some((place.0, found?))
 }

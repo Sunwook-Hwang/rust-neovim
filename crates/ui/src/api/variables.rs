@@ -8,7 +8,8 @@ use super::{
     },
 };
 use crate::value::expression::evaluator::vars::VimStore;
-use crate::value::window::tab_scope;
+use crate::value::owned::OwnedDict;
+use crate::value::window::scope_vars;
 use crate::value::{
     self, Dict, DictItem, DictMut, FUNC, PARTIAL, Value,
     expression::{self, evaluator, evaluator::eval_host},
@@ -33,18 +34,15 @@ pub(crate) enum Scope {
 impl Scope {
     /// The variables of this scope; `None` after an invalid handle was reported in `err`.
     #[inline]
-    pub(crate) fn variables<'a>(self, err: &mut Error) -> Option<Variables<'a>> {
-        // SAFETY: the two global dictionaries always exist, and a live buffer, window or tab
-        // page owns its variable dictionary, on the main editor thread.
-        unsafe {
-            Variables::from_raw(match self {
-                Self::Global => eval_host::global_dict(),
-                Self::Vim => eval_host::vim_dict(),
-                Self::Buffer(id) => find_buffer_live(id, err)?.read(buf::VARS).cast(),
-                Self::Window(id) => find_window_live(id, err)?.read(win::VARS).cast(),
-                Self::Tabpage(id) => tab_scope::dict(find_tab_live(id, err)?),
-            })
-        }
+    pub(crate) fn variables(self, err: &mut Error) -> Option<Variables> {
+        let dict = match self {
+            Self::Global => Some(eval_host::global_scope()),
+            Self::Vim => Some(eval_host::vim_scope()),
+            Self::Buffer(id) => scope_vars::of_buffer(find_buffer_live(id, err)?),
+            Self::Window(id) => scope_vars::of_window(find_window_live(id, err)?),
+            Self::Tabpage(id) => scope_vars::of_tab(find_tab_live(id, err)?),
+        };
+        dict.map(Variables::from)
     }
 
     /// The scope that Lua names by its letter: `vim.g` is "g", `vim.b[handle]` is "b".
@@ -79,9 +77,12 @@ impl Scope {
 ///
 /// Watchers and autoload scripts may change the dictionary, so an entry is looked up by its key
 /// again after each of them and never kept.
-pub(crate) struct Variables<'a> {
-    dict: NonNull<Dict>,
-    owner: PhantomData<&'a Dict>,
+pub(crate) struct Variables(OwnedDict);
+
+impl From<OwnedDict> for Variables {
+    fn from(dict: OwnedDict) -> Self {
+        Self(dict)
+    }
 }
 
 /// The text of `key` in an error message, which nvim prints as a C string.
@@ -100,34 +101,16 @@ pub(crate) fn report_missing_key(key: &String, err: &mut Error) {
     set_error(err, 1, &format_key_not_found(key_text(key)));
 }
 
-impl Variables<'_> {
-    /// # Safety
-    /// A non-null `dict` is a live dictionary for as long as the result is used.
-    pub(crate) unsafe fn from_raw(dict: *mut Dict) -> Option<Self> {
-        Some(Self {
-            dict: NonNull::new(dict)?,
-            owner: PhantomData,
-        })
-    }
-
+impl Variables {
+    /// The dictionary for code that still takes its address. The scope keeps it alive.
     pub(crate) fn as_ptr(&self) -> *mut Dict {
-        self.dict.as_ptr()
-    }
-
-    fn dict(&self) -> &Dict {
-        // SAFETY: the dictionary outlives `self`, and no script runs while the borrow lives.
-        unsafe { self.dict.as_ref() }
-    }
-
-    fn dict_mut(&mut self) -> &mut Dict {
-        // SAFETY: as `dict`; `self` is borrowed exclusively.
-        unsafe { self.dict.as_mut() }
+        self.0.as_ptr()
     }
 
     /// The entry of `key`; the borrow keeps scripts from running while it is in use.
     #[inline]
     fn item_mut(&mut self, key: &[u8]) -> Option<&mut DictItem> {
-        self.dict_mut().find_item_mut(key)
+        self.0.find_item_mut(key)
     }
 
     #[inline]
@@ -137,14 +120,11 @@ impl Variables<'_> {
 
     /// Moves `value` under the new `key`, or releases it when the key is taken.
     fn insert(&mut self, key: &[u8], value: Value) {
-        // SAFETY: the dictionary is live and `self` is the only view of it in use.
-        if let Some(dict) = unsafe { self.dict.as_ptr().as_mut() } {
-            dict.insert(key, value);
-        }
+        self.0.insert(key, value);
     }
 
     fn has_watchers(&self) -> bool {
-        self.dict().is_watched()
+        self.0.is_watched()
     }
 
     /// Tells the watchers of `key` about a change; their callbacks run scripts.
@@ -154,7 +134,7 @@ impl Variables<'_> {
         // are copied before the first callback runs.
         unsafe {
             expression::reovim_tv_dict_watcher_notify(
-                self.dict.as_ptr(),
+                self.0.as_ptr(),
                 key.data,
                 raw(new),
                 raw(old),
@@ -176,7 +156,7 @@ impl Variables<'_> {
         delete: bool,
         err: &mut Error,
     ) -> Result<Option<&mut DictItem>, ()> {
-        let locked = self.dict().lock != 0;
+        let locked = self.0.lock != 0;
         match self.item_mut(string_bytes(key)) {
             Some(item) => match check_dict_item_writable(item.flags, delete, key_text(key)) {
                 Ok(()) => Ok(Some(item)),
@@ -224,7 +204,7 @@ impl Variables<'_> {
         } else {
             nil()
         };
-        if let Some(mut gone) = self.dict_mut().remove(string_bytes(key)) {
+        if let Some(mut gone) = self.0.remove(string_bytes(key)) {
             gone.clear();
         }
         last
@@ -314,7 +294,7 @@ impl Variables<'_> {
     }
 
     fn is_vim_scope(&self) -> bool {
-        self.dict.as_ptr() == eval_host::vim_dict()
+        self.0.as_ptr() == eval_host::vim_dict()
     }
 }
 

@@ -1511,8 +1511,11 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
     let bytes = name.to_bytes();
     let place = scope_of(bytes).filter(|(_, key)| !key.is_empty());
     let found = place.and_then(|(scope, key)| {
-        let at = |dict: ScopeDict| Some((dict, dict.with(|dict| dict.place_of(key))?));
-        let (owner, at) = at(scope)
+        let at = |dict: ScopeDict| {
+            let at = dict.with(|dict| dict.place_of(key))?;
+            Some((dict, at))
+        };
+        let (owner, at) = at(scope.clone())
             .or_else(|| userfunc::find_in_closures(bytes, false).and_then(|(dict, _)| at(dict)))?;
         Some((scope, key, owner, at))
     });

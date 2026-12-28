@@ -4,6 +4,7 @@ use super::scope::VarScope;
 use super::*;
 use crate::value::TypedPayload;
 use crate::value::expression::Partial;
+use crate::value::window::scope_vars;
 use core::cell::Cell;
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::TypvalRef;
@@ -161,8 +162,11 @@ pub fn collect(testing: bool) -> bool {
     gc_collect_inner(testing)
 }
 
-fn mark_scope<Tag>(owner: LiveRef<'_, Tag>, dict: FieldOffset<Tag, *mut c_void>, id: i32) {
-    mark(&Value::new(TypedPayload::Dict(owner.read(dict).cast())), id);
+/// Marks the variables of a buffer, a window or a tab page.
+fn mark_scope(scope: Option<OwnedDict>, id: i32) {
+    if let Some(scope) = scope {
+        mark(&scope.as_value(), id);
+    }
 }
 
 extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
@@ -187,31 +191,29 @@ fn gc_collect_inner(testing: bool) -> bool {
     let id = super::next_copy_id();
     userfunc::mark_kept_calls(id);
     for script in 1..=crate::value::script_table::count() {
-        if let Some(variables) = crate::value::script_table::shared_variables(script) {
+        if let Some(variables) = crate::value::script_table::variables(script) {
             mark_items(&variables, id);
         }
     }
     for live_buf in crate::value::window::host::buffers_live_iter() {
-        mark_scope(live_buf, buf::VARS, id);
+        mark_scope(scope_vars::of_buffer(live_buf), id);
     }
     crate::option_callbacks::any(|callback| {
         mark_callback(callback, id);
         false
     });
     for live_win in reovim_base::live_state::all_windows() {
-        mark_scope(live_win, win::VARS, id);
+        mark_scope(scope_vars::of_window(live_win), id);
     }
     for i in 0..hosts::reovim_gc_autocmd_count() {
         if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
             // SAFETY: `reovim_gc_autocmd_window(i)` returns a live `win_T*` on the main thread.
             let live_win = unsafe { win_ref.as_live() };
-            mark_scope(live_win, win::VARS, id);
+            mark_scope(scope_vars::of_window(live_win), id);
         }
     }
     for live_tab in TabpageId::all() {
-        if let Some(scope) = crate::value::window::tab_scope::value(live_tab) {
-            mark(&scope, id);
-        }
+        mark_scope(scope_vars::of_tab(live_tab), id);
     }
     if let Some(globals) = VarScope::Global.dict() {
         globals.with(|globals| mark_items(globals, id));

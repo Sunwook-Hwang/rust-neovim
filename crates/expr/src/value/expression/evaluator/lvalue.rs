@@ -509,7 +509,7 @@ fn dict_target(
     }
     let Some((at, item)) = found.and_then(|at| Some((at, dict.item_at(at)?))) else {
         if ptr::eq(dict, retired::hosts::get_vimvar_dict())
-            || ptr::eq(dict, userfunc::reovim_user_get_funccal_args_dict())
+            || userfunc::args_in_view().is_some_and(|args| ptr::eq(dict, args.as_ptr()))
         {
             safe_tv::emit_string_error(reovim_base::errors::E_ILLVAR, start.rest());
             return Err(LvalueError::Invalid);

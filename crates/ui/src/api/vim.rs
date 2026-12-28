@@ -202,7 +202,7 @@ pub fn try_get_var(name: String, mut arena: Option<&mut Arena>) -> Option<Object
 
 /// The global variables after the autoload script that `name` refers to was sourced; `None` when
 /// there is none. The script can replace the dictionary and its entries.
-fn autoloaded_variables<'a>(name: &String) -> Option<Variables<'a>> {
+fn autoloaded_variables(name: &String) -> Option<Variables> {
     let sourced = script_autoload(helpers::string_bytes(name), false);
     if !sourced || crate::ex_eval::reovim_aborting() {
         return None;

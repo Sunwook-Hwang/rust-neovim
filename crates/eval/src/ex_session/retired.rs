@@ -19,7 +19,6 @@ pub(super) use crate::paths::file_search::vim_chdirfile;
 pub(super) use crate::paths::retired::entry_vim_full_name as vim_FullName;
 pub(super) use crate::runtime::commands::do_source;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
-pub(super) use crate::value::expression::evaluator::vars::get_globvar_dict;
 pub(super) use crate::value::expression::evaluator::vars::set_vim_string;
 pub(super) use crate::value::window::retired::tabpage_index;
 

@@ -3,7 +3,7 @@ use super::{dispatch, engine, execution, field, groups};
 use crate::{
     script::api_object::{ApiError, ApiObject},
     value::{
-        Dict, TypedPayload, Value,
+        TypedPayload, Value,
         abi_types::{AutoCommandSave, Exarg},
         event::EventScope,
     },
@@ -297,8 +297,11 @@ fn restore(save: &mut AutoCommandSave) {
                 LiveWindow::from_raw(super::retired::win_find_by_handle(save.previous_window))
                     .and_then(LiveWindow::id),
             );
-            let dict = *field::<*mut Dict>(temporary, WINDOW[3]);
-            (*dict).clear_variables(true);
+            if let Some(mut variables) =
+                LiveWindow::find(temporary).and_then(crate::value::window::scope_vars::of_window)
+            {
+                variables.clear_variables(true);
+            }
             if !(*field::<*mut u8>(temporary, WINDOW[2])).is_null() {
                 super::retired::win_fix_current_dir();
             }
@@ -306,9 +309,9 @@ fn restore(save: &mut AutoCommandSave) {
             reovim_base::editor_globals::set_visual_active(save.visual);
             super::retired::check_cursor(crate::value::window::host::curwin());
             let lines = *field::<i32>(live_state::current_buffer_ptr(), BUFFER[3]);
-            if *field::<i32>(live_state::current_window_ptr(), WINDOW[4]) > lines {
-                *field::<i32>(live_state::current_window_ptr(), WINDOW[4]) = lines;
-                *field::<i32>(live_state::current_window_ptr(), WINDOW[5]) = 0;
+            if *field::<i32>(live_state::current_window_ptr(), WINDOW[3]) > lines {
+                *field::<i32>(live_state::current_window_ptr(), WINDOW[3]) = lines;
+                *field::<i32>(live_state::current_window_ptr(), WINDOW[4]) = 0;
             }
         } else {
             let saved = super::retired::win_find_by_handle(save.window_handle);
@@ -587,12 +590,11 @@ pub(crate) const BUFFER: [usize; 5] = [
     reovim_base::typed_refs::buf::LINES.offset(),
     reovim_base::typed_refs::buf::NUMBER.offset(),
 ];
-/// `{offsetof(win_T, handle), offsetof(win_T, w_s), offsetof(win_T, w_localdir), offsetof(win_T, w_vars), offsetof(win_T, w_topline), offsetof(win_T, w_topfill)}`
-pub(crate) const WINDOW: [usize; 6] = [
+/// `{offsetof(win_T, handle), offsetof(win_T, w_s), offsetof(win_T, w_localdir), offsetof(win_T, w_topline), offsetof(win_T, w_topfill)}`
+pub(crate) const WINDOW: [usize; 5] = [
     reovim_base::typed_refs::win::HANDLE.offset(),
     16,
     reovim_base::typed_refs::win::LOCALDIR.offset(),
-    reovim_base::typed_refs::win::VARS.offset(),
     reovim_base::typed_refs::win::TOPLINE.offset(),
     reovim_base::typed_refs::win::TOPFILL.offset(),
 ];

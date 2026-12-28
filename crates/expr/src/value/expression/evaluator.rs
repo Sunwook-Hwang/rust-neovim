@@ -2019,7 +2019,7 @@ fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
 /// Whether a function may not be called `name` in `dict`, for `dict` is a scope; says so.
 pub fn refuses_function_name(dict: &Dict, name: &CStr) -> bool {
     let in_scope = ptr::eq(dict, eval_host::global_dict())
-        || ptr::eq(dict, userfunc::reovim_user_get_funccal_local_dict());
+        || userfunc::locals_in_view().is_some_and(|locals| ptr::eq(dict, locals.as_ptr()));
     in_scope && wrong_func_name(name, true)
 }
 /// Removes the values from `first` to `last`, or to the end.

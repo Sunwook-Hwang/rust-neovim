@@ -1,6 +1,6 @@
 //! Complete the remaining buffer predicates, changedtick initialization and thin entry points.
 use crate::value::{
-    Dict, TypedPayload, Value,
+    TypedPayload, Value,
     dict_item::DictItem,
     window::{buf_set_changedtick, buflist_setfpos, otherfile_buf, reovim_do_buffer_ext},
 };
@@ -44,7 +44,9 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void) {
             let value = Value::with_lock(TypedPayload::Number(tick), 2);
             buf.field_ptr(buf::TICK_VALUE).cast::<Value>().write(value);
             let flags = DictItem::READ_ONLY | DictItem::FIXED;
-            let _ = (*buf.read(buf::VARS).cast::<Dict>()).add_item(b"changedtick", value, flags);
+            if let Some(mut variables) = crate::value::window::scope_vars::of_buffer(buf.as_ref()) {
+                let _ = variables.add_item(b"changedtick", value, flags);
+            }
         }
     }
 }

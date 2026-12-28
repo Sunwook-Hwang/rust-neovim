@@ -227,9 +227,9 @@ fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
         .find(key)
         .or_else(|| userfunc::find_in_closures(text, false).map(|(_, variable)| variable));
     let place = VarPlace {
-        scope,
         is_vim: scope.is_vim(),
         watched: scope.with(Dict::is_watched),
+        scope,
         key: &name[text.len() - key.len()..],
     };
     Some((place, variable))
@@ -341,7 +341,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
         }
         item
     } else {
-        if place.is_vim || Some(place.scope) == VarScope::Args.dict() {
+        if place.is_vim || place.scope.is_of(VarScope::Args) {
             return illegal();
         }
         if refuse_variable_name(place.key) {
@@ -602,9 +602,8 @@ pub(super) fn note_local_use(text: &CStr, length: usize) {
     let Some(used) = (unsafe { (*retired::var_runtime_host::locals_used()).as_mut() }) else {
         return;
     };
-    let in_call = scope_of(name).is_some_and(|(scope, _)| {
-        Some(scope) == VarScope::Local.dict() || Some(scope) == VarScope::Args.dict()
-    });
+    let in_call = scope_of(name)
+        .is_some_and(|(scope, _)| scope.is_of(VarScope::Local) || scope.is_of(VarScope::Args));
     if in_call && find_variable(name, false).is_some() {
         *used = true;
     }
@@ -628,13 +627,9 @@ pub fn spellword(pair: Option<&List>) -> Option<(*const u8, i32)> {
 
 /// `evalvars_init()`: fills `g:` and `v:`.
 pub(super) fn init() {
-    let vim_dict = super::eval_host::vim_dict();
-    // SAFETY: the scopes are statics that nothing refers to yet.
-    let (globals, vim) = unsafe { (&mut *super::eval_host::global_dict(), &mut *vim_dict) };
-    globals.start_scope(2);
-    vim.start_scope(1);
+    let mut vim = super::eval_host::vim_scope();
     vim.lock = 2;
-    retired::init_vim_items(vim);
+    retired::init_vim_items(&mut vim);
     let indices = &retired::reovim_vars_init_indices;
     let version = crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version();
     let patch = crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch();
@@ -1589,15 +1584,15 @@ pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> 
         state = VarCompletion::default();
     }
     let context = reovim_features::completion::boundary::command_context_window();
+    let scopes = [
+        Some(super::eval_host::global_scope()),
+        completion_dict(1, context),
+        completion_dict(2, context),
+        completion_dict(3, context),
+    ];
     let mut found = None;
-    for scope in 0..4 {
-        let dict = if scope == 0 {
-            reovim_vars_get_global_dict()
-        } else {
-            completion_dict(scope as i32, context)
-        };
-        // SAFETY: the dictionary is null or that of a live scope, and no script runs here.
-        let Some(dict) = (unsafe { dict.as_ref() }) else {
+    for (scope, dict) in scopes.iter().enumerate() {
+        let Some(dict) = dict else {
             continue;
         };
         if state.done[scope] < dict.len() {
@@ -1698,19 +1693,12 @@ pub extern "C-unwind" fn ex_lockvar(mut command: ExCommand<'_>) {
 pub(crate) fn completion_dict(
     a0: i32,
     context: Option<reovim_base::typed_refs::LiveWindow<'_>>,
-) -> *mut Dict {
-    use reovim_state::typed_refs::{buf, win};
-    if a0 == 1 || a0 == 2 {
-        context.map_or(ptr::null_mut(), |w| {
-            if a0 == 1 {
-                w.buffer()
-                    .map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast::<Dict>())
-            } else {
-                w.read(win::VARS).cast::<Dict>()
-            }
-        })
-    } else {
-        crate::value::window::tab_scope::current_dict()
+) -> Option<OwnedDict> {
+    use crate::value::window::scope_vars;
+    match a0 {
+        1 => scope_vars::of_buffer(context?.buffer()?),
+        2 => scope_vars::of_window(context?),
+        _ => scope_vars::of_current_tab(),
     }
 }
 

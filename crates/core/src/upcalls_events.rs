@@ -372,7 +372,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_autocmd_init();
         reovim_upcall_ev_ac_autocmd_free_all_mem();
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group(i32, i32);
-        reovim_upcall_ev_ac_aubuflocal_remove(BufferNumber);
         reovim_upcall_ev_ac_augroup_add(*const u8) -> i32;
         reovim_upcall_ev_ac_augroup_del(*const u8, bool);
         reovim_upcall_ev_ac_augroup_find(*const u8) -> i32;
@@ -423,6 +422,7 @@ mod test_stubs {
 
     stub_zero! {
         safe:
+        reovim_upcall_ev_ac_aubuflocal_remove(BufferNumber);
         reovim_upcall_ev_ac_aucmd_prepbuf(&mut AutoCommandSave, LiveBuffer<'_>);
         reovim_upcall_ev_ac_aucmd_restbuf(&mut AutoCommandSave);
         reovim_upcall_ev_ac_is_aucmd_win(*mut c_void) -> bool;

@@ -952,30 +952,30 @@ impl Extend<Value> for List {
     }
 }
 
-/// Live editor object owning a Vimscript `vars` dictionary (`b_vars`, `w_vars`, `tp_vars`).
+/// A live editor object that owns a scope: `b:`, `w:` or `t:`.
 pub trait LiveVarsOwner {
-    /// Returns the live `dict_T*` owned by this editor object.
-    fn vars_dict_ptr(self) -> *mut Dict;
+    /// The dictionary of the scope, none when the object is freed.
+    fn variables(self) -> Option<OwnedDict>;
 }
 
 impl LiveVarsOwner for reovim_base::typed_refs::LiveBuffer<'_> {
     #[inline]
-    fn vars_dict_ptr(self) -> *mut Dict {
-        self.read(reovim_base::typed_refs::buf::VARS).cast()
+    fn variables(self) -> Option<OwnedDict> {
+        window::scope_vars::of_buffer(self)
     }
 }
 
 impl LiveVarsOwner for reovim_base::typed_refs::LiveWindow<'_> {
     #[inline]
-    fn vars_dict_ptr(self) -> *mut Dict {
-        self.read(reovim_base::typed_refs::win::VARS).cast()
+    fn variables(self) -> Option<OwnedDict> {
+        window::scope_vars::of_window(self)
     }
 }
 
 impl LiveVarsOwner for TabpageId {
     #[inline]
-    fn vars_dict_ptr(self) -> *mut Dict {
-        crate::value::window::tab_scope::dict(self)
+    fn variables(self) -> Option<OwnedDict> {
+        window::scope_vars::of_tab(self)
     }
 }
 
@@ -1058,9 +1058,9 @@ impl<'a> DictMut<'a> {
     /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
     #[inline]
     pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> bool {
-        // SAFETY: the variables of a live buffer, window or tab page are live.
-        let vars = unsafe { OwnedDict::share_raw(owner.vars_dict_ptr()) };
-        vars.is_some_and(|vars| self.0.insert(key, vars.into()))
+        owner
+            .variables()
+            .is_some_and(|vars| self.0.insert(key, vars.into()))
     }
 
     /// Allocates a new list with capacity hint `len`, populates it with `fill`, and attaches it under `key`.
@@ -1388,12 +1388,17 @@ impl Dict {
         }
     }
 
-    /// Gives back the references that keep the dictionary of a scope alive. The last one is given
-    /// back when the result is dropped.
-    pub(crate) fn leave_scope(&mut self) -> owned::OwnedDict {
-        self.refs = self.refs.wrapping_sub(i32::MAX / 2);
-        owned::OwnedDict::share(self)
+    /// Gives back the references that keep the dictionary of a scope alive, but for the one that its
+    /// owner has.
+    pub(crate) fn end_scope(&mut self) {
+        self.refs -= i32::MAX / 2 - 1;
     }
+
+    /// Whether something refers to this dictionary of a scope but its owner and the caller.
+    pub(crate) const fn is_scope_shared(&self) -> bool {
+        self.refs > i32::MAX / 2 + 1
+    }
+
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> &'static mut Self {

@@ -2223,7 +2223,7 @@ mod direct;
 pub mod eval_retired;
 pub mod frame;
 pub mod retired;
-pub mod tab_scope;
+pub mod scope_vars;
 pub use consts::*;
 mod refs;
 pub(crate) use refs::*;

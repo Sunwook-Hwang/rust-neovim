@@ -2,7 +2,7 @@
 //! buffer, window or tab page other than the current one.
 use super::*;
 use crate::value::TypedPayload;
-use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, tab_scope};
+use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, scope_vars};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::tabpage_store;
@@ -17,17 +17,12 @@ enum Scope<'a> {
     Tab(TabpageId),
 }
 
-/// The variables of a scope as a value.
-fn scope_dict_value<Tag>(owner: LiveRef<'_, Tag>, dict: FieldOffset<Tag, *mut c_void>) -> Value {
-    Value::with_lock(TypedPayload::Dict(owner.read(dict).cast()), 2)
-}
-
 impl Scope<'_> {
-    fn variables(self) -> Option<Value> {
+    fn variables(self) -> Option<OwnedDict> {
         match self {
-            Self::Buffer(b) => Some(scope_dict_value(b, buf::VARS)),
-            Self::Window(w) => Some(scope_dict_value(w, win::VARS)),
-            Self::Tab(t) => tab_scope::value(t),
+            Self::Buffer(b) => scope_vars::of_buffer(b),
+            Self::Window(w) => scope_vars::of_window(w),
+            Self::Tab(t) => scope_vars::of_tab(t),
         }
     }
 
@@ -37,10 +32,10 @@ impl Scope<'_> {
             return false;
         };
         if name.is_empty() {
-            safe_tv::copy_temporary(&variables, ret);
+            safe_tv::copy_temporary(&variables.as_value(), ret);
             return true;
         }
-        let item = safe_tv::dict_ref(&variables).and_then(|d| d.find_item(name.to_bytes()));
+        let item = variables.find_item(name.to_bytes());
         if let Some(item) = item {
             safe_tv::copy_temporary(&item.value, ret);
         }

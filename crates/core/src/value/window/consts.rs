@@ -292,9 +292,6 @@ pub const READ_ERROR_FLAG: i32 = 64;
 pub const BUFFER_PROMPT_TEXT: usize = 11176;
 /// `sizeof(fmark_T)`
 pub const FMARK_SIZE: usize = 40;
-/// `sizeof(((buf_T *)0)->b_changelist)`
-/// `DO_NOT_FREE_CNT`
-pub const DICT_KEEP_THRESHOLD: i32 = 1073741823;
 /// `CMOD_KEEPALT`
 pub const KEEP_ALT_FLAG: i32 = 256;
 /// `offsetof(alist_T,al_ga.ga_len)`

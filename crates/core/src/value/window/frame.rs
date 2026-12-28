@@ -3926,7 +3926,7 @@ fn is_win(link: Option<LiveWindow<'_>>, window: *mut c_void) -> bool {
 
 fn alloc_tabpage() -> TabpageId {
     let id = TabpageId::alloc(reovim_base::option_values::CMDHEIGHT.get());
-    super::tab_scope::create(id);
+    super::scope_vars::start_tab(id);
     id
 }
 fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
@@ -3945,9 +3945,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
     grid.mouse_enabled.set(true);
     grid.assign_handle();
     w.write(win::GRID, Some(grid));
-    let vars = Dict::alloc_new(0);
-    w.write(win::VARS, ptr::from_mut(vars).cast());
-    vars.start_scope(1);
+    super::scope_vars::start_window(&mut w);
     crate::value::window::eval_retired::reovim_window_block(true);
     if !hidden {
         let tab = after
@@ -4078,9 +4076,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         crate::value::window::eval_retired::reovim_window_block(true);
         drop(live_win.replace(win::NAMESPACES, None));
         live_win.clear_option_texts();
-        let variables = live_win.read(win::VARS).cast::<Dict>();
-        (*variables).clear_variables(true);
-        drop((*variables).leave_scope());
+        super::scope_vars::end_window(&mut live_win);
         if live_state::previous_window_id() == id {
             live_state::set_previous_window(None);
         }
