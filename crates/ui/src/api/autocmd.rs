@@ -374,7 +374,8 @@ fn del(id: i64, e: &mut Error) {
 
 fn group_del_name(name: String, e: &mut Error) {
     let saved = helpers::try_enter();
-    let name = helpers::text_or_null(&name).map(|name| CString::new(name).unwrap_or_default());
+    let name = helpers::text_or_null(&name)
+        .map(|name| CString::new(super::variables::until_nul(name)).unwrap_or_default());
     augroup_del(name.as_deref(), false);
     helpers::try_leave(saved, e);
 }

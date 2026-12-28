@@ -1616,11 +1616,12 @@ pub fn buf_write(
                     live_buf.as_ref(),
                     line,
                     |text| {
+                        // What `++bad=drop` left out of the last line is not written.
+                        let body = reovim_storage::memline::line_text(text);
                         if undo_file {
-                            super::host::write_hash_update(&mut hash_context, text);
+                            super::host::write_hash_update(&mut hash_context, &text[..=body.len()]);
                         }
-                        let text = &text[..text.len() - 1];
-                        write_line_text(&mut state, text, line, mac, &mut characters)
+                        write_line_text(&mut state, body, line, mac, &mut characters)
                     },
                 );
                 if !written {

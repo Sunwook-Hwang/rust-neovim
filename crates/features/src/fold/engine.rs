@@ -24,7 +24,8 @@ pub(super) fn indent_level(info: &mut FoldLine) {
     let ignored = w.read_cstr_bytes(reovim_state::typed_refs::win::FOLDIGNORE);
     let nestmax = w.read(reovim_state::typed_refs::win::FOLDNESTMAX).max(0) as i32;
     let first = crate::storage::memline::with_buf_line(buffer, line, |text| {
-        text.iter()
+        crate::storage::memline::line_text(text)
+            .iter()
             .copied()
             .find(|byte| !matches!(byte, b' ' | b'\t'))
     });

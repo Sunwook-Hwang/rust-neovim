@@ -129,7 +129,8 @@ impl Variables {
 
     /// Tells the watchers of `key` about a change; their callbacks run scripts.
     fn notify(&mut self, key: &String, new: Option<&mut Value>, old: Option<&mut Value>) {
-        let name = std::ffi::CString::new(string_bytes(key)).unwrap_or_default();
+        // They get the key as a C string: up to the first NUL.
+        let name = std::ffi::CString::new(until_nul(string_bytes(key))).unwrap_or_default();
         expression::tell_watchers(&mut self.0, &name, new.as_deref(), old.as_deref());
     }
 

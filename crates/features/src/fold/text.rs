@@ -343,7 +343,9 @@ pub fn f_foldtext(result: &mut Value) {
     {
         let blank = |line| {
             crate::storage::memline::with_buf_line(buffer, line, |text| {
-                text.iter().all(|byte| matches!(byte, b' ' | b'\t'))
+                crate::storage::memline::line_text(text)
+                    .iter()
+                    .all(|byte| matches!(byte, b' ' | b'\t'))
             })
         };
         let mut n = first;
