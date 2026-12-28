@@ -1150,7 +1150,7 @@ fn compile_pattern_steps<'a>(
 /// `vim.rvim.ts_compile_highlight_plan(ts_query, hl_ids, spell_flags)` -> `TsHighlightPlan?`
 extern "C-unwind" fn ts_compile_highlight_plan(lua: LuaStack) -> i32 {
     if lua.type_at(2) != LUA_TTABLE || lua.type_at(3) != LUA_TTABLE {
-        let _ = with_query(lua, 1, |_| ());
+        with_query(lua, 1, |_| ());
         lua.push_nil();
         return 1;
     }

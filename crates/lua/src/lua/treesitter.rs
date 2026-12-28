@@ -802,7 +802,7 @@ pub extern "C-unwind" fn reovim_ts_parser_gc(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_parser_set_logger(lua: LuaStack) -> i32 {
-    let _ = with_parser(lua, 1, |_| ());
+    with_parser(lua, 1, |_| ());
     if lua.type_at(2) != BOOLEAN {
         lua.arg_error(2, c"boolean expected");
     }
@@ -1053,7 +1053,7 @@ pub(crate) use crate::ffi::treesitter::{
 };
 
 pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
-    let _ = with_parser(lua, 1, |_| ());
+    with_parser(lua, 1, |_| ());
     let has_old_tree = lua.type_at(2) != NIL;
     if has_old_tree {
         let _ = check_udata(lua, 2, TsMeta::Tree);
@@ -1181,7 +1181,7 @@ pub(super) const fn large_tree_gc_step_kib(nodes: u32) -> Option<i32> {
 
 pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
     let node = node_check(lua, 1);
-    let _ = with_query(lua, 2, |_| ());
+    with_query(lua, 2, |_| ());
     if lua.get_top() >= 3 && lua.type_at(3) != NIL && lua.type_at(3) != TABLE {
         lua.arg_error(3, c"table expected");
     }
