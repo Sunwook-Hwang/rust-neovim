@@ -268,9 +268,7 @@ fn parse_thread_options(s: LuvStack) -> (i32, ThreadOptions) {
 fn luv_new_thread(s: LuvStack) -> i32 {
     let (cbidx, options) = parse_thread_options(s);
     let top = s.get_top();
-    let Ok(code) = dump_lua_function(s, cbidx) else {
-        s.raise_error("Error: unable to dump given function");
-    };
+    let code = dump_lua_function(s, cbidx);
     let captured = match capture_args(s, cbidx + 1, top, true) {
         Ok(c) => c,
         Err((ty, pos)) => {

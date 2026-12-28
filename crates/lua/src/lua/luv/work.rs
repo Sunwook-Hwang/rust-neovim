@@ -122,15 +122,17 @@ struct WorkPayload {
 unsafe impl Send for WorkPayload {}
 
 /// Dump the Lua function at `index` into bytecode bytes.
-pub(super) fn dump_lua_function(s: LuvStack, index: i32) -> Result<Vec<u8>, ()> {
+pub(super) fn dump_lua_function(s: LuvStack, index: i32) -> Vec<u8> {
     if s.is_string(index) {
-        return Ok(s.bytes_at(index).to_vec());
+        return s.bytes_at(index).to_vec();
     }
     if s.type_at(index) < 0 && s.get_top() + 1 == index {
         s.push_nil(); // luv names a missing function nil
     }
     s.check_type(index, 6);
-    s.inner().dump_function(index)
+    s.inner()
+        .dump_function(index)
+        .unwrap_or_else(|()| s.raise_error("Error: unable to dump given function"))
 }
 
 fn luv_work_ctx_tostring(s: LuvStack) -> i32 {
@@ -150,9 +152,7 @@ fn luv_work_ctx_gc(s: LuvStack) -> i32 {
 }
 
 fn luv_new_work(s: LuvStack) -> i32 {
-    let Ok(code) = dump_lua_function(s, 1) else {
-        s.arg_error(1, c"failed to dump work function");
-    };
+    let code = dump_lua_function(s, 1);
     s.check_type(2, FUNCTION);
     s.push_value(2);
     let after_cb = s.ref_registry();
