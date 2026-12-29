@@ -3,24 +3,6 @@ use super::{ends_with_separator, separator, text_len};
 use crate::grapheme::{cluster_len_slice, stateful_break};
 
 #[inline]
-pub fn write_concat_suffix(
-    dest: &mut [u8],
-    len1: usize,
-    suffix: &[u8],
-    sep: bool,
-    flags: u32,
-    pathsep: u8,
-) {
-    let mut end = len1;
-    if sep && len1 != 0 && !ends_with_separator(&dest[..len1], flags) {
-        dest[end] = pathsep;
-        end += 1;
-    }
-    dest[end..end + suffix.len()].copy_from_slice(suffix);
-    dest[end + suffix.len()] = 0;
-}
-
-#[inline]
 fn add_separator_bytes(buf: &mut [u8], len: usize, flags: u32, pathsep: u8) -> bool {
     if len != 0 && !ends_with_separator(&buf[..len], flags) {
         if len + 2 > buf.len() {
@@ -89,16 +71,6 @@ mod tests {
         assert_eq!(concat(b"/tmp/", b"a", true, UNIX, b'/'), b"/tmp/a");
         assert_eq!(concat(b"", b"a", true, UNIX, b'/'), b"a");
         assert_eq!(concat(b"/tmp", b"a", false, UNIX, b'/'), b"/tmpa");
-
-        let mut buf = [0u8; 32];
-        buf[..4].copy_from_slice(b"/tmp");
-        write_concat_suffix(&mut buf, 4, b"file.txt", true, UNIX, b'/');
-        assert_eq!(&buf[..14], b"/tmp/file.txt\0");
-
-        let mut buf2 = [0u8; 32];
-        buf2[..5].copy_from_slice(b"/tmp/");
-        write_concat_suffix(&mut buf2, 5, b"file.txt", true, UNIX, b'/');
-        assert_eq!(&buf2[..14], b"/tmp/file.txt\0");
 
         let mut sep_buf = *b"/dir\0\0";
         assert!(add_separator_bytes(&mut sep_buf, 4, UNIX, b'/'));

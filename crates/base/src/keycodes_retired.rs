@@ -3,9 +3,13 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-use crate::cstr_arg::CStrArg;
+use crate::cstr_arg::{CStrArg, CStrMut};
 use crate::heap_text::HeapText;
 use crate::upcalls::{reovim_upcall_l4e_v_variable_text as variable_text, vim_isprintc};
+use core::mem::MaybeUninit;
+
+/// Bytes that nvim asks for in front of the key that `trans_special()` writes.
+const SPECIAL_ROOM: usize = 19;
 
 static MOD_MASK_TABLE: [Modifier; 10] = [
     Modifier {
@@ -1290,13 +1294,12 @@ entry_safe!("get_special_key_name", entry_get_special_key_name, (c: i32, modifie
 
 /// # Safety
 /// Retains the C entry point of the retired `keycodes.c`; when `src_len > 0`, `*srcp` must be
-/// readable for `src_len` bytes, and `dst` must have room for the encoded key sequence (up to 19
-/// bytes).
+/// readable for `src_len` bytes.
 #[unsafe(export_name = "trans_special")]
 pub unsafe extern "C" fn entry_trans_special(
     srcp: &mut *const u8,
     src_len: usize,
-    dst: *mut u8,
+    dst: &mut [MaybeUninit<u8>; SPECIAL_ROOM],
     flags: i32,
     escape_ks: bool,
     did_simplify: Option<&mut bool>,
@@ -1316,8 +1319,7 @@ pub unsafe extern "C" fn entry_trans_special(
     }
     assert!(after <= src_len);
     *srcp = base.wrapping_add(after);
-    // SAFETY: caller guarantees `dst` has room for `n` writable bytes.
-    unsafe { core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]) };
+    dst[..n].write_copy_of_slice(&buf[..n]);
     n as u32
 }
 
@@ -1437,17 +1439,12 @@ entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_
     HeapText::copy_of(&out[..len]).into_raw()
 });
 
-/// # Safety
-/// Retains the C entry point of the retired `keycodes.c`; `p` must be a writable NUL-terminated
-/// byte buffer.
+/// Retains the C entry point of the retired `keycodes.c`.
 #[unsafe(export_name = "vim_unescape_ks")]
-pub unsafe extern "C" fn entry_vim_unescape_ks(p: *mut u8) {
-    // SAFETY: caller guarantees `p` is a writable NUL-terminated string.
-    let len = unsafe { crate::text::length(p) };
-    // SAFETY: `p` is writable for `len + 1` bytes including its trailing NUL.
-    let buf = unsafe { core::slice::from_raw_parts_mut(p, len + 1) };
-    if let Some(pos) = buf[..len].iter().position(|&b| b == 128) {
-        let new_len = text_unicode::unescape_keys_bytes(&mut buf[pos..len], 128, 254, 88);
-        buf[pos + new_len] = 0;
+pub extern "C" fn entry_vim_unescape_ks(mut p: CStrMut<'_>) {
+    let text = p.bytes();
+    let length = text_unicode::unescape_keys_bytes(text, 128, 254, 88);
+    if let Some(end) = text.get_mut(length) {
+        *end = 0;
     }
 }

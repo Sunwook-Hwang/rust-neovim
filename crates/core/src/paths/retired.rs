@@ -5,7 +5,9 @@ use super::*;
 
 use crate::environment::access::getenv_bytes;
 use core::ffi::CStr;
-use reovim_base::cstr_arg::CStrArg;
+use reovim_base::cstr_arg::{CStrArg, CStrMut};
+use reovim_base::heap_text::HeapText;
+use std::ffi::CString;
 pub(super) const MAXPATHL: usize = 4096;
 
 pub(super) const PLATFORM: u32 = HOST_PATH_FLAGS;
@@ -78,13 +80,9 @@ safe_entry!("vim_ispathsep", entry_vim_ispathsep, (c: i32) -> bool,
 safe_entry!("vim_ispathlistsep", entry_vim_ispathlistsep, (c: i32) -> bool,
     reovim_path_list_separator(c, PLATFORM));
 
-/// # Safety
-/// `s` is a writable NUL-terminated path buffer.
 #[unsafe(export_name = "shorten_dir")]
-pub unsafe extern "C" fn entry_shorten_dir(s: *mut u8) {
-    // SAFETY: Caller passes a writable NUL-terminated buffer `s`.
-    let buf = unsafe { core::slice::from_raw_parts_mut(s, CStr::from_ptr(s.cast()).count_bytes()) };
-    native::shorten_dir(buf, 1);
+pub extern "C" fn entry_shorten_dir(mut s: CStrMut<'_>) {
+    native::shorten_dir(s.bytes(), 1);
 }
 
 safe_entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: CStrArg<'_>) -> bool,
@@ -106,34 +104,21 @@ pub extern "C" fn entry_concat_fnames(f1: CStrArg<'_>, f2: CStrArg<'_>, sep: boo
     crate::value::duplicate_bytes(&joined)
 }
 
-/// # Safety
-/// `f1` is an owned, NUL-terminated editor allocation disjoint from `f2`.
+/// Takes `f1` over and gives back a text that the caller frees.
 #[unsafe(export_name = "concat_fnames_realloc")]
-pub unsafe extern "C" fn entry_concat_fnames_realloc(
-    f1: *mut u8,
+pub extern "C" fn entry_concat_fnames_realloc(
+    f1: HeapText,
     f2: CStrArg<'_>,
     sep: bool,
-) -> *mut u8 {
-    let second = f2.text().to_bytes();
-    // SAFETY: `f1` is an owned NUL-terminated host allocation disjoint from `f2`; `dest` holds
-    // `len1 + second.len() + 3` writable bytes.
-    unsafe {
-        let len1 = reovim_base::text::length(f1);
-        let cap = len1 + second.len() + 3;
-        let dest = reovim_base::allocation::reovim_xrealloc(f1.cast(), cap).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(dest, cap);
-        directory::write_concat_suffix(dst, len1, second, sep, PLATFORM, PATHSEP_BYTE);
-        dest
-    }
+) -> HeapText {
+    let joined = native::concat(f1.to_bytes(), f2.text().to_bytes(), sep);
+    HeapText::copy_of(&joined)
 }
 
-/// # Safety
-/// `p` points to a writable NUL-terminated buffer of `MAXPATHL` bytes.
+/// `p` is a buffer of `MAXPATHL` bytes with a NUL-terminated path, as nvim asks for.
 #[unsafe(export_name = "add_pathsep")]
-pub unsafe extern "C" fn entry_add_pathsep(p: *mut u8) -> bool {
-    // SAFETY: Caller passes a writable `MAXPATHL`-byte path buffer.
-    let buf = unsafe { core::slice::from_raw_parts_mut(p, MAXPATHL) };
-    native::add_pathsep(buf)
+pub extern "C" fn entry_add_pathsep(p: &mut [u8; MAXPATHL]) -> bool {
+    native::add_pathsep(p)
 }
 
 #[unsafe(export_name = "FullName_save")]
@@ -217,16 +202,15 @@ pub extern "C" fn entry_fix_fname(fname: CStrArg<'_>) -> *mut u8 {
     crate::value::duplicate_bytes(native::fix_name_text(fname.text()).to_bytes())
 }
 
-/// # Safety
-/// `name` is a writable NUL-terminated path buffer.
 #[unsafe(export_name = "path_fix_case")]
-pub unsafe extern "C" fn entry_path_fix_case(name: *mut u8) {
-    // SAFETY: Caller passes a writable NUL-terminated buffer `name`; `identity::fix_case`
-    // only returns a replacement of the same byte length.
-    unsafe {
-        if let Some(fixed) = identity::fix_case(CStr::from_ptr(name.cast())) {
-            core::ptr::copy_nonoverlapping(fixed.as_ptr().cast(), name, fixed.count_bytes());
-        }
+pub extern "C" fn entry_path_fix_case(mut name: CStrMut<'_>) {
+    let bytes = name.bytes();
+    let Ok(given) = CString::new(&*bytes) else {
+        return;
+    };
+    // What differs is only the case of ASCII letters, so the length is the same.
+    if let Some(fixed) = identity::fix_case(&given) {
+        bytes.copy_from_slice(fixed.to_bytes());
     }
 }
 

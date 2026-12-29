@@ -39,6 +39,32 @@ impl<'a> CStrArg<'a> {
     }
 }
 
+/// `char *` of a text that is changed in place: it is never null, ends with a NUL, and nobody else uses
+/// it for `'a`.
+#[repr(transparent)]
+pub struct CStrMut<'a>(NonNull<c_char>, PhantomData<&'a mut [u8]>);
+
+impl<'a> CStrMut<'a> {
+    /// The text at the start of `buffer`; `None` when no NUL ends it.
+    #[must_use]
+    pub fn new(buffer: &'a mut [u8]) -> Option<Self> {
+        buffer
+            .contains(&0)
+            .then(|| Self(NonNull::from(buffer).cast(), PhantomData))
+    }
+
+    /// The bytes before the NUL. A NUL that is written there ends the text.
+    #[inline]
+    pub fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: `new` found a NUL, and a text that foreign code hands over has one by the meaning of
+        // this type. All before it is initialized and for `self` alone.
+        unsafe {
+            let length = CStr::from_ptr(self.0.as_ptr()).count_bytes();
+            core::slice::from_raw_parts_mut(self.0.as_ptr().cast(), length)
+        }
+    }
+}
+
 impl<'a> From<&'a CStr> for CStrArg<'a> {
     #[inline]
     fn from(text: &'a CStr) -> Self {
@@ -97,5 +123,18 @@ mod tests {
         assert_eq!(CStrArg::new(text).text(), text);
         assert_eq!(CStrArg::text_or_empty(None), c"");
         assert_eq!(size_of::<Option<CStrArg<'_>>>(), size_of::<*const u8>());
+    }
+
+    #[test]
+    fn a_text_is_changed_in_place() {
+        use super::CStrMut;
+        assert!(CStrMut::new(&mut [b'a']).is_none());
+        let mut buffer = *b"text\0more\0";
+        let mut text = CStrMut::new(&mut buffer).expect("the buffer has a NUL");
+        assert_eq!(text.bytes(), b"text");
+        text.bytes()[2] = 0;
+        assert_eq!(text.bytes(), b"te");
+        assert_eq!(&buffer, b"te\0t\0more\0");
+        assert_eq!(size_of::<Option<CStrMut<'_>>>(), size_of::<*mut u8>());
     }
 }
