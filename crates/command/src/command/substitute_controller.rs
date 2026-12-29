@@ -27,6 +27,8 @@ use std::ffi::CString;
 const CMOD_KEEPPATTERNS: i32 = 0x1000;
 const CMOD_LOCKMARKS: i32 = 0x0800;
 const CMD_TILDE: i32 = 555;
+/// `EVENT_FILECHANGEDRO`
+const FILE_CHANGED_RO: i32 = 51;
 /// `BL_SOL | BL_FIX`: the first non-blank, but not past the last character.
 const LINE_START: i32 = 5;
 const MAXCOL: i32 = i32::MAX;
@@ -234,7 +236,10 @@ impl Substitution {
     fn literal(&self) -> Option<LiteralReplace<'_>> {
         let flags = &self.flags;
         let shows = flags.do_print || flags.do_list || flags.do_number;
-        let plain = !(flags.do_ask || flags.do_count || shows)
+        // The first change tells FileChangedRO, which can change the text that was searched.
+        let told = live_buffer().read(buf::READONLY) != 0
+            && crate::autocmd::dispatch::direct::has_event(FILE_CHANGED_RO);
+        let plain = !(flags.do_ask || flags.do_count || shows || told)
             && !self.regex.ignores_case()
             && !self.regex.is_multiline();
         let pattern = self.pattern.as_ref().filter(|_| plain)?;

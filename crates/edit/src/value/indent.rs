@@ -1354,6 +1354,22 @@ fn retab_line(
                         if retired::u_save(line - 1, line + 1) == 0 {
                             return false;
                         }
+                        // FileChangedRO can have changed the line: then what was found in it
+                        // does not count.
+                        let same = with_buf_line(curbuf(), line, |now| {
+                            let same = text[..text.len() - 1] == *now;
+                            if !same {
+                                text.clear();
+                                text.extend_from_slice(now);
+                                text.push(0);
+                            }
+                            same
+                        });
+                        if !same {
+                            run = BlankRun::default();
+                            (col, vcol) = (0, 0);
+                            continue;
+                        }
                     }
                     let old_len = text.len() - 1;
                     let new_end = run.start_col + len as usize;

@@ -292,6 +292,11 @@ impl Matches<'_> {
     /// Puts the replacement of one match into the new line, unless the user or the flags say no.
     fn replace_match(&mut self, edit: &mut LineEdit, found: &mut SubResult) {
         let (start, end) = self.pattern.span();
+        // FileChangedRO has put a longer line in the buffer: this match is not in the line at hand.
+        if start.col as usize > edit.text.len() {
+            edit.skip_rest();
+            return;
+        }
         // An empty match right behind the match before.
         if edit.search_from == edit.previous_end && end.line == 0 && edit.search_from == end.col {
             if edit.at_end() {
