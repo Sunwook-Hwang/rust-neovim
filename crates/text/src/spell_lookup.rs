@@ -365,12 +365,6 @@ pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
     let b_prefix = &b[..b.len().min(n)];
     a_prefix == b_prefix
 }
-fn cluster_len(bytes: &[u8], arabic: bool) -> usize {
-    reovim_base::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-}
-
 fn corresponding_offset(folded: &[u8], original: &[u8], len: usize, arabic: bool) -> usize {
     if cstr_prefix_eq(folded, original, len) {
         return len;
@@ -378,8 +372,8 @@ fn corresponding_offset(folded: &[u8], original: &[u8], len: usize, arabic: bool
     let mut s_off = 0usize;
     let mut p_off = 0usize;
     while s_off < len {
-        let sl = cluster_len(&folded[s_off..], arabic);
-        let pl = cluster_len(&original[p_off..], arabic);
+        let sl = reovim_base::grapheme::cluster_len(&folded[s_off..], arabic);
+        let pl = reovim_base::grapheme::cluster_len(&original[p_off..], arabic);
         if sl == 0 {
             break;
         }
@@ -397,7 +391,7 @@ const WORD_TEXT_LEN: usize = 254 * 6 + 64;
 fn advance(text: &[u8], at: usize, arabic: bool) -> usize {
     at + text
         .get(at..)
-        .map_or(0, |rest| characters::cluster_len_spell(rest, arabic))
+        .map_or(0, |rest| reovim_base::grapheme::cluster_len(rest, arabic))
 }
 
 /// Folds the next part of the text behind the folded word. Gives how many bytes were added.

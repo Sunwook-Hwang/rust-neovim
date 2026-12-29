@@ -1,5 +1,5 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
-use crate::grapheme::cluster_len_slice;
+use crate::grapheme::cluster_len;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
 use crate::utf8::{byte_length_slice, decode_bounded_slice, decode_with_length_slice, lead_length};
 use crate::utf8proc::fold_single;
@@ -426,12 +426,7 @@ pub fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) ->
 
 /// Safe slice grapheme-cluster reversal into `dst` (which must have length >= `src.len() + 1`).
 /// Writes a trailing NUL byte at `dst[src.len()]`.
-pub fn reverse_clusters_into(
-    src: &[u8],
-    dst: &mut [u8],
-    arabic: bool,
-    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
-) {
+pub fn reverse_clusters_into(src: &[u8], dst: &mut [u8], arabic: bool) {
     let n = src.len();
     let prefix = ascii_run_bytes(src);
     let mut offset = if prefix == n {
@@ -444,7 +439,7 @@ pub fn reverse_clusters_into(
         dst[n - 1 - i] = b;
     }
     while offset < n {
-        let len = cluster_len_slice::<false>(&src[offset..], arabic, &mut breaks);
+        let len = cluster_len(&src[offset..], arabic);
         target -= len;
         dst[target..target + len].copy_from_slice(&src[offset..offset + len]);
         offset += len;
@@ -558,12 +553,11 @@ fn escape_general_needed(
     bsl: bool,
     arabic: bool,
     remove: &mut impl FnMut(usize) -> bool,
-    breaks: &mut impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> usize {
     let mut needed = 1usize;
     let mut pos = 0usize;
     while pos < src.len() {
-        let n = cluster_len_slice::<false>(&src[pos..], arabic, &mut *breaks);
+        let n = cluster_len(&src[pos..], arabic);
         needed += n + usize::from(n == 1 && byte_needs_escape(src, pos, mask, bsl, remove));
         pos += n;
     }
@@ -580,12 +574,11 @@ fn escape_general_into(
     bsl: bool,
     arabic: bool,
     remove: &mut impl FnMut(usize) -> bool,
-    breaks: &mut impl FnMut(i32, i32, &mut i32) -> bool,
 ) {
     let mut pos = 0usize;
     let mut w = 0usize;
     while pos < src.len() {
-        let n = cluster_len_slice::<false>(&src[pos..], arabic, &mut *breaks);
+        let n = cluster_len(&src[pos..], arabic);
         if n == 1 && byte_needs_escape(src, pos, mask, bsl, remove) {
             dst[w] = cc;
             w += 1;
@@ -601,10 +594,8 @@ fn escape_general_into(
 /// composing characters is left alone, like in C `vim_strsave_escaped_ext()`.
 pub fn escape_chars(text: &[u8], chars: &[u8], prefix: u8, arabic: bool) -> Vec<u8> {
     let mask = escape_mask_bytes(chars);
-    let mut breaks = |a: i32, b: i32, _: &mut i32| crate::grapheme::utf8proc_grapheme_break(a, b);
     let mut keep_backslash = |_: usize| false;
-    let needed =
-        escape_general_needed(text, &mask, false, arabic, &mut keep_backslash, &mut breaks);
+    let needed = escape_general_needed(text, &mask, false, arabic, &mut keep_backslash);
     let mut out = vec![0; needed];
     escape_general_into(
         text,
@@ -614,7 +605,6 @@ pub fn escape_chars(text: &[u8], chars: &[u8], prefix: u8, arabic: bool) -> Vec<
         false,
         arabic,
         &mut keep_backslash,
-        &mut breaks,
     );
     out.truncate(needed - 1);
     out
@@ -656,7 +646,7 @@ mod wrapper_tests {
 
         let mut rev = [0u8; 16];
         let src = "ae\u{0301}b".as_bytes();
-        reverse_clusters_into(src, &mut rev, false, |_, next, _| next != 0x0301);
+        reverse_clusters_into(src, &mut rev, false);
         assert_eq!(&rev[..src.len()], "be\u{0301}a".as_bytes());
         assert_eq!(rev[src.len()], 0);
 

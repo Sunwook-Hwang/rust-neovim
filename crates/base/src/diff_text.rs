@@ -3,11 +3,11 @@
 
 use core::cmp::Ordering;
 
-use crate::grapheme::cluster_len_slice;
+use crate::grapheme::cluster_len;
 use crate::text_unicode::reovim_text_charlen;
 use crate::unicode::char2bytes_slice;
 use crate::utf8::decode_with_length_slice;
-use crate::utf8proc::{fold_single, grapheme_break_stateful};
+use crate::utf8proc::fold_single;
 
 pub const IGNORE_BLANK: i32 = 2;
 pub const IGNORE_CASE: i32 = 4;
@@ -43,29 +43,13 @@ pub fn equal_single_byte(a: u8, b: u8, icase: bool) -> bool {
 }
 
 #[inline]
-pub fn cluster_slice(bytes: &[u8], arabic: bool) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 0;
-    }
-    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
-        return 1;
-    }
-    cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        grapheme_break_stateful(a, b, Some(state))
-    })
-}
-
-#[inline]
 pub fn fold(code: i32) -> i32 {
     fold_single(code)
 }
 
 pub fn equal_cluster_bytes(a: &[u8], b: &[u8], icase: bool, arabic: bool) -> Option<usize> {
-    let n = cluster_slice(a, arabic);
-    if n != cluster_slice(b, arabic) {
+    let n = cluster_len(a, arabic);
+    if n != cluster_len(b, arabic) {
         return None;
     }
     let equal = if n > 1 {
@@ -239,7 +223,7 @@ pub fn tokenize(
             let n = if white && flags & SPACE_CHANGE != 0 {
                 white_len()
             } else {
-                cluster_slice(rest, arabic)
+                cluster_len(rest, arabic)
             };
             let group = &rest[..n];
             if flags & 4 != 0 {

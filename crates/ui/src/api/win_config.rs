@@ -294,7 +294,7 @@ fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
     }
 }
 fn set_border_cell(border: &mut Border, idx: usize, s: &String, hl: i32, e: &mut Error) -> bool {
-    if s.size > 0 && cells(s) > 1 {
+    if reovim_base::cells::string_cells_within(helpers::string_bytes(s)) > 1 {
         expect_bytes(e, c"border", c"only one-cell chars", None);
         return false;
     }

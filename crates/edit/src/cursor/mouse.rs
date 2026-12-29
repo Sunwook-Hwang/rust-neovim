@@ -279,12 +279,7 @@ fn word_end(p: &mut Position) {
         }
         let category = class(&bytes[col..], &table);
         while col < bytes.len() && bytes[col] != 0 {
-            let next_col = col
-                + crate::grapheme::cluster_len_slice::<false>(
-                    &bytes[col..],
-                    arabic,
-                    |c1, c2, st| crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st)),
-                );
+            let next_col = col + crate::grapheme::cluster_len(&bytes[col..], arabic);
             if class(&bytes[next_col..], &table) != category {
                 if sel_exclusive {
                     col = next_col;

@@ -89,9 +89,7 @@ fn has_dir_component(path: &CStr) -> bool {
     let bytes = path.to_bytes();
     let arabic = crate::value::mbyte::arabic_shaping();
     tail_dir_offset(bytes, crate::paths::native::is_separator, |tail| {
-        crate::grapheme::cluster_len_slice::<false>(tail, arabic, |c1, c2, st| {
-            reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
-        })
+        crate::grapheme::cluster_len(tail, arabic)
     }) != 0
 }
 

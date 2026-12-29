@@ -4,9 +4,8 @@ use super::file_search::CBytes;
 use super::retired::MAXPATHL;
 use super::{WINDOWS, is_absolute_bytes, separator, shorten_offset, tail_bytes, with_url_bytes};
 use core::ffi::CStr;
-use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::grapheme::cluster_len;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
-use reovim_base::utf8proc::grapheme_break_stateful;
 
 pub use super::reovim_path_head_length;
 
@@ -83,9 +82,7 @@ pub(super) fn cutoff_offset(
     }
     let mut p = longest;
     while p < name.len() && separator(i32::from(name[p]), flags, false) {
-        p += cluster_len_slice::<false>(&name[p..], arabic, |c1, c2, st| {
-            grapheme_break_stateful(c1, c2, Some(st))
-        });
+        p += cluster_len(&name[p..], arabic);
     }
     Some(p)
 }

@@ -1551,19 +1551,7 @@ pub(crate) fn set_mark(
 }
 
 fn text_width(bytes: &[u8]) -> usize {
-    // Empty translated text has no cell or option-dependent width.
-    if bytes.is_empty() {
-        return 0;
-    }
-    crate::value::mbyte::with_width_table(|table| {
-        crate::unicode::string_cells_slice::<false>(
-            bytes,
-            table,
-            crate::utf8proc::unicode_property_bits,
-            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-            reovim_base::live_state::arabic_shaping(),
-        )
-    })
+    crate::value::mbyte::string_cells(bytes)
 }
 
 // Retired `api/extmark.c`: the host table and the C entry points now live here.

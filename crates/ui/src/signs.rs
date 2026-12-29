@@ -372,12 +372,7 @@ fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
             let rest = &text[offset..];
             let (sc, length, code) = crate::render::decode_cluster_slice(
                 rest,
-                |c| !crate::grapheme::utf8proc_grapheme_break(32, c),
-                |a, b, state| {
-                    crate::grapheme::composes_with(a, b, state, arabic, |a, b, s| {
-                        crate::utf8proc::grapheme_break_stateful(a, b, Some(s))
-                    })
-                },
+                arabic,
                 crate::grid::controller::schar_from_slice,
             );
             if length <= 0 {

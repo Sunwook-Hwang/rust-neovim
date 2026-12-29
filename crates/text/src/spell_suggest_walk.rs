@@ -275,7 +275,7 @@ fn trie_walk(
                 utf8::decode_with_length_slice(bytes).1
             }
         };
-        let utfc_ptr2len = |bytes: &[u8]| characters::cluster_len_spell(bytes, arabic);
+        let utfc_ptr2len = |bytes: &[u8]| reovim_base::grapheme::cluster_len(bytes, arabic);
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
         let iswordp = |bytes: &[u8]| characters::starts_word(window, bytes);
         let iswordp_nmw = |bytes: &[u8]| characters::starts_plain_word(window, bytes);
@@ -283,7 +283,7 @@ fn trie_walk(
             let mut at = 0usize;
             let mut count = 0i32;
             while at < bytes.len() && bytes[at] != 0 {
-                at += characters::cluster_len_spell(&bytes[at..], arabic).max(1);
+                at += reovim_base::grapheme::cluster_len(&bytes[at..], arabic).max(1);
                 count = count.wrapping_add(1);
             }
             count

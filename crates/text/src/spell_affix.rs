@@ -1114,7 +1114,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                         && !add.is_empty()
                     {
                         let c = utf8::decode_with_length_slice(chop).1;
-                        if characters::cluster_len_spell(chop, characters::arabic_shaping())
+                        if reovim_base::grapheme::cluster_len(chop, characters::arabic_shaping())
                             == chop.len()
                         {
                             let c_up = characters::capital(c);

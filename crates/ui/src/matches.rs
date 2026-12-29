@@ -465,11 +465,7 @@ fn with_line<R>(win: LiveWindow<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
 }
 
 fn cluster_len(bytes: &[u8]) -> i32 {
-    crate::grapheme::cluster_len_slice::<false>(
-        bytes,
-        crate::value::mbyte::arabic_shaping(),
-        |c1, c2, state| crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state)),
-    ) as i32
+    reovim_base::mbyte::cluster_len(bytes) as i32
 }
 
 fn line_tail(line: &[u8], col: i32) -> &[u8] {

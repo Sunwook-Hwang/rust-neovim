@@ -488,7 +488,7 @@ pub(super) fn widen_block(register: &mut YankRegister) {
         let width = register
             .lines()
             .iter()
-            .map(|line| host::cells(line.as_bytes()))
+            .map(|line| reovim_base::cells::string_cells_within(line.as_bytes()))
             .max()
             .unwrap_or(0);
         register.width = register.width.max(width as i32 - 1);

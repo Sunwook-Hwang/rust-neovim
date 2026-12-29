@@ -231,7 +231,7 @@ fn cleanup(buf: &mut [u8]) {
     let (start_marker, end_marker) = (markers.start(), markers.end());
     let arabic = reovim_base::live_state::arabic_shaping();
     cleanup_fold_text_buf(buf, &cms, start_marker, end_marker, |slice| {
-        reovim_base::diff_text::cluster_slice(slice, arabic)
+        reovim_base::grapheme::cluster_len(slice, arabic)
     });
 }
 /// The text of the closed fold `first..=last` of `window`.
@@ -313,7 +313,7 @@ pub fn get_text(
             let arabic = reovim_base::live_state::arabic_shaping();
             let needs_translate = sanitize_fold_text_in_place(
                 text,
-                |slice| reovim_base::diff_text::cluster_slice(slice, arabic),
+                |slice| reovim_base::grapheme::cluster_len(slice, arabic),
                 |slice| retired::vim_isprintc(reovim_base::utf8::decode_with_length_slice(slice).1),
                 |slice| crate::value::mbyte::first_cells(slice) > 1,
             );

@@ -335,19 +335,7 @@ fn char_before_col_in_cstr(line_cstr: &[u8], col: i32) -> i32 {
 
 /// Pure Safe Rust grapheme cluster byte length at `col` within a NUL-terminated line slice.
 pub(crate) fn cluster_len_in_cstr(line_cstr: &[u8], col: usize, arabic_shaping: bool) -> usize {
-    let tail = line_cstr.get(col..).unwrap_or(&[]);
-    let Some(&b0) = tail.first() else {
-        return 0;
-    };
-    if b0 == 0 {
-        return 0;
-    }
-    if b0 < 0x80 && tail.get(1).copied().unwrap_or(0) < 0x80 {
-        return 1;
-    }
-    crate::grapheme::cluster_len_slice::<false>(tail, arabic_shaping, |c1, c2, state| {
-        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-    })
+    crate::grapheme::cluster_len(line_cstr.get(col..).unwrap_or_default(), arabic_shaping)
 }
 
 /// Returns the display cell width of the leading grapheme cluster in `bytes`.
@@ -479,7 +467,8 @@ impl LineWalker<'_> {
     #[inline]
     pub(crate) fn char_at(&self, at: usize) -> (i32, usize) {
         let c = LineChar::decode(self.bytes_with_nul, at);
-        (c.value, plines::next(self.bytes_with_nul, c).at)
+        let next = plines::next(self.bytes_with_nul, c).within(self.bytes_with_nul);
+        (c.value, next.at)
     }
 
     /// Cells the character at byte `at` takes when it starts at column `col`.
@@ -533,7 +522,7 @@ impl LineWalker<'_> {
 
     #[inline]
     pub(crate) fn advance(&mut self) {
-        self.at = plines::next(self.bytes_with_nul, self.at);
+        self.at = plines::next(self.bytes_with_nul, self.at).within(self.bytes_with_nul);
     }
 
     /// Passes at most `most` printable ASCII characters, which take one cell each on a line where no

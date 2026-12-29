@@ -61,7 +61,6 @@ pub(super) fn invocation_range(invocation: &[u8]) -> core::ops::Range<usize> {
         PLATFORM,
         letter,
         reovim_base::live_state::arabic_shaping(),
-        reovim_base::grapheme::stateful_break,
     )
 }
 safe_entry!("invocation_path_tail", entry_invocation_path_tail,

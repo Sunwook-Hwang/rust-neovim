@@ -383,11 +383,7 @@ pub fn screen_size(text: &[u8], limit: usize, table: &WidthTable<'_>, arabic: bo
                         || crate::utf8::decode_with_length_slice(&rest[len..]).1 == 0xfe0f,
                     )
                 };
-                let cluster = crate::grapheme::cluster_len_slice::<false>(
-                    rest,
-                    arabic,
-                    crate::grapheme::stateful_break,
-                );
+                let cluster = crate::grapheme::cluster_len(rest, arabic);
                 (cells, cluster)
             }
         };

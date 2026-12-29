@@ -10,10 +10,9 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use reovim_base::found_names::FoundNames;
-use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::grapheme::cluster_len;
 use reovim_base::text::halve_in_place;
 use reovim_base::utf8::decode_with_length_slice;
-use reovim_base::utf8proc::grapheme_break_stateful;
 
 const ICASE: i32 = 0x100;
 const NOERROR: i32 = 0x200;
@@ -157,9 +156,7 @@ fn expand_component(
                             && opts.flags & ICASE != 0
                             && mb_isalpha(decode_with_length_slice(&path_with_nul[index..]).1))));
         }
-        let n = cluster_len_slice::<false>(&path_with_nul[index..], opts.arabic, |c1, c2, st| {
-            grapheme_break_stateful(c1, c2, Some(st))
-        });
+        let n = cluster_len(&path_with_nul[index..], opts.arabic);
         buf[index..index + n].copy_from_slice(&path_with_nul[index..index + n]);
         index += n;
     }

@@ -36,9 +36,7 @@ fn translation_cluster(bytes: &[u8]) -> (usize, i32) {
         return (1, i32::from(bytes[0]));
     };
     let arabic = crate::value::mbyte::arabic_shaping();
-    let len = crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |c1, c2, st| {
-        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
-    });
+    let len = crate::grapheme::cluster_len(bytes, arabic);
     (len, first.1)
 }
 
@@ -2447,15 +2445,7 @@ pub fn reovim_f_charclass(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_f_strwidth(args: &mut [Value], ret: &mut Value) {
     let text_val = super::safe_tv::get_string(&args[0]);
     let text = text_val.to_bytes();
-    let width = crate::value::mbyte::with_width_table(|table| {
-        crate::unicode::string_cells_slice::<false>(
-            text,
-            table,
-            reovim_base::utf8proc::unicode_property_bits,
-            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-            reovim_base::live_state::arabic_shaping(),
-        )
-    });
+    let width = reovim_base::cells::string_cells(text);
     super::safe_tv::set_number(ret, width as i64);
 }
 

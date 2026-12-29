@@ -49,12 +49,7 @@ pub fn base_characters(text: &[u8], arabic_shaping: bool) -> Vec<i32> {
     let (mut at, mut characters) = (0, Vec::new());
     while at < text.len() {
         characters.push(crate::utf8::decode_with_length_slice(&line[at..]).1);
-        at += crate::grapheme::cluster_len_slice::<false>(
-            &line[at..],
-            arabic_shaping,
-            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-        )
-        .max(1);
+        at += crate::grapheme::cluster_len(&line[at..], arabic_shaping).max(1);
     }
     characters
 }

@@ -1469,14 +1469,7 @@ fn preview_line_width(window: LiveWindow<'_>, text: &CStr) -> i32 {
             vartabs: &vartabs,
             width_table,
         };
-        crate::render::linesize_slice(
-            text.to_bytes(),
-            0,
-            i32::MAX,
-            &config,
-            crate::utf8proc::unicode_property_bits,
-            |a, b, state| crate::grapheme::composes(a, b, state, arabic),
-        )
+        crate::render::linesize_slice(text.to_bytes(), 0, i32::MAX, &config, arabic)
     })
 }
 /// Owned Safe Rust container for popup preview buffer lines, replacing per-line `malloc` +
@@ -2086,15 +2079,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
     })
 }
 fn advance(bytes: &[u8]) -> usize {
-    match bytes {
-        [] => 0,
-        [a, b, ..] if *a != 0 && *a < 128 && *b < 128 => 1,
-        _ => crate::grapheme::cluster_len_slice::<false>(
-            bytes,
-            crate::value::mbyte::arabic_shaping(),
-            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-        ),
-    }
+    reovim_base::mbyte::cluster_len(bytes)
 }
 fn pointer_cells_slice(bytes: &[u8], utf_only: bool) -> i32 {
     let first = bytes.first().copied().unwrap_or(0);
@@ -2139,7 +2124,6 @@ fn draw_rtl_segment(
             translated_bytes,
             reversed,
             crate::value::mbyte::arabic_shaping(),
-            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
         );
         let mut offset = 0usize;
         let nul_pos = reversed
@@ -3191,9 +3175,7 @@ mod tests {
     fn stage3_rtl_cluster_reversal() {
         let src = "ae\u{0301}z".as_bytes();
         let mut dst = vec![0u8; src.len() + 1];
-        crate::text_unicode::reverse_clusters_into(src, &mut dst, false, |a, b, state| {
-            crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-        });
+        crate::text_unicode::reverse_clusters_into(src, &mut dst, false);
         assert_eq!(
             CStr::from_bytes_until_nul(&dst).unwrap().to_bytes(),
             "ze\u{0301}a".as_bytes()

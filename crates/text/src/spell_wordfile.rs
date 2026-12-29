@@ -255,7 +255,7 @@ fn skip_prefix_clusters(bytes: &[u8], count: usize, arabic: bool) -> usize {
         if off >= bytes.len() {
             break;
         }
-        let step = characters::cluster_len_spell(&bytes[off..], arabic).max(1);
+        let step = reovim_base::grapheme::cluster_len(&bytes[off..], arabic).max(1);
         off = (off + step).min(bytes.len());
     }
     off
@@ -272,14 +272,14 @@ fn drop_suffix_clusters(bytes: &[u8], count: usize, arabic: bool) -> usize {
     let mut total = 0usize;
     let mut pos = 0usize;
     while pos < bytes.len() {
-        let step = characters::cluster_len_spell(&bytes[pos..], arabic).max(1);
+        let step = reovim_base::grapheme::cluster_len(&bytes[pos..], arabic).max(1);
         pos = (pos + step).min(bytes.len());
         total += 1;
     }
     let keep = total.saturating_sub(count);
     let mut end = 0usize;
     for _ in 0..keep {
-        let step = characters::cluster_len_spell(&bytes[end..], arabic).max(1);
+        let step = reovim_base::grapheme::cluster_len(&bytes[end..], arabic).max(1);
         end = (end + step).min(bytes.len());
     }
     end

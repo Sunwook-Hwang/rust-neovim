@@ -208,15 +208,7 @@ fn skip_vimgrep_pattern(text: &CStr) -> Option<usize> {
 /// Bytes in the first character of `text` with the characters that combine with it.
 #[inline]
 fn cluster_length(text: &[u8]) -> usize {
-    match text {
-        [] => 0,
-        [a, rest @ ..] if *a < 0x80 && rest.first().is_none_or(|b| *b < 0x80) => 1,
-        _ => crate::grapheme::cluster_len_slice::<false>(
-            text,
-            reovim_base::live_state::arabic_shaping(),
-            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-        ),
-    }
+    reovim_base::mbyte::cluster_len(text)
 }
 
 /// Skips leading ASCII spaces and tabs in `input`, returning the index of the first non-blank byte.

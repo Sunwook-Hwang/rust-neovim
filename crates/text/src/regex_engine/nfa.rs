@@ -1362,7 +1362,9 @@ fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
 }
 fn literal_atom(mut c: i32, start: usize) -> i32 {
     let arabic = arabic_enabled();
-    let len = regparse_with_slice_from(start, |tail| cluster_slice(tail, arabic));
+    let len = regparse_with_slice_from(start, |tail| {
+        reovim_base::grapheme::cluster_len(tail, arabic)
+    });
     if reovim_base::text_scan::is_combined(c, char_bytes(c), len) {
         let mut offset = 0;
         loop {
@@ -1679,7 +1681,7 @@ fn collection_atom(c: i32, old: usize, mut extra: i32) -> i32 {
     let (start_pos, end_rel, end_byte, end_cluster, recognized) = regparse_with_tail(|tail| {
         let end_rel = skip_anyof_slice(tail, cpo_lit, arabic);
         let end_byte = tail.get(end_rel).copied().unwrap_or(0);
-        let end_cluster = cluster_slice(&tail[end_rel..], arabic);
+        let end_cluster = reovim_base::grapheme::cluster_len(&tail[end_rel..], arabic);
         let recognized = if end_byte == 93 {
             recognize_nfa_char_class_bytes(&tail[..end_rel], i32::from(extra == 31))
         } else {
@@ -1707,7 +1709,7 @@ fn collection_atom(c: i32, old: usize, mut extra: i32) -> i32 {
     }
     let negated = regparse_peek() == 94;
     if negated {
-        let adv = regparse_with_tail(|tail| cluster_slice(tail, arabic));
+        let adv = regparse_with_tail(|tail| reovim_base::grapheme::cluster_len(tail, arabic));
         regparse_advance(adv);
         emit(NFA_START_NEG_COLL);
     } else {
@@ -1718,7 +1720,7 @@ fn collection_atom(c: i32, old: usize, mut extra: i32) -> i32 {
         start = 45;
         emit(start);
         emit(NFA_CONCAT);
-        let adv = regparse_with_tail(|tail| cluster_slice(tail, arabic));
+        let adv = regparse_with_tail(|tail| reovim_base::grapheme::cluster_len(tail, arabic));
         regparse_advance(adv);
     }
     let mut range = false;
@@ -1777,7 +1779,7 @@ fn collection_atom(c: i32, old: usize, mut extra: i32) -> i32 {
         if regparse_peek() == 45 && previous != -1 {
             range = true;
             start = previous;
-            let adv = regparse_with_tail(|tail| cluster_slice(tail, arabic));
+            let adv = regparse_with_tail(|tail| reovim_base::grapheme::cluster_len(tail, arabic));
             regparse_advance(adv);
             continue;
         }
@@ -1787,7 +1789,7 @@ fn collection_atom(c: i32, old: usize, mut extra: i32) -> i32 {
             && regparse_pos() < end_pos
             && (b"]^-n\\".contains(&b1) || (!cpo_lit && b"nrtebdoxuU".contains(&b1)))
         {
-            let adv = regparse_with_tail(|tail| cluster_slice(tail, arabic));
+            let adv = regparse_with_tail(|tail| reovim_base::grapheme::cluster_len(tail, arabic));
             regparse_advance(adv);
             let cur_b = regparse_peek();
             match cur_b {
@@ -1817,7 +1819,7 @@ fn collection_atom(c: i32, old: usize, mut extra: i32) -> i32 {
         let (base, length) = regparse_with_tail(|tail| {
             (
                 utf8::byte_length_slice(tail).min(tail.len()),
-                cluster_slice(tail, arabic),
+                reovim_base::grapheme::cluster_len(tail, arabic),
             )
         });
         if range {

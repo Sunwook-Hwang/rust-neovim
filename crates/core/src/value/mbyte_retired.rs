@@ -27,18 +27,7 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_l
 pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
     let (glyph, length, first) = reovim_base::render::decode_cluster_slice(
         text.to_bytes(),
-        reovim_base::grapheme::utf_iscomposing_first,
-        |first, second, state| {
-            reovim_base::grapheme::composes_with(
-                first,
-                second,
-                state,
-                arabic_shape(),
-                |first, second, state| {
-                    reovim_base::utf8proc::grapheme_break_stateful(first, second, Some(state))
-                },
-            )
-        },
+        arabic_shape(),
         crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf,
     );
     (glyph, length as usize, first)

@@ -360,7 +360,7 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
             if caps == 2 {
                 flags |= ONE;
             } else if caps == 4
-                && pat.len() > characters::cluster_len_spell(pat, characters::arabic_shaping())
+                && pat.len() > reovim_base::grapheme::cluster_len(pat, characters::arabic_shaping())
             {
                 flags |= ALL;
             }

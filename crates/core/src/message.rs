@@ -949,19 +949,6 @@ fn plain_letters(bytes: &[u8]) -> usize {
     }
 }
 
-fn cluster_slice(bytes: &[u8], bounded: bool) -> i32 {
-    let arabic = host::arabic_bidi_active();
-    let mut cb = |a: i32, b: i32, state: &mut i32| -> bool {
-        crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    };
-    let len = if bounded {
-        crate::grapheme::cluster_len_slice::<true>(bytes, arabic, &mut cb)
-    } else {
-        crate::grapheme::cluster_len_slice::<false>(bytes, arabic, &mut cb)
-    };
-    len as i32
-}
-
 /// `ff` is the format that decides how CR shows: curbuf's for C `transchar(c)`, `Unix` (`^M`) for
 /// message output, which C translates with a NULL buffer.
 pub fn translated(code: i32, byte: bool, ff: reovim_base::text::FileFormat) -> [u8; 11] {
@@ -1043,7 +1030,7 @@ pub fn msg_outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text
             continue;
         }
         let rest = &bytes[pos..];
-        let size = cluster_slice(rest, true);
+        let size = reovim_base::mbyte::cluster_len_within(rest);
         if size > 1 {
             let (_, code) = crate::utf8::decode_with_length_slice(rest);
             if host::isprint(code) {
@@ -1052,13 +1039,13 @@ pub fn msg_outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text
                 if pos > plain {
                     deliver_bytes(&bytes[plain..pos], highlight, history, false);
                 }
-                plain = pos + size as usize;
+                plain = pos + size;
                 let mut trans = [0u8; 16];
                 let tlen = translated_copy(code, false, &mut trans);
                 puts_bytes(&trans[..tlen], hl_or_special, false);
                 result += host::char2cells(code);
             }
-            pos += size as usize;
+            pos += size;
         } else {
             let mut trans = [0u8; 16];
             let tlen = translated_copy(i32::from(bytes[pos]), true, &mut trans);
@@ -1129,7 +1116,7 @@ fn should_use_space_label(at_start: bool, cur: u8, next: u8) -> bool {
 }
 
 #[inline]
-fn special_part_highlight(cells: i32, cluster_len: i32, special_hl: i32) -> i32 {
+fn special_part_highlight(cells: i32, cluster_len: usize, special_hl: i32) -> i32 {
     if cells > 1 && cluster_len <= 1 {
         special_hl
     } else {
@@ -1162,7 +1149,7 @@ pub fn msg_outtrans_special_bytes(bytes: &[u8], spaces: bool, maximum: i32) -> i
         } else {
             part_bytes
         };
-        let cells = string_cells_slice(part_bytes);
+        let cells = reovim_base::cells::screen_size(part_bytes);
         if maximum > 0 && result + cells >= maximum {
             break;
         }
@@ -1170,7 +1157,7 @@ pub fn msg_outtrans_special_bytes(bytes: &[u8], spaces: bool, maximum: i32) -> i
             part_bytes,
             special_part_highlight(
                 cells,
-                cluster_slice(part_bytes, false),
+                reovim_base::mbyte::cluster_len(part_bytes),
                 host::highlights()[0],
             ),
             false,
@@ -1879,25 +1866,6 @@ fn check() {
         reovim_base::editor_globals::set_redraw_cmdline(true);
     }
 }
-fn string_cells_slice(bytes: &[u8]) -> i32 {
-    if bytes.iter().all(|&b| b < 128) {
-        return bytes.len() as i32;
-    }
-    let slice = match bytes.iter().position(|&b| b == 0) {
-        Some(pos) => &bytes[..=pos],
-        None => bytes,
-    };
-    crate::value::mbyte::with_width_table(|table| {
-        crate::unicode::string_cells_slice::<true>(
-            slice,
-            table,
-            crate::utf8proc::unicode_property_bits,
-            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-            host::arabic_bidi_active(),
-        ) as i32
-    })
-}
-
 enum DisplaySource<'a> {
     Borrowed(&'a [u8]),
     Owned(Vec<u8>),
@@ -1925,7 +1893,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
         EXT_CHUNKS.with(|cell| cell.borrow_mut().append(attr, highlight, bytes));
         let last = bytes.iter().rposition(|&b| b == b'\n');
         let tail = last.map_or(bytes, |i| &bytes[i + 1..]);
-        let col = string_cells_slice(tail);
+        let col = reovim_base::cells::string_cells_within(tail) as i32;
         reovim_base::editor_globals::set_msg_col(
             if last.is_some() {
                 0
@@ -2032,7 +2000,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
         if cur_byte >= 0x20 {
             let rest = &source.as_bytes()[pos..];
             let mut cells = unicode_cells_slice(rest);
-            let len = cluster_slice(rest, true);
+            let len = reovim_base::mbyte::cluster_len_within(rest);
             if cells > 1 && reovim_base::editor_globals::msg_col() == host::columns_val() - 1 {
                 let attr = host::default_hl_at(retired::HLF_AT);
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(
@@ -2044,10 +2012,10 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
             } else {
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(
                     reovim_base::editor_globals::msg_col(),
-                    &rest[..len as usize],
+                    &rest[..len],
                     print_attr,
                 );
-                pos += len as usize;
+                pos += len;
             }
             reovim_base::editor_globals::set_msg_didout(true);
             reovim_base::editor_globals::set_msg_col(
@@ -2699,7 +2667,7 @@ fn screen_size_bytes(bytes: &[u8]) -> i32 {
         }
         let rest = &bytes[offset..];
         width = width.wrapping_add(pointer_cells_slice(rest));
-        offset += (cluster_slice(rest, false) as usize).max(1);
+        offset += reovim_base::mbyte::cluster_len(rest).max(1);
     }
     width
 }
@@ -2862,7 +2830,7 @@ pub fn trunc_string_into(text: &[u8], out: &mut [u8], room_in: i32) {
         room_in,
         out.len(),
         pointer_cells_slice,
-        |s| cluster_slice(s, false),
+        |s| reovim_base::mbyte::cluster_len(s) as i32,
         |base, idx| crate::value::mbyte::utf_head_off_slice(base, idx) as i32,
     );
     apply_truncate_into(text, out, plan);
@@ -2878,7 +2846,7 @@ pub fn trunc_string_in_place(buf: &mut [u8], text_len: usize, room_in: i32) {
         room_in,
         buf.len(),
         pointer_cells_slice,
-        |s| cluster_slice(s, false),
+        |s| reovim_base::mbyte::cluster_len(s) as i32,
         |base, idx| crate::value::mbyte::utf_head_off_slice(base, idx) as i32,
     );
     apply_truncate_in_place(buf, text_len, plan);
@@ -2918,7 +2886,7 @@ pub fn msg_strtrunc_cstr(text: &core::ffi::CStr, force: bool) -> Option<Vec<u8>>
         room,
         cap,
         pointer_cells_slice,
-        |s| cluster_slice(s, false),
+        |s| reovim_base::mbyte::cluster_len(s) as i32,
         |base, idx| crate::value::mbyte::utf_head_off_slice(base, idx) as i32,
     );
     apply_truncate_into(text_bytes, &mut out, plan);
@@ -2968,7 +2936,7 @@ pub fn msg_may_trunc_bytes(force: bool, buf: &mut [u8]) -> usize {
             return 0;
         }
         return truncate_prefix_offset(&mut buf[..len], room, size, unicode_cells_slice, |s| {
-            cluster_slice(s, false) as usize
+            reovim_base::mbyte::cluster_len(s)
         });
     }
     0
@@ -4003,7 +3971,7 @@ fn copy_character_slice(bytes: &[u8], out: &mut [u8], lower: bool) -> usize {
         let code = crate::value::mbyte::reovim_mb_tolower(ch);
         crate::unicode::char2bytes_slice(code, out)
     } else {
-        let len = (cluster_slice(bytes, false) as usize)
+        let len = reovim_base::mbyte::cluster_len(bytes)
             .min(bytes.len())
             .min(out.len());
         out[..len].copy_from_slice(&bytes[..len]);
@@ -4199,7 +4167,7 @@ pub fn do_dialog_bytes(
             hotkeys_bytes,
             code,
             |s| crate::utf8::decode_with_length_slice(s).1,
-            |s| cluster_slice(s, false) as usize,
+            reovim_base::mbyte::cluster_len,
         ) {
             result = selected;
             break;
@@ -4439,12 +4407,12 @@ pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
                 break;
             }
             let rest = &bytes[pos..];
-            let length = cluster_slice(rest, false);
+            let length = reovim_base::mbyte::cluster_len(rest);
             if length > 1 {
-                let clen = length as usize;
+                let clen = length;
                 col += unicode_cells_slice(rest);
                 let mut buffer = [0u8; 32];
-                let buf_len = if length >= retired::MB_MAXBYTES {
+                let buf_len = if length >= retired::MB_MAXBYTES as usize {
                     buffer[0] = b'?';
                     1
                 } else if chars.nbsp != 0
@@ -4724,7 +4692,7 @@ pub fn msg_puts_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bo
 }
 /// Puts the first character of `bytes` in a readable form and returns its length.
 pub fn msg_outtrans_one_bytes(bytes: &[u8], highlight: i32, history: bool) -> usize {
-    let n = cluster_slice(bytes, false).max(0) as usize;
+    let n = reovim_base::mbyte::cluster_len(bytes);
     if n > 1 {
         outtrans_bytes(&bytes[..n], highlight, history);
         return n;
@@ -4828,11 +4796,6 @@ pub mod host {
     #[inline]
     pub(super) fn filter_force_val() -> bool {
         filter_force()
-    }
-
-    #[inline]
-    pub(super) fn arabic_bidi_active() -> bool {
-        reovim_base::live_state::arabic_shaping()
     }
 
     #[inline]
@@ -5993,15 +5956,15 @@ mod tests {
     #[test]
     fn stage3_safe_cluster_progress_and_pager_helpers_work() {
         // Pure Safe Rust cluster_slice handles ASCII, UTF-8, and combining marks.
-        assert_eq!(super::cluster_slice(b"abc", true), 1);
+        assert_eq!(reovim_base::mbyte::cluster_len_within(b"abc"), 1);
         assert_eq!(super::plain_letters(b""), 0);
         assert_eq!(super::plain_letters(b" az~"), 4);
         assert_eq!(super::plain_letters(b"ab\tc"), 2);
         assert_eq!(super::plain_letters(b"\x7fab"), 0);
         assert_eq!(super::plain_letters("ae\u{0301}x".as_bytes()), 1);
         assert_eq!(super::plain_letters("e\u{0301}".as_bytes()), 0);
-        assert_eq!(super::cluster_slice("한a".as_bytes(), false), 3);
-        assert_eq!(super::cluster_slice("e\u{0301}x".as_bytes(), false), 3);
+        assert_eq!(reovim_base::mbyte::cluster_len("한a".as_bytes()), 3);
+        assert_eq!(reovim_base::mbyte::cluster_len("e\u{0301}x".as_bytes()), 3);
 
         // Progress prefix formatting emits typed highlight groups and NUL-terminated chunks.
         let resolve = |g: &[u8]| match g {

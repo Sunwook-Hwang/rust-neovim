@@ -19,7 +19,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use reovim_base::api_string::ApiString;
 use reovim_base::expand::{self, Expand};
 use reovim_base::found_names::{FoundNames, NameMatches, highest_first};
-use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::grapheme::cluster_len;
 use reovim_base::hashtab::cstr_prefix;
 use reovim_base::keycodes::{replace_termcodes, replace_termcodes_short};
 use reovim_base::text_unicode::{escape_keys_into, mb_unescape_slice, unescape_keys_bytes};
@@ -421,11 +421,7 @@ fn escaped_keys(text: &[u8]) -> Vec<u8> {
 
 /// The number of bytes of the character at the start of `text`, with its composing characters.
 fn character_len(text: &[u8]) -> usize {
-    cluster_len_slice::<false>(
-        text,
-        reovim_base::live_state::arabic_shaping(),
-        |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-    )
+    reovim_base::mbyte::cluster_len(text)
 }
 
 fn first_character(text: &[u8]) -> i32 {

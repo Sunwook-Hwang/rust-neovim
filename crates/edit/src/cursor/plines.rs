@@ -163,7 +163,7 @@ impl<'a> LineCells<'a> {
     /// Goes to the next character; stays at the end of the line.
     pub fn advance(&mut self) {
         if self.byte() != 0 {
-            self.at = next(self.line, self.at);
+            self.at = next(self.line, self.at).within(self.line);
         }
     }
 }
@@ -409,7 +409,7 @@ fn indent(ctx: &mut Context<'_>, line: &[u8]) -> i32 {
     let win = ctx.window;
     if ctx.indent_width == i32::MIN {
         let mut width = reovim_base::option_values::with_showbreak(win, |sbr| {
-            crate::value::mbyte::string_cells(sbr.to_bytes()) as i32
+            reovim_base::cells::screen_size(sbr.to_bytes())
         });
         if win.read(win::BREAKINDENT) != 0 {
             let text = CStr::from_bytes_until_nul(line).unwrap_or_default();
@@ -496,10 +496,9 @@ fn regular_impl(ctx: &mut Context<'_>, line: &[u8], c: LineChar, vcol: i32) -> C
         let mut col = vcol;
         loop {
             let prev = byte_at(line, ci.at);
-            // nvim steps with utfc_ptr2len() here: no composing character belongs to an illegal
-            // byte, just as none belongs to a line break.
-            ci.value = if ci.value < 0 { 10 } else { ci.value };
-            ci = next(line, ci);
+            // nvim steps with utfc_ptr2len() here.
+            let len = reovim_base::mbyte::cluster_len(&line[ci.at..]);
+            ci = LineChar::decode(line, ci.at + len);
             let c = byte_at(line, ci.at);
             if !(c != 0 && (isbreak(c) || col == vcol || !isbreak(prev))) {
                 break;
@@ -583,14 +582,7 @@ fn linesize(
                 vartabs: &vartabs,
                 width_table,
             };
-            crate::render::linesize_slice(
-                text,
-                column,
-                limit,
-                &config,
-                crate::utf8proc::unicode_property_bits,
-                |a, b, state| crate::grapheme::composes(a, b, state, arabic),
-            )
+            crate::render::linesize_slice(text, column, limit, &config, arabic)
         });
     }
     let mut c = LineChar::decode(line, 0);
@@ -606,6 +598,7 @@ fn linesize(
         }
     }
     if limit == i32::MAX && ctx.inline_marks.is_some() && byte_at(line, c.at) == 0 {
+        c = c.within(line);
         let head = regular_impl(ctx, line, c, column).head;
         total += i64::from(ctx.left_width + ctx.right_width + head);
         column = total.min(i64::from(i32::MAX)) as i32;
@@ -828,7 +821,7 @@ fn regular_vcol(ctx: &mut Context<'_>, line: &[u8], end_col: i32) -> CharPlace {
         if after.at as i64 > i64::from(end_col) {
             return CharPlace { c, size, col };
         }
-        c = after;
+        c = after.within(line);
         col = col.wrapping_add(size.width);
     }
 }
@@ -871,7 +864,7 @@ fn fast_vcol(win: LiveWindow<'_>, tabstop: bool, line: &[u8], n: i32, end_col: i
             if after.at as i64 > i64::from(end_col) {
                 break size;
             }
-            c = after;
+            c = after.within(line);
             col = col.wrapping_add(size.width);
             continue;
         };

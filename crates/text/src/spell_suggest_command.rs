@@ -130,7 +130,7 @@ fn word_at(line: &CStr, col: usize) -> Option<usize> {
         at = navigation::char_before(line, at);
     }
     while at < bytes.len() && !is_word(at) {
-        at += characters::cluster_len_spell(&bytes[at..], arabic).max(1);
+        at += reovim_base::grapheme::cluster_len(&bytes[at..], arabic).max(1);
     }
     is_word(at).then_some(at)
 }

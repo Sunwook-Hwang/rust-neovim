@@ -1,5 +1,5 @@
 //! Key notation parsing and encoding borrow the pinned C key tables.
-use crate::{grapheme, text, text_unicode, unicode, utf8};
+use crate::{grapheme, mbyte, text, text_unicode, unicode, utf8};
 use core::{ffi::CStr, ptr};
 
 #[repr(C)]
@@ -332,7 +332,6 @@ pub fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
 pub fn find_special_key_slice(
     bytes: &[u8],
     flags: i32,
-    mut cluster_len: impl FnMut(&[u8], bool) -> usize,
     mut parse_num: impl FnMut(&[u8]) -> Option<(usize, u64)>,
     mut on_invalid_arg: impl FnMut(),
 ) -> Option<(i32, i32, usize, bool)> {
@@ -349,7 +348,7 @@ pub fn find_special_key_slice(
         if bytes[p] == b'-' {
             dash = p;
             if p < end {
-                let n = cluster_len(&bytes[p + 1..], true);
+                let n = mbyte::cluster_len_within(&bytes[p + 1..]);
                 if end - p > n && !(in_string && bytes[p + 1] == b'"') && bytes[p + n + 1] == b'>' {
                     p += n;
                 } else if end - p > 2
@@ -398,7 +397,7 @@ pub fn find_special_key_slice(
             if in_string && dash + 2 < len && bytes[dash + 1] == b'\\' && bytes[dash + 2] == b'"' {
                 (2usize, 2usize)
             } else {
-                (1usize, cluster_len(&bytes[dash + 1..], false))
+                (1usize, mbyte::cluster_len(&bytes[dash + 1..]))
             };
         if mods != 0 && dash + n + 1 < len && bytes[dash + n + 1] == b'>' {
             c = utf8::decode_with_length_slice(&bytes[dash + off..]).1;
@@ -429,29 +428,12 @@ pub fn find_special_key_slice(
     Some((c, mods, after, did_simplify))
 }
 
-#[inline]
-fn cluster_len_with_arabic(tail: &[u8], bounded: bool, arabic: bool) -> usize {
-    let breaks =
-        |a, b, state: &mut i32| crate::utf8proc::grapheme_break_stateful(a, b, Some(state));
-    if bounded {
-        grapheme::cluster_len_slice::<true>(tail, arabic, breaks)
-    } else {
-        grapheme::cluster_len_slice::<false>(tail, arabic, breaks)
-    }
-}
-
-#[inline]
-fn cluster_len_default(tail: &[u8], bounded: bool) -> usize {
-    cluster_len_with_arabic(tail, bounded, crate::live_state::arabic_shaping())
-}
-
 /// Finds the special `<...>` key at the start of `bytes` using the live editor host callbacks.
 /// Returns `Some((key_code, mods, consumed_bytes, did_simplify))`.
 pub fn find_special_key_default(bytes: &[u8], flags: i32) -> Option<(i32, i32, usize, bool)> {
     find_special_key_slice(
         bytes,
         flags,
-        cluster_len_default,
         |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
         || retired::host::message(c"E474: Invalid argument"),
     )
@@ -557,7 +539,6 @@ fn replace_termcodes_inner<const BULK: bool>(
             let key = find_special_key_slice(
                 rest,
                 1 | if flags & 8 != 0 { 0 } else { 8 },
-                cluster_len_default,
                 |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
                 || retired::host::message(c"E474: Invalid argument"),
             );
@@ -607,7 +588,7 @@ fn replace_termcodes_inner<const BULK: bool>(
             }
         }
         // A bounded API string may contain NUL: consume it instead of stalling.
-        let count = cluster_len_with_arabic(&src_bytes[i..], true, arabic)
+        let count = grapheme::cluster_len_within(&src_bytes[i..], arabic)
             .max(1)
             .min(len - i);
         for &ch in &src_bytes[i..i + count] {
@@ -745,7 +726,6 @@ mod tests {
             find_special_key_slice(
                 input,
                 flags,
-                |tail, _| utf8::byte_length_slice(tail),
                 |tail| {
                     let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
                     if digits == 0 {

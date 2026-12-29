@@ -167,19 +167,7 @@ fn set_curbuf_op_marks(start: Position, end: Position) {
 
 /// Pure Safe Rust grapheme-cluster byte length at `col` within a line slice.
 fn cluster_len_in_slice(line: &[u8], col: usize, arabic_shaping: bool) -> usize {
-    let tail = line.get(col..).unwrap_or(&[]);
-    let Some(&b0) = tail.first() else {
-        return 0;
-    };
-    if b0 == 0 {
-        return 0;
-    }
-    if b0 < 0x80 && tail.get(1).copied().unwrap_or(0) < 0x80 {
-        return 1;
-    }
-    crate::grapheme::cluster_len_slice::<false>(tail, arabic_shaping, |c1, c2, state| {
-        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-    })
+    crate::grapheme::cluster_len(line.get(col..).unwrap_or_default(), arabic_shaping)
 }
 
 fn cluster_len_at_pos(buffer: LiveBuffer<'_>, pos: Position) -> i32 {

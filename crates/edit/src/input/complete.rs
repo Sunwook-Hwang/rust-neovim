@@ -2785,27 +2785,7 @@ fn build_whole_line_dict_pattern(escaped: &[u8]) -> Vec<u8> {
 }
 
 fn advance_cluster(text: &[u8]) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    crate::grapheme::cluster_len_slice::<true>(
-        text,
-        crate::value::mbyte::arabic_shaping(),
-        |c1, c2, st| reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st)),
-    )
-    .min(text.len())
-}
-
-fn advance_cluster_unbounded(text: &[u8]) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    crate::grapheme::cluster_len_slice::<false>(
-        text,
-        crate::value::mbyte::arabic_shaping(),
-        |c1, c2, st| reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st)),
-    )
-    .min(text.len())
+    reovim_base::mbyte::cluster_len(text)
 }
 
 fn ins_compl_longest_match(entry: MatchId) {
@@ -4184,7 +4164,7 @@ pub fn reovim_is_cpt_func_refresh_always() -> bool {
 }
 
 pub(crate) fn find_word_start_bytes(bytes: &[u8]) -> usize {
-    find_word_start_offset(bytes, host::word_class, advance_cluster_unbounded)
+    find_word_start_offset(bytes, host::word_class, advance_cluster)
 }
 
 fn remove_old_matches() {
@@ -4281,8 +4261,8 @@ fn shared_text_len(text: &[u8], other: &[u8], limit: usize) -> usize {
             break;
         };
         count += used;
-        at += advance_cluster_unbounded(&text[at..]).max(1);
-        other_at += advance_cluster_unbounded(&other[other_at..]).max(1);
+        at += advance_cluster(&text[at..]).max(1);
+        other_at += advance_cluster(&other[other_at..]).max(1);
     }
     count
 }
@@ -4873,7 +4853,7 @@ fn thesaurus_add_words_in_line(
             break;
         }
         let start = *pos;
-        let word_len = thesaurus_word_len(&line[start..], advance_cluster_unbounded, |b| {
+        let word_len = thesaurus_word_len(&line[start..], advance_cluster, |b| {
             host::word(i32::from(b))
         });
         *pos = start + word_len;
@@ -5685,12 +5665,7 @@ fn ins_compl_show_filename() {
     };
     // The message can run user code that changes the list: show a copy.
     let filename = shown.with_filename_bytes(<[u8]>::to_vec);
-    let start = truncate_filename_start(
-        &filename,
-        space,
-        host::ptr2cells_slice,
-        advance_cluster_unbounded,
-    );
+    let start = truncate_filename_start(&filename, space, host::ptr2cells_slice, advance_cluster);
     if !compl_state(|s| s.autocomplete.get()) {
         let _guard = MsgHistOffGuard::enter();
         host::show_filename_message(lead.to_bytes(), start > 0, &filename[start..]);
@@ -5758,14 +5733,7 @@ fn get_normal_compl_info(line: &[u8], start: i32, column: i32) -> i32 {
     let quote_pattern = |prefix: &[u8], input: &[u8], suffix: &[u8]| -> StateText {
         let magic = host::magic_isset();
         let dictionary = matches!(compl_state(|s| s.mode.get()), 265 | 266);
-        let built = quote_meta_into(
-            prefix,
-            input,
-            suffix,
-            magic,
-            dictionary,
-            advance_cluster_unbounded,
-        );
+        let built = quote_meta_into(prefix, input, suffix, magic, dictionary, advance_cluster);
         StateText::new(&built)
     };
     let cont = compl_state(|s| s.continuation.get());
@@ -6623,7 +6591,7 @@ fn fuzzy_longest_match() {
             let mut m_off = 0usize;
             let mut matched = 0usize;
             while matched < length && m_off < item_bytes.len() && p_off < prefix_bytes.len() {
-                let clen = advance_cluster_unbounded(&prefix_bytes[p_off..]).max(1);
+                let clen = advance_cluster(&prefix_bytes[p_off..]).max(1);
                 if !prefix_eq_n(&prefix_bytes[p_off..], &item_bytes[m_off..], clen) {
                     break;
                 }
@@ -6692,7 +6660,7 @@ fn get_register_completion() {
                     }
                     let mut wlen = find_word_end_bytes(&bytes[pos..]);
                     if wlen == 0 {
-                        wlen = advance_cluster_unbounded(&bytes[pos..]).min(bytes.len() - pos);
+                        wlen = advance_cluster(&bytes[pos..]).min(bytes.len() - pos);
                     }
                     let word = &bytes[pos..pos + wlen];
                     if !word.is_empty()
@@ -6711,7 +6679,7 @@ fn get_register_completion() {
                     }
                     pos += wlen;
                     if pos <= old {
-                        pos = old + advance_cluster_unbounded(&bytes[old..]).max(1);
+                        pos = old + advance_cluster(&bytes[old..]).max(1);
                     }
                 }
             }

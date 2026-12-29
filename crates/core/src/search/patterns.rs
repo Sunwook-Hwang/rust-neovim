@@ -350,11 +350,7 @@ fn decode_utf8_char(bytes: &[u8]) -> i32 {
 
 #[inline]
 fn cluster_len(bytes: &[u8]) -> usize {
-    crate::grapheme::cluster_len_slice::<false>(
-        bytes,
-        crate::value::mbyte::arabic_shaping(),
-        |c1, c2, st| reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st)),
-    )
+    reovim_base::mbyte::cluster_len(bytes)
 }
 
 /// Whether a pattern has an upper-case character that 'smartcase' looks at.
@@ -3946,7 +3942,6 @@ fn reverse_bytes(src: &[u8]) -> Vec<u8> {
         src,
         &mut dst,
         crate::value::mbyte::arabic_shaping(),
-        |c1, c2, state| reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(state)),
     );
     dst
 }

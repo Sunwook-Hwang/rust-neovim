@@ -822,13 +822,6 @@ pub(crate) fn glyph_with_slice<T>(sc: u32, f: impl FnOnce(&[u8]) -> T) -> T {
 }
 pub(crate) use crate::value::mbyte::with_width_table;
 
-#[inline]
-fn cluster_len_slice<const BOUNDED: bool>(bytes: &[u8], arabic: bool) -> usize {
-    crate::grapheme::cluster_len_slice::<BOUNDED>(bytes, arabic, |a, b, state| {
-        crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-}
-
 pub(crate) fn slice_ptr2cells(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> i32 {
     let Some(&first) = bytes.first() else {
         return 1;
@@ -888,29 +881,11 @@ fn slice_ptr2cells_len(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> 
 }
 
 pub(crate) fn string_cells_slice(
-    mut bytes: &[u8],
+    bytes: &[u8],
     table: &crate::unicode::WidthTable<'_>,
     arabic: bool,
 ) -> i32 {
-    let mut total = 0usize;
-    while !bytes.is_empty() && bytes[0] != 0 {
-        while bytes.len() >= 2 && bytes[0] > 0 && bytes[0] < 128 && bytes[1] < 128 {
-            total = total.wrapping_add(1);
-            bytes = &bytes[1..];
-        }
-        if bytes.is_empty() || bytes[0] == 0 {
-            break;
-        }
-        let cells = if bytes[0] < 128 {
-            1
-        } else {
-            slice_ptr2cells(bytes, table)
-        };
-        total = total.wrapping_add(cells as usize);
-        let len = cluster_len_slice::<false>(bytes, arabic).max(1);
-        bytes = &bytes[len..];
-    }
-    total as i32
+    crate::unicode::string_cells_slice::<false>(bytes, table, arabic) as i32
 }
 
 fn slice_ptrlen2schar(bytes: &[u8], arabic: bool) -> u32 {
@@ -922,7 +897,7 @@ fn slice_ptrlen2schar(bytes: &[u8], arabic: bool) -> u32 {
     let first = code >= 0x80 && !crate::utf8proc::grapheme_break(32, code);
     let max = 31 - usize::from(first);
     let cluster_bytes = if bytes.len() > max {
-        &bytes[..cluster_len_slice::<true>(&bytes[..max], arabic)]
+        &bytes[..crate::grapheme::cluster_len_within(&bytes[..max], arabic)]
     } else {
         bytes
     };
@@ -1490,9 +1465,9 @@ pub(crate) fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, at
                 continue;
             }
             let blen = if bounded {
-                cluster_len_slice::<true>(&bytes[pos..], arabic)
+                crate::grapheme::cluster_len_within(&bytes[pos..], arabic)
             } else {
-                cluster_len_slice::<false>(&bytes[pos..], arabic)
+                crate::grapheme::cluster_len(&bytes[pos..], arabic)
             };
             let cluster = &bytes[pos..pos + blen];
             let mut glyph = slice_ptrlen2schar(cluster, arabic);
@@ -1692,7 +1667,7 @@ fn grid_draw_bordertext<'a>(
             }
             while !bytes.is_empty() && overflow > 0 {
                 overflow -= slice_ptr2cells(bytes, params.table);
-                let step = cluster_len_slice::<false>(bytes, params.arabic).max(1);
+                let step = crate::grapheme::cluster_len(bytes, params.arabic).max(1);
                 bytes = &bytes[step..];
             }
         }
@@ -1825,16 +1800,8 @@ pub(crate) fn api_schar_bytes(bytes: &[u8]) -> (u32, i32) {
         return (u32::from(bytes[0]), i32::from(bytes[0]));
     }
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::render::ptr2schar_slice(
-        bytes,
-        |c| c >= 128 && !crate::utf8proc::grapheme_break(32, c),
-        |a, b, state| {
-            crate::grapheme::composes_with(a, b, state, arabic, |x, y, s| {
-                crate::utf8proc::grapheme_break_stateful(x, y, Some(s))
-            })
-        },
-        schar_from_slice,
-    )
+    let (cell, _, character) = crate::render::decode_cluster_slice(bytes, arabic, schar_from_slice);
+    (cell, character)
 }
 
 #[cfg(test)]
@@ -2192,8 +2159,8 @@ mod tests {
         assert_eq!(slice_ptr2cells_len(&[0xe4], &table), 1);
 
         let lam_alef = "\u{0644}\u{0627}".as_bytes();
-        assert_eq!(cluster_len_slice::<true>(lam_alef, false), 2);
-        assert_eq!(cluster_len_slice::<true>(lam_alef, true), 4);
+        assert_eq!(crate::grapheme::cluster_len_within(lam_alef, false), 2);
+        assert_eq!(crate::grapheme::cluster_len_within(lam_alef, true), 4);
     }
 
     #[test]

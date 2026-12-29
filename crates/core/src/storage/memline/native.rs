@@ -854,7 +854,6 @@ pub extern "C-unwind" fn make_percent_swname(
 
 #[cfg(test)]
 mod memline_tests {
-    use reovim_base::grapheme::cluster_len_slice;
 
     #[test]
     fn memline_has_no_utf_extern_trampolines() {
@@ -870,29 +869,6 @@ mod memline_tests {
             !src.contains("fn utfc_ptr2len("),
             "storage/memline.rs must call crate::grapheme::reovim_utfc_ptr2len directly"
         );
-    }
-
-    #[test]
-    fn safe_cluster_len_slice_handles_ascii_multibyte_composing_and_invalid() {
-        let compose = |_first: i32, second: i32, _state: &mut i32| second != 0x0301;
-
-        assert_eq!(cluster_len_slice::<false>(b"ab", false, compose), 1);
-        assert_eq!(cluster_len_slice::<false>(b"", false, compose), 0);
-
-        let multi = "é日😀".as_bytes();
-        assert_eq!(cluster_len_slice::<false>(multi, false, compose), 2);
-        assert_eq!(cluster_len_slice::<false>(&multi[2..], false, compose), 3);
-        assert_eq!(cluster_len_slice::<false>(&multi[5..], false, compose), 4);
-
-        // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
-        let cluster = b"e\xcc\x81x";
-        assert_eq!(cluster_len_slice::<false>(cluster, false, compose), 3);
-
-        // Invalid lead bytes and lone continuation bytes
-        let invalid = b"\xff\x80\xe2x";
-        assert_eq!(cluster_len_slice::<false>(invalid, false, compose), 1);
-        assert_eq!(cluster_len_slice::<false>(&invalid[1..], false, compose), 1);
-        assert_eq!(cluster_len_slice::<false>(&invalid[2..], false, compose), 1);
     }
 
     #[test]

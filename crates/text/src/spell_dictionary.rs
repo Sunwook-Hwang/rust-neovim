@@ -17,7 +17,7 @@ use core::ffi::CStr;
 use reovim_base::arena::BufferId;
 use reovim_base::live_state;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf};
-use reovim_base::{grapheme, render, utf8proc};
+use reovim_base::{grapheme, render};
 use std::sync::Mutex;
 
 #[allow(non_upper_case_globals)]
@@ -95,10 +95,7 @@ fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
         return (i32::from(first), 1);
     }
     let decoded = render::decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)));
-    let len = grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .max(1);
+    let len = grapheme::cluster_len(bytes, arabic).max(1);
     (decoded.1, len)
 }
 pub(crate) fn alloc_box(lang: Option<&[u8]>) -> Box<Slang> {

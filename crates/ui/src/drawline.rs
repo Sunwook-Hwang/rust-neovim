@@ -221,85 +221,14 @@ pub(super) fn slice_cells(bytes: &[u8]) -> i32 {
         crate::grid::controller::slice_ptr2cells(bytes, table)
     })
 }
-fn cluster_length_with(bytes: &[u8], arabic: bool) -> usize {
-    match bytes {
-        [] | [0, ..] => 0,
-        [a, b, ..] if *a < 128 && *b < 128 => 1,
-        _ => crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-            crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-        }),
-    }
-}
 fn cluster_length(bytes: &[u8]) -> usize {
-    cluster_length_with(bytes, crate::value::mbyte::arabic_shaping())
-}
-fn cluster_slice_with(bytes: &[u8], store: bool, arabic: bool) -> (u32, usize) {
-    let Some(&first_byte) = bytes.first() else {
-        return (0, 0);
-    };
-    if first_byte == 0 {
-        return (0, 0);
-    }
-    if first_byte < 128 && (bytes.len() == 1 || bytes[1] < 128) {
-        return (ascii_cell(first_byte), 1);
-    }
-    let (mut len, mut previous) =
-        crate::render::decode_bounded_slice(bytes).unwrap_or((1, i32::from(first_byte)));
-    if len == 1 && first_byte >= 0x80 {
-        return (0, 1);
-    }
-    let first = previous >= 0x80 && !crate::utf8proc::grapheme_break(32, previous);
-    if len >= bytes.len() || bytes[len] < 0x80 {
-        let glyph = crate::render::store_first_slice(&bytes[..len], first, |s| {
-            if store {
-                crate::grid::controller::schar_from_slice(s)
-            } else {
-                0
-            }
-        });
-        return (glyph, len);
-    }
-    let max = 31 - usize::from(first);
-    let mut prefix = len;
-    let mut prefix_open = true;
-    let mut state = 0;
-    while len < bytes.len() && bytes[len] >= 0x80 {
-        let rest = &bytes[len..];
-        let remaining = max.saturating_sub(len);
-        prefix_open = prefix_open
-            && remaining > 0
-            && (crate::utf8::lead_length(rest[0]) <= remaining
-                || crate::utf8::byte_length_slice(&rest[..rest.len().min(remaining)]) <= remaining);
-        let (next_len, next) =
-            crate::render::decode_bounded_slice(rest).unwrap_or((1, i32::from(rest[0])));
-        if !crate::grapheme::composes_with(previous, next, &mut state, arabic, |a, b, s| {
-            crate::utf8proc::grapheme_break_stateful(a, b, Some(s))
-        }) {
-            break;
-        }
-        previous = next;
-        len += next_len;
-        if prefix_open {
-            prefix = len;
-        }
-    }
-    let glyph = crate::render::store_first_slice(&bytes[..prefix], first, |s| {
-        if store {
-            crate::grid::controller::schar_from_slice(s)
-        } else {
-            0
-        }
-    });
-    (glyph, len)
-}
-fn cluster_slice(bytes: &[u8], store: bool) -> (u32, usize) {
-    cluster_slice_with(bytes, store, crate::value::mbyte::arabic_shaping())
+    reovim_base::mbyte::cluster_len(bytes)
 }
 fn character_count_with(bytes: &[u8], arabic: bool) -> i32 {
     let mut pos = 0;
     let mut count = 0i32;
     while pos < bytes.len() && bytes[pos] != 0 {
-        let step = cluster_length_with(&bytes[pos..], arabic);
+        let step = reovim_base::grapheme::cluster_len(&bytes[pos..], arabic);
         if step == 0 {
             break;
         }
@@ -360,7 +289,12 @@ fn put_character(
         destination[0] = ascii_cell(b' ');
         return 1;
     }
-    let (glyph, length) = cluster_slice(text, text[0] != b'\t');
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let (glyph, length, _) = crate::render::decode_cluster_slice(
+        text,
+        arabic,
+        crate::grid::controller::schar_from_slice,
+    );
     if cells < maximum && destination[cells as usize] == 0 {
         destination[cells as usize] = ascii_cell(b' ');
     }
@@ -372,7 +306,7 @@ fn put_character(
             destination[1] = 0;
         }
     }
-    *source = &text[length..];
+    *source = &text[length as usize..];
     cells
 }
 fn fill_column_with_tail(line: &mut LineVars, cell: u32, width: i32, attr: i32, tail: &[u32]) {
@@ -1040,7 +974,7 @@ fn skip_inline_virt_cells_with(
         if cells > remaining {
             break;
         }
-        let length = cluster_length_with(&bytes[consumed..], arabic);
+        let length = reovim_base::grapheme::cluster_len(&bytes[consumed..], arabic);
         remaining -= cells;
         consumed += length;
         attr_count -= 1;
@@ -1807,26 +1741,6 @@ mod tests {
 
         // Extra-line buffer release is safe and idempotent.
         super::reovim_drawline_free_all_mem();
-    }
-
-    #[test]
-    fn cluster_slice_handles_ascii_utf8_and_combining() {
-        assert_eq!(super::cluster_slice_with(b"", false, false), (0, 0));
-        assert_eq!(super::cluster_slice_with(b"\0ab", false, false), (0, 0));
-        assert_eq!(
-            super::cluster_slice_with(b"abc", true, false),
-            (ascii_cell(b'a'), 1)
-        );
-        // Multi-byte UTF-8 inline cluster (<= 4 bytes).
-        let utf8_a_acute = "a\u{0301}b".as_bytes();
-        let (cell, len) = super::cluster_slice_with(utf8_a_acute, false, false);
-        assert_eq!(len, 3);
-        assert_eq!(cell, u32::from_ne_bytes([b'a', 0xcc, 0x81, 0]));
-        // Invalid isolated continuation byte returns (0, 1).
-        assert_eq!(
-            super::cluster_slice_with(&[0x80, b'x'], false, false),
-            (0, 1)
-        );
     }
 
     #[test]

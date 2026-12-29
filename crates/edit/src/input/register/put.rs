@@ -144,15 +144,7 @@ fn too_long() {
 
 #[inline]
 fn cluster_len(bytes: &[u8]) -> usize {
-    match bytes {
-        [] | [0, ..] => 0,
-        [..0x80] | [..0x80, ..0x80, ..] => 1,
-        _ => crate::grapheme::cluster_len_slice::<true>(
-            bytes,
-            crate::value::mbyte::arabic_shaping(),
-            |c1, c2, state| crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state)),
-        ),
-    }
+    reovim_base::mbyte::cluster_len(bytes)
 }
 
 /// Puts `with` in the place of the bytes `range` of line `n` of the current buffer. The line cache

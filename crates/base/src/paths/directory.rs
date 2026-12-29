@@ -1,6 +1,6 @@
 //! Directory components and construction of editor-owned pathnames.
 use super::{ends_with_separator, separator, text_len};
-use crate::grapheme::{cluster_len_slice, stateful_break};
+use crate::grapheme::cluster_len;
 
 #[inline]
 fn add_separator_bytes(buf: &mut [u8], len: usize, flags: u32, pathsep: u8) -> bool {
@@ -55,9 +55,7 @@ pub fn add_separator(path: &mut [u8], flags: u32, pathsep: u8) -> bool {
 
 /// The length of the directory part of `path`, without the separators at its end.
 pub fn directory_end(path: &[u8], flags: u32, arabic: bool) -> usize {
-    directory_end_offset(path, flags, |at| {
-        cluster_len_slice::<false>(&path[at..], arabic, stateful_break)
-    })
+    directory_end_offset(path, flags, |at| cluster_len(&path[at..], arabic))
 }
 
 #[cfg(test)]

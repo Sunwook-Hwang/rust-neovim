@@ -169,16 +169,7 @@ pub(crate) mod syn_hf {
     }
     #[inline]
     pub(crate) fn advance_slice(bytes: &[u8]) -> i32 {
-        match bytes {
-            [] | [0, ..] => 0,
-            [a] if *a < 0x80 => 1,
-            [a, b, ..] if *a < 0x80 && *b < 0x80 && !(*a == b'\r' && *b == b'\n') => 1,
-            _ => crate::grapheme::cluster_len_slice::<false>(
-                bytes,
-                crate::value::mbyte::arabic_shaping(),
-                |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-            ) as i32,
-        }
+        reovim_base::mbyte::cluster_len(bytes) as i32
     }
     pub(crate) use crate::message::msg_advance_safe as advance_col;
     pub(crate) use crate::message::msg_outnum_safe as outnum;

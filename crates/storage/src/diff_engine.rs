@@ -77,7 +77,7 @@ fn folded_line(source: &[u8], destination: &mut [u8], arabic: bool) {
         } else {
             reovim_base::utf8::decode_with_length_slice(&source[i..]).1
         };
-        let cluster = reovim_base::diff_text::cluster_slice(&source[i..], arabic);
+        let cluster = reovim_base::grapheme::cluster_len(&source[i..], arabic);
         let folded = reovim_base::diff_text::fold(code);
         let mut bytes = [0u8; 6];
         let len = reovim_base::unicode::char2bytes_slice(folded, &mut bytes) as i32;

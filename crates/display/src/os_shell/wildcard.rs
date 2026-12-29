@@ -207,12 +207,7 @@ fn is_fish_shell_with(shell: &[u8], arabic: bool) -> bool {
     let mut last = idx;
     while idx < shell.len() && shell[idx] != b' ' {
         if shell[idx] == b'/' {
-            idx += crate::grapheme::cluster_len_slice::<false>(
-                &shell[idx..],
-                arabic,
-                |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-            )
-            .max(1);
+            idx += crate::grapheme::cluster_len(&shell[idx..], arabic).max(1);
             last = idx;
         } else {
             idx += 1;

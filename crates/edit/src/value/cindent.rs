@@ -544,9 +544,7 @@ fn cin_islabel_skip_offset(
 fn cin_islabel_skip(s: &mut &[u8]) -> bool {
     let arabic = crate::value::mbyte::arabic_shaping();
     if let Some(off) = cin_islabel_skip_offset(s, curbuf_hash_comment(), is_id_byte, |rest| {
-        crate::grapheme::cluster_len_slice::<true>(rest, arabic, |c1, c2, st| {
-            crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
-        })
+        crate::grapheme::cluster_len(rest, arabic)
     }) {
         *s = &s[off..];
         true

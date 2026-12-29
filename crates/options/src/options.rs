@@ -591,7 +591,7 @@ pub fn reovim_did_set_showbreak(args: &mut OptionSet<'_>) -> Option<OptionError>
     let ok = every_cluster_single_cell_with(args.text().read().to_bytes(), |slice| {
         (
             crate::value::mbyte::first_cells(slice),
-            reovim_base::diff_text::cluster_slice(slice, arabic),
+            reovim_base::grapheme::cluster_len(slice, arabic),
         )
     });
     (!ok).then_some(Cow::Borrowed(SHOWBREAK_ERROR))

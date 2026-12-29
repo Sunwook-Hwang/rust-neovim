@@ -4,11 +4,10 @@ use super::resolve::full_name_into;
 use super::retired::_getdrive;
 use super::{BACKSLASH, WINDOWS, separator, tail_bytes, tail_sep_bytes};
 use core::ffi::CStr;
-use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::grapheme::cluster_len;
 use reovim_base::mbyte::compare;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 use reovim_base::utf8::decode_with_length_slice;
-use reovim_base::utf8proc::grapheme_break_stateful;
 
 #[inline]
 pub fn ignore_case() -> bool {
@@ -86,11 +85,6 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
     let limit = if max < 0 { usize::MAX } else { max as usize };
     let (mut i, mut j) = (0usize, 0usize);
     let mut arabic: Option<bool> = None;
-    let cluster = |s: &[u8], ar: bool| {
-        cluster_len_slice::<false>(s, ar, |c1, c2, st| {
-            grapheme_break_stateful(c1, c2, Some(st))
-        })
-    };
     while i < limit && j < limit {
         let ba = a.get(i).copied().unwrap_or(0);
         let bb = b.get(j).copied().unwrap_or(0);
@@ -123,7 +117,8 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
             if slash(ch)
                 && idx > 0
                 && !separator(i32::from(slice_ref[idx - 1] as i8), flags, false)
-                && decode_with_length_slice(&slice_ref[idx + cluster(&slice_ref[idx..], ar)..]).1
+                && decode_with_length_slice(&slice_ref[idx + cluster_len(&slice_ref[idx..], ar)..])
+                    .1
                     == 0
             {
                 return 0;
@@ -152,8 +147,8 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
                 return diff;
             }
         }
-        i += cluster(&a[i..], ar);
-        j += cluster(&b[j..], ar);
+        i += cluster_len(&a[i..], ar);
+        j += cluster_len(&b[j..], ar);
     }
     0
 }
@@ -248,11 +243,7 @@ fn fnamencmp_backslash_bytes<'a>(
     arabic: bool,
     current_drive: Option<i32>,
 ) -> i32 {
-    let cluster = |s: &[u8]| {
-        cluster_len_slice::<false>(s, arabic, |c1, c2, st| {
-            grapheme_break_stateful(c1, c2, Some(st))
-        })
-    };
+    let cluster = |s: &[u8]| cluster_len(s, arabic);
     let slash = |c: i32| matches!(c, 47 | 92);
     let fold = |c: i32| {
         if ignore {

@@ -235,7 +235,7 @@ pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
             src += 2;
         } else {
             // With its composing characters.
-            let char_len = reovim_base::diff_text::cluster_slice(&cmd[src..], arabic);
+            let char_len = reovim_base::grapheme::cluster_len(&cmd[src..], arabic);
             if len + char_len + 1 >= cap {
                 break;
             }

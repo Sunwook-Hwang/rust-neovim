@@ -71,23 +71,6 @@ pub(crate) fn arabic_shaping() -> bool {
 }
 
 #[inline]
-pub(crate) fn cluster_len_spell(bytes: &[u8], arabic: bool) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 0;
-    }
-    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
-        return 1;
-    }
-    grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .max(1)
-}
-
-#[inline]
 pub(crate) fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
     let Some(&first) = bytes.first() else {
         return (0, 0);
@@ -128,7 +111,7 @@ pub(crate) fn char_before(text: &[u8], end: usize) -> usize {
         safe = previous;
     }
     loop {
-        let next = safe + cluster_len_spell(&text[safe..], arabic).max(1);
+        let next = safe + reovim_base::grapheme::cluster_len(&text[safe..], arabic).max(1);
         if next >= end {
             return safe;
         }
@@ -399,7 +382,7 @@ fn is_word_slice(
     let step = if first == 0 {
         0
     } else {
-        cluster_len_spell(bytes, arabic)
+        reovim_base::grapheme::cluster_len(bytes, arabic)
     };
     let next_slice = if step == 1 {
         if mid_ascii[first as usize].load(Ordering::Relaxed) {
@@ -432,7 +415,7 @@ pub fn camel_split_offset(
     }
     let (_, c) = decode_first_char(word);
     let mut prev_pos = 0usize;
-    let mut pos = cluster_len_spell(word, arabic);
+    let mut pos = reovim_base::grapheme::cluster_len(word, arabic);
     let mut previous = -1;
     let mut last = character_type_with(c, &mut is_upper);
     while pos < word.len() && is_word_at(&word[pos..]) {
@@ -446,7 +429,7 @@ pub fn camel_split_offset(
         previous = last;
         last = current;
         prev_pos = pos;
-        pos += cluster_len_spell(&word[pos..], arabic);
+        pos += reovim_base::grapheme::cluster_len(&word[pos..], arabic);
     }
     (pos, false)
 }
@@ -563,10 +546,10 @@ pub fn caps_bytes(
         if rest.len() <= after {
             return 0;
         }
-        rest = &rest[cluster_len_spell(rest, arabic)..];
+        rest = &rest[reovim_base::grapheme::cluster_len(rest, arabic)..];
     }
     let first = is_upper(decode_first_char(rest).1);
-    rest = &rest[cluster_len_spell(rest, arabic)..];
+    rest = &rest[reovim_base::grapheme::cluster_len(rest, arabic)..];
     let mut all = first;
     let mut second = false;
     while rest.len() > after {
@@ -582,7 +565,7 @@ pub fn caps_bytes(
             }
             second = true;
         }
-        rest = &rest[cluster_len_spell(rest, arabic)..];
+        rest = &rest[reovim_base::grapheme::cluster_len(rest, arabic)..];
     }
     if all {
         4
@@ -677,7 +660,7 @@ pub fn nofold_length_bytes(folded: &[u8], word: &[u8], arabic: bool) -> usize {
     }
     let mut count = 0usize;
     while f_idx < folded.len() {
-        let step = cluster_len_spell(&folded[f_idx..], arabic);
+        let step = reovim_base::grapheme::cluster_len(&folded[f_idx..], arabic);
         if step == 0 {
             break;
         }
@@ -685,7 +668,7 @@ pub fn nofold_length_bytes(folded: &[u8], word: &[u8], arabic: bool) -> usize {
         f_idx += step;
     }
     while count > 0 && w_idx < word.len() {
-        let step = cluster_len_spell(&word[w_idx..], arabic);
+        let step = reovim_base::grapheme::cluster_len(&word[w_idx..], arabic);
         if step == 0 {
             break;
         }
@@ -703,7 +686,7 @@ pub fn word_end_offset(
 ) -> usize {
     let mut pos = 0usize;
     while pos < word.len() && is_word_at(&word[pos..]) {
-        pos += cluster_len_spell(&word[pos..], arabic);
+        pos += reovim_base::grapheme::cluster_len(&word[pos..], arabic);
     }
     pos
 }

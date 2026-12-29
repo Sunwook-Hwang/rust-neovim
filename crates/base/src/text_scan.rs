@@ -4,7 +4,7 @@
 //! U+212A folds to a "k". The loops over one step have a fixed length: they compile to vector
 //! instructions.
 use crate::{
-    grapheme::{cluster_len_slice, stateful_break, utf_iscomposing_first, utf_iscomposing_legacy},
+    grapheme::{cluster_len, utf_iscomposing_first, utf_iscomposing_legacy},
     option_values, utf8,
 };
 
@@ -74,7 +74,7 @@ pub fn is_combined(c: i32, own: usize, whole: usize) -> bool {
 pub fn is_compared_bytewise(text: &str, arabic: bool) -> bool {
     text.is_ascii()
         || text.char_indices().all(|(at, c)| {
-            let whole = cluster_len_slice::<false>(&text.as_bytes()[at..], arabic, stateful_break);
+            let whole = cluster_len(&text.as_bytes()[at..], arabic);
             !is_combined(c as i32, c.len_utf8(), whole)
         })
 }

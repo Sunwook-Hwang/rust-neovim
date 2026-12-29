@@ -1,7 +1,7 @@
 //! Searches in a string, and a compiled pattern with several owners.
 use super::{
     Code, Match, Matched, Program, Replacement, SubOptions, append_replacement, arabic_enabled,
-    cluster_slice, vim_regexec_string,
+    vim_regexec_string,
 };
 use core::ffi::CStr;
 use std::{ffi::CString, rc::Rc};
@@ -124,7 +124,7 @@ impl Match {
             if start == end {
                 // Once at a place: the empty match there comes back until a character is skipped.
                 if empty_again || empty_at == Some(start) {
-                    let len = cluster_slice(&bytes[tail..], arabic_enabled());
+                    let len = reovim_base::grapheme::cluster_len(&bytes[tail..], arabic_enabled());
                     out.extend_from_slice(&bytes[tail..tail + len]);
                     tail += len;
                     continue;

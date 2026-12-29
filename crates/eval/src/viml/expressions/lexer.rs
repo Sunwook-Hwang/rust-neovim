@@ -407,10 +407,7 @@ pub(crate) fn next_token<'a>(state: &mut State<'a>, flags: i32) -> Token<'a> {
         token
     } else {
         let arabic = reovim_base::live_state::arabic_shaping();
-        let length =
-            reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
-                reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
-            });
+        let length = reovim_base::grapheme::cluster_len_within(bytes, arabic);
         let mut token = Token {
             start,
             length,

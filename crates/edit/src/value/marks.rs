@@ -1151,9 +1151,7 @@ fn mark_line_bytes(p: &Position, lead: i32) -> Vec<u8> {
     crate::cursor::with_buf_line(curbuf, p.line, |line| {
         let preview =
             mark_line_preview_slice(line, cols, lead, crate::cursor::ptr2cells_slice, |rest| {
-                crate::grapheme::cluster_len_slice::<true>(rest, arabic, |c1, c2, state| {
-                    crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-                })
+                crate::grapheme::cluster_len(rest, arabic)
             });
         let mut out = Vec::with_capacity(preview.len() + 1);
         out.extend_from_slice(preview);

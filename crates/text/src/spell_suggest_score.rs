@@ -111,10 +111,7 @@ pub fn badword_captype_bytes(
         } else {
             l += 1;
         }
-        let step = grapheme::cluster_len_slice::<false>(&text[pos..], arabic, |a, b, state| {
-            utf8proc::grapheme_break_stateful(a, b, Some(state))
-        })
-        .max(1);
+        let step = grapheme::cluster_len(&text[pos..], arabic).max(1);
         pos += step;
     }
     // If there are more UPPER than lower case letters suggest an ALLCAP word. Otherwise,

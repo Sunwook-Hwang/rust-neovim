@@ -623,8 +623,8 @@ fn build_index(
 
             let mut i = 0usize;
             while i < line_len {
-                let clen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
-                    .clamp(1, line_len - i);
+                let clen =
+                    reovim_base::grapheme::cluster_len(&line[i..], arabic).clamp(1, line_len - i);
                 let Some(cls) = word_class_at(i) else {
                     i += clen;
                     continue;
@@ -632,7 +632,7 @@ fn build_index(
                 let w_start = i;
                 i += clen;
                 while i < line_len {
-                    let nclen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
+                    let nclen = reovim_base::grapheme::cluster_len(&line[i..], arabic)
                         .clamp(1, line_len - i);
                     match word_class_at(i) {
                         Some(ncls) if ncls == cls => {

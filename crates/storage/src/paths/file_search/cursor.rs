@@ -2,9 +2,8 @@
 use super::find::{PathSearch, until_nul};
 use crate::paths::{drive_bytes, reovim_path_separator, url_bytes};
 use core::ffi::{CStr, c_long};
-use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::grapheme::cluster_len;
 use reovim_base::unicode::{CHARTAB, CharTable};
-use reovim_base::utf8proc::grapheme_break_stateful;
 use std::ffi::CString;
 const MESS: i32 = 1;
 const EXP: i32 = 2;
@@ -87,11 +86,7 @@ pub fn find_in_line(line: &CStr, col: usize, lookup: Lookup<'_>) -> (Option<CStr
         col,
         lookup.flags & HYP != 0,
         |c| CHARTAB.has(c.into(), CharTable::FNAME, true),
-        |off| {
-            cluster_len_slice::<false>(&line.to_bytes_with_nul()[off..], arabic, |a, b, state| {
-                grapheme_break_stateful(a, b, Some(state))
-            })
-        },
+        |off| cluster_len(&line.to_bytes_with_nul()[off..], arabic),
         |off| reovim_base::mbyte::head_off(line.to_bytes(), off),
     ) else {
         if lookup.flags & MESS != 0 {

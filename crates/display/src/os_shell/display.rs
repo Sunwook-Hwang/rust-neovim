@@ -8,19 +8,6 @@ const HLF_SE: i32 = 72;
 const HLF_SO: i32 = 73;
 const UI_MESSAGES: i32 = 4;
 
-fn utfc_ptr2len_len(bytes: &[u8]) -> usize {
-    if bytes.is_empty() || bytes[0] == 0 {
-        return 0;
-    }
-    if bytes[0] < 0x80 && (bytes.len() == 1 || bytes[1] < 0x80) {
-        return 1;
-    }
-    crate::grapheme::cluster_len_slice::<true>(
-        bytes,
-        crate::value::mbyte::arabic_shaping(),
-        |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-    )
-}
 const THRESHOLD: usize = 10 * 1024;
 const CHUNK: usize = THRESHOLD / 2;
 /// nvim reads the output of a command in pieces of at most this size (`ARENA_BLOCK_SIZE`), and
@@ -243,7 +230,7 @@ fn complete_utf8_prefix_len(
 }
 
 fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
-    let count = complete_utf8_prefix_len(data, eof, utfc_ptr2len_len);
+    let count = complete_utf8_prefix_len(data, eof, reovim_base::mbyte::cluster_len_within);
     if crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
         let bytes: Box<[u8]> = data[..count].into();
         crate::event::loop_state::queue_fast(move || emit_out_data_to_screen(&bytes, fd));

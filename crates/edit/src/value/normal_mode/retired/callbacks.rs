@@ -77,15 +77,7 @@ const fn langmap_should_adjust(
 
 /// Pure Safe Rust grapheme cluster byte length for `utfc_ptr2len` over a non-NUL byte slice.
 pub(crate) fn grapheme_cluster_len(bytes: &[u8], arabic: bool) -> i32 {
-    if bytes.is_empty() {
-        return 0;
-    }
-    if bytes[0] < 0x80 && bytes.get(1).copied().unwrap_or(0) < 0x80 {
-        return 1;
-    }
-    crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |c1, c2, state| {
-        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-    }) as i32
+    crate::grapheme::cluster_len(bytes, arabic) as i32
 }
 
 /// Pure Safe Rust ordering of two cursor positions for `getvcols` bounds calculation.

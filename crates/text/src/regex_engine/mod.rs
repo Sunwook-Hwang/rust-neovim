@@ -2011,16 +2011,6 @@ fn legacy_composing(c: i32) -> bool {
     // SAFETY: The pinned utf8proc Mn/Me categories begin at U+0300; pure codepoint lookup.
     c >= 0x300 && iscomposing(c)
 }
-/// Returns the byte length of the first grapheme cluster in `bytes` (stopping at NUL or slice end).
-#[inline]
-fn cluster_slice(bytes: &[u8], arabic: bool) -> usize {
-    if bytes.len() >= 2 && (1..128).contains(&bytes[0]) && bytes[1] < 128 {
-        return 1;
-    }
-    grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-}
 #[inline]
 fn arabic_enabled() -> bool {
     reovim_base::live_state::arabic_shaping()
@@ -2175,7 +2165,7 @@ const fn build_class_tab() -> [i16; 256] {
 }
 fn parse_equi_class(bytes: &[u8], arabic: bool) -> Option<(i32, usize)> {
     if bytes.len() >= 3 && bytes[1] == b'=' && bytes[2] != 0 {
-        let n = cluster_slice(&bytes[2..], arabic);
+        let n = reovim_base::grapheme::cluster_len(&bytes[2..], arabic);
         if bytes.get(n + 2) == Some(&b'=') && bytes.get(n + 3) == Some(&b']') {
             let ch = utf8::decode_with_length_slice(&bytes[2..]).1;
             return Some((ch, n + 4));
@@ -2185,7 +2175,7 @@ fn parse_equi_class(bytes: &[u8], arabic: bool) -> Option<(i32, usize)> {
 }
 fn parse_coll_element(bytes: &[u8], arabic: bool) -> Option<(i32, usize)> {
     if !bytes.is_empty() && bytes.get(1) == Some(&b'.') && bytes.get(2).copied().unwrap_or(0) != 0 {
-        let n = cluster_slice(&bytes[2..], arabic);
+        let n = reovim_base::grapheme::cluster_len(&bytes[2..], arabic);
         if bytes.get(n + 2) == Some(&b'.') && bytes.get(n + 3) == Some(&b']') {
             let ch = utf8::decode_with_length_slice(&bytes[2..]).1;
             return Some((ch, n + 4));
@@ -2216,13 +2206,13 @@ pub(crate) fn skip_anyof_slice(bytes: &[u8], cpo_lit: bool, arabic: bool) -> usi
         i += 1;
     }
     while i < bytes.len() && bytes[i] != 0 && bytes[i] != b']' {
-        let n = cluster_slice(&bytes[i..], arabic);
+        let n = reovim_base::grapheme::cluster_len(&bytes[i..], arabic);
         if n > 1 {
             i += n;
         } else if bytes[i] == b'-' {
             i += 1;
             if i < bytes.len() && bytes[i] != 0 && bytes[i] != b']' {
-                i += cluster_slice(&bytes[i..], arabic);
+                i += reovim_base::grapheme::cluster_len(&bytes[i..], arabic);
             }
         } else if bytes[i] == b'\\'
             && let Some(&next) = bytes.get(i + 1)
@@ -2285,7 +2275,7 @@ pub fn split_pattern(text: &[u8], delimiter: u8, magic: bool) -> PatternSpan<'_>
                 _ => {}
             }
         }
-        at += cluster_slice(&text[at..], arabic_enabled());
+        at += reovim_base::grapheme::cluster_len(&text[at..], arabic_enabled());
     }
     let end = at.min(text.len());
     let pattern = if copied == 0 {
@@ -2712,7 +2702,7 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
             if decoded > 128 && decoded != i32::from(b) && fold(decoded) == i32::from(lower) {
                 return Some(idx);
             }
-            pos = idx + cluster_slice(tail, arabic);
+            pos = idx + reovim_base::grapheme::cluster_len(tail, arabic);
         }
         return None;
     }
@@ -2732,7 +2722,7 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
             pos += if next_ascii {
                 1
             } else {
-                cluster_slice(&slice[pos..], arabic)
+                reovim_base::grapheme::cluster_len(&slice[pos..], arabic)
             };
         }
         if pos >= len {
@@ -2743,7 +2733,7 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
         if (decoded < 128 || decoded != i32::from(slice[pos])) && fold(decoded) == lower {
             return Some(pos);
         }
-        pos += cluster_slice(tail, arabic);
+        pos += reovim_base::grapheme::cluster_len(tail, arabic);
     }
     None
 }
@@ -4316,9 +4306,7 @@ fn cluster_len(text: &[u8], first: (usize, i32)) -> usize {
         // No non-ASCII suffix means the decoded character ends this cluster.
         return first.0;
     }
-    grapheme::continue_cluster::<false>(text, first, arabic_enabled(), |a, b, state| {
-        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
+    grapheme::continue_cluster(text, first, arabic_enabled())
 }
 
 /// The first column of `line` from `from` on where a match can start.
@@ -4335,7 +4323,7 @@ fn next_start(rex: &mut Rex<'_>, line: &[u8], set: &nfa::FirstBytes, from: i32) 
 /// column `from`. `None` when that is after `maxcol`.
 fn allowed_start(text: &[u8], mut found: usize, maxcol: i32, from: i32) -> Option<usize> {
     let arabic = arabic_enabled();
-    let step = |at: usize| cluster_slice(&text[at..], arabic);
+    let step = |at: usize| reovim_base::grapheme::cluster_len(&text[at..], arabic);
     let continues = |at: usize| text.get(at).is_some_and(|&byte| byte >= 128);
     // Combined with a character before it, a match starts there or after it.
     found = grapheme::cluster_start(text, found, arabic);
@@ -5197,7 +5185,7 @@ pub fn expand_tildes(source: &CStr, magic: bool, preview: bool) -> Option<CStrin
     let arabic = arabic_enabled();
     let expanded = with_previous_sub(|previous| {
         expand_regtilde_bytes(source, previous.unwrap_or_default(), magic, |rest| {
-            cluster_slice(rest, arabic)
+            reovim_base::grapheme::cluster_len(rest, arabic)
         })
     });
     let Ok(expanded) = expanded else {
@@ -5466,7 +5454,7 @@ pub(crate) fn escape_backslash_bytes(src: &[u8], arabic: bool) -> Vec<u8> {
     let needs_escape = |pos: usize, b: u8| {
         b == b'\\'
             && (src.get(pos + 1).copied().unwrap_or(0) < 128
-                || cluster_slice(&src[pos..], arabic) == 1)
+                || reovim_base::grapheme::cluster_len(&src[pos..], arabic) == 1)
     };
     let extra = src
         .iter()
@@ -6240,9 +6228,9 @@ mod posix_char_class_tests {
         super::PARSER_CURSOR.reset();
         super::reg_magic_set(0);
 
-        assert_eq!(super::cluster_slice(b"", false), 0);
-        assert_eq!(super::cluster_slice(b"abc", false), 1);
-        assert_eq!(super::cluster_slice(b"\0abc", false), 0);
+        assert_eq!(reovim_base::grapheme::cluster_len(b"", false), 0);
+        assert_eq!(reovim_base::grapheme::cluster_len(b"abc", false), 1);
+        assert_eq!(reovim_base::grapheme::cluster_len(b"\0abc", false), 0);
 
         let mut states = super::States::with_room_for(1);
         let id = states.push(0, super::StateId::NONE, super::StateId::NONE);

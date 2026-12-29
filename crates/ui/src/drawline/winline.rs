@@ -1050,12 +1050,7 @@ fn cluster(text: &[u8]) -> (u32, i32, i32) {
         return (super::ascii_cell(byte), 1, i32::from(byte));
     }
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::render::decode_cluster_slice(
-        text,
-        crate::grapheme::utf_iscomposing_first,
-        |a, b, state| crate::grapheme::composes(a, b, state, arabic),
-        crate::grid::controller::schar_from_slice,
-    )
+    crate::render::decode_cluster_slice(text, arabic, crate::grid::controller::schar_from_slice)
 }
 /// Takes the next character of the extra text; the original order of pending ones is retained.
 /// `at_end` says that the text of the line has ended.

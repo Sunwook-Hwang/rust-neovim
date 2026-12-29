@@ -1,7 +1,7 @@
 //! Path byte operations. ASCII separators cannot occur inside a Neovim cluster.
 pub mod directory;
 
-use crate::grapheme::{cluster_len_slice, stateful_break};
+use crate::grapheme::cluster_len;
 /// nvim's `MAXPATHL`: 4096 on every platform, also where `PATH_MAX` is smaller (macOS: 1024).
 pub const MAXPATHL: usize = 4096;
 pub const UNIX: u32 = 1;
@@ -101,10 +101,9 @@ pub fn invocation_tail_range(
     flags: u32,
     is_alpha: impl FnMut(u8) -> bool,
     arabic: bool,
-    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> core::ops::Range<usize> {
     let (last, tail_len) = invocation_tail_bounds(bytes, flags, is_alpha, |idx| {
-        cluster_len_slice::<false>(&bytes[idx..], arabic, &mut breaks)
+        cluster_len(&bytes[idx..], arabic)
     });
     last..last + tail_len
 }
@@ -115,9 +114,8 @@ pub fn invocation_tail_bytes(
     flags: u32,
     is_alpha: impl FnMut(u8) -> bool,
     arabic: bool,
-    breaks: impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> &[u8] {
-    &bytes[invocation_tail_range(bytes, flags, is_alpha, arabic, breaks)]
+    &bytes[invocation_tail_range(bytes, flags, is_alpha, arabic)]
 }
 
 #[inline]
@@ -155,13 +153,10 @@ pub fn shorten_dir_bytes(
     flags: u32,
     is_alpha: impl FnMut(u8) -> bool,
     arabic: bool,
-    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> usize {
     let head_end = past_head_offset(bytes, flags, is_alpha);
     let last = tail_offset(bytes, head_end, flags);
-    shorten_dir_in_place(bytes, last, trim, flags, |rest| {
-        cluster_len_slice::<false>(rest, arabic, &mut breaks)
-    })
+    shorten_dir_in_place(bytes, last, trim, flags, |rest| cluster_len(rest, arabic))
 }
 
 #[inline]
@@ -415,14 +410,7 @@ pub fn text_len(buf: &[u8]) -> usize {
 
 /// Shortens every directory of `path` to `trim` characters, in place, and gives the new length.
 pub fn shorten_dir_name(path: &mut [u8], trim: i32, flags: u32, arabic: bool) -> usize {
-    shorten_dir_bytes(
-        path,
-        trim,
-        flags,
-        |b| b.is_ascii_alphabetic(),
-        arabic,
-        stateful_break,
-    )
+    shorten_dir_bytes(path, trim, flags, |b| b.is_ascii_alphabetic(), arabic)
 }
 
 /// `shorten_dir_name` for the NUL-terminated path in `path`.
@@ -506,20 +494,13 @@ mod tests {
                 UNIX,
                 |b| b.is_ascii_alphabetic(),
                 false,
-                |_, _, _| true,
             ),
             b"nvim"
         );
         // Combining acute accent (U+0301) after '/' belongs to the separator cluster.
         let with_combining = b"/dir/\xcc\x81tool --flag";
         assert_eq!(
-            invocation_tail_bytes(
-                with_combining,
-                UNIX,
-                |b| b.is_ascii_alphabetic(),
-                false,
-                |_, second, _| second != 0x0301,
-            ),
+            invocation_tail_bytes(with_combining, UNIX, |b| b.is_ascii_alphabetic(), false,),
             b"tool"
         );
     }
@@ -527,14 +508,7 @@ mod tests {
     #[test]
     fn safe_shorten_dir_append_and_separator_helpers() {
         let mut buf = "a/e\u{0301}xtra/file.rs".as_bytes().to_vec();
-        let new_len = shorten_dir_bytes(
-            &mut buf,
-            1,
-            UNIX,
-            |b| b.is_ascii_alphabetic(),
-            false,
-            |_, second, _| second != 0x0301,
-        );
+        let new_len = shorten_dir_bytes(&mut buf, 1, UNIX, |b| b.is_ascii_alphabetic(), false);
         assert_eq!(&buf[..new_len], "a/e\u{0301}/file.rs".as_bytes());
 
         assert_eq!(

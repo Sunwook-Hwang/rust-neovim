@@ -223,9 +223,7 @@ fn highlight(
 
 fn quoted_cluster_len(bytes: &[u8]) -> usize {
     let arabic = reovim_base::live_state::arabic_shaping();
-    reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
-        reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
-    })
+    reovim_base::grapheme::cluster_len_within(bytes, arabic)
 }
 
 fn decode_special_key_escape(src: &[u8], bytes: &mut [u8; 9]) -> Option<(usize, usize)> {

@@ -175,12 +175,6 @@ pub(crate) mod status_hf {
     }
 }
 
-fn slice_cluster_len(bytes: &[u8], arabic: bool) -> usize {
-    crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-}
-
 fn slice_character_cells_with(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> i32 {
     let first = bytes.first().copied().unwrap_or(0);
     if first < 128 {
@@ -206,7 +200,7 @@ fn slice_text_width_with(
         }
         let cells = slice_character_cells_with(bytes, table);
         total = total.wrapping_add(cells);
-        let step = slice_cluster_len(bytes, arabic).max(1);
+        let step = reovim_base::grapheme::cluster_len(bytes, arabic).max(1);
         bytes = &bytes[step..];
     }
     total
@@ -1019,7 +1013,7 @@ fn trim_tab_name_to_width_with(
             break;
         }
         length -= slice_character_cells_with(rest, table);
-        let step = slice_cluster_len(rest, arabic).max(1);
+        let step = reovim_base::grapheme::cluster_len(rest, arabic).max(1);
         offset += step;
     }
     (offset, length)
@@ -1049,7 +1043,7 @@ fn clamp_ruler_buffer_width_with(
             buffer[byte] = 0;
             break;
         }
-        let step = slice_cluster_len(&rest[..end], arabic).max(1);
+        let step = reovim_base::grapheme::cluster_len(&rest[..end], arabic).max(1);
         byte += step;
     }
 }
@@ -1651,7 +1645,7 @@ fn stl_postprocess_buf_with(
                 if width >= maximum {
                     break;
                 }
-                trunc_pos += slice_cluster_len(rest, arabic).max(1);
+                trunc_pos += reovim_base::grapheme::cluster_len(rest, arabic).max(1);
             }
             if let Some(cut) = find_stl_items_past_cutoff(active_items, trunc_pos) {
                 new_count = cut;
@@ -1665,7 +1659,7 @@ fn stl_postprocess_buf_with(
             while width >= maximum && trunc_pos + removed < output_length {
                 let rest = &out_buf[trunc_pos + removed..output_length];
                 width -= slice_character_cells_with(rest, table);
-                removed += slice_cluster_len(rest, arabic).max(1);
+                removed += reovim_base::grapheme::cluster_len(rest, arabic).max(1);
             }
             truncate_stl_slice_with_marker(&mut out_buf[trunc_pos..=output_length], removed);
             let end_pos = output_length - (removed - 1);
@@ -1741,7 +1735,9 @@ fn stl_cut_step(text: &[u8], table: &crate::unicode::WidthTable<'_>, arabic: boo
     if text.is_empty() {
         return (slice_character_cells_with(&[0], table), 0);
     }
-    let step = slice_cluster_len(text, arabic).max(1).min(text.len());
+    let step = reovim_base::grapheme::cluster_len(text, arabic)
+        .max(1)
+        .min(text.len());
     (slice_character_cells_with(text, table), step)
 }
 

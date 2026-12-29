@@ -526,17 +526,17 @@ pub fn mb_class_slice(bytes: &[u8], chartab: &[u64; 4], property: impl FnMut(i32
     utf_class_with(ch, chartab, property)
 }
 
-/// The cells of `bytes` up to the first NUL, cluster by cluster.
+/// `mb_string2cells()` and, `BOUNDED`, `mb_string2cells_len()`: the cells of `bytes` up to the first
+/// NUL, cluster by cluster.
 ///
 /// When `BOUNDED` is true, incomplete trailing sequences stop at `bytes.len()`.
 /// When `BOUNDED` is false, end-of-slice is treated like a NUL terminator.
 pub fn string_cells_slice<const BOUNDED: bool>(
     bytes: &[u8],
     table: &WidthTable<'_>,
-    mut property: impl FnMut(i32) -> u32,
-    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
     arabic: bool,
 ) -> usize {
+    let mut property = crate::utf8proc::unicode_property_bits;
     let mut total = 0usize;
     let mut offset = 0usize;
     while offset < bytes.len() && bytes[offset] != 0 {
@@ -590,11 +590,11 @@ pub fn string_cells_slice<const BOUNDED: bool>(
             }
         };
         total = total.wrapping_add(cells as usize);
-        let len = match first {
-            Some(_) => crate::grapheme::cluster_len_slice::<BOUNDED>(tail, arabic, &mut breaks),
-            None => 1,
+        offset += if BOUNDED {
+            crate::grapheme::cluster_len_within(tail, arabic)
+        } else {
+            crate::grapheme::cluster_len(tail, arabic)
         };
-        offset += len;
     }
     total
 }
@@ -660,7 +660,6 @@ mod tests {
             emoji: true,
         };
         let prop = |c: i32| if matches!(c, 0x00a9 | 0x2600) { 9 } else { 1 };
-        let join_combining = |_: i32, next: i32, _: &mut i32| !matches!(next, 0x0301 | 0xfe0f);
 
         assert_eq!(decoded_cells_with(0, &table, prop, || false), 4);
         assert_eq!(decoded_cells_with(b'\t' as i32, &table, prop, || false), 4);
@@ -678,57 +677,24 @@ mod tests {
             1
         );
 
+        assert_eq!(string_cells_slice::<false>(b"abc", &table, false), 3);
         assert_eq!(
-            string_cells_slice::<false>(b"abc", &table, prop, join_combining, false),
-            3
-        );
-        assert_eq!(
-            string_cells_slice::<false>(
-                "a\u{0301}b".as_bytes(),
-                &table,
-                prop,
-                join_combining,
-                false
-            ),
+            string_cells_slice::<false>("a\u{0301}b".as_bytes(), &table, false),
             2
         );
         assert_eq!(
-            string_cells_slice::<false>(
-                "\u{2600}\u{fe0f}".as_bytes(),
-                &table,
-                prop,
-                join_combining,
-                false
-            ),
+            string_cells_slice::<false>("\u{2600}\u{fe0f}".as_bytes(), &table, false),
             2
         );
         assert_eq!(
-            string_cells_slice::<false>(
-                "\u{0644}\u{0627}".as_bytes(),
-                &table,
-                prop,
-                join_combining,
-                false
-            ),
+            string_cells_slice::<false>("\u{0644}\u{0627}".as_bytes(), &table, false),
             2
         );
         assert_eq!(
-            string_cells_slice::<false>(
-                "\u{0644}\u{0627}".as_bytes(),
-                &table,
-                prop,
-                join_combining,
-                true
-            ),
+            string_cells_slice::<false>("\u{0644}\u{0627}".as_bytes(), &table, true),
             1
         );
-        assert_eq!(
-            string_cells_slice::<true>(b"ab\0cd", &table, prop, join_combining, false),
-            2
-        );
-        assert_eq!(
-            string_cells_slice::<true>(b"a\xe2\x82", &table, prop, join_combining, false),
-            9
-        );
+        assert_eq!(string_cells_slice::<true>(b"ab\0cd", &table, false), 2);
+        assert_eq!(string_cells_slice::<true>(b"a\xe2\x82", &table, false), 9);
     }
 }

@@ -1431,7 +1431,6 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
                     src,
                     &mut dst,
                     crate::value::mbyte::arabic_shaping(),
-                    |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
                 );
                 safe_tv::set_string_bytes(ret, &dst[..src.len()]);
             }

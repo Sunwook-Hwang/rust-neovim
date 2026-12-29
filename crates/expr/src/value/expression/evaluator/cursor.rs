@@ -112,20 +112,7 @@ fn ml_find_line_or_offset_buf(buf: LiveBuffer<'_>, line: i32, offset: Option<&mu
 /// Pure Safe Rust grapheme cluster length at the start of `bytes` (`utfc_ptr2len` equivalent).
 #[inline]
 fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 0;
-    }
-    if first < 0x80 && bytes.get(1).copied().unwrap_or(0) < 0x80 {
-        return 1;
-    }
-    reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |a, b, state| {
-        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .min(bytes.len())
-    .max(1)
+    reovim_base::grapheme::cluster_len(bytes, arabic)
 }
 
 fn buf_convert_idx(buf: LiveBuffer<'_>, line: i32, col: i32, conv: BufIndexConv) -> i32 {

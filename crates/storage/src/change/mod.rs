@@ -225,11 +225,7 @@ pub extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete:
 
 /// Length in bytes of the character at the start of `text`, with its composing characters.
 fn cluster_len(text: &[u8]) -> usize {
-    reovim_base::grapheme::cluster_len_slice::<false>(
-        text,
-        reovim_base::live_state::arabic_shaping(),
-        |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-    )
+    reovim_base::mbyte::cluster_len(text)
 }
 
 /// Whether the character behind the one at byte `at` of `line` composes with it.
@@ -270,11 +266,7 @@ fn put_in_line(line: i32, range: Range<usize>, with: &[u8], padding: usize) {
 pub fn insert_bytes(text: &[u8]) {
     let mut rest = text;
     while !rest.is_empty() {
-        let len = reovim_base::grapheme::cluster_len_slice::<true>(
-            rest,
-            reovim_base::live_state::arabic_shaping(),
-            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-        );
+        let len = reovim_base::mbyte::cluster_len_within(rest);
         let (character, behind) = rest.split_at(len.max(1));
         insert_char_bytes(character);
         rest = behind;

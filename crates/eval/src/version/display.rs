@@ -273,12 +273,7 @@ struct IntroSpan<'a> {
 }
 
 fn cluster_len(bytes: &[u8], arabic_shaping: bool) -> usize {
-    if bytes.is_empty() {
-        return 0;
-    }
-    crate::grapheme::cluster_len_slice::<false>(bytes, arabic_shaping, |c1, c2, state| {
-        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-    })
+    crate::grapheme::cluster_len(bytes, arabic_shaping)
 }
 
 fn plan_intro_spans(bytes: &[u8], logo: bool, arabic_shaping: bool) -> Vec<IntroSpan<'_>> {

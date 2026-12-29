@@ -290,7 +290,7 @@ fn append_template(
         writer.character(c);
         // The composing characters that follow keep their form.
         let rest = &template[src - 1..];
-        let total = cluster_slice(rest, arabic);
+        let total = reovim_base::grapheme::cluster_len(rest, arabic);
         if let Some(composing) = rest.get(utf8::decode_with_length_slice(rest).0..total) {
             writer.out.extend_from_slice(composing);
         }

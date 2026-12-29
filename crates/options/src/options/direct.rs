@@ -136,15 +136,7 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as cmdpreview_save_search;
     /// The length of the character with its composing characters at the start of `text`.
     pub fn first_cluster_length(text: &[u8]) -> usize {
-        match text {
-            [] | [0, ..] => 0,
-            [first, rest @ ..] if first.is_ascii() && rest.first().is_none_or(u8::is_ascii) => 1,
-            _ => reovim_base::grapheme::cluster_len_slice::<false>(
-                text,
-                reovim_base::live_state::arabic_shaping(),
-                |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-            ),
-        }
+        reovim_base::mbyte::cluster_len(text)
     }
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells as char_cells;
     #[inline]

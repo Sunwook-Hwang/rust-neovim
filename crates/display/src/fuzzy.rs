@@ -134,16 +134,7 @@ impl FuzzyCharOps for EditorFuzzyEnv {
 
 #[inline]
 fn cluster_len(bytes: &[u8], arabic: bool) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
-        return 1;
-    }
-    crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .max(1)
+    crate::grapheme::cluster_len(bytes, arabic).max(usize::from(!bytes.is_empty()))
 }
 
 #[inline]

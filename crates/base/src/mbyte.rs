@@ -5,7 +5,7 @@
 //! has no length, as in C. A character in more bytes than it needs is the character, not its bytes:
 //! C0 80 is a character of value 0 and length 2.
 use crate::{
-    grapheme::{cluster_len_slice, reovim_arabic_combine, stateful_break},
+    grapheme::{self, reovim_arabic_combine},
     live_state::arabic_shaping,
     text_unicode::utf_casecmp,
     utf8::{decode_slice, decode_with_length_slice, lead_length},
@@ -37,8 +37,7 @@ pub fn char_len(text: &[u8]) -> usize {
     }
 }
 
-/// `utfc_ptr2len()` and `utfc_ptr2len_len()`: the bytes of the first character with the composing
-/// characters that follow it. 0 at a NUL and at the end, 1 for a byte that is not valid.
+/// `utfc_ptr2len()`: [`grapheme::cluster_len`] with 'arabicshape' as it is now.
 #[inline(always)]
 pub fn cluster_len(text: &[u8]) -> usize {
     match *text {
@@ -46,6 +45,12 @@ pub fn cluster_len(text: &[u8]) -> usize {
         [..0x80] | [..0x80, ..0x80, ..] => 1,
         _ => long_cluster_len(text),
     }
+}
+
+/// `utfc_ptr2len_len()`: [`grapheme::cluster_len_within`] with 'arabicshape' as it is now.
+#[inline(always)]
+pub fn cluster_len_within(part: &[u8]) -> usize {
+    grapheme::cluster_len_within(part, arabic_shaping())
 }
 
 // Exported for `ffi.cdef` callers in user configurations.
@@ -56,7 +61,7 @@ pub extern "C" fn c_utfc_ptr2len(text: crate::cstr_arg::CStrArg<'_>) -> i32 {
 }
 
 fn long_cluster_len(text: &[u8]) -> usize {
-    cluster_len_slice::<false>(text, arabic_shaping(), stateful_break)
+    grapheme::cluster_len(text, arabic_shaping())
 }
 
 /// `mb_charlen()`: the characters of the text up to a NUL, composing characters not counted.
@@ -271,11 +276,6 @@ mod tests {
                     head_off(text, at),
                     head_off(&terminated, at),
                     "{text:x?} {at}"
-                );
-                assert_eq!(
-                    cluster_len_slice::<true>(open, arabic_shaping(), stateful_break),
-                    cluster_len(open),
-                    "{open:x?}"
                 );
             }
         });

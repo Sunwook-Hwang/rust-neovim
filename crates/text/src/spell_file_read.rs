@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{ffi::CStr, mem};
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
-use reovim_base::{grapheme, text_file::LineReader, unicode, utf8, utf8proc};
+use reovim_base::{grapheme, text_file::LineReader, unicode, utf8};
 use std::{cell::RefCell, io::Read as _};
 
 const TRUNC: i32 = -1;
@@ -161,10 +161,7 @@ pub(crate) fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
         return (1, i32::from(first));
     }
     let (_, ch) = utf8::decode_with_length_slice(bytes);
-    let len = grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .max(1);
+    let len = grapheme::cluster_len(bytes, arabic).max(1);
     (len, ch)
 }
 

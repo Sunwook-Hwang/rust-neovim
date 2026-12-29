@@ -37,13 +37,36 @@ pub fn composes_with(
     !breaks(first, second, state) || (first == 0x0644 && maycombine(second, arabic))
 }
 
-/// Safe slice grapheme cluster length scanner.
+/// `utfc_ptr2len()`: the bytes of the first character of `text` with the composing characters behind
+/// it, by the value of 'arabicshape' in `arabic`. The end of `text` reads like the NUL of a C string:
+/// a character that it cuts off is its first byte, which can belong to the character before it. 0 at
+/// a NUL and at the end, 1 for a byte that is not valid.
 ///
-/// When `BOUNDED` is true, truncated trailing sequences stop the cluster before
-/// invoking `breaks`. When `BOUNDED` is false, end-of-slice is treated like a
-/// NUL terminator (matching `decoded_cluster::<false>`).
+/// With [`cluster_len_within`] and [`crate::render::LineChar::following`] these are the three ways of
+/// nvim, which differ only in what is not valid. Every place takes the one that nvim calls there.
 #[inline]
-pub fn cluster_len_slice<const BOUNDED: bool>(
+pub fn cluster_len(text: &[u8], arabic: bool) -> usize {
+    match *text {
+        [] | [0, ..] => 0,
+        [..0x80] | [..0x80, ..0x80, ..] => 1,
+        _ => cluster_len_slice::<false>(text, arabic, stateful_break),
+    }
+}
+
+/// `utfc_ptr2len_len()`: like [`cluster_len`] for a part of a text. A character that the end of
+/// `part` cuts off may go on behind it and belongs to nothing.
+#[inline]
+pub fn cluster_len_within(part: &[u8], arabic: bool) -> usize {
+    match *part {
+        [] | [0, ..] => 0,
+        [..0x80] | [..0x80, ..0x80, ..] => 1,
+        _ => cluster_len_slice::<true>(part, arabic, stateful_break),
+    }
+}
+
+/// The loop of [`cluster_len`] and, `BOUNDED`, of [`cluster_len_within`].
+#[inline]
+fn cluster_len_slice<const BOUNDED: bool>(
     bytes: &[u8],
     arabic: bool,
     breaks: impl FnMut(i32, i32, &mut i32) -> bool,
@@ -62,13 +85,18 @@ pub fn cluster_len_slice<const BOUNDED: bool>(
     } else {
         decode_with_length_slice(bytes)
     };
-    continue_cluster::<BOUNDED>(bytes, first, arabic, breaks)
+    continue_cluster_slice::<BOUNDED>(bytes, first, arabic, breaks)
 }
 
-/// [`cluster_len_slice`] of a text whose first character is known: `first` is its length and the
+/// [`cluster_len`] of a text whose first character is known: `first` is its length and the
 /// character.
 #[inline(always)]
-pub fn continue_cluster<const BOUNDED: bool>(
+pub fn continue_cluster(text: &[u8], first: (usize, i32), arabic: bool) -> usize {
+    continue_cluster_slice::<false>(text, first, arabic, stateful_break)
+}
+
+#[inline(always)]
+fn continue_cluster_slice<const BOUNDED: bool>(
     bytes: &[u8],
     first: (usize, i32),
     arabic: bool,
@@ -110,7 +138,7 @@ pub fn joins_previous(character: char) -> bool {
         .iter()
         .any(|before| {
             let both = format!("{before}{character}");
-            cluster_len_slice::<false>(both.as_bytes(), true, stateful_break) == both.len()
+            cluster_len(both.as_bytes(), true) == both.len()
         })
 }
 
@@ -150,8 +178,7 @@ pub fn cluster_start(text: &[u8], at: usize, arabic: bool) -> usize {
         start = previous(start);
     }
     loop {
-        let next =
-            start + cluster_len_slice::<false>(&text[start..], arabic, stateful_break).max(1);
+        let next = start + cluster_len(&text[start..], arabic).max(1);
         if next > at {
             return start;
         }

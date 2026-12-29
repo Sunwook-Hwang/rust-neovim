@@ -1,7 +1,7 @@
 //! How many cells text takes on the screen, by the options and tables of now.
 use crate::unicode::{self, CHARTAB, CellInterval};
 use crate::utf8proc::unicode_property_bits;
-use crate::{grapheme, live_state, utf8};
+use crate::{live_state, utf8};
 
 thread_local! {
     /// The table of setcellwidths().
@@ -80,19 +80,22 @@ pub fn screen_size_to(text: &[u8], limit: usize) -> i32 {
     })
 }
 
-/// `mb_string2cells_len()`: the cells of `text`, where every ASCII character counts as one.
+/// `mb_string2cells()`: the cells of `text`, where every ASCII character counts as one.
 pub fn string_cells(text: &[u8]) -> usize {
+    string_cells_slice::<false>(text)
+}
+
+/// `mb_string2cells_len()`: [`string_cells`] of a part of a text, whose end can cut off a character.
+pub fn string_cells_within(part: &[u8]) -> usize {
+    string_cells_slice::<true>(part)
+}
+
+fn string_cells_slice<const BOUNDED: bool>(text: &[u8]) -> usize {
     if text.iter().all(|byte| (1..128).contains(byte)) {
         return text.len();
     }
     with_width_table(|table| {
-        unicode::string_cells_slice::<true>(
-            text,
-            table,
-            unicode_property_bits,
-            grapheme::stateful_break,
-            live_state::arabic_shaping(),
-        )
+        unicode::string_cells_slice::<BOUNDED>(text, table, live_state::arabic_shaping())
     })
 }
 

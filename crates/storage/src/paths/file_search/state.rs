@@ -7,7 +7,7 @@ use crate::paths::{
     with_url_bytes,
 };
 use core::{ffi::CStr, ptr};
-use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::grapheme::cluster_len;
 use reovim_base::utf8::decode_with_length_slice;
 
 /// The index of the list of the names seen while `name` was looked for; it is made when there is none.
@@ -30,7 +30,6 @@ fn wild_equal_bytes(
     ignore_case: bool,
     arabic: bool,
     mut to_lower: impl FnMut(i32) -> i32,
-    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> bool {
     let (mut prev, mut older) = (0, 0);
     while !a.is_empty() && !b.is_empty() {
@@ -45,8 +44,8 @@ fn wild_equal_bytes(
             return false;
         }
         (older, prev) = (prev, x);
-        a = &a[cluster_len_slice::<false>(a, arabic, &mut breaks)..];
-        b = &b[cluster_len_slice::<false>(b, arabic, &mut breaks)..];
+        a = &a[cluster_len(a, arabic).max(1)..];
+        b = &b[cluster_len(b, arabic).max(1)..];
     }
     a.is_empty() == b.is_empty()
 }
@@ -64,9 +63,6 @@ fn wild_equal(a: Option<&CStr>, b: Option<&CStr>) -> bool {
         ignore_case(),
         crate::upcalls::arabic_shaping(),
         |c| crate::upcalls::reovim_upcall_l3_regex_mb_tolower(c),
-        |first, second, state| {
-            reovim_base::utf8proc::grapheme_break_stateful(first, second, Some(state))
-        },
     )
 }
 
@@ -211,8 +207,7 @@ mod tests {
                 .map(|b| i32::from(b.to_ascii_lowercase()))
                 .unwrap_or(c)
         };
-        let always_break = |_: i32, _: i32, _: &mut i32| true;
-        let eq = |a, b, ic| super::wild_equal_bytes(a, b, ic, false, lower, always_break);
+        let eq = |a, b, ic| super::wild_equal_bytes(a, b, ic, false, lower);
         assert!(eq(b"*.rs", b"*.rs", false));
         assert!(!eq(b"*.RS", b"*.rs", false));
         assert!(eq(b"*.RS", b"*.rs", true));

@@ -4,8 +4,7 @@ use super::resolve::full_name_into;
 use super::retired::{MAXPATHL, expand_env_save_opt, os_fileid, os_scandir, path_link_id};
 use super::{BACKSLASH, UNIX, ends_with_separator, next_offset, separator};
 use core::ffi::CStr;
-use reovim_base::grapheme::cluster_len_slice;
-use reovim_base::utf8proc::grapheme_break_stateful;
+use reovim_base::grapheme::cluster_len;
 use std::ffi::CString;
 
 /// Which file a path leads to: equal for two names of the same file.
@@ -128,9 +127,7 @@ pub fn simplify(name: &mut [u8], flags: u32) -> usize {
         let sep = |b: &[u8], i: usize| separator(i32::from(b[i]), flags, false);
         let skip_separators = |b: &[u8], end: usize, mut i: usize| {
             while sep(b, i) {
-                i += cluster_len_slice::<false>(&b[i..=end], arabic, |a, b, state| {
-                    grapheme_break_stateful(a, b, Some(state))
-                });
+                i += cluster_len(&b[i..=end], arabic);
             }
             i
         };

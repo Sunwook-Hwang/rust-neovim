@@ -8,11 +8,7 @@ fn first_cluster(text: &[u8]) -> (usize, usize) {
     if text[0] < 0x80 && text.get(1).is_none_or(|byte| *byte < 0x80) {
         return (1, 1);
     }
-    let bytes = crate::grapheme::cluster_len_slice::<false>(
-        text,
-        reovim_base::live_state::arabic_shaping(),
-        |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-    );
+    let bytes = reovim_base::mbyte::cluster_len(text);
     let cells = match crate::utf8::decode_bounded_slice(text) {
         _ if text[0] < 0x80 => 1,
         None | Some((1, _)) => 4,

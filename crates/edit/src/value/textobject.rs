@@ -96,19 +96,7 @@ fn search_pair(start_pat: &CStr, end_pat: &CStr, dir: i32) -> i32 {
 }
 
 fn cluster_len_in_slice(line: &[u8], col: usize, arabic_shaping: bool) -> usize {
-    let tail = line.get(col..).unwrap_or(&[]);
-    let Some(&b0) = tail.first() else {
-        return 0;
-    };
-    if b0 == 0 {
-        return 0;
-    }
-    if b0 < 0x80 && tail.get(1).copied().unwrap_or(0) < 0x80 {
-        return 1;
-    }
-    crate::grapheme::cluster_len_slice::<false>(tail, arabic_shaping, |c1, c2, state| {
-        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-    })
+    crate::grapheme::cluster_len(line.get(col..).unwrap_or_default(), arabic_shaping)
 }
 
 fn gchar_at_pos(pos: Position) -> i32 {

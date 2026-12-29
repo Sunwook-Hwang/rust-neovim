@@ -521,30 +521,7 @@ fn as_list_ref(v: &Value) -> Option<ListRef> {
 /// closing NUL or not.
 #[inline]
 pub(super) fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
-    let Some(&first) = bytes_with_nul.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 1;
-    }
-    if first < 0x80 {
-        let second = bytes_with_nul.get(1).copied().unwrap_or(0);
-        if second < 0x80 && !(first == b'\r' && second == b'\n') {
-            return 1;
-        }
-    }
-    let max_len = if bytes_with_nul.last() == Some(&0) {
-        bytes_with_nul.len().saturating_sub(1)
-    } else {
-        bytes_with_nul.len()
-    };
-    reovim_base::grapheme::cluster_len_slice::<false>(
-        bytes_with_nul,
-        crate::value::mbyte::arabic_shaping(),
-        |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-    )
-    .min(max_len)
-    .max(1)
+    reovim_base::mbyte::cluster_len(bytes_with_nul).max(usize::from(!bytes_with_nul.is_empty()))
 }
 
 #[inline]
@@ -2633,10 +2610,7 @@ const fn mask_contains(mask: &[u64; 4], b: u8) -> bool {
 
 #[inline]
 fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
-    reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |a, b, state| {
-        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .max(1)
+    reovim_base::grapheme::cluster_len(bytes, arabic).max(1)
 }
 
 fn escape_bytes_with(src: &[u8], escapes: &[u8], arabic: bool) -> Vec<u8> {

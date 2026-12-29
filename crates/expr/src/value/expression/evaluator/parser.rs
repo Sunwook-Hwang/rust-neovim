@@ -432,23 +432,7 @@ fn eval_lambda(
 /// Pure Safe Rust cluster length over a slice `bytes` (clamped to `1..=bytes.len()`, `0` if empty).
 #[inline]
 fn cluster_len_slice_bytes(bytes: &[u8], arabic: bool) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 1;
-    }
-    if first < 0x80 {
-        let second = bytes.get(1).copied().unwrap_or(0);
-        if second < 0x80 && !(first == b'\r' && second == b'\n') {
-            return 1;
-        }
-    }
-    reovim_base::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .min(bytes.len())
-    .max(1)
+    reovim_base::grapheme::cluster_len(bytes, arabic).max(usize::from(!bytes.is_empty()))
 }
 
 /// Pure Safe Rust horizontal ASCII whitespace (`' '` or `'\t'`) prefix length.

@@ -1,39 +1,9 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
-use crate::utf8::lead_length;
+use crate::{grapheme, utf8::lead_length};
 
 pub use crate::utf8::{
     decode_bounded_slice, decode_with_length_slice as decode_bounded_or_byte_slice,
 };
-
-#[inline]
-fn screen_cluster<C: FnMut(i32, i32, &mut i32) -> bool>(
-    bytes: &[u8],
-    decoded: (usize, i32),
-    mut compose: C,
-) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 0;
-    }
-    let (mut len, mut previous) = decoded;
-    if len == 1 && first >= 0x80 {
-        return 1;
-    }
-    let mut state = 0;
-    while len < bytes.len() && bytes[len] >= 0x80 {
-        let Some((next_len, next)) = decode_bounded_slice(&bytes[len..]) else {
-            break;
-        };
-        if !compose(previous, next, &mut state) {
-            break;
-        }
-        previous = next;
-        len += next_len;
-    }
-    len
-}
 
 /// Encode a bounded cluster byte slice into a screen-cell `schar_T`, prepending a space when
 /// `first` is true (a leading composing character) and delegating clusters longer than 4 bytes
@@ -61,108 +31,55 @@ pub fn store_first_slice(bytes: &[u8], first: bool, mut store: impl FnMut(&[u8])
 /// The most bytes of a line that one screen character is made of.
 const CLUSTER_MAX: usize = 31;
 
-/// Encodes the first screen cluster in `bytes`
-/// into `(schar, first_codepoint)`.
-pub fn ptr2schar_slice(
-    bytes: &[u8],
-    first_compose: impl Fn(i32) -> bool,
-    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
-    mut store: impl FnMut(&[u8]) -> u32,
-) -> (u32, i32) {
-    let decoded = decode_bounded_or_byte_slice(bytes);
-    let code = decoded.1;
-    let first = code >= 0x80 && first_compose(code);
-    let max_len = CLUSTER_MAX - usize::from(first);
-    let len = screen_cluster(&bytes[..bytes.len().min(max_len)], decoded, &mut compose);
-    if len == 1 && bytes.first().is_some_and(|&b| b >= 0x80) {
-        return (0, code);
-    }
-    let schar = store_first_slice(&bytes[..len], first, &mut store);
-    (schar, code)
-}
-
-/// Decodes the first grapheme cluster in `bytes`,
-/// returning `(schar, byte_len, first_codepoint)`.
+/// `utfc_ptr2schar()` and `utfc_ptr2len()`: what the screen shows for the first character of `text`,
+/// its bytes with the composing characters, and its value. The first is 0 for a byte that is not
+/// valid; all are 0 at a NUL and at the end.
+#[inline]
 pub fn decode_cluster_slice(
-    bytes: &[u8],
-    first_compose: impl Fn(i32) -> bool,
-    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
-    mut store: impl FnMut(&[u8]) -> u32,
+    text: &[u8],
+    arabic: bool,
+    store: impl FnMut(&[u8]) -> u32,
 ) -> (u32, i32, i32) {
-    let Some(&first_byte) = bytes.first() else {
+    let Some(&first_byte) = text.first() else {
         return (0, 0, 0);
     };
+    // Nothing composes with a character in front of ASCII.
+    if first_byte < 0x80 && text.get(1).is_none_or(u8::is_ascii) {
+        return match first_byte {
+            0 => (0, 0, 0),
+            _ => (
+                u32::from_ne_bytes([first_byte, 0, 0, 0]),
+                1,
+                first_byte.into(),
+            ),
+        };
+    }
     if first_byte == 0 {
         return (0, 0, 0);
     }
-    let (mut len, mut previous) = decode_bounded_or_byte_slice(bytes);
-    let firstc = previous;
-    if len == 1 && first_byte >= 0x80 {
-        return (0, 1, firstc);
+    let decoded = decode_bounded_or_byte_slice(text);
+    let (alone, value) = decoded;
+    if alone == 1 && first_byte >= 0x80 {
+        return (0, 1, value);
     }
-    let first = previous >= 0x80 && first_compose(previous);
-    // A following ASCII byte or NUL cannot extend this cluster. Its glyph
-    // needs no bounded-prefix bookkeeping, and its full length is known.
-    if bytes.get(len).copied().unwrap_or(0) < 0x80 {
-        let schar = store_first_slice(&bytes[..len], first, &mut store);
-        return (schar, len as i32, firstc);
-    }
-    let max = 31 - usize::from(first);
-    let mut prefix = len;
-    let mut prefix_open = true;
-    let mut state = 0;
-    while let Some(&next_byte) = bytes.get(len) {
-        if next_byte < 0x80 {
-            break;
-        }
-        let rest = &bytes[len..];
-        let remaining = max.saturating_sub(len);
-        // Only the rare prefix boundary needs a bounded recheck. An invalid
-        // continuation beyond the prefix must not admit its lead byte.
-        prefix_open = prefix_open
-            && remaining > 0
-            && (lead_length(next_byte) <= remaining
-                || rest.len() < remaining
-                || crate::utf8::byte_length_slice(&rest[..remaining]) <= remaining);
-        let (next_len, next) = decode_bounded_or_byte_slice(rest);
-        if !compose(previous, next, &mut state) {
-            break;
-        }
-        previous = next;
-        len += next_len;
-        if prefix_open {
-            prefix = len;
-        }
-    }
-    let schar = store_first_slice(&bytes[..prefix], first, &mut store);
-    (schar, len as i32, firstc)
-}
-
-/// Safe slice encoder for up to `bytes.len()` bytes of a grapheme cluster
-/// into `(schar, first_codepoint)`.
-pub fn ptrlen2schar_slice(
-    bytes: &[u8],
-    first_compose: impl Fn(i32) -> bool,
-    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
-    mut store: impl FnMut(&[u8]) -> u32,
-) -> (u32, i32) {
-    let Some(&first_byte) = bytes.first() else {
-        return (0, 0);
-    };
-    if bytes.len() == 1 && first_byte >= 0x80 {
-        return (0, i32::from(first_byte));
-    }
-    let decoded = decode_bounded_or_byte_slice(bytes);
-    let code = decoded.1;
-    let first = code >= 0x80 && first_compose(code);
-    let max = 31 - usize::from(first);
-    let len = if bytes.len() > max {
-        screen_cluster(&bytes[..max], decoded, &mut compose)
+    let first = grapheme::utf_iscomposing_first(value);
+    let len = if text.get(alone).is_none_or(u8::is_ascii) {
+        alone
     } else {
-        bytes.len()
+        grapheme::continue_cluster(text, decoded, arabic)
     };
-    let schar = store_first_slice(&bytes[..len], first, &mut store);
-    (schar, code)
+    // The screen takes whole characters of the first `most` bytes. A valid one has up to six.
+    let most = CLUSTER_MAX - usize::from(first);
+    let shown = if len + 6 <= most || text.len() < most {
+        len
+    } else {
+        grapheme::cluster_len_within(&text[..most], arabic)
+    };
+    (
+        store_first_slice(&text[..shown], first, store),
+        len as i32,
+        value,
+    )
 }
 
 /// The character at the start of `bytes`: `(byte_len, value)`, with negative
@@ -211,7 +128,9 @@ impl LineChar {
         }
     }
 
-    /// The character after this one of `line` and its composing characters.
+    /// The character after this one of `line` and its composing characters (`utfc_next()`). It can be
+    /// behind the end when that cuts off a character that belongs to this one: no column of the text
+    /// is in front of it then, as in nvim.
     #[inline]
     pub fn following(self, line: &[u8], arabic: bool) -> Self {
         let mut previous = self.value;
@@ -220,12 +139,34 @@ impl LineChar {
         loop {
             let next = Self::decode(line, at);
             if line.get(at).is_none_or(u8::is_ascii)
-                || !crate::grapheme::composes(previous, next.value, &mut state, arabic)
+                || !grapheme::composes(previous, next.value, &mut state, arabic)
             {
                 return next;
             }
             previous = next.value;
-            at += next.len;
+            at += next.joined_len(line);
+        }
+    }
+
+    /// The bytes that nvim steps over when this character belongs to the one before it: as many as its
+    /// first byte promises, also when they are something else.
+    #[inline]
+    fn joined_len(self, line: &[u8]) -> usize {
+        if self.value < 0 {
+            lead_length(line[self.at])
+        } else {
+            self.len
+        }
+    }
+
+    /// The end of `line`, a line with its NUL, for a place that [`Self::following`] put behind it.
+    #[inline]
+    pub fn within(self, line: &[u8]) -> Self {
+        let last = line.len() - 1;
+        if self.at <= last {
+            self
+        } else {
+            Self::decode(line, last)
         }
     }
 }
@@ -422,15 +363,14 @@ pub fn adjust_wide_wrap(
     }
 }
 
-/// The display cell width of a line from
+/// `linesize_fast()`: the display cell width of a line from
 /// `start` across up to `limit` bytes of `bytes` (stopping at any NUL byte).
 pub fn linesize_slice(
     bytes: &[u8],
     start: i32,
     limit: i32,
     config: &LineConfig<'_>,
-    mut property: impl FnMut(i32) -> u32,
-    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
+    arabic: bool,
 ) -> i32 {
     if limit <= 0 {
         return start;
@@ -459,7 +399,8 @@ pub fn linesize_slice(
         if pos >= limit || bytes[pos] == 0 {
             break;
         }
-        let (chr_len, c) = char_info_slice(&bytes[pos..]);
+        let character = LineChar::decode(bytes, pos);
+        let (chr_len, c) = (character.len, character.value);
         let cells = if c == 9 && config.use_tabstop {
             tabstop_padding(col, config.tabstop, config.vartabs)
         } else {
@@ -468,8 +409,11 @@ pub fn linesize_slice(
             } else if c < 0x80 {
                 config.width_table.chartab.cells(c as u8)
             } else {
-                let (base_cells, prop) =
-                    crate::unicode::cells_info_with::<true>(c, &config.width_table, &mut property);
+                let (base_cells, prop) = crate::unicode::cells_info_with::<true>(
+                    c,
+                    &config.width_table,
+                    crate::utf8proc::unicode_property_bits,
+                );
                 if base_cells == 1
                     && config.width_table.emoji
                     && prop & 8 != 0
@@ -489,17 +433,9 @@ pub fn linesize_slice(
         };
         col = next_col;
         pos += chr_len;
-        if pos < limit && bytes.get(pos).copied().unwrap_or(0) >= 0x80 {
-            let mut previous = c;
-            let mut state = 0;
-            while pos < limit && bytes[pos] >= 0x80 {
-                let (next_len, value) = char_info_slice(&bytes[pos..]);
-                if !compose(previous, value, &mut state) {
-                    break;
-                }
-                previous = value;
-                pos += next_len;
-            }
+        // Nothing composes with a character in front of ASCII.
+        if bytes.get(pos).is_some_and(|&byte| byte >= 0x80) {
+            pos = character.following(bytes, arabic).at;
         }
     }
     col
@@ -512,12 +448,7 @@ mod tests {
     #[test]
     fn a_screen_character_depends_on_no_byte_after_the_longest_cluster() {
         let accents = "e\u{301}".to_owned() + &"\u{302}".repeat(20);
-        for (text, first) in [
-            ("가나다", false),
-            ("ab", false),
-            (&accents, false),
-            (&accents[1..], true),
-        ] {
+        for text in ["가나다", "ab", &accents, &accents[1..]] {
             let long = (text.to_owned() + &"가".repeat(20)).into_bytes();
             for skip in 0..long.len().min(CLUSTER_MAX) {
                 let cell = |bytes: &[u8]| {
@@ -526,8 +457,8 @@ mod tests {
                         stored = glyph.to_vec();
                         glyph.len() as u32
                     };
-                    let accent = |_, next, _: &mut i32| (0x300..0x370).contains(&next);
-                    (ptr2schar_slice(bytes, |_| first, accent, store), stored)
+                    let (shown, _, value) = decode_cluster_slice(bytes, false, store);
+                    ((shown, value), stored)
                 };
                 let rest = &long[skip..];
                 assert_eq!(cell(rest), cell(&rest[..CLUSTER_MAX]));
@@ -673,53 +604,108 @@ mod tests {
         );
     }
 
+    /// The parts of every way in which a text can be cut or broken.
+    const PARTS: [&[u8]; 14] = [
+        b"a",
+        "\u{301}".as_bytes(),
+        "\u{600}".as_bytes(),
+        "한".as_bytes(),
+        "👨\u{200d}".as_bytes(),
+        "👩".as_bytes(),
+        "🇰".as_bytes(),
+        "\u{644}".as_bytes(),
+        "\u{627}".as_bytes(),
+        b"\xcc",
+        b"\xe0\xa0",
+        b"\xf0\x9f\x98",
+        b"\xa9",
+        b"\xff",
+    ];
+
+    fn texts(mut check: impl FnMut(&[u8])) {
+        for number in 0..PARTS.len().pow(4) {
+            let picked = [0, 1, 2, 3].map(|n| PARTS[number / PARTS.len().pow(n) % PARTS.len()]);
+            check(&picked.concat());
+        }
+    }
+
+    /// `utfc_ptr2schar()` reads the text with its NUL, up to the longest cluster. In front goes what
+    /// brings the end of a long one into every place.
     #[test]
-    fn slice_cluster_and_schar_helpers() {
-        let mut stored = Vec::new();
-        assert_eq!(
-            ptr2schar_slice(b"", |_| false, |_, _, _| false, |_| 99),
-            (0, 0)
-        );
-        assert_eq!(
-            ptr2schar_slice(b"\x80", |_| false, |_, _, _| false, |_| 99),
-            (0, 0x80)
-        );
-        assert_eq!(
-            ptr2schar_slice(
-                "é".as_bytes(),
-                |_| true,
-                |_, _, _| false,
-                |s| {
-                    stored.extend_from_slice(s);
-                    77
+    fn a_screen_character_has_the_whole_characters_of_the_first_bytes() {
+        texts(|text| {
+            for marks in [0, 10, 11, 12, 13] {
+                let text = [b"e", "\u{301}".repeat(marks).as_bytes(), text].concat();
+                let mut with_nul = text.clone();
+                with_nul.resize(text.len().max(CLUSTER_MAX), 0);
+                let expected = grapheme::cluster_len_within(&with_nul[..CLUSTER_MAX], true);
+                let mut shown = 0;
+                let (cell, len, value) = decode_cluster_slice(&text, true, |glyph| {
+                    shown = glyph.len();
+                    1
+                });
+                if shown == 0 {
+                    shown = cell
+                        .to_ne_bytes()
+                        .iter()
+                        .take_while(|&&byte| byte != 0)
+                        .count();
                 }
-            ),
-            (u32::from_ne_bytes([b' ', 0xc3, 0xa9, 0]), 'é' as i32)
+                assert_eq!(shown, expected, "{text:x?}");
+                assert_eq!(
+                    len as usize,
+                    grapheme::cluster_len(&text, true),
+                    "{text:x?}"
+                );
+                assert_eq!(value, i32::from(b'e'));
+            }
+        });
+        assert_eq!(decode_cluster_slice(b"", false, |_| 99), (0, 0, 0));
+        assert_eq!(decode_cluster_slice(b"\0a", false, |_| 99), (0, 0, 0));
+        assert_eq!(decode_cluster_slice(b"\x80x", false, |_| 99), (0, 1, 0x80));
+        let leading = u32::from_ne_bytes([b' ', 0xcc, 0x81, 0]);
+        assert_eq!(
+            decode_cluster_slice("\u{301}x".as_bytes(), false, |_| 99),
+            (leading, 2, 0x301)
         );
-        assert!(stored.is_empty());
+    }
 
-        let (sc, len, code) = decode_cluster_slice(
-            "e\u{0301}x".as_bytes(),
-            |_| false,
-            |_, next, _| next == 0x0301,
-            |s| {
-                stored.extend_from_slice(s);
-                55
-            },
-        );
-        assert_eq!(
-            (sc, len, code),
-            (u32::from_ne_bytes([b'e', 0xcc, 0x81, 0]), 3, b'e' as i32)
-        );
+    /// The three ways of nvim give the same but for a character that the text cuts off or breaks.
+    #[test]
+    fn the_ways_through_a_text_differ_only_where_it_is_broken() {
+        texts(|text| {
+            let (mut at, mut c) = (0, LineChar::decode(text, 0));
+            while at < text.len() && c.at == at {
+                let start = at;
+                let len = grapheme::cluster_len(&text[at..], true);
+                let whole = core::str::from_utf8(&text[at..]).is_ok();
+                if whole {
+                    assert_eq!(len, grapheme::cluster_len_within(&text[at..], true));
+                }
+                at += len;
+                c = c.following(text, true);
+                assert!(c.at > start && c.at < text.len() + 4, "{text:x?}");
+                assert!(!whole || c.at == at, "{text:x?}");
+            }
+        });
+    }
 
-        assert_eq!(
-            ptrlen2schar_slice(b"\x80", |_| false, |_, _, _| false, |_| 99),
-            (0, 0x80)
-        );
-        assert_eq!(
-            ptrlen2schar_slice(b"abc", |_| false, |_, _, _| false, |_| 99),
-            (u32::from_ne_bytes([b'a', b'b', b'c', 0]), b'a' as i32)
-        );
+    #[test]
+    fn a_broken_character_that_joins_takes_the_bytes_that_it_promises() {
+        let next = |text: &[u8]| LineChar::decode(text, 0).following(text, false).at;
+        assert_eq!(next("\u{600}ab".as_bytes()), 2);
+        // The first byte promises one more, three more and two more.
+        assert_eq!(next(b"\xd8\x80\xccab"), 4);
+        assert_eq!(next(b"\xd8\x80\xf0abcde"), 6);
+        assert_eq!(next(b"\xd8\x80\xe0\xa0a"), 5);
+        // The line ends first.
+        assert_eq!(next(b"\xd8\x80\xe0\xa0\0"), 5);
+        assert_eq!(next(b"\xd8\x80\xf0"), 6);
+        let line = b"\xd8\x80\xf0\x9f\0";
+        let end = LineChar::decode(line, 0)
+            .following(line, false)
+            .within(line);
+        assert_eq!((end.at, end.value, end.len), (4, 0, 1));
     }
 
     #[test]
@@ -769,37 +755,26 @@ mod tests {
                 emoji: true,
             },
         };
-        let prop = |c: i32| {
-            if c == 0x2600 {
-                8
-            } else if c == 0x4e00 {
-                2
-            } else {
-                1
-            }
-        };
-        let compose = |_: i32, next: i32, _: &mut i32| matches!(next, 0x0301 | 0xfe0f);
-
-        assert_eq!(linesize_slice(b"a\tb", 0, 0, &config, prop, compose), 0);
-        assert_eq!(linesize_slice(b"a\tb", 0, 10, &config, prop, compose), 5);
+        assert_eq!(linesize_slice(b"a\tb", 0, 0, &config, false), 0);
+        assert_eq!(linesize_slice(b"a\tb", 0, 10, &config, false), 5);
         // Wide CJK char at col 7 (width1 - 1 = 7) wraps with width 3.
         assert_eq!(
-            linesize_slice("aaaaaaa\u{4e00}".as_bytes(), 0, 20, &config, prop, compose),
+            linesize_slice("aaaaaaa\u{4e00}".as_bytes(), 0, 20, &config, false),
             10
         );
         // Variation selector U+FE0F widens base emoji char with property bit 8 from 1 to 2.
         assert_eq!(
-            linesize_slice("\u{2600}\u{fe0f}".as_bytes(), 0, 20, &config, prop, compose),
+            linesize_slice("\u{2600}\u{fe0f}".as_bytes(), 0, 20, &config, false),
             2
         );
         // Invalid UTF-8 renders as 4 cells and combining mark is skipped without extra cells.
+        assert_eq!(linesize_slice(b"\xe2x\xcc\x81", 0, 10, &config, false), 5);
+        // A cut character that joins has no cells, and a character behind it goes with it.
         assert_eq!(
-            linesize_slice(b"\xe2x\xcc\x81", 0, 10, &config, prop, compose),
-            5
+            linesize_slice(b"\xd8\x80\xe0\xa0", 0, 10, &config, false),
+            1
         );
-        assert_eq!(
-            linesize_slice(b"ab", i32::MAX, 2, &config, prop, compose),
-            i32::MAX
-        );
+        assert_eq!(linesize_slice(b"\xd8\x80\xccab", 0, 10, &config, false), 2);
+        assert_eq!(linesize_slice(b"ab", i32::MAX, 2, &config, false), i32::MAX);
     }
 }

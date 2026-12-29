@@ -371,13 +371,7 @@ fn is_part_of_character(first: i32, keys: &[u8]) -> bool {
     crate::text_unicode::mb_unescape_slice(keys, 128, 254, 88).is_some_and(
         |(_, character, length)| {
             crate::grapheme::reovim_utf_byte2len(first) as usize
-                > crate::grapheme::cluster_len_slice::<false>(
-                    &character[..length],
-                    reovim_base::live_state::arabic_shaping(),
-                    |one, two, state| {
-                        crate::utf8proc::grapheme_break_stateful(one, two, Some(state))
-                    },
-                )
+                > reovim_base::mbyte::cluster_len(&character[..length])
         },
     )
 }

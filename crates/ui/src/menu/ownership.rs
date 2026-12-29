@@ -218,10 +218,7 @@ pub(crate) fn menu_unescape_name(text: &[u8]) -> Vec<u8> {
 pub(super) fn character_len(text: &[u8], arabic: bool) -> usize {
     match text {
         [a, b, ..] if *a < 0x80 && *b < 0x80 => 1,
-        _ => crate::grapheme::cluster_len_slice::<false>(text, arabic, |a, b, state| {
-            crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-        })
-        .clamp(1, text.len()),
+        _ => crate::grapheme::cluster_len(text, arabic).clamp(1, text.len()),
     }
 }
 /// The first part of `text` up to an unescaped dot, without its `escapes` bytes, and the index

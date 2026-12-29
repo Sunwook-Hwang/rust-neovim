@@ -841,7 +841,7 @@ fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> Option<usize> {
                 let (ch, len) = regparse_with_tail(|tail| {
                     (
                         utf8::decode_with_length_slice(tail).1,
-                        cluster_slice(tail, arabic),
+                        reovim_base::grapheme::cluster_len(tail, arabic),
                     )
                 });
                 start = ch;
