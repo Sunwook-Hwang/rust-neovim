@@ -655,6 +655,9 @@ pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
         }
         scratch.push(0);
         crate::storage::memline::append_current_terminated(cursor.cur_line, &scratch);
+        // The first line that a buffer gets before its window shows it opens the file, and that moves
+        // the cursor.
+        cursor.cur_line = current_cursor().line;
         cursor.advance();
     }
     set_cursor_line(cursor.cur_line);

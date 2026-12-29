@@ -1941,9 +1941,9 @@ pub fn replace_in_line(
     range: Range<usize>,
     with: &[u8],
 ) -> bool {
-    if !ensure_open(buf) {
+    let Some(range) = open_for(buf, range) else {
         return false;
-    }
+    };
     // Another edited line leaves the cache here.
     ml_line_again(buf, n);
     lines_mut(buf).splice_cached(n, range, with);
@@ -1954,9 +1954,9 @@ pub fn replace_in_line(
 /// [`replace_in_line`] that counts the old text of the line as deleted, as `ml_replace()` does, when
 /// somebody listens to the buffer; the count reads the whole line only if it needs codepoints.
 pub fn splice_line(buf: &mut LiveBufferMut<'_>, n: i32, range: Range<usize>, with: &[u8]) -> bool {
-    if !ensure_open(buf) {
+    let Some(range) = open_for(buf, range) else {
         return false;
-    }
+    };
     ml_begin_replace(buf, n);
     replace_in_line(buf, n, range, with)
 }
@@ -2307,6 +2307,16 @@ pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
 fn ensure_open(buf: &mut LiveBufferMut<'_>) -> bool {
     lines_mut(buf).file.is_some()
         || (reovim_upcall_l2_ml_open_buffer() != 0 && lines_mut(buf).file.is_some())
+}
+
+/// [`ensure_open`] for a change of the bytes `range` of a line, and the bytes to change then. The caller
+/// took its range from the empty line that a buffer without lines shows. When the buffer reads its file
+/// now, the change replaces the whole line that it finds there, as `ml_replace()` does.
+fn open_for(buf: &mut LiveBufferMut<'_>, range: Range<usize>) -> Option<Range<usize>> {
+    if lines_mut(buf).file.is_some() {
+        return Some(range);
+    }
+    ensure_open(buf).then_some(0..usize::MAX)
 }
 
 /// Makes `text` line `n` of a buffer that mirrors something else (a terminal screen). A line that
