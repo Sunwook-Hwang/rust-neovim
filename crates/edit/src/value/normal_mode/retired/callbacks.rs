@@ -1,8 +1,7 @@
 //! The static C callbacks `normal.c` defined for `reovim_normal_mode_host`, ported
 //! one to one. Each keeps the C body; macros (`LANGMAP_ADJUST`, `win_hl_attr`,
 //! `TIME_MSG`, `MODIFIABLE`, `LINEEMPTY`, the temporary API arrays) are expanded
-//! inline. Struct offsets the bodies need are listed by `reovim_normal_native_layout`
-//! and checked against `offsetof` by `tests/normal_retired_normal_verify.py`.
+//! inline.
 #![allow(non_upper_case_globals)]
 use super::super::Pos;
 use reovim_base::buffer_marks::BufferMark;
@@ -235,42 +234,6 @@ pub(in crate::value::normal_mode) fn showmode_option() -> bool {
     reovim_base::option_values::SHOWMODE.get()
 }
 
-// Layout of the C structs the bodies touch (macOS/Linux LP64), verified by the test.
-const W_S: usize = 16;
-const W_NEXT: usize = 112;
-const W_NS_HL_ATTR: usize = 40;
-const W_VALID: usize = 540;
-const W_VIRTCOL: usize = 596;
-const W_REDR_TYPE: usize = 684;
-const W_OLD_CURSOR_LNUM: usize = 168;
-const W_OLD_VISUAL_LNUM: usize = 180;
-const SYN_SLOW: usize = 593;
-const B_CHANGELISTLEN: usize = 5584;
-const B_P_MA: usize = 10584;
-const B_TERMINAL: usize = 12480;
-const B_LAST_CHANGEDTICK_I: usize = 256;
-const B_CHANGEDTICK: usize = 224;
-
-/// Offsets used above, in this order, for the verification test.
-pub static reovim_normal_native_layout: [usize; 14] = [
-    W_S,
-    W_NEXT,
-    W_NS_HL_ATTR,
-    W_VALID,
-    W_VIRTCOL,
-    W_REDR_TYPE,
-    W_OLD_CURSOR_LNUM,
-    W_OLD_VISUAL_LNUM,
-    SYN_SLOW,
-    B_CHANGELISTLEN,
-    B_P_MA,
-    B_TERMINAL,
-    B_LAST_CHANGEDTICK_I,
-    B_CHANGEDTICK,
-];
-
-// Scalar constants of the C bodies, verified by the test through
-// `reovim_normal_native_constants`.
 const GETF_SETMARK_ALT: i32 = 3;
 const DT_POP: i32 = 2;
 const BL_WHITE_FIX: i32 = 5;
@@ -282,55 +245,16 @@ const HLF_LC: i32 = 9;
 const HLF_L: i32 = 8;
 const SEARCH_OPT_ECHO_MSG: i32 = 30;
 const OPT_JOP_FLAG_VIEW: u32 = 2;
-const K_MARK_ALL: i32 = 1;
 const VE_FLAG_ONEMORE: u32 = 8;
 const VE_FLAG_ALL: u32 = 4;
 const VE_FLAG_BLOCK: u32 = 5;
-const VV_OP: i32 = 55;
 const FO_OPEN_COMS: i32 = b'o' as i32;
 const OPENLINE_DO_COM: i32 = 2;
 const VALID_CROW: i32 = 16;
-const CPO_CHANGEW: i32 = crate::value::operators::cpo::CHANGEW as i32;
 const BO_FLAG_ESC: u32 = 128;
-const SHM_SEARCHCOUNT: i32 = b'S' as i32;
 const MODE_TERMINAL: i32 = 128;
 const DOCMD_KEEPLINE: i32 = 32;
-const OBJECT_INTEGER: i32 = 2;
-const OBJECT_STRING: i32 = 4;
-const OBJECT_ARRAY: i32 = 5;
 const FDO_FLAG_BLOCK: u32 = 2;
-
-/// Constants used above, in this order, for the verification test.
-pub static reovim_normal_native_constants: [i64; 28] = [
-    GETF_SETMARK_ALT as i64,
-    DT_POP as i64,
-    BL_WHITE_FIX as i64,
-    UPD_CLEAR as i64,
-    UPD_SOME_VALID as i64,
-    UPD_INVERTED as i64,
-    UPD_VALID as i64,
-    HLF_LC as i64,
-    HLF_L as i64,
-    SEARCH_OPT_ECHO_MSG as i64,
-    OPT_JOP_FLAG_VIEW as i64,
-    K_MARK_ALL as i64,
-    VE_FLAG_ONEMORE as i64,
-    VE_FLAG_ALL as i64,
-    VE_FLAG_BLOCK as i64,
-    VV_OP as i64,
-    FO_OPEN_COMS as i64,
-    OPENLINE_DO_COM as i64,
-    VALID_CROW as i64,
-    CPO_CHANGEW as i64,
-    BO_FLAG_ESC as i64,
-    SHM_SEARCHCOUNT as i64,
-    MODE_TERMINAL as i64,
-    DOCMD_KEEPLINE as i64,
-    OBJECT_INTEGER as i64,
-    OBJECT_STRING as i64,
-    OBJECT_ARRAY as i64,
-    FDO_FLAG_BLOCK as i64,
-];
 
 pub(super) const E_CMDLINE_WINDOW_ALREADY_OPEN: &[u8] =
     b"E1292: Command-line window is already open\0";
@@ -370,7 +294,6 @@ fn redraw_curwin(kind: i32) {
     }
 }
 
-pub(in crate::value::normal_mode) use crate::keycodes::retired::entry_simplify_key as simplify;
 pub(in crate::value::normal_mode) fn help() {
     crate::command::help::open_help(b"", None, false);
 }
@@ -414,12 +337,6 @@ pub(in crate::value::normal_mode) fn find_par(pincl: &mut bool, dir: i32, count:
 pub(in crate::value::normal_mode) fn fdo_block_typed() -> bool {
     fdo_has(FDO_FLAG_BLOCK as i32) && key_typed()
 }
-pub(in crate::value::normal_mode) fn mark_move(
-    fm: &mut crate::value::marks::Mark,
-    flags: i32,
-) -> i32 {
-    crate::value::marks::mark_move_to_opt(Some(*fm), flags)
-}
 pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
     (reovim_base::editor_globals::FDO_FLAGS.get() & flag as u32) != 0
 }
@@ -435,7 +352,6 @@ pub(in crate::value::normal_mode) fn view_result() {
 pub(in crate::value::normal_mode) fn buf_prompt() -> bool {
     curbuf_is_prompt()
 }
-pub(in crate::value::normal_mode) use crate::input::edit::retired::entry_prompt_curpos_editable as curpos_editable;
 pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
     crate::input::edit::motion::reovim_cursor_down(n, upd_topline)
 }
@@ -605,9 +521,6 @@ pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
     with_curbuf(|b| crate::cursor::buf_line_len(b, lnum) == 0)
-}
-pub(in crate::value::normal_mode) fn char_len(p: &core::ffi::CStr) -> i32 {
-    grapheme_cluster_len(p.to_bytes(), crate::value::mbyte::arabic_shaping())
 }
 pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
     scroll_pages(dir, count, true);

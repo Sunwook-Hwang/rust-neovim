@@ -45,13 +45,6 @@ pub static reovim_match_error_texts: [&core::ffi::CStr; 16] = [
 pub(super) fn reovim_match_folding(win: LiveWindow<'_>, line: i32) -> bool {
     has_folding(win, line, None, None)
 }
-/// The ported static callback, for `tests/misc_retired_match_verify.py`.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: immutable code address.
-unsafe impl Sync for Callback {}
-pub static reovim_match_native_callbacks: [Callback; 1] =
-    [Callback(reovim_match_folding as *const ())];
 
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety

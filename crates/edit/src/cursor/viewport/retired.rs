@@ -8,41 +8,7 @@ use super::scroll::{self, LineOffset};
 use core::ffi::c_void;
 
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
-pub(super) use crate::value::normal_mode::retired::{
-    entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
-};
 pub(super) use reovim_display::diff::retired::diff_get_corresponding_line;
-
-/// Port of the static `reovim_scroll_normal_screen_move` callback (drops the result).
-/// The other static callbacks of `move.c` only forwarded to a C function of the same
-/// type; their fields now name that function.
-use nv_screengo as reovim_scroll_native_screen_move;
-
-/// The ported static callback, for the retirement test.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for Callback {}
-pub static reovim_move_native_callbacks: [Callback; 1] =
-    [Callback(reovim_scroll_native_screen_move as *const ())];
-
-/// `oparg_T` and `cmdarg_T` as `pagescroll` zero-initializes them: `oparg_T` is 84
-/// bytes aligned to 4, `cmdarg_T` 88 bytes aligned to 8 with `oap` at offset 0.
-#[repr(C, align(4))]
-struct OperatorScratch([u8; 84]);
-#[repr(C, align(8))]
-struct CommandScratch {
-    operator: *mut OperatorScratch,
-    rest: [u8; 80],
-}
-/// Sizes, alignments and the `oap` offset of the scratch objects, for the test.
-pub static reovim_move_scratch_layout: [usize; 5] = [
-    size_of::<OperatorScratch>(),
-    align_of::<OperatorScratch>(),
-    size_of::<CommandScratch>(),
-    align_of::<CommandScratch>(),
-    core::mem::offset_of!(CommandScratch, operator),
-];
 
 // C entry points of the retired file.
 macro_rules! entry {

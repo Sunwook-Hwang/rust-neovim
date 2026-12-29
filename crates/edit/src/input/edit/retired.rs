@@ -46,18 +46,6 @@ pub(super) fn reovim_insert_line_width(s: &core::ffi::CStr) -> i32 {
 
 pub(super) use crate::fileio::retired::c_check_timestamps as reovim_insert_timestamps;
 
-#[repr(transparent)]
-pub struct NativeCallback(*const ());
-// SAFETY: immutable list of function addresses.
-unsafe impl Sync for NativeCallback {}
-/// The ported static callbacks, in this order, for `tests/edit_retired_edit_verify.py`.
-pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
-    NativeCallback(reovim_insert_exit_mark as *const ()),
-    NativeCallback(reovim_insert_inline_text as *const ()),
-    NativeCallback(reovim_insert_line_width as *const ()),
-    NativeCallback(reovim_insert_timestamps as *const ()),
-];
-
 // Globals another host already exposes; the collapsed host fields above read these.
 
 // C entry points of the retired file.

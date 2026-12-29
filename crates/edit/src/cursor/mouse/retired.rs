@@ -40,16 +40,6 @@ pub(super) extern "C" fn reovim_mouse_fold(pos: Position, open: bool) {
     }
 }
 
-#[repr(transparent)]
-pub struct NativeCallback(*const ());
-// SAFETY: immutable list of function addresses.
-unsafe impl Sync for NativeCallback {}
-/// The ported static callbacks, in this order, for `tests/display_retired_mouse_verify.py`.
-pub static reovim_mouse_native_callbacks: [NativeCallback; 2] = [
-    NativeCallback(reovim_mouse_invalid_direction as *const ()),
-    NativeCallback(reovim_mouse_fold as *const ()),
-];
-
 // C entry points of the retired file.
 macro_rules! entry {
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{

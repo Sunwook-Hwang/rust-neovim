@@ -87,10 +87,9 @@ use super::ex_commands::reovim_nv_zet_upper as nv_Zet;
 use super::ident::reovim_nv_ident as nv_ident;
 use super::prefixes::reovim_nv_g_cmd as nv_g_cmd;
 use super::prefixes::reovim_nv_zet as nv_zet;
-use super::reovim_n_start_visual_mode as n_start_visual_mode;
-pub(super) use super::reovim_n_swapchar as n_swapchar;
 use super::reovim_nv_abbrev as nv_abbrev;
 use super::reovim_nv_addsub as nv_addsub;
+use super::reovim_nv_at as nv_at;
 use super::reovim_nv_bck_word as nv_bck_word;
 use super::reovim_nv_beginline as nv_beginline;
 use super::reovim_nv_brace as nv_brace;
@@ -106,13 +105,16 @@ pub(super) use super::reovim_nv_edit as nv_edit;
 use super::reovim_nv_end as nv_end;
 use super::reovim_nv_error as nv_error;
 use super::reovim_nv_esc as nv_esc;
+use super::reovim_nv_event as nv_event;
 use super::reovim_nv_findpar as nv_findpar;
 use super::reovim_nv_gomark as nv_gomark;
 pub(super) use super::reovim_nv_goto as nv_goto;
+use super::reovim_nv_halfpage as nv_halfpage;
 use super::reovim_nv_hat as nv_hat;
 use super::reovim_nv_help as nv_help;
 use super::reovim_nv_home as nv_home;
 use super::reovim_nv_ignore as nv_ignore;
+use super::reovim_nv_join as nv_join;
 use super::reovim_nv_kundo as nv_kundo;
 pub(super) use super::reovim_nv_left as nv_left;
 use super::reovim_nv_lineop as nv_lineop;
@@ -120,12 +122,16 @@ use super::reovim_nv_mark as nv_mark;
 use super::reovim_nv_next as nv_next;
 use super::reovim_nv_nop as nv_nop;
 use super::reovim_nv_normal as nv_normal;
+use super::reovim_nv_open as nv_open;
 pub(super) use super::reovim_nv_operator as nv_operator;
 use super::reovim_nv_optrans as nv_optrans;
 use super::reovim_nv_page as nv_page;
+use super::reovim_nv_paste as nv_paste;
 pub(super) use super::reovim_nv_pcmark as nv_pcmark;
 use super::reovim_nv_percent as nv_percent;
 use super::reovim_nv_pipe as nv_pipe;
+use super::reovim_nv_put as nv_put;
+use super::reovim_nv_record as nv_record;
 use super::reovim_nv_redo_or_register as nv_redo_or_register;
 use super::reovim_nv_regname as nv_regname;
 use super::reovim_nv_regreplay as nv_regreplay;
@@ -142,21 +148,9 @@ use super::reovim_nv_undo_line as nv_Undo;
 use super::reovim_nv_up as nv_up;
 use super::reovim_nv_window as nv_window;
 pub(super) use super::reovim_nv_wordcmd as nv_wordcmd;
-pub(super) use super::reovim_v_swap_corners as v_swap_corners;
 use super::replace::reovim_nv_replace as nv_replace;
 use super::screen_motion::reovim_nv_scroll as nv_scroll;
 use super::visual_commands::reovim_nv_visual as nv_visual;
-pub(super) extern "C-unwind" fn invoke_edit(cap: &mut Command, repl: i32, cmd: i32, startln: i32) {
-    super::reovim_invoke_edit(cap, repl, cmd, startln);
-}
-use super::reovim_nv_at as nv_at;
-use super::reovim_nv_event as nv_event;
-use super::reovim_nv_halfpage as nv_halfpage;
-use super::reovim_nv_join as nv_join;
-use super::reovim_nv_open as nv_open;
-use super::reovim_nv_paste as nv_paste;
-use super::reovim_nv_put as nv_put;
-use super::reovim_nv_record as nv_record;
 
 pub(super) use crate::storage::buffer_retired::buf_hide;
 use crate::storage::buffer_retired::{buflist_getfile, fileinfo};
@@ -1479,195 +1473,6 @@ static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
         text_changed: 124,
         modified_set: 8,
     };
-
-/// Fixed scalars are the C initializer values; pointers name the same C objects.
-/// A callback address; immutable and process-lifetime.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for Callback {}
-/// The ported static C functions (74) then the host callbacks (104),
-/// in this order, for `tests/normal_retired_normal_verify.py`.
-pub static reovim_normal_native_callbacks: [Callback; 178] = [
-    Callback(nv_ignore as *const ()),
-    Callback(nv_nop as *const ()),
-    Callback(nv_error as *const ()),
-    Callback(nv_help as *const ()),
-    Callback(nv_addsub as *const ()),
-    Callback(nv_page as *const ()),
-    Callback(nv_zet as *const ()),
-    Callback(nv_regreplay as *const ()),
-    Callback(nv_colon as *const ()),
-    Callback(nv_ctrlg as *const ()),
-    Callback(nv_ctrlh as *const ()),
-    Callback(nv_clear as *const ()),
-    Callback(nv_ctrlo as *const ()),
-    Callback(nv_hat as *const ()),
-    Callback(nv_Zet as *const ()),
-    Callback(nv_ident as *const ()),
-    Callback(nv_tagpop as *const ()),
-    Callback(nv_scroll as *const ()),
-    Callback(nv_right as *const ()),
-    Callback(nv_left as *const ()),
-    Callback(nv_up as *const ()),
-    Callback(nv_down as *const ()),
-    Callback(nv_end as *const ()),
-    Callback(nv_dollar as *const ()),
-    Callback(nv_search as *const ()),
-    Callback(nv_next as *const ()),
-    Callback(nv_csearch as *const ()),
-    Callback(nv_brackets as *const ()),
-    Callback(nv_percent as *const ()),
-    Callback(nv_brace as *const ()),
-    Callback(nv_mark as *const ()),
-    Callback(nv_findpar as *const ()),
-    Callback(nv_undo as *const ()),
-    Callback(nv_kundo as *const ()),
-    Callback(nv_replace as *const ()),
-    Callback(v_swap_corners as *const ()),
-    Callback(nv_Replace as *const ()),
-    Callback(n_swapchar as *const ()),
-    Callback(nv_subst as *const ()),
-    Callback(nv_abbrev as *const ()),
-    Callback(nv_optrans as *const ()),
-    Callback(nv_gomark as *const ()),
-    Callback(nv_pcmark as *const ()),
-    Callback(nv_regname as *const ()),
-    Callback(nv_visual as *const ()),
-    Callback(n_start_visual_mode as *const ()),
-    Callback(nv_window as *const ()),
-    Callback(nv_suspend as *const ()),
-    Callback(nv_g_cmd as *const ()),
-    Callback(nv_dot as *const ()),
-    Callback(nv_redo_or_register as *const ()),
-    Callback(nv_Undo as *const ()),
-    Callback(nv_tilde as *const ()),
-    Callback(nv_operator as *const ()),
-    Callback(nv_lineop as *const ()),
-    Callback(nv_home as *const ()),
-    Callback(nv_pipe as *const ()),
-    Callback(nv_bck_word as *const ()),
-    Callback(nv_wordcmd as *const ()),
-    Callback(nv_beginline as *const ()),
-    Callback(nv_select as *const ()),
-    Callback(nv_goto as *const ()),
-    Callback(nv_normal as *const ()),
-    Callback(nv_esc as *const ()),
-    Callback(nv_edit as *const ()),
-    Callback(invoke_edit as *const ()),
-    Callback(nv_record as *const ()),
-    Callback(nv_at as *const ()),
-    Callback(nv_halfpage as *const ()),
-    Callback(nv_join as *const ()),
-    Callback(nv_put as *const ()),
-    Callback(nv_open as *const ()),
-    Callback(nv_paste as *const ()),
-    Callback(nv_event as *const ()),
-    Callback(callbacks::simplify as *const ()),
-    Callback(callbacks::help as *const ()),
-    Callback(callbacks::prompt_not_editable as *const ()),
-    Callback(callbacks::page_scroll as *const ()),
-    Callback(callbacks::exec_recorded as *const ()),
-    Callback(callbacks::show_mode as *const ()),
-    Callback(callbacks::file_info as *const ()),
-    Callback(callbacks::clear_syntax_and_redraw as *const ()),
-    Callback(callbacks::edit_alternate as *const ()),
-    Callback(callbacks::tag_pop as *const ()),
-    Callback(callbacks::cursor_up_cb as *const ()),
-    Callback(callbacks::beginline_white_fix as *const ()),
-    Callback(callbacks::set_mark as *const ()),
-    Callback(callbacks::find_par as *const ()),
-    Callback(callbacks::fdo_block_typed as *const ()),
-    Callback(callbacks::mark_move as *const ()),
-    Callback(callbacks::fdo_has as *const ()),
-    Callback(callbacks::key_typed as *const ()),
-    Callback(callbacks::buf_quickfix as *const ()),
-    Callback(callbacks::view_result as *const ()),
-    Callback(callbacks::buf_prompt as *const ()),
-    Callback(callbacks::curpos_editable as *const ()),
-    Callback(callbacks::cursor_down_cb as *const ()),
-    Callback(callbacks::get_cmdline as *const ()),
-    Callback(callbacks::search as *const ()),
-    Callback(callbacks::redraw_for_hlsearch as *const ()),
-    Callback(callbacks::check_cursor_cb as *const ()),
-    Callback(callbacks::search_char as *const ()),
-    Callback(callbacks::find_match as *const ()),
-    Callback(callbacks::find_sent as *const ()),
-    Callback(callbacks::modifiable as *const ()),
-    Callback(callbacks::emsg_modifiable as *const ()),
-    Callback(callbacks::coladvance_viscol as *const ()),
-    Callback(callbacks::literal as *const ()),
-    Callback(callbacks::jop_view as *const ()),
-    Callback(callbacks::find_mark as *const ()),
-    Callback(callbacks::changelist_error as *const ()),
-    Callback(callbacks::suspend as *const ()),
-    Callback(callbacks::redo as *const ()),
-    Callback(callbacks::read_select_register as *const ()),
-    Callback(callbacks::tildeop as *const ()),
-    Callback(callbacks::is_change as *const ()),
-    Callback(callbacks::set_op_string as *const ()),
-    Callback(callbacks::col_advance as *const ()),
-    Callback(callbacks::back_word as *const ()),
-    Callback(callbacks::ve_onemore as *const ()),
-    Callback(callbacks::one_left as *const ()),
-    Callback(callbacks::one_right as *const ()),
-    Callback(callbacks::whichwrap_has as *const ()),
-    Callback(callbacks::line_empty as *const ()),
-    Callback(callbacks::char_len as *const ()),
-    Callback(callbacks::halfpage as *const ()),
-    Callback(callbacks::join as *const ()),
-    Callback(callbacks::prompt_before_start as *const ()),
-    Callback(callbacks::exec_register as *const ()),
-    Callback(callbacks::emsg_cmdwin_open as *const ()),
-    Callback(callbacks::record as *const ()),
-    Callback(callbacks::handle_k_event as *const ()),
-    Callback(callbacks::ve_all as *const ()),
-    Callback(callbacks::save_changedtick_i as *const ()),
-    Callback(callbacks::move_to_fold_edge as *const ()),
-    Callback(callbacks::save as *const ()),
-    Callback(callbacks::open as *const ()),
-    Callback(callbacks::invalidate_cursorline_row as *const ()),
-    Callback(callbacks::check_lnum as *const ()),
-    Callback(callbacks::cpo_changew as *const ()),
-    Callback(callbacks::word_end as *const ()),
-    Callback(callbacks::word_forward as *const ()),
-    Callback(callbacks::vcols as *const ()),
-    Callback(callbacks::save_cursor as *const ()),
-    Callback(callbacks::save_sub as *const ()),
-    Callback(callbacks::clear_line as *const ()),
-    Callback(callbacks::lines_changed as *const ()),
-    Callback(callbacks::exit_hint as *const ()),
-    Callback(callbacks::ex_normal_typebuf_empty as *const ()),
-    Callback(callbacks::check_col as *const ()),
-    Callback(callbacks::beep_esc as *const ()),
-    Callback(callbacks::can_insert as *const ()),
-    Callback(callbacks::ve_block as *const ()),
-    Callback(callbacks::coladvance_virtcol as *const ()),
-    Callback(callbacks::visual_start_redraw as *const ()),
-    Callback(callbacks::topline as *const ()),
-    Callback(callbacks::end_visual_save as *const ()),
-    Callback(callbacks::start_visual as *const ()),
-    Callback(callbacks::stuff_is_empty as *const ()),
-    Callback(callbacks::typed as *const ()),
-    Callback(callbacks::selectmode_has as *const ()),
-    Callback(callbacks::adjust_pos as *const ()),
-    Callback(callbacks::virtual_is_active as *const ()),
-    Callback(callbacks::char_cells_minus_one as *const ()),
-    Callback(callbacks::line_len as *const ()),
-    Callback(callbacks::redo_number as *const ()),
-    Callback(callbacks::redraw_inverted as *const ()),
-    Callback(callbacks::showcmd_message as *const ()),
-    Callback(callbacks::ident_missing as *const ()),
-    Callback(callbacks::ex_input as *const ()),
-    Callback(callbacks::comment_leader as *const ()),
-    Callback(callbacks::show_search_count as *const ()),
-    Callback(callbacks::keyword_terminal_map as *const ()),
-    Callback(callbacks::update_diffs as *const ()),
-    Callback(callbacks::finish_startup_timing as *const ()),
-    Callback(callbacks::ascii_info as *const ()),
-    Callback(callbacks::undo_timeline as *const ()),
-    Callback(callbacks::fold_erase_error as *const ()),
-];
 
 pub(crate) mod host_retired {
     use super::*;

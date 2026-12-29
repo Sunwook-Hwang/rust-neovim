@@ -11,19 +11,6 @@ pub(super) use reovim_display::diff::retired::{
     diff_check_fill, diff_fill_between, diffopt_filler,
 };
 
-/// Port of the static `reovim_plines_fold` callback: `hasFoldingWin(w, n, first, last,
-/// cache, NULL)`. The other static callbacks of `plines.c` only forwarded to a C
-/// function of the same type; their fields now name that function.
-use has_fold as reovim_plines_native_fold;
-
-/// The ported static callback, for the retirement test.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for Callback {}
-pub static reovim_plines_native_callbacks: [Callback; 1] =
-    [Callback(reovim_plines_native_fold as *const ())];
-
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{

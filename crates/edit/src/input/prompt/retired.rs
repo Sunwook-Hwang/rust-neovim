@@ -6,20 +6,5 @@
 use super::reovim_get_keystroke;
 use core::ffi::c_void;
 
-/// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
-/// in this build (`ENABLE_LIBINTL=OFF`), so it returns its argument.
-extern "C" fn reovim_input_native_translation(text: *const u8) -> *const u8 {
-    text
-}
-
-/// A callback address; immutable and process-lifetime.
-#[repr(transparent)]
-pub struct NativeCallback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for NativeCallback {}
-/// The ported static callbacks, in this order, for `tests/input_retired_input_verify.py`.
-pub static reovim_input_native_callbacks: [NativeCallback; 1] =
-    [NativeCallback(reovim_input_native_translation as *const ())];
-
 /// `get_keystroke()` of the retired file.
 pub use super::reovim_get_keystroke as get_keystroke;
