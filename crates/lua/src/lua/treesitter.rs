@@ -1065,9 +1065,7 @@ pub extern "C-unwind" fn reovim_ts_query_inspect(lua: LuaStack) -> i32 {
 }
 
 #[allow(unused_imports)]
-pub(crate) use crate::ffi::treesitter::{
-    pack_lines_into_chunk, parser_progress, reovim_ts_input_chunk,
-};
+pub(crate) use crate::ffi::treesitter::{parser_progress, reovim_ts_input_chunk};
 
 pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
     with_parser(lua, 1, |_| ());
@@ -1456,53 +1454,6 @@ mod parser_host_tests {
         // Wrapping subtraction across u64::MAX.
         assert!(!ts_parser_progress_exceeded(u64::MAX - 9, 20, 9));
         assert!(ts_parser_progress_exceeded(u64::MAX - 9, 20, 10));
-    }
-
-    #[test]
-    fn pack_lines_into_chunk_batches_lines_translates_embedded_nl_and_handles_boundaries() {
-        let lines: [&[u8]; 3] = [b"abc\ndef", b"1234", b"end"];
-        let mut out = [0u8; 64];
-        let n = pack_lines_into_chunk(
-            0,
-            0,
-            lines.len() as i32,
-            |lnum| lines[(lnum - 1) as usize],
-            |lnum| lnum < lines.len() as i32,
-            &mut out,
-        );
-        assert_eq!(&out[..n], b"abc\0def\n1234\nend");
-
-        // Exact-capacity boundary: line fills buffer completely, EOL is emitted on next call.
-        let mut small = [0u8; 4];
-        let n1 = pack_lines_into_chunk(
-            1,
-            0,
-            lines.len() as i32,
-            |lnum| lines[(lnum - 1) as usize],
-            |_| true,
-            &mut small,
-        );
-        assert_eq!(&small[..n1], b"1234");
-        let n2 = pack_lines_into_chunk(
-            1,
-            4,
-            lines.len() as i32,
-            |lnum| lines[(lnum - 1) as usize],
-            |lnum| lnum < lines.len() as i32,
-            &mut small,
-        );
-        assert_eq!(&small[..n2], b"\nend");
-
-        // Out-of-range row / column returns 0.
-        let n_oob = pack_lines_into_chunk(
-            3,
-            0,
-            lines.len() as i32,
-            |_| b"".as_slice(),
-            |_| true,
-            &mut small,
-        );
-        assert_eq!(n_oob, 0);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use core::{
 use reovim_base::{SyncCell, cstr_arg::CStrArg, heap_text::HeapText};
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Node {
     pub context: [u32; 4],
     pub id: *const c_void,
@@ -52,7 +52,7 @@ pub struct Logger {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Capture {
     pub node: Node,
     pub index: u32,
@@ -1042,13 +1042,13 @@ impl MatchCaptureCache {
     fn get_or_insert_with(
         &mut self,
         id: u32,
-        len: usize,
+        holds: impl Fn(&[Capture]) -> bool,
         is_last_capture: bool,
         build: impl FnOnce() -> std::rc::Rc<[Capture]>,
     ) -> std::rc::Rc<[Capture]> {
         if let Some((last_id, shared)) = self.last.as_ref()
             && *last_id == id
-            && shared.len() == len
+            && holds(shared)
         {
             let cloned = std::rc::Rc::clone(shared);
             if is_last_capture {
@@ -1057,7 +1057,7 @@ impl MatchCaptureCache {
             return cloned;
         }
         if let Some(shared) = self.overflow.get(&id)
-            && shared.len() == len
+            && holds(shared)
         {
             let cloned = std::rc::Rc::clone(shared);
             if is_last_capture {
@@ -1077,20 +1077,26 @@ impl MatchCaptureCache {
         shared
     }
 
+    /// Tree-sitter copies the state of a match with its id, so an id alone can name two matches
+    /// with other captures: what is kept counts only when it holds the captures of `live`.
     fn get_or_insert(
         &mut self,
         id: u32,
         live: &[LiveCapture<'_>],
         is_last_capture: bool,
     ) -> std::rc::Rc<[Capture]> {
-        self.get_or_insert_with(id, live.len(), is_last_capture, || {
-            live.iter()
-                .map(|c| Capture {
-                    node: c.node.into_raw(),
-                    index: c.index,
-                })
-                .collect()
-        })
+        let captures = || {
+            live.iter().map(|c| Capture {
+                node: c.node.into_raw(),
+                index: c.index,
+            })
+        };
+        self.get_or_insert_with(
+            id,
+            |kept| kept.iter().copied().eq(captures()),
+            is_last_capture,
+            || captures().collect(),
+        )
     }
 }
 
@@ -1304,7 +1310,8 @@ pub const BUF_P_FIXEOL: usize = 10384;
 pub const BUF_P_EOL: usize = 10380;
 pub const BUF_NO_EOL_LNUM: usize = 11100;
 
-const INPUT_BUFFER_SIZE: usize = 4096;
+/// As in nvim: how far a wrong edit reaches depends on it.
+const INPUT_BUFFER_SIZE: usize = 256;
 static INPUT_BUFFER: SyncCell<[u8; INPUT_BUFFER_SIZE]> = SyncCell::new([0; INPUT_BUFFER_SIZE]);
 
 /// Returns whether line `number` (1-based) in a `count`-line buffer has a trailing `\n`.
@@ -1320,91 +1327,34 @@ pub fn line_has_eol(
     number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0)
 }
 
-/// Pack buffer lines into `output` starting at `(row, col)`, translating embedded `\n` to NUL,
-/// without letting line slices escape their reader closure.
-pub fn pack_lines_into_chunk_with<F, E>(
-    mut row: i32,
-    mut col: usize,
-    count: i32,
-    mut with_line: F,
-    has_eol: E,
-    output: &mut [u8],
-) -> usize
-where
-    F: FnMut(i32, &mut dyn FnMut(&[u8]) -> bool),
-    E: Fn(i32) -> bool,
-{
-    if row >= count {
+/// Copies `line` from `column` on into `output`, a `\n` in it as NUL, with the line end when it fits.
+/// Else the next read, further on in the same line, gets the rest.
+fn line_chunk(line: &[u8], column: usize, has_eol: bool, output: &mut [u8]) -> usize {
+    let Some(rest) = line.get(column..) else {
         return 0;
+    };
+    let length = rest.len().min(output.len());
+    let (text, behind) = output.split_at_mut(length);
+    text.copy_from_slice(&rest[..length]);
+    let mut from = 0;
+    while let Some(at) = memchr::memchr(b'\n', &text[from..]) {
+        text[from + at] = 0;
+        from += at + 1;
     }
-    let capacity = output.len();
-    let mut written = 0usize;
-    while row < count && written < capacity {
-        let number = row.wrapping_add(1);
-        let mut keep_going = false;
-        with_line(number, &mut |text| {
-            let length = text.len();
-            if col > length {
-                return false;
-            }
-            let avail = length - col;
-            let copy = avail.min(capacity - written);
-            if copy > 0 {
-                let dst = &mut output[written..written + copy];
-                dst.copy_from_slice(&text[col..col + copy]);
-                let mut offset = 0;
-                while let Some(pos) = memchr::memchr(b'\n', &dst[offset..]) {
-                    dst[offset + pos] = 0;
-                    offset += pos + 1;
-                }
-                written += copy;
-            }
-            keep_going = copy == avail;
-            keep_going
-        });
-        if !keep_going {
-            break;
+    match behind.first_mut() {
+        Some(end) if has_eol => {
+            *end = b'\n';
+            length + 1
         }
-        if has_eol(number) {
-            if written < capacity {
-                output[written] = b'\n';
-                written += 1;
-            } else {
-                break;
-            }
-        }
-        row += 1;
-        col = 0;
+        _ => length,
     }
-    written
 }
 
-/// Packs consecutive buffer lines into `output[..capacity]`, translating embedded `\n` to `\0`.
-pub fn pack_lines_into_chunk<'a, F, E>(
-    row: i32,
-    col: usize,
-    count: i32,
-    mut get_line: F,
-    has_eol: E,
-    output: &mut [u8],
-) -> usize
-where
-    F: FnMut(i32) -> &'a [u8],
-    E: Fn(i32) -> bool,
-{
-    pack_lines_into_chunk_with(
-        row,
-        col,
-        count,
-        |number, f| {
-            let _ = f(get_line(number));
-        },
-        has_eol,
-        output,
-    )
-}
-
-/// Packs buffer lines for Tree-sitter's `TSInput::read` callback into `output`, returning bytes written.
+/// Fills `output` for Tree-sitter's `TSInput::read` callback, returning the bytes written.
+///
+/// One read gives no more than one line, as in nvim. The parser asks for the next line by its row:
+/// when an edit was reported with a wrong number of bytes, it is right again from there on. A read
+/// of several lines would stay shifted to its end.
 pub fn reovim_ts_input_chunk(
     buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     position: Point,
@@ -1423,18 +1373,11 @@ pub fn reovim_ts_input_chunk(
     let eol = live_buf.read(buf::EOL);
     let no_eol = live_buf.read(buf::NOEOL_LINE);
 
-    pack_lines_into_chunk_with(
-        position.row as i32,
-        position.column as usize,
-        count,
-        |number, copy| {
-            crate::storage::memline::with_buf_line(live_buf, number, |line| {
-                copy(line);
-            });
-        },
-        |number| line_has_eol(number, count, binary, fixed, eol, no_eol),
-        output,
-    )
+    let number = position.row as i32 + 1;
+    let has_eol = line_has_eol(number, count, binary, fixed, eol, no_eol);
+    crate::storage::memline::with_buf_line(live_buf, number, |line| {
+        line_chunk(line, position.column as usize, has_eol, output)
+    })
 }
 
 /// Shared Tree-sitter `TSInput::read` callback reading directly from a `buf_T *`.
@@ -1486,30 +1429,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn noeol_last_line_omits_trailing_newline() {
-        let lines: [&[u8]; 2] = [b"alpha", b"beta"];
-        let mut out = [0u8; 64];
-        // Buffer has `noeol` (`eol == 0`, `fixed == 0`): line 1 gets `\n`, last line does not.
-        let n = pack_lines_into_chunk(
-            0,
-            0,
-            2,
-            |num| lines[(num - 1) as usize],
-            |num| line_has_eol(num, 2, 0, 0, 0, 0),
-            &mut out,
-        );
-        assert_eq!(&out[..n], b"alpha\nbeta");
+    fn a_read_gives_one_line_and_its_end() {
+        let mut out = [0u8; 8];
+        let mut read = |line: &[u8], column, has_eol| {
+            let length = line_chunk(line, column, has_eol, &mut out);
+            out[..length].to_vec()
+        };
+        assert_eq!(read(b"ab\ncd", 0, true), b"ab\0cd\n");
+        assert_eq!(read(b"ab\ncd", 3, false), b"cd");
+        assert_eq!(read(b"12345678", 0, true), b"12345678");
+        assert_eq!(read(b"12345678", 8, true), b"\n");
+        assert_eq!(read(b"123456789", 0, true), b"12345678");
+        assert_eq!(read(b"", 0, true), b"\n");
+        assert_eq!(read(b"ab", 3, true), b"");
+    }
 
-        // With `eol == 1`, last line includes trailing `\n`.
-        let n_eol = pack_lines_into_chunk(
-            0,
-            0,
-            2,
-            |num| lines[(num - 1) as usize],
-            |num| line_has_eol(num, 2, 0, 0, 1, 0),
-            &mut out,
-        );
-        assert_eq!(&out[..n_eol], b"alpha\nbeta\n");
+    #[test]
+    fn the_last_line_has_an_end_only_with_eol() {
+        assert!(line_has_eol(1, 2, 0, 0, 0, 0));
+        assert!(!line_has_eol(2, 2, 0, 0, 0, 0));
+        assert!(line_has_eol(2, 2, 0, 0, 1, 0));
+    }
+
+    #[test]
+    fn matches_with_one_id_and_other_captures_stay_apart() {
+        let capture = |index: u32| Capture {
+            node: Node {
+                context: [index, 0, 0, 0],
+                id: ptr::null(),
+                tree: ptr::null(),
+            },
+            index,
+        };
+        let mut cache = MatchCaptureCache::default();
+        for items in [[capture(1), capture(2)], [capture(1), capture(3)]] {
+            let kept = cache.get_or_insert_with(7, |kept| kept == items, false, || items.into());
+            assert!(*kept == items);
+        }
     }
 
     #[test]
@@ -1527,31 +1483,56 @@ mod tests {
         let b_items: Vec<Capture> = (10..15).map(dummy).collect();
 
         let mut builds_a = 0usize;
-        let a0 = cache.get_or_insert_with(1, a_items.len(), false, || {
-            builds_a += 1;
-            std::rc::Rc::from(a_items.as_slice())
-        });
-        let a1 = cache.get_or_insert_with(1, a_items.len(), false, || {
-            builds_a += 1;
-            std::rc::Rc::from(a_items.as_slice())
-        });
+        let a0 = cache.get_or_insert_with(
+            1,
+            |kept| kept == a_items,
+            false,
+            || {
+                builds_a += 1;
+                std::rc::Rc::from(a_items.as_slice())
+            },
+        );
+        let a1 = cache.get_or_insert_with(
+            1,
+            |kept| kept == a_items,
+            false,
+            || {
+                builds_a += 1;
+                std::rc::Rc::from(a_items.as_slice())
+            },
+        );
         assert!(std::rc::Rc::ptr_eq(&a0, &a1));
         assert_eq!(builds_a, 1);
 
         // Interleaved match B spills A to overflow without forcing reallocation on either match.
         let mut builds_b = 0usize;
-        let b0 = cache.get_or_insert_with(2, b_items.len(), false, || {
-            builds_b += 1;
-            std::rc::Rc::from(b_items.as_slice())
-        });
-        let a_last = cache.get_or_insert_with(1, a_items.len(), true, || {
-            builds_a += 1;
-            std::rc::Rc::from(a_items.as_slice())
-        });
-        let b_last = cache.get_or_insert_with(2, b_items.len(), true, || {
-            builds_b += 1;
-            std::rc::Rc::from(b_items.as_slice())
-        });
+        let b0 = cache.get_or_insert_with(
+            2,
+            |kept| kept == b_items,
+            false,
+            || {
+                builds_b += 1;
+                std::rc::Rc::from(b_items.as_slice())
+            },
+        );
+        let a_last = cache.get_or_insert_with(
+            1,
+            |kept| kept == a_items,
+            true,
+            || {
+                builds_a += 1;
+                std::rc::Rc::from(a_items.as_slice())
+            },
+        );
+        let b_last = cache.get_or_insert_with(
+            2,
+            |kept| kept == b_items,
+            true,
+            || {
+                builds_b += 1;
+                std::rc::Rc::from(b_items.as_slice())
+            },
+        );
         assert!(std::rc::Rc::ptr_eq(&a0, &a_last));
         assert!(std::rc::Rc::ptr_eq(&b0, &b_last));
         assert_eq!(builds_a, 1);
