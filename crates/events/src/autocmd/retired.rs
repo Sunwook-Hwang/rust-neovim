@@ -686,8 +686,8 @@ entry_fn!(
     safe event_ignored(event: i32, ei: CStrArg<'_>) -> bool,
     super::event_ignored(event, ei.text())
 );
+// Of 'eventignorewin': no caller from outside has the text of 'eventignore' itself.
 entry_fn!(
-    // Of 'eventignorewin': no caller from outside has the text of 'eventignore' itself.
     safe check_ei(ei: CStrArg<'_>) -> i32,
     super::check_eventignore(ei.text().to_bytes(), true).into()
 );
