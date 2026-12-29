@@ -32,12 +32,14 @@ fn refine_chars(blocks: &mut Vec<Block>, map: &[Token], slot: usize) {
         while idx + 1 < blocks.len() {
             let end = blocks[idx].line[slot] + blocks[idx].count[slot] - 1;
             let start = blocks[idx + 1].line[slot] - 1;
+            // Negative when the blocks overlap: the merger moves a block back only in the buffers
+            // that have the line, and the first slot can be without it. nvim joins those too.
             let gap = start - end;
             if let (Some(a), Some(b)) = (
                 usize::try_from(end).ok().and_then(|i| map.get(i)),
                 usize::try_from(start).ok().and_then(|i| map.get(i)),
             ) && a.line == b.line
-                && (0..=3).contains(&gap)
+                && gap <= 3
             {
                 let widest = (0..SLOTS)
                     .map(|i| blocks[idx].count[i] + blocks[idx + 1].count[i])
