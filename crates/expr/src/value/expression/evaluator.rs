@@ -517,8 +517,10 @@ fn as_list_ref(v: &Value) -> Option<ListRef> {
     safe_tv::list_ref(v).map(|list| ListRef::from_ref(list))
 }
 
+/// The length of the first character of a text, with what composes with it. The text may have its
+/// closing NUL or not.
 #[inline]
-fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
+pub(super) fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
     let Some(&first) = bytes_with_nul.first() else {
         return 0;
     };

@@ -16,7 +16,7 @@ use crate::value::{ValueMut, ValueView};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 use core::ops::ControlFlow;
-use evaluator::encode;
+use evaluator::{cluster_len_cstr, encode};
 use reovim_base::text_unicode::starts_with_any_case;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
@@ -256,28 +256,6 @@ pub extern "C" fn reovim_num_divide(a: i64, b: i64) -> i64 {
 
 pub extern "C" fn reovim_num_modulus(a: i64, b: i64) -> i64 {
     vim_num_modulus(a, b)
-}
-#[inline]
-fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
-    let Some(&first) = bytes_with_nul.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 1;
-    }
-    if first < 0x80 {
-        let second = bytes_with_nul.get(1).copied().unwrap_or(0);
-        if second < 0x80 && !(first == b'\r' && second == b'\n') {
-            return 1;
-        }
-    }
-    reovim_base::grapheme::cluster_len_slice::<false>(
-        bytes_with_nul,
-        crate::value::mbyte::arabic_shaping(),
-        |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-    )
-    .min(bytes_with_nul.len().saturating_sub(1))
-    .max(1)
 }
 #[inline]
 fn utf_head_offset(s: &CStr, byte: usize) -> usize {
@@ -2680,6 +2658,16 @@ mod safe_helper_tests {
         let mut small = [0u8; 6];
         fill_repeated_bytes(b"xy", 3, &mut small);
         assert_eq!(&small, b"xyxyxy");
+    }
+
+    #[test]
+    fn count_without_case_steps_over_whole_characters() {
+        let count = |text, needle| super::count_string(text, needle, true);
+        assert_eq!(count(c"\xc3\xa9", c"\xa9"), 0);
+        assert_eq!(count(c"a\xc3\xa9b\xc3\xa9", c"\xa9"), 0);
+        assert_eq!(count(c"\xc3\xa9\xc3", c"\xc3"), 1);
+        assert_eq!(count(c"\xc3\xa9\xc3\x89", c"\xc3\xa9"), 2);
+        assert_eq!(count(c"s", c"\xc5\xbf"), 1);
     }
 
     #[test]
