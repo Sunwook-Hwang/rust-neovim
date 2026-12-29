@@ -1,11 +1,5 @@
 //! Autocommand metadata and bounded argument parsing retain Native event identities.
 use core::{ffi::CStr, fmt::Write};
-#[repr(C)]
-pub struct EventName {
-    pub length: usize,
-    pub name: *const u8,
-    pub event: i32,
-}
 include!("autocmd/event_lookup.rs");
 pub mod commands;
 pub mod context;
@@ -29,7 +23,7 @@ pub(crate) fn lookup_event(source: &[u8]) -> i32 {
     for &idx in &retired::EVENT_HASH[lo..hi] {
         let idx = idx as usize;
         if source.eq_ignore_ascii_case(retired::event_name_bytes(idx)) {
-            return retired::EVENT_NAMES[idx].event.abs();
+            return retired::EVENT_NUMBERS[idx].abs();
         }
     }
     COUNT
@@ -65,7 +59,7 @@ pub(crate) fn is_event_ignored(event: i32, input: &[u8], is_global: bool) -> boo
             && rest[..3].eq_ignore_ascii_case(b"all")
             && matches!(rest.get(3), None | Some(b','))
         {
-            result = (is_global && pos == 0) || retired::EVENT_NAMES[event as usize].event <= 0;
+            result = (is_global && pos == 0) || retired::EVENT_NUMBERS[event as usize] <= 0;
             pos += 3 + usize::from(rest.get(3) == Some(&b','));
         } else {
             let (parsed, adv) = parse_event(rest);
@@ -98,7 +92,7 @@ pub(crate) fn check_eventignore(input: &[u8], is_local: bool) -> bool {
             }
             let (event, adv) = parse_event(rest);
             rest = &rest[adv..];
-            if event == COUNT || (is_local && retired::EVENT_NAMES[event as usize].event > 0) {
+            if event == COUNT || (is_local && retired::EVENT_NUMBERS[event as usize] > 0) {
                 return false;
             }
         }
@@ -226,15 +220,6 @@ pub(crate) fn check_ei(ignored: &CStr) -> bool {
 pub(crate) fn supported(event: &CStr) -> bool {
     parse_event(event.to_bytes()).0 != COUNT
 }
-crate::foundations::layout!(
-    reovim_autocmd_metadata_layout,
-    EventName {
-        length,
-        name,
-        event
-    }
-);
-
 // Compile-time values that replaced `MetadataHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `NUM_EVENTS`

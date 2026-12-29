@@ -12,8 +12,8 @@ use crate::{
     highlight::{HlAttrs, core::dictionary::KeyHighlight},
 };
 use core::cell::RefCell;
+use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use core::{ffi::c_void, ptr};
 use reovim_base::editor_globals;
 use std::ffi::{CStr, CString};
 
@@ -341,11 +341,10 @@ pub fn reovim_ui_client_set_size(width: i32, height: i32) {
 /// The handler of the redraw event `name`. Without a function when there is no such event.
 pub fn reovim_ui_client_get_redraw_handler(name: &[u8]) -> Handler {
     usize::try_from(retired::ui_client_handler_hash_bytes(name)).map_or(
-        Handler {
-            name: ptr::null(),
-            function: None,
+        Handler { function: None },
+        |hash| Handler {
+            function: Some(retired::EVENT_HANDLERS[hash]),
         },
-        |hash| retired::EVENT_HANDLERS.0[hash],
     )
 }
 pub extern "C" fn reovim_handle_ui_client_redraw(

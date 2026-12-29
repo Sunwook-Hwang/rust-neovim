@@ -4,7 +4,7 @@
 //! `ui_client_handler_hash`, all 10 core C entry points, and all 28
 //! `ui_client_event_*` handlers (22 generated + 6 manual).
 
-use super::{Handler, reovim_ui_client_dict2hlattrs};
+use super::reovim_ui_client_dict2hlattrs;
 pub use super::{
     reovim_handle_ui_client_redraw as handle_ui_client_redraw,
     reovim_ui_client_attach_to_restarted_server as ui_client_attach_to_restarted_server,
@@ -65,121 +65,36 @@ use crate::{
     tui::with_active,
 };
 
-#[repr(transparent)]
-pub(crate) struct EventHandlers(pub(crate) [Handler; 27]);
-// SAFETY: points only to static string literals and function pointers.
-unsafe impl Sync for EventHandlers {}
-
-pub(crate) static EVENT_HANDLERS: EventHandlers = EventHandlers([
-    Handler {
-        name: c"bell".as_ptr().cast(),
-        function: Some(ui_client_event_bell),
-    },
-    Handler {
-        name: c"chdir".as_ptr().cast(),
-        function: Some(ui_client_event_chdir),
-    },
-    Handler {
-        name: c"flush".as_ptr().cast(),
-        function: Some(ui_client_event_flush),
-    },
-    Handler {
-        name: c"connect".as_ptr().cast(),
-        function: Some(ui_client_event_connect),
-    },
-    Handler {
-        name: c"restart".as_ptr().cast(),
-        function: Some(ui_client_event_restart),
-    },
-    Handler {
-        name: c"suspend".as_ptr().cast(),
-        function: Some(ui_client_event_suspend),
-    },
-    Handler {
-        name: c"ui_send".as_ptr().cast(),
-        function: Some(ui_client_event_ui_send),
-    },
-    Handler {
-        name: c"mouse_on".as_ptr().cast(),
-        function: Some(ui_client_event_mouse_on),
-    },
-    Handler {
-        name: c"set_icon".as_ptr().cast(),
-        function: Some(ui_client_event_set_icon),
-    },
-    Handler {
-        name: c"busy_stop".as_ptr().cast(),
-        function: Some(ui_client_event_busy_stop),
-    },
-    Handler {
-        name: c"grid_line".as_ptr().cast(),
-        function: Some(ui_client_event_grid_line),
-    },
-    Handler {
-        name: c"mouse_off".as_ptr().cast(),
-        function: Some(ui_client_event_mouse_off),
-    },
-    Handler {
-        name: c"set_title".as_ptr().cast(),
-        function: Some(ui_client_event_set_title),
-    },
-    Handler {
-        name: c"busy_start".as_ptr().cast(),
-        function: Some(ui_client_event_busy_start),
-    },
-    Handler {
-        name: c"error_exit".as_ptr().cast(),
-        function: Some(ui_client_event_error_exit),
-    },
-    Handler {
-        name: c"grid_clear".as_ptr().cast(),
-        function: Some(ui_client_event_grid_clear),
-    },
-    Handler {
-        name: c"option_set".as_ptr().cast(),
-        function: Some(ui_client_event_option_set),
-    },
-    Handler {
-        name: c"screenshot".as_ptr().cast(),
-        function: Some(ui_client_event_screenshot),
-    },
-    Handler {
-        name: c"mode_change".as_ptr().cast(),
-        function: Some(ui_client_event_mode_change),
-    },
-    Handler {
-        name: c"update_menu".as_ptr().cast(),
-        function: Some(ui_client_event_update_menu),
-    },
-    Handler {
-        name: c"visual_bell".as_ptr().cast(),
-        function: Some(ui_client_event_visual_bell),
-    },
-    Handler {
-        name: c"grid_resize".as_ptr().cast(),
-        function: Some(ui_client_event_grid_resize),
-    },
-    Handler {
-        name: c"grid_scroll".as_ptr().cast(),
-        function: Some(ui_client_event_grid_scroll),
-    },
-    Handler {
-        name: c"mode_info_set".as_ptr().cast(),
-        function: Some(ui_client_event_mode_info_set),
-    },
-    Handler {
-        name: c"hl_attr_define".as_ptr().cast(),
-        function: Some(ui_client_event_hl_attr_define),
-    },
-    Handler {
-        name: c"grid_cursor_goto".as_ptr().cast(),
-        function: Some(ui_client_event_grid_cursor_goto),
-    },
-    Handler {
-        name: c"default_colors_set".as_ptr().cast(),
-        function: Some(ui_client_event_default_colors_set),
-    },
-]);
+/// The functions of the events in `EVENT_HANDLER_NAMES`, in the same order.
+pub(crate) static EVENT_HANDLERS: [extern "C" fn(crate::script::api_object::ApiArray); 27] = [
+    ui_client_event_bell,
+    ui_client_event_chdir,
+    ui_client_event_flush,
+    ui_client_event_connect,
+    ui_client_event_restart,
+    ui_client_event_suspend,
+    ui_client_event_ui_send,
+    ui_client_event_mouse_on,
+    ui_client_event_set_icon,
+    ui_client_event_busy_stop,
+    ui_client_event_grid_line,
+    ui_client_event_mouse_off,
+    ui_client_event_set_title,
+    ui_client_event_busy_start,
+    ui_client_event_error_exit,
+    ui_client_event_grid_clear,
+    ui_client_event_option_set,
+    ui_client_event_screenshot,
+    ui_client_event_mode_change,
+    ui_client_event_update_menu,
+    ui_client_event_visual_bell,
+    ui_client_event_grid_resize,
+    ui_client_event_grid_scroll,
+    ui_client_event_mode_info_set,
+    ui_client_event_hl_attr_define,
+    ui_client_event_grid_cursor_goto,
+    ui_client_event_default_colors_set,
+];
 
 /// Starts the server of the UI client, and gives its channel, 0 after the error message.
 pub(super) fn reovim_ui_client_start_job(
@@ -573,15 +488,9 @@ mod tests {
 
     #[test]
     fn ui_client_handler_hash_matches_all_27_handlers() {
-        assert_eq!(EVENT_HANDLERS.0.len(), EVENT_HANDLER_NAMES.len());
-        for (idx, (name, handler)) in EVENT_HANDLER_NAMES
-            .iter()
-            .zip(EVENT_HANDLERS.0.iter())
-            .enumerate()
-        {
+        assert_eq!(EVENT_HANDLERS.len(), EVENT_HANDLER_NAMES.len());
+        for (idx, name) in EVENT_HANDLER_NAMES.iter().enumerate() {
             assert_eq!(ui_client_handler_hash_bytes(name), idx as i32);
-            assert!(!handler.name.is_null());
-            assert!(handler.function.is_some());
         }
     }
 

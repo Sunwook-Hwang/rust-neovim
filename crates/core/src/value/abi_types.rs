@@ -223,10 +223,9 @@ pub struct TerminalOptions {
 
 pub const PATH_FLAGS: u32 = reovim_base::paths::HOST_PATH_FLAGS;
 
-#[repr(C)]
+/// What the UI client does for a redraw event.
 #[derive(Clone, Copy)]
 pub struct UiClientHandler {
-    pub name: *const u8,
     pub function: Option<extern "C" fn(crate::script::api_object::ApiArray)>,
 }
 

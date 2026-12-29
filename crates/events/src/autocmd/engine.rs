@@ -106,7 +106,7 @@ pub(super) fn apply(
         // Nothing below runs user code before the names are copied.
         let buffer = target.get();
         let mut win_ignore = false;
-        if super::retired::EVENT_NAMES[event as usize].event <= 0 {
+        if super::retired::EVENT_NUMBERS[event as usize] <= 0 {
             if target.names(reovim_base::live_state::current_buffer()) {
                 win_ignore = reovim_base::live_state::current_window()
                     .and_then(|win| win.read_cstr(win::P_EIW))

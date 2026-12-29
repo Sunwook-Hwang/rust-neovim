@@ -44,10 +44,10 @@ pub(crate) fn event_name_bytes(event: i32) -> &'static [u8] {
 
 fn event_string(event: i32) -> ApiString {
     if (0..super::COUNT).contains(&event) {
-        let entry = &super::retired::EVENT_NAMES[event as usize];
+        let name = super::retired::EVENT_NAME_TEXT[event as usize];
         ApiString {
-            data: entry.name.cast_mut(),
-            size: entry.length,
+            data: name.as_ptr().cast_mut().cast(),
+            size: name.count_bytes(),
         }
     } else {
         ApiString {

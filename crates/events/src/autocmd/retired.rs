@@ -5,9 +5,7 @@
 //! pointer names the same object or function (checked by
 //! `tests/autocmd_retired_autocmd_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{
-    EventName, commands, context, dispatch, execution, groups, registration, registry, triggers,
-};
+use super::{commands, context, dispatch, execution, groups, registration, registry, triggers};
 use crate::{
     message::{emsg_cstr, msg_putchar},
     script::{
@@ -95,9 +93,6 @@ pub(super) const VV_TERMRESPONSE: i32 = 11;
 const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
 const SID_NONE: i32 = -6;
 
-// SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
-unsafe impl Sync for EventName {}
-
 // File-scope state of the retired file and of `auevents_name_map.generated.h`.
 /// `static bool au_need_clean = false;`
 pub(crate) static au_need_clean: core::sync::atomic::AtomicBool =
@@ -177,20 +172,12 @@ pub(crate) fn set_shell_busy(v: bool) {
     reovim_autocmd_shell_busy.store(v, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// `{len, name, event}` entry of `event_names`.
-const fn name(text: &'static core::ffi::CStr, event: i32) -> EventName {
-    EventName {
-        length: text.count_bytes(),
-        name: text.as_ptr().cast(),
-        event,
-    }
-}
-
 // `event_names`, `event_hash` (auevents_name_map.generated.h) and
 // `reovim_autocmd_engine_flags` of the retired file, value for value.
 macro_rules! event_table {
     ($(($text:literal, $event:expr)),* $(,)?) => {
-        pub static EVENT_NAMES: [EventName; NUM_EVENTS] = [$(name($text, $event)),*];
+        /// The number of the event with each name; negative when it is not one of a window.
+        pub static EVENT_NUMBERS: [i32; NUM_EVENTS] = [$($event),*];
         pub(super) static EVENT_NAME_TEXT: [&'static CStr; NUM_EVENTS] = [$($text),*];
     };
 }
@@ -359,7 +346,7 @@ pub(crate) static ENGINE_FLAGS: [u16; NUM_EVENTS] = [
     0, 0, 0, 0, 0, 0, 0, 2, 0, 4, 4, 0, 0, 0, 2, 128, 256, 0, 0, 2, 2,
 ];
 
-/// Safe accessor for the static event name bytes in `EVENT_NAMES[idx]`.
+/// Safe accessor for the static event name bytes in `EVENT_NAME_TEXT[idx]`.
 pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
     EVENT_NAME_TEXT[idx].to_bytes()
 }
@@ -730,15 +717,13 @@ mod tests {
 
     #[test]
     fn event_table_invariants() {
-        assert_eq!(EVENT_NAMES.len(), NUM_EVENTS);
+        assert_eq!(EVENT_NUMBERS.len(), NUM_EVENTS);
         assert_eq!(EVENT_NAME_TEXT.len(), NUM_EVENTS);
         assert_eq!(EVENT_HASH.len(), NUM_EVENTS);
         assert_eq!(ENGINE_FLAGS.len(), NUM_EVENTS);
 
-        for (i, entry) in EVENT_NAMES.iter().enumerate() {
-            let bytes = event_name_bytes(i);
-            assert_eq!(entry.length, bytes.len());
-            assert!(!bytes.is_empty());
+        for i in 0..NUM_EVENTS {
+            assert!(!event_name_bytes(i).is_empty());
         }
 
         let mut seen = [false; NUM_EVENTS];

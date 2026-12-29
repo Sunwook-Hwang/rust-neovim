@@ -11,11 +11,6 @@ use core::sync::atomic::{AtomicPtr, AtomicU8};
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
 
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-pub struct MutPtr(pub *mut u8);
-unsafe impl Sync for MutPtr {}
-
 #[unsafe(no_mangle)]
 pub static Columns: AtomicI32 = AtomicI32::new(80);
 pub static EVALARG_EVALUATE: SyncCell<Align8<32>> = SyncCell::new(Align8([

@@ -291,7 +291,7 @@ pub(crate) fn event_entry_by_index(index: i32, window_only: bool) -> Option<usiz
     }
     let mut j = 0i32;
     for i in 0..super::COUNT as usize {
-        j += i32::from(super::retired::EVENT_NAMES[i].event <= 0);
+        j += i32::from(super::retired::EVENT_NUMBERS[i] <= 0);
         if j == index + 1 {
             return Some(i);
         }
@@ -517,7 +517,7 @@ mod tests {
 
         // Window-only filter must only return entries with `event <= 0`
         if let Some(idx) = event_entry_by_index(0, true) {
-            assert!(super::super::retired::EVENT_NAMES[idx].event <= 0);
+            assert!(super::super::retired::EVENT_NUMBERS[idx] <= 0);
         }
         assert_eq!(event_entry_by_index(super::super::COUNT, true), None);
     }
