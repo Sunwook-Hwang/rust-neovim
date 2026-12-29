@@ -493,7 +493,9 @@ extern "C-unwind" fn safe_lua_trampoline(lua: crate::lua::stack::LuaStack) -> i3
     let Some(func) = lua.read_copy_userdata::<SafeLuaFn>(LUA_UPVALUEINDEX_1) else {
         lua.raise_error("invalid luv function upvalue");
     };
-    func(LuvStack::from_lua(lua))
+    lua.begin_entry();
+    let results = func(LuvStack::from_lua(lua));
+    lua.end_entry(results)
 }
 
 /// Register Safe Rust closures in the table at the top of the Lua stack.

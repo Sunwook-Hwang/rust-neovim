@@ -69,12 +69,33 @@ pub(super) fn print_error(parts: &[&[u8]]) {
     let _ = std::io::stderr().write_all(&line);
 }
 
-/// Whether an error waits for the function of the editor that Lua called last to return. Each one that
-/// can run code of the user looks at this and ends with [`LuaStack::rethrow_error`], which raises it.
+/// Whether an error waits for the function of the editor that Lua called last to return, which raises
+/// it: each one that can run code of the user is an [`entry!`], or a function of the API with the same
+/// two steps ([`LuaStack::begin_entry`], [`LuaStack::end_entry`]).
 #[inline]
 pub(super) fn late_error_waits() -> bool {
     late_error::waits() && super::converter::executor::on_main_thread()
 }
+
+/// The function that Lua calls for one of the editor's: an error that waits when it ends is raised
+/// there, and by no later one.
+macro_rules! entry {
+    ($function:path) => {{
+        extern "C-unwind" fn entry(lua: $crate::lua::stack::LuaStack<'_>) -> i32 {
+            lua.begin_entry();
+            let results = $function(lua);
+            lua.end_entry(results)
+        }
+        entry as $crate::lua::stack::SafeLuaFn
+    }};
+}
+/// The functions of a table for Lua, each one an [`entry!`].
+macro_rules! entries {
+    ($(($name:literal, $function:path)),* $(,)?) => {
+        [$(($name, $crate::lua::stack::entry!($function))),*]
+    };
+}
+pub(crate) use {entries, entry};
 
 /// A live `lua_State*`. `'l` ends when the C function that Lua called returns, or with the
 /// [`OwnedLuaState`].
@@ -751,6 +772,32 @@ impl<'l> LuaStack<'l> {
             late_error::set(self.pop_global_ref());
         }
         true
+    }
+
+    /// No error waits here: the one before has raised its own. What a function that is no entry left, as one
+    /// that was called by LuaJIT's `ffi`, is not for this one.
+    #[inline]
+    pub(crate) fn begin_entry(self) {
+        if late_error_waits() {
+            self.forget_late();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn forget_late(self) {
+        debug_assert!(false, "an error of an earlier call waits");
+        super::converter::executor::push_released(self, late_error::take());
+        self.pop(1);
+    }
+
+    /// The `results` of a function of the editor, or the error that waits for its end.
+    #[inline]
+    pub(crate) fn end_entry(self, results: i32) -> i32 {
+        if late_error_waits() {
+            return self.rethrow_error();
+        }
+        results
     }
 
     /// Pushes what a call by the editor needs, before its `pcall`. The frames of the editor are

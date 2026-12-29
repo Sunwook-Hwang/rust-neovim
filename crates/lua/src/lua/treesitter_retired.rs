@@ -252,7 +252,7 @@ extern "C-unwind" fn tslua_get_minimum_language_version(lua: crate::lua::stack::
 static parser_meta: &[runtime::SafeLuaMethod] = &[
     (c"__gc", reovim_ts_parser_gc),
     (c"__tostring", reovim_ts_parser_tostring),
-    (c"parse", reovim_ts_parser_parse),
+    (c"parse", crate::lua::stack::entry!(reovim_ts_parser_parse)),
     (c"reset", reovim_ts_parser_reset),
     (c"set_included_ranges", reovim_ts_parser_set_ranges),
     (c"included_ranges", reovim_ts_parser_get_ranges),

@@ -8,7 +8,7 @@ use reovim_ui::primitives::git::{
 pub(super) fn register(lua: LuaStack) {
     lua.register_rvim_safe_subtable(
         c"git",
-        &[
+        &super::stack::entries![
             (c"marks", marks),
             (c"parse_status", status),
             (c"parse_blame", blame),
@@ -16,7 +16,7 @@ pub(super) fn register(lua: LuaStack) {
         ],
     );
     lua.get_field(-1, c"rvim");
-    lua.push_cclosure(set_diag_extmarks, 0);
+    lua.push_cclosure(super::stack::entry!(set_diag_extmarks), 0);
     lua.set_field(-2, c"set_diag_extmarks");
     lua.pop(1);
 }

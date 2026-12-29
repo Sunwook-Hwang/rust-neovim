@@ -288,7 +288,7 @@ pub(super) fn register(lua: LuaStack) {
         lua.set_field(-3, c"rvim");
     }
 
-    let funcs: &[(&std::ffi::CStr, SafeLuaFn)] = &[
+    let funcs: &[(&std::ffi::CStr, SafeLuaFn)] = &super::stack::entries![
         (c"diag_set", diag_set),
         (c"lsp_diag_set", lsp_diag_set),
         (c"diag_show_bulk", diag_show_bulk),

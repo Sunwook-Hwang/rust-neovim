@@ -5,7 +5,7 @@ use crate::api::incoming::{
 };
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::filesystem::buffered::BufferedFile;
-use crate::lua::stack::{At, LuaStack, OwnedLuaState, late_error_waits};
+use crate::lua::stack::{At, LuaStack, OwnedLuaState, entries, entry, late_error_waits};
 use crate::script::{Call, Keep, api_build::Slots, api_own::set_error, api_value::truncate_at_nul};
 use crate::value::TypedPayload;
 use crate::value::ex_command::ExCommand;
@@ -866,7 +866,6 @@ extern "C-unwind" fn nlua_wait(lua: LuaStack) -> i32 {
         }
     }
     match condition {
-        _ if late_error_waits() => return lua.rethrow_error(),
         Condition::Unmet => {}
         Condition::Failed => return lua.rethrow_error(),
         Condition::Met(0) => {
@@ -924,10 +923,6 @@ extern "C-unwind" fn nlua_print(lua: LuaStack) -> i32 {
         crate::event::loop_state::queue(move || show_print(&message));
     } else {
         show_print(&message);
-        if late_error_waits() {
-            drop(message);
-            return lua.rethrow_error();
-        }
     }
     0
 }
@@ -1340,7 +1335,7 @@ fn rpc(lua: LuaStack, request: bool) -> i32 {
         );
     }
     drop(arena);
-    if error.has_error() || late_error_waits() {
+    if error.has_error() {
         return raise(lua, error);
     }
     i32::from(request)
@@ -1655,7 +1650,7 @@ pub(crate) extern "C-unwind" fn nlua_call(lua: LuaStack) -> i32 {
             args[converted as usize].clear();
         }
     }
-    if error.has_error() || late_error_waits() {
+    if error.has_error() {
         return raise(lua, error);
     }
     1
@@ -1744,7 +1739,7 @@ fn keep_original_functions(lua: LuaStack) {
 }
 /// Fills the state of the editor; false after an error of a built-in module.
 fn state_init(lua: LuaStack) -> bool {
-    lua.register_global(c"print", nlua_print);
+    lua.register_global(c"print", entry!(nlua_print));
     lua.get_field(GLOBALS, c"debug");
     lua.register_fn(c"debug", nlua_debug);
     lua.pop(1);
@@ -1756,7 +1751,7 @@ fn state_init(lua: LuaStack) -> bool {
     lua.create_table(0, 0);
     retired::nlua_add_api_functions(lua);
     super::init_types(lua);
-    lua.register_fns(&[
+    lua.register_fns(&entries![
         (c"schedule", nlua_schedule),
         (c"in_fast_event", nlua_in_fast_event),
         (c"call", nlua_call),

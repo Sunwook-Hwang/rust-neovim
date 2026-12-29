@@ -144,6 +144,7 @@ fn nlua_api_prologue(
     flags: u8,
     err: &mut ApiError,
 ) -> bool {
+    lua.begin_entry();
     if lua.get_top() != nargs {
         return nlua_api_prologue_wrong_argc(nargs, err);
     }

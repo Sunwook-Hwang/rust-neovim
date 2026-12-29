@@ -271,7 +271,7 @@ extern "C-unwind" fn path_row_impl(lua: LuaStack) -> c_int {
 pub(crate) fn register_on_vim(lua: LuaStack) {
     lua.register_rvim_safe_subtable(
         c"explorer",
-        &[
+        &super::stack::entries![
             (c"scan_dir", scan_dir_impl),
             (c"render_rows", render_rows_impl),
             (c"render", render_impl),

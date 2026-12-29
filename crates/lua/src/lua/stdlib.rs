@@ -19,7 +19,7 @@ fn modifier_flags() -> [i32; 11] {
 }
 #[inline(always)]
 fn internal_functions() -> [(&'static core::ffi::CStr, crate::lua::stack::SafeLuaFn); 4] {
-    [
+    crate::lua::stack::entries![
         (c"_getvar", retired::entry_nlua_getvar),
         (c"_setvar", retired::entry_nlua_setvar),
         (c"_foldupdate", retired::nlua_foldupdate),
@@ -28,7 +28,7 @@ fn internal_functions() -> [(&'static core::ffi::CStr, crate::lua::stack::SafeLu
 }
 #[inline(always)]
 fn public_functions() -> [(&'static core::ffi::CStr, crate::lua::stack::SafeLuaFn); 8] {
-    [
+    crate::lua::stack::entries![
         (c"stricmp", retired::nlua_stricmp),
         (c"regex", retired::entry_nlua_regex),
         (c"iconv", retired::nlua_iconv),
@@ -513,9 +513,6 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_setvar(lua: LuaStack) -> i32 {
         input.clear();
     }
     drop(dict);
-    if watched && crate::lua::stack::late_error_waits() {
-        return lua.rethrow_error();
-    }
     0
 }
 pub(crate) extern "C-unwind" fn reovim_lua_std_fold(lua: LuaStack) -> i32 {
@@ -653,9 +650,9 @@ pub(super) fn add_stdlib(lua: LuaStack, is_thread: bool) {
         lua.set_field(-2, c"__gc");
         lua.push_cclosure(reovim_lua_std_regex_tostring, 0);
         lua.set_field(-2, c"__tostring");
-        lua.push_cclosure(retired::regex_match_str, 0);
+        lua.push_cclosure(crate::lua::stack::entry!(retired::regex_match_str), 0);
         lua.set_field(-2, c"match_str");
-        lua.push_cclosure(retired::regex_match_line, 0);
+        lua.push_cclosure(crate::lua::stack::entry!(retired::regex_match_line), 0);
         lua.set_field(-2, c"match_line");
         lua.push_value(-1);
         lua.set_field(-2, c"__index");

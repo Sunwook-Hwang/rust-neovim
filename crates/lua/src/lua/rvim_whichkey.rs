@@ -130,7 +130,7 @@ extern "C-unwind" fn l_close_popup(lua: LuaStack) -> c_int {
 pub(crate) fn register_on_vim(lua: LuaStack) {
     lua.register_rvim_safe_subtable(
         c"whichkey",
-        &[
+        &super::stack::entries![
             (c"collect_mappings", l_collect_mappings),
             (c"choices", l_choices),
             (c"layout_grid", l_layout_grid),

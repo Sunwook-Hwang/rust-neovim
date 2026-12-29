@@ -610,7 +610,7 @@ fn push_script_ref_closure(lua: LuaStack, engine: crate::script::ScriptEngine, i
         },
         SCRIPT_REF_META,
     );
-    lua.push_cclosure(lua_call_script_ref, 1);
+    lua.push_cclosure(super::stack::entry!(lua_call_script_ref), 1);
 }
 
 pub(crate) use push_array as reovim_lua_push_array;
