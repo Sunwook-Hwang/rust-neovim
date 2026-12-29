@@ -2707,18 +2707,17 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
             }
             let tail = &slice[idx..];
             let decoded = utf8::decode_with_length_slice(tail).1;
-            if (decoded < 128 || decoded != i32::from(b)) && fold(decoded) == i32::from(lower) {
+            // As cstrchr() of nvim: an overlong form is not the letter here, and an illegal byte is no
+            // character.
+            if decoded > 128 && decoded != i32::from(b) && fold(decoded) == i32::from(lower) {
                 return Some(idx);
             }
             pos = idx + cluster_slice(tail, arabic);
         }
         return None;
     }
-    if c < 128 {
-        if !is_single_byte_ascii_codepoint(c) {
-            return None;
-        }
-        return memchr::memchr(c as u8, slice);
+    if c <= 128 {
+        return find_char_in_slice(slice, c);
     }
     let lower = fold(c);
     let mut pos = 0usize;
@@ -6195,6 +6194,11 @@ mod posix_char_class_tests {
             super::find_char_known_len_slice("a\u{00E9}b".as_bytes(), true, 0x00C9, false),
             Some(1)
         );
+        // An overlong form is not the letter that a match starts with.
+        let first =
+            |line: &[u8], c: u8| super::find_char_known_len_slice(line, true, i32::from(c), false);
+        assert_eq!(first(b"\xc1\xab \xe0\x81\xb3", b'k'), None);
+        assert_eq!(first(b"\xc1\xb3 S", b's'), Some(3));
 
         assert_eq!(
             super::match_literal_tail_slice(b"foobar", b"foo", false),
