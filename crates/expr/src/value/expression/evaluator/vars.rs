@@ -1013,7 +1013,6 @@ fn unletlock(text: LineText<'_>, skip: bool, flags: i32, action: VarAction) -> O
     }
 }
 /// `ex_let()`: `:let` and `:const`.
-#[unsafe(no_mangle)]
 pub fn ex_let(mut command: ExCommand<'_>) {
     let constant = command.cmdidx == retired::CMD_CONST;
     let skip = command.skip != 0;
@@ -1656,7 +1655,6 @@ pub fn assert_error(text: &[u8]) {
 }
 
 /// `ex_unlet()`: `:unlet`.
-#[unsafe(no_mangle)]
 pub fn ex_unlet(mut command: ExCommand<'_>) {
     let force = command.forceit != 0;
     let flags = if force { retired::GLV_QUIET } else { 0 };
@@ -1672,7 +1670,6 @@ fn next_offset(arg: LineText<'_>, end: usize) -> Option<usize> {
     super::next_command(arg.after(end)).map(|next| arg.to_bytes().len() - next.to_bytes().len())
 }
 /// `ex_lockvar()`: `:lockvar` and `:unlockvar`.
-#[unsafe(no_mangle)]
 pub fn ex_lockvar(mut command: ExCommand<'_>) {
     let arg = super::command_argument(&command);
     let mut cursor = Cursor::new(arg);

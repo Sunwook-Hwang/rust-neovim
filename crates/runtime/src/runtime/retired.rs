@@ -243,7 +243,7 @@ pub(super) fn source_time_message(name: Option<&CStr>, start: u64) {
     crate::upcalls_features::reovim_upcall_feat_prof_time_msg(&text, Some(start));
 }
 
-#[unsafe(export_name = "did_set_runtimepackpath")]
+#[unsafe(export_name = "reovim_upcall_opt_did_set_runtimepackpath")]
 pub fn did_set_runtimepackpath(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     cache::invalidate();
     None

@@ -893,9 +893,10 @@ pub fn render_options_rs_with_resolver(
     if !extern_callbacks.is_empty() {
         code.push_str("unsafe extern \"Rust\" {\n");
         for name in &extern_callbacks {
+            // The name of nvim is the one of a C function, see `c_callbacks.rs` of `reovim-options`.
             writeln!(
                 code,
-                "    pub safe fn {name}(args: &mut OptionSet<'_>) -> Option<OptionError>;"
+                "    #[link_name = \"reovim_upcall_opt_{name}\"]\n    pub safe fn {name}(args: &mut OptionSet<'_>) -> Option<OptionError>;"
             )
             .unwrap();
         }

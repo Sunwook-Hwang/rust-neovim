@@ -167,8 +167,8 @@ impl Drop for TagFuncInUseGuard {
 
 // All 14 non-static C entry points of the retired `tag.c`.
 
-/// `const char *did_set_tagfunc(optset_T *args)`
-#[unsafe(export_name = "did_set_tagfunc")]
+/// The callback of 'tagfunc'.
+#[unsafe(export_name = "reovim_upcall_opt_did_set_tagfunc")]
 pub fn did_set_tagfunc(args: &mut OptionSet<'_>) -> Option<OptionError> {
     reovim_tag_option_set(args)
 }

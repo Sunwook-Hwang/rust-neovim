@@ -225,8 +225,8 @@ pub fn ex_profile(command: &mut crate::ex_command::ExCommand<'_>) {
     PAUSE_TIME.set(pause);
 }
 #[unsafe(export_name = "get_profile_name")]
-pub fn get_profile_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_base::expand::name_address(profile_name, xp, idx)
+pub extern "C" fn get_profile_name(_xp: *const c_void, idx: i32) -> *mut u8 {
+    reovim_base::expand::name_address(profile_name, idx)
 }
 /// The subcommands of `:profile`, for the completion.
 pub(crate) fn profile_name(

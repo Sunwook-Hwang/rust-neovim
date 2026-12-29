@@ -339,8 +339,8 @@ pub(super) fn make_exists(name: &core::ffi::CStr) -> bool {
 
 // Exported C entry points and stateful startup shim of the retired `quickfix.c`.
 
-/// `const char *did_set_quickfixtextfunc(optset_T *args)`
-#[unsafe(export_name = "did_set_quickfixtextfunc")]
+/// The callback of 'quickfixtextfunc'.
+#[unsafe(export_name = "reovim_upcall_opt_did_set_quickfixtextfunc")]
 pub fn did_set_quickfixtextfunc(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     command::reovim_qf_command_option()
 }

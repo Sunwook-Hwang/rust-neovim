@@ -20,7 +20,7 @@ pub(crate) mod table {
         use super::*;
         macro_rules! callbacks {
             ($($name:ident)*) => {$(
-                #[unsafe(no_mangle)]
+                #[unsafe(export_name = concat!("reovim_upcall_opt_", stringify!($name)))]
                 fn $name(_: &mut OptionSet<'_>) -> Option<OptionError> {
                     None
                 }

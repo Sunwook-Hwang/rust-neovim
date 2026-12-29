@@ -1038,7 +1038,7 @@ pub use crate::command::settings::{
     reovim_set_no_hlsearch as set_no_hlsearch,
 };
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "reovim_upcall_opt_did_set_findfunc")]
 pub fn did_set_findfunc(
     args: &mut reovim_base::options_consts::OptionSet<'_>,
 ) -> Option<reovim_base::options_consts::OptionError> {

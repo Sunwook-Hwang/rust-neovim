@@ -70,11 +70,12 @@ e!(
 );
 
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`).
-// The generator cannot see this crate, so it declares them by their C names.
+// The generator cannot see this crate, so it declares them by these link names; the names of nvim
+// belong to the C functions in `c_callbacks.rs` of `reovim-options`.
 use crate::options::{OptionError, OptionSet};
 macro_rules! table_callback {
     ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($n))]
+        #[unsafe(export_name = concat!("reovim_upcall_opt_", stringify!($n)))]
         pub fn $n($($a: $t),*) $(-> $r)? {
             $target($($a),*)
         }

@@ -78,7 +78,7 @@ fn main() {
 /// Functions of the layers above this crate whose address is in one of its static tables. The macOS
 /// loader wants an address for them when the test binary starts; every other missing function is
 /// looked up at its first call.
-const TABLE_UPCALLS: [&str; 1] = ["did_set_runtimepackpath"];
+const TABLE_UPCALLS: [&str; 1] = ["reovim_upcall_opt_did_set_runtimepackpath"];
 
 /// The unit tests link this crate without the layers above it, libuv and LuaJIT, which only the
 /// final binary has. Their symbols stay unresolved, so a test that calls one of them crashes.

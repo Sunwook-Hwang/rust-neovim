@@ -5,13 +5,13 @@ use std::env;
 /// loader wants an address for them when the test binary starts; every other missing function is
 /// looked up at its first call. An option callback added in one of those layers belongs here too: without it the test run stops with "symbol not found in flat namespace".
 const TABLE_UPCALLS: [&str; 10] = [
-    "did_set_completefunc",
-    "did_set_findfunc",
-    "did_set_langmap",
-    "did_set_omnifunc",
-    "did_set_operatorfunc",
-    "did_set_runtimepackpath",
-    "did_set_thesaurusfunc",
+    "reovim_upcall_opt_did_set_completefunc",
+    "reovim_upcall_opt_did_set_findfunc",
+    "reovim_upcall_opt_did_set_langmap",
+    "reovim_upcall_opt_did_set_omnifunc",
+    "reovim_upcall_opt_did_set_operatorfunc",
+    "reovim_upcall_opt_did_set_runtimepackpath",
+    "reovim_upcall_opt_did_set_thesaurusfunc",
     "reovim_upcall_l4e_cmd_get_command_name",
     "reovim_upcall_l5i_edit_has_event",
     "reovim_upcall_l5i_os_breakcheck",

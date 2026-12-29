@@ -38,6 +38,7 @@ pub use reovim_base::option_values::{BoolOption, NumberOption, OptionText, Strin
 pub use reovim_base::options_consts as consts;
 pub use reovim_base::options_consts::*;
 mod buffer_options;
+mod c_callbacks;
 mod direct;
 pub mod initial;
 pub mod lifecycle;

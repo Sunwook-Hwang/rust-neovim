@@ -3581,8 +3581,8 @@ pub fn reovim_get_syntime_arg(
     reovim_base::expand::give(syntime_arg_name(index), take)
 }
 #[unsafe(export_name = "get_syntime_arg")]
-pub extern "C" fn entry_get_syntime_arg(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    reovim_base::expand::name_address(reovim_get_syntime_arg, xp, index)
+pub extern "C" fn entry_get_syntime_arg(_xp: *const core::ffi::c_void, index: i32) -> *mut u8 {
+    reovim_base::expand::name_address(reovim_get_syntime_arg, index)
 }
 fn syn_get_sub_char() -> i32 {
     with_rt(|rt| rt.current_sub_char)
@@ -4827,8 +4827,8 @@ pub fn reovim_get_syntax_name(
     reovim_base::expand::give(names.get(index).copied(), take)
 }
 #[unsafe(export_name = "get_syntax_name")]
-pub extern "C" fn entry_get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    reovim_base::expand::name_address(reovim_get_syntax_name, xp, index)
+pub extern "C" fn entry_get_syntax_name(_xp: *const core::ffi::c_void, index: i32) -> *mut u8 {
+    reovim_base::expand::name_address(reovim_get_syntax_name, index)
 }
 fn parse_syn_offset_int(bytes: &[u8]) -> (i32, usize) {
     let mut idx = 0;

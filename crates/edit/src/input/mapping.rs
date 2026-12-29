@@ -1336,7 +1336,7 @@ fn parse_langmap_bytes<'a>(
     Ok(())
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "reovim_upcall_opt_did_set_langmap")]
 pub fn did_set_langmap(
     arguments: &mut crate::options::OptionSet<'_>,
 ) -> Option<crate::options::OptionError> {

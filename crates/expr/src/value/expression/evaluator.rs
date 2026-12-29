@@ -22,6 +22,7 @@ use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
 pub mod builtin_table;
+mod c_commands;
 pub mod capture;
 pub mod channel_builtins;
 pub mod completion;

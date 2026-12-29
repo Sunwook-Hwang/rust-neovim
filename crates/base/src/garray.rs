@@ -196,10 +196,10 @@ impl<T> GArray<T> {
     }
 }
 
-/// `ga_grow`: room for `n` more items.
+/// `ga_grow`: room for `n` more items, nothing for a negative number.
 #[unsafe(export_name = "ga_grow")]
-pub extern "C" fn reovim_ga_grow(gap: &mut GArray, n: usize) {
-    gap.grow(n);
+pub extern "C" fn reovim_ga_grow(gap: &mut GArray, n: i32) {
+    gap.grow(usize::try_from(n).unwrap_or(0));
 }
 
 /// `ga_clear`: frees the memory. What the items own is not freed; the sizes stay.

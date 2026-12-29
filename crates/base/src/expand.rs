@@ -108,11 +108,15 @@ pub fn give(name: Option<&CStr>, take: &mut TakeName<'_>) -> bool {
 }
 
 /// What a C entry returns for the name of `getter` at `index`: where it is, null behind the last.
-/// The owner of the name decides how long it stays there.
-pub fn name_address(getter: NameGetter, xp: &Expand, index: i32) -> *mut u8 {
+/// The owner of the name decides how long it stays there; one that the getter puts together stays
+/// until the next one. The caller's `expand_T` is not an [`Expand`], so there is one for all of them.
+pub fn name_address(getter: NameGetter, index: i32) -> *mut u8 {
+    thread_local!(static CALLER: Expand = const { Expand::empty() });
     let mut address = core::ptr::null_mut();
-    getter(xp, index, &mut |name| {
-        address = name.as_ptr().cast_mut().cast()
+    CALLER.with(|xp| {
+        getter(xp, index, &mut |name| {
+            address = name.as_ptr().cast_mut().cast()
+        })
     });
     address
 }
