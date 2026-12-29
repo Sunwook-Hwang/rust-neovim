@@ -18,6 +18,7 @@ use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ops::ControlFlow;
 use core::ptr;
+use reovim_base::text_unicode::starts_with_any_case;
 use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
 use reovim_state::typed_refs::{BufferTag, Element, LiveBuffer, LiveBufferMut, buf, win};
 
@@ -120,78 +121,6 @@ fn ascii_tolower_byte(c: i32) -> i32 {
     } else {
         c
     }
-}
-
-/// Advances `bytes` by one UTF-8 character as `reovim_text_utf_compare` expects:
-/// returns `0` at end of slice (or NUL), `code >= 0` on valid decode, or `-1` on invalid bytes.
-#[inline]
-fn read_utf8_adv(bytes: &mut &[u8]) -> i32 {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first < 128 {
-        *bytes = &bytes[1..];
-        return i32::from(first);
-    }
-    let k = crate::utf8::lead_length(first);
-    if k == 1 || k > bytes.len() {
-        return -1;
-    }
-    let Some((decoded_len, c)) = crate::utf8::decode_bounded_slice(bytes) else {
-        return -1;
-    };
-    if decoded_len != k || c < 0 {
-        return -1;
-    }
-    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
-        *bytes = &bytes[k..];
-        c
-    } else {
-        -1
-    }
-}
-
-/// Safe case-folded prefix equality over UTF-8 byte slices matching `mb_strnicmp(..., right.len()) == 0`.
-#[inline]
-fn mb_case_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() < right.len() {
-        return false;
-    }
-    if right.is_empty() {
-        return true;
-    }
-    let mut a_slice = &left[..right.len()];
-    let mut b_slice = right;
-    let (ca, cb) = loop {
-        let ca = read_utf8_adv(&mut a_slice);
-        let cb = read_utf8_adv(&mut b_slice);
-        if ca <= 0 || cb <= 0 {
-            break (ca, cb);
-        }
-        if ca != cb && crate::utf8proc::fold_single(ca) != crate::utf8proc::fold_single(cb) {
-            return false;
-        }
-    };
-    if ca == 0 || cb == 0 {
-        return ca == cb;
-    }
-    let mut a_buf = [0u8; 6];
-    let mut b_buf = [0u8; 6];
-    let a_rem: &[u8] = if ca != -1 && cb == -1 {
-        let n = crate::unicode::char2bytes_slice(crate::utf8proc::fold_single(ca), &mut a_buf);
-        &a_buf[..n]
-    } else {
-        a_slice
-    };
-    let b_rem: &[u8] = if cb != -1 && ca == -1 {
-        let n = crate::unicode::char2bytes_slice(crate::utf8proc::fold_single(cb), &mut b_buf);
-        &b_buf[..n]
-    } else {
-        b_slice
-    };
-    let a_nul = a_rem.iter().position(|&b| b == 0).unwrap_or(a_rem.len());
-    let b_nul = b_rem.iter().position(|&b| b == 0).unwrap_or(b_rem.len());
-    a_rem[..a_nul] == b_rem[..b_nul]
 }
 
 #[inline]
@@ -4399,7 +4328,7 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                             if slice.len() < len {
                                 false
                             } else if *icase {
-                                mb_case_eq(&slice[..len], text)
+                                starts_with_any_case(slice, text)
                             } else {
                                 slice.starts_with(text)
                             }
@@ -5180,26 +5109,5 @@ mod tests {
         assert_eq!(ascii_tolower_byte(i32::from(b'9')), i32::from(b'9'));
         assert_eq!(ascii_tolower_byte(0xc9), 0xc9);
         assert_eq!(ascii_tolower_byte(300), 300);
-    }
-
-    #[test]
-    fn mb_case_eq_handles_ascii_unicode_nul_and_invalid_utf8() {
-        use super::mb_case_eq;
-
-        assert!(mb_case_eq(b"CaseExtra", b"case"));
-        assert!(!mb_case_eq(b"ca", b"case"));
-        assert!(mb_case_eq(b"", b""));
-
-        // UTF-8 case folding (U+00C9 'É' <-> U+00E9 'é')
-        assert!(mb_case_eq("Étag".as_bytes(), "éTAG".as_bytes()));
-        // Neovim utf_fold exceptions: U+00DF and U+0130 do not fold to ASCII
-        assert!(!mb_case_eq("\u{00DF}".as_bytes(), "s".as_bytes()));
-        assert!(!mb_case_eq("\u{0130}".as_bytes(), "i".as_bytes()));
-
-        // NUL stops comparison, matching mb_strnicmp
-        assert!(mb_case_eq(b"ab\0x", b"AB\0y"));
-        // Invalid UTF-8 falls back to byte comparison
-        assert!(mb_case_eq(&[b'A', 0xff, b'b'], &[b'a', 0xff, b'b']));
-        assert!(!mb_case_eq(&[b'A', 0xff, b'b'], &[b'a', 0xfe, b'b']));
     }
 }

@@ -17,6 +17,7 @@ use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 use core::ops::ControlFlow;
 use evaluator::encode;
+use reovim_base::text_unicode::starts_with_any_case;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
@@ -832,75 +833,6 @@ pub fn count_nonoverlapping_bytes(haystack: &[u8], needle: &[u8]) -> i64 {
     memchr::memmem::find_iter(haystack, needle).count() as i64
 }
 
-#[inline]
-fn read_adv_slice(bytes: &mut &[u8]) -> i32 {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first < 128 {
-        *bytes = &bytes[1..];
-        return i32::from(first);
-    }
-    let k = reovim_base::utf8::lead_length(first);
-    if k == 1 || k > bytes.len() {
-        return -1;
-    }
-    let Some((len, c)) = reovim_base::utf8::decode_bounded_slice(&bytes[..k]) else {
-        return -1;
-    };
-    if len == k && (c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83)) {
-        *bytes = &bytes[k..];
-        c
-    } else {
-        -1
-    }
-}
-
-/// Pure Safe Rust case-insensitive UTF-8 slice equality matching Neovim's `mb_strnicmp(a, b, len) == 0`.
-pub fn utf_casefold_prefix_eq(mut a: &[u8], mut b: &[u8]) -> bool {
-    let (ca, cb) = loop {
-        let ca = read_adv_slice(&mut a);
-        let cb = read_adv_slice(&mut b);
-        if ca <= 0 || cb <= 0 {
-            break (ca, cb);
-        }
-        if ca != cb
-            && reovim_base::utf8proc::fold_single(ca) != reovim_base::utf8proc::fold_single(cb)
-        {
-            return false;
-        }
-    };
-    if ca == 0 || cb == 0 {
-        return ca == cb;
-    }
-    let mut buf_a = [0u8; 6];
-    let mut buf_b = [0u8; 6];
-    let rem_a = if ca != -1 && cb == -1 {
-        let len = reovim_base::unicode::char2bytes_slice(
-            reovim_base::utf8proc::fold_single(ca),
-            &mut buf_a,
-        );
-        &buf_a[..len]
-    } else {
-        a
-    };
-    let rem_b = if cb != -1 && ca == -1 {
-        let len = reovim_base::unicode::char2bytes_slice(
-            reovim_base::utf8proc::fold_single(cb),
-            &mut buf_b,
-        );
-        &buf_b[..len]
-    } else {
-        b
-    };
-    #[inline]
-    fn trim_at_nul(s: &[u8]) -> &[u8] {
-        let end = s.iter().position(|&x| x == 0).unwrap_or(s.len());
-        &s[..end]
-    }
-    trim_at_nul(rem_a) == trim_at_nul(rem_b)
-}
-
 fn count_string(haystack: &CStr, needle: &CStr, ic: bool) -> i64 {
     let nbytes = needle.to_bytes();
     if haystack.is_empty() || nbytes.is_empty() {
@@ -909,14 +841,12 @@ fn count_string(haystack: &CStr, needle: &CStr, ic: bool) -> i64 {
     if !ic {
         return count_nonoverlapping_bytes(haystack.to_bytes(), nbytes);
     }
-    let mut rest = haystack.to_bytes_with_nul();
+    let mut rest = haystack.to_bytes();
     let mut count = 0i64;
-    while rest.first().copied().unwrap_or(0) != 0 {
-        let matched =
-            rest.len() > nbytes.len() && utf_casefold_prefix_eq(&rest[..nbytes.len()], nbytes);
-        if matched {
+    while !rest.is_empty() {
+        if starts_with_any_case(rest, nbytes) {
             count += 1;
-            rest = &rest[nbytes.len()..];
+            rest = rest.get(nbytes.len()..).unwrap_or_default();
         } else {
             rest = &rest[cluster_len_cstr(rest)..];
         }
@@ -2751,11 +2681,8 @@ mod safe_helper_tests {
     }
 
     #[test]
-    fn env_scanner_and_utf_casefold_prefix_eq_helpers() {
-        use super::{
-            BLOB, DICT, LIST, NUMBER, container_lock, empty_value, scan_env_len_bytes,
-            utf_casefold_prefix_eq,
-        };
+    fn env_scanner_and_container_lock_helpers() {
+        use super::{BLOB, DICT, LIST, NUMBER, container_lock, empty_value, scan_env_len_bytes};
         let mut chartab = [0u8; 256];
         for b in b'A'..=b'Z' {
             chartab[usize::from(b)] = 0x20;
@@ -2768,21 +2695,6 @@ mod safe_helper_tests {
         assert_eq!(scan_env_len_bytes(b"HOME_1/bin", &chartab), 6);
         assert_eq!(scan_env_len_bytes(b"/bin", &chartab), 0);
         assert_eq!(scan_env_len_bytes(b"", &chartab), 0);
-
-        assert!(utf_casefold_prefix_eq(b"Hello", b"hELLO"));
-        assert!(!utf_casefold_prefix_eq(b"Hello", b"world"));
-        // Unicode Latin-1 / casefold (É vs é, Ã vs ã) and Neovim's U+00DF / U+0130 exceptions.
-        assert!(utf_casefold_prefix_eq(
-            "Éclair".as_bytes(),
-            "éclair".as_bytes()
-        ));
-        assert!(utf_casefold_prefix_eq("Ã".as_bytes(), "ã".as_bytes()));
-        assert!(!utf_casefold_prefix_eq("ß".as_bytes(), "ss".as_bytes()));
-        assert!(!utf_casefold_prefix_eq("İ".as_bytes(), "i".as_bytes()));
-        // Invalid/truncated UTF-8 falls back cleanly to raw byte comparison.
-        assert!(utf_casefold_prefix_eq(&[0xff, b'a'], &[0xff, b'a']));
-        assert!(!utf_casefold_prefix_eq(&[0xff, b'a'], &[0xff, b'b']));
-        assert!(!utf_casefold_prefix_eq(&[0xc3, b'a'], &[0xc3, b'b']));
 
         assert_eq!(container_lock(&empty_value()), 0);
         assert_eq!(

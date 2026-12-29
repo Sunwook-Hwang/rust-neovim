@@ -17,9 +17,7 @@ use crate::{
     environment::{
         expand::expand_env_owned, home::home_replace_into, stdpaths::user_state_subpath,
     },
-    unicode::char2bytes_slice,
     utf8::{decode_slice, lead_length},
-    utf8proc::fold_single,
     value::window::host::{curbuf_live, curbuf_live_mut},
 };
 use core::{
@@ -29,6 +27,7 @@ use core::{
 use reovim_base::{
     change_list::ExtraFields,
     text::{copy_option_part_bytes, skip_to_option_part_offset},
+    text_unicode::starts_with_any_case,
     typed_refs::{BufferTag, Field, buf},
 };
 
@@ -189,68 +188,6 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
     u64::from_be_bytes(buf)
 }
 
-#[inline]
-fn read_utf_adv(bytes: &mut &[u8]) -> i32 {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first < 128 {
-        *bytes = &bytes[1..];
-        return i32::from(first);
-    }
-    let k = lead_length(first);
-    if k == 1 || k > bytes.len() {
-        return -1;
-    }
-    let c = decode_slice(bytes, k);
-    if c < 0 {
-        return -1;
-    }
-    // Preserve Neovim's U+00C3 (`0xc3 0x83`) decoding exception.
-    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
-        *bytes = &bytes[k..];
-        c
-    } else {
-        -1
-    }
-}
-
-/// Case-folded UTF-8 prefix match equivalent to `mb_strnicmp(left, right, left.len()) == 0`.
-fn mb_strnicmp_prefix(left: &[u8], right: &CStr) -> bool {
-    let orig_len = left.len();
-    if orig_len == 0 {
-        return true;
-    }
-    let right_bytes = right.to_bytes();
-    let mut a = left;
-    let mut b = &right_bytes[..right_bytes.len().min(orig_len)];
-    let (ca, cb) = loop {
-        let ca = read_utf_adv(&mut a);
-        let cb = read_utf_adv(&mut b);
-        if ca <= 0 || cb <= 0 {
-            break (ca, cb);
-        }
-        if ca != cb && fold_single(ca) != fold_single(cb) {
-            return false;
-        }
-    };
-    if ca == 0 || cb == 0 {
-        return ca == cb;
-    }
-    let mut folded = [0u8; 6];
-    if ca != -1 {
-        let len = char2bytes_slice(fold_single(ca), &mut folded);
-        a = &folded[..len];
-    } else if cb != -1 {
-        let len = char2bytes_slice(fold_single(cb), &mut folded);
-        b = &folded[..len];
-    }
-    fn trim_nul(s: &[u8]) -> &[u8] {
-        s.split(|&byte| byte == 0).next().unwrap_or(s)
-    }
-    trim_nul(a) == trim_nul(b)
-}
-
 fn find_shada_parameter_cstr(shada: &CStr, kind: u8) -> Option<&CStr> {
     let offset = find_shada_parameter_offset(shada.to_bytes(), kind)?;
     CStr::from_bytes_with_nul(&shada.to_bytes_with_nul()[offset..]).ok()
@@ -328,7 +265,7 @@ fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
             let pattern = CStr::from_bytes_until_nul(&part[1..=len]).unwrap_or(c"");
             let tmp_len = home_replace_into(pattern.to_bytes(), &mut tmp, true);
             let exp_cstr = CStr::from_bytes_until_nul(exp).unwrap_or(c"");
-            if mb_strnicmp_prefix(&tmp[..tmp_len], exp_cstr) {
+            if starts_with_any_case(exp_cstr.to_bytes(), &tmp[..tmp_len]) {
                 return true;
             }
         }
@@ -612,19 +549,5 @@ mod tests {
         assert!(!msg(Message::ReadFile).to_bytes().is_empty());
         assert!(!retired::write_message(0).to_bytes().is_empty());
         assert!(!retired::parser_message(0).to_bytes().is_empty());
-    }
-
-    #[test]
-    fn mb_strnicmp_prefix_matches_casefold_and_boundaries() {
-        assert!(mb_strnicmp_prefix(b"", c"/mnt/usb"));
-        assert!(mb_strnicmp_prefix(b"/MNT/USB", c"/mnt/usb/file"));
-        assert!(!mb_strnicmp_prefix(b"/mnt/usb/extra", c"/mnt/usb"));
-        assert!(mb_strnicmp_prefix("Ü/dir".as_bytes(), c"ü/dir/file"));
-        // U+00DF (`ß`) and U+0130 (`İ`) do not fold to ASCII in Neovim's casefold.
-        assert!(!mb_strnicmp_prefix("ß".as_bytes(), c"ss"));
-        assert!(!mb_strnicmp_prefix("İ".as_bytes(), c"i"));
-        // Raw invalid UTF-8 byte sequences compare by exact trailing bytes.
-        assert!(mb_strnicmp_prefix(b"a\xff", c"A\xff"));
-        assert!(!mb_strnicmp_prefix(b"a\xff", c"A\xfe"));
     }
 }

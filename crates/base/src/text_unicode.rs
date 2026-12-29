@@ -268,6 +268,13 @@ pub fn utf_casecmp(mut a: &[u8], mut b: &[u8]) -> i32 {
     compare_nul_bounded_bytes(a_tail, b_tail)
 }
 
+/// `mb_strnicmp(text, start, strlen(start)) == 0`: whether `text` starts with `start`, without regard
+/// to case. The two can have different lengths, a letter does not always have one length in both cases.
+#[inline]
+pub fn starts_with_any_case(text: &[u8], start: &[u8]) -> bool {
+    utf_casecmp(&text[..text.len().min(start.len())], start) == 0
+}
+
 /// Safe slice unescaping of a single multibyte mapping sequence.
 /// Returns `Some((consumed, buffer, used))` where `buffer[..used]` is the unescaped UTF-8
 /// sequence and `buffer[used] == 0`, or `None` if no valid multibyte sequence begins at `bytes`.
@@ -692,5 +699,31 @@ mod wrapper_tests {
         assert_eq!(utf_casecmp(b"abc", b"abd"), -1);
         assert_eq!(utf_casecmp(b"ab", b"abc"), -1);
         assert_eq!(utf_casecmp("\u{00c9}".as_bytes(), "\u{00e9}".as_bytes()), 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_with_any_case;
+
+    #[test]
+    fn a_text_starts_with_another_one_in_any_case() {
+        let starts =
+            |text: &str, start: &str| starts_with_any_case(text.as_bytes(), start.as_bytes());
+        assert!(starts("Hello", "hELL") && !starts("Hel", "hello") && starts("x", ""));
+        assert!(
+            starts("\u{dc}/dir/file", "\u{fc}/dir") && !starts("\u{fc}/dir", "\u{dc}/dir/file")
+        );
+        // One case is longer than the other one.
+        assert!(starts("s", "\u{17f}") && starts("sab", "\u{17f}ab") && starts("k", "\u{212a}"));
+        assert!(starts("\u{23a}", "\u{2c65}"));
+        // As mb_strnicmp(): the text counts for as many bytes as the start has.
+        assert!(!starts("sabx", "\u{17f}ab") && !starts("\u{17f}", "s"));
+        // These two do not fold to ASCII, and what is no text is compared as bytes.
+        assert!(!starts("\u{df}", "ss") && !starts("\u{130}", "i"));
+        assert!(starts_with_any_case(b"A\xffb", b"a\xffb"));
+        assert!(!starts_with_any_case(b"A\xffb", b"a\xfeb"));
+        assert!(!starts_with_any_case(b"\xc3a", b"\xc3b"));
+        assert!(starts_with_any_case(b"ab\0x", b"AB\0y"));
     }
 }

@@ -30,7 +30,7 @@ use crate::{
 };
 use core::ffi::CStr;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, win};
-use reovim_base::{editor_globals, render, unicode, utf8, utf8proc};
+use reovim_base::{editor_globals, render, text_unicode::utf_casecmp};
 
 const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
@@ -71,64 +71,9 @@ fn check_compl_keys() {
     compl_check_keys(50, false);
 }
 
-#[inline]
-fn read_utf8_adv(bytes: &mut &[u8]) -> i32 {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first < 128 {
-        *bytes = &bytes[1..];
-        return i32::from(first);
-    }
-    let k = utf8::lead_length(first);
-    if k == 1 || k > bytes.len() {
-        return -1;
-    }
-    let c = utf8::decode_slice(bytes, k);
-    if c < 0 {
-        return -1;
-    }
-    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
-        *bytes = &bytes[k..];
-        c
-    } else {
-        -1
-    }
-}
-
-#[inline]
-fn casefold_cp(c: i32) -> i32 {
-    utf8proc::fold_single(c)
-}
-
 /// Case-folded equality of the first `n` bytes of `a` and `b`; a NUL also ends either side.
 pub(crate) fn case_equal(a: &[u8], b: &[u8], n: usize) -> bool {
-    let mut a_slice = &a[..a.len().min(n)];
-    let mut b_slice = &b[..b.len().min(n)];
-    let (ca, cb) = loop {
-        let ca = read_utf8_adv(&mut a_slice);
-        let cb = read_utf8_adv(&mut b_slice);
-        if ca <= 0 || cb <= 0 {
-            break (ca, cb);
-        }
-        if ca != cb && casefold_cp(ca) != casefold_cp(cb) {
-            return false;
-        }
-    };
-    if ca == 0 || cb == 0 {
-        return ca == cb;
-    }
-    let mut tmp = [0u8; 7];
-    let (ta, tb) = if ca != -1 && cb == -1 {
-        let len = unicode::char2bytes_slice(casefold_cp(ca), &mut tmp);
-        (&tmp[..len], b_slice)
-    } else if cb != -1 && ca == -1 {
-        let len = unicode::char2bytes_slice(casefold_cp(cb), &mut tmp);
-        (a_slice, &tmp[..len])
-    } else {
-        (a_slice, b_slice)
-    };
-    cstr_bytes(ta) == cstr_bytes(tb)
+    utf_casecmp(&a[..a.len().min(n)], &b[..b.len().min(n)]) == 0
 }
 
 fn format_into(buf: &mut [u8; IOSIZE], parts: &[&[u8]]) {

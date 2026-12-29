@@ -9,6 +9,7 @@ use reovim_base::arena::WindowId;
 use reovim_base::float_config::{Anchor, BorderLook, FloatConfig};
 use reovim_base::menu_items::{MenuItem, MenuItems, Piece};
 use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
+use reovim_base::text_unicode::starts_with_any_case;
 use reovim_state::typed_refs::{
     BufferTag, Field, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
@@ -815,63 +816,6 @@ fn step_menu_selection(current: i32, is_non_empty: &[bool], delta: i32) -> i32 {
     idx
 }
 
-#[inline]
-fn fold_codepoint(ch: i32) -> i32 {
-    crate::utf8proc::fold_single(ch)
-}
-
-#[inline]
-fn read_utf_adv_slice(bytes: &mut &[u8]) -> i32 {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    if first == 0 {
-        return 0;
-    }
-    if first < 128 {
-        *bytes = &bytes[1..];
-        return i32::from(first);
-    }
-    let Some((k, c)) = crate::utf8::decode_bounded_slice(bytes) else {
-        return -1;
-    };
-    if k == 1 || c < 0 {
-        return -1;
-    }
-    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
-        *bytes = &bytes[k..];
-        c
-    } else {
-        -1
-    }
-}
-
-fn utf_compare_casefold_eq(mut a_slice: &[u8], mut b_slice: &[u8]) -> bool {
-    let (ca, cb) = loop {
-        let ca = read_utf_adv_slice(&mut a_slice);
-        let cb = read_utf_adv_slice(&mut b_slice);
-        if ca <= 0 || cb <= 0 {
-            break (ca, cb);
-        }
-        if ca != cb && fold_codepoint(ca) != fold_codepoint(cb) {
-            return false;
-        }
-    };
-    if ca == 0 || cb == 0 {
-        return ca == cb;
-    }
-    let mut buf = [0u8; 6];
-    if ca != -1 && cb == -1 {
-        let len = reovim_base::unicode::char2bytes_slice(fold_codepoint(ca), &mut buf);
-        &buf[..len] == b_slice
-    } else if cb != -1 && ca == -1 {
-        let len = reovim_base::unicode::char2bytes_slice(fold_codepoint(cb), &mut buf);
-        a_slice == &buf[..len]
-    } else {
-        a_slice == b_slice
-    }
-}
-
 fn fill_text_attrs(
     text: &CStr,
     leader: &CStr,
@@ -900,12 +844,7 @@ fn fill_text_attrs(
                     let is_matched = if in_fuzzy {
                         positions.contains(&character_position)
                     } else {
-                        if matched_length < 0
-                            && utf_compare_casefold_eq(
-                                &tail[..leader_length.min(tail.len())],
-                                leader_bytes,
-                            )
-                        {
+                        if matched_length < 0 && starts_with_any_case(tail, leader_bytes) {
                             matched_length = leader_length as i32;
                         }
                         if matched_length > 0 {
@@ -3234,10 +3173,6 @@ mod tests {
         });
         assert_eq!(&scratch[..len_ctrl], b"tab^Ihere");
         assert!(fallback_called);
-        assert!(utf_compare_casefold_eq(b"Hello", b"hELLO"));
-        assert!(utf_compare_casefold_eq("Été".as_bytes(), "été".as_bytes()));
-        assert!(!utf_compare_casefold_eq(b"Hello", b"World"));
-        assert!(!utf_compare_casefold_eq(b"ab", b"abc"));
         // PreviewLinesBuf yields safe &CStr iterators.
         let buf = PreviewLinesBuf::from_info(b"one\ntwo\n");
         let cstrs: Vec<&CStr> = buf.line_cstrs().collect();
