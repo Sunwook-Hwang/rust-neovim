@@ -4,7 +4,7 @@ use super::tree::find_menu;
 use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
-use reovim_base::c_memory::ValueText;
+use reovim_base::heap_text::HeapText;
 
 fn put_bytes(d: &Dict, key: &[u8], text: &[u8]) {
     d.add_bytes(key, text);
@@ -49,7 +49,7 @@ fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
                     mapping.map_or(&[][..], |mapping| &mapping.keys),
                     false,
                     false,
-                    ValueText::copy_of,
+                    HeapText::copy_of,
                 );
                 implementation.add_owned_text(b"rhs", Some(rhs));
                 implementation.add_number(b"silent", i64::from(silent));
@@ -118,14 +118,9 @@ fn put_info(menu: &Menu, modes: i32, dict: &Dict) {
             let mapping = mapping.as_ref();
             if let Some(mapping) = mapping {
                 let rhs = if mapping.keys.is_empty() {
-                    ValueText::copy_of(b"<Nop>")
+                    HeapText::copy_of(b"<Nop>")
                 } else {
-                    crate::message::with_str2special(
-                        &mapping.keys,
-                        false,
-                        false,
-                        ValueText::copy_of,
-                    )
+                    crate::message::with_str2special(&mapping.keys, false, false, HeapText::copy_of)
                 };
                 dict.add_owned_text(b"rhs", Some(rhs));
             }
@@ -159,14 +154,14 @@ pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
     let mut which = c"";
     if let Some(second) = arguments
         .get(1)
-        .filter(|value| value.kind != value::UNKNOWN)
+        .filter(|value| value.kind() != value::UNKNOWN)
     {
         let Some(text) = second.text(which_buffer) else {
             return;
         };
         which = text;
         // C writes both numbers into one buffer.
-        let in_buffer = |value: &Value| matches!(value.kind, value::NUMBER | value::FLOAT);
+        let in_buffer = |value: &Value| matches!(value.kind(), value::NUMBER | value::FLOAT);
         if in_buffer(first) && in_buffer(second) {
             name = which;
         }

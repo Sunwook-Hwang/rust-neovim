@@ -196,12 +196,12 @@ fn autoloaded_variables(name: &String) -> Option<Variables> {
     Scope::Global.variables(helpers::OwnedError::default().slot())
 }
 
-fn get_var(name: String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
+fn get_var(name: String, mut arena: Option<&mut Arena>, err: &mut Error) -> Object {
     let key = helpers::string_bytes(&name);
     if let Some(variables) = Scope::Global.variables(err)
-        && let Some(value) = variables.items().find_value(key)
+        && let Some(object) = variables.object(key, arena.as_deref_mut(), true)
     {
-        return converter::vim_to_object(value, arena, true);
+        return object;
     }
     let found = autoloaded_variables(&name).and_then(|variables| variables.get(&name, arena));
     found.unwrap_or_else(|| {

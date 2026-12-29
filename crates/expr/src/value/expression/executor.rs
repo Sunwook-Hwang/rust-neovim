@@ -7,16 +7,16 @@ fn try_assign_null_container(a: &mut Value, b: &Value, kind: i32) -> Option<i32>
         return Some(1);
     }
     if safe_tv::is_null_container(a, kind) {
-        let lock = a.lock;
+        let lock = a.lock();
         safe_tv::copy_temporary(b, a);
-        a.lock = lock;
+        a.set_lock(lock);
         return Some(1);
     }
     None
 }
 
 fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
-    if op != b'+' || b.kind != BLOB {
+    if op != b'+' || b.kind() != BLOB {
         return 0;
     }
     if let Some(done) = try_assign_null_container(a, b, BLOB) {
@@ -24,19 +24,21 @@ fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
     }
     // Snapshot source bytes first in case `a` and `b` alias the same underlying `Blob`.
     let src_bytes = b.blob_bytes();
-    safe_tv::with_blob(a, |dest| dest.change().extend_from_slice(&src_bytes));
+    safe_tv::with_blob(a, |dest| dest.extend(&src_bytes));
     1
 }
 
 fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
-    if op != b'+' || b.kind != LIST {
+    if op != b'+' || b.kind() != LIST {
         return 0;
     }
     if let Some(done) = try_assign_null_container(a, b, LIST) {
         return done;
     }
     // All copies are made before the list changes: `b` may be the same list, or refer to it.
-    let copies = safe_tv::list_values_from(b, 0, |items| items.copies()).unwrap_or_default();
+    let copies = b
+        .as_list()
+        .map_or_else(Vec::new, |list| list.items.copies_from(0));
     if let Some(list) = a.as_list() {
         list.items.extend(copies);
     }
@@ -108,7 +110,7 @@ fn tv_op_number(a: &mut Value, b: &Value, op: u8) -> i32 {
     1
 }
 fn tv_op_string(a: &mut Value, b: &Value) -> i32 {
-    if b.kind == FLOAT {
+    if b.kind() == FLOAT {
         return 0;
     }
     let mut buf = [0u8; 65];
@@ -126,7 +128,7 @@ fn tv_op_string(a: &mut Value, b: &Value) -> i32 {
     1
 }
 fn tv_op_nr_or_string(a: &mut Value, b: &Value, op: u8) -> i32 {
-    if b.kind == LIST {
+    if b.kind() == LIST {
         return 0;
     }
     if matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
@@ -136,7 +138,7 @@ fn tv_op_nr_or_string(a: &mut Value, b: &Value, op: u8) -> i32 {
     }
 }
 fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
-    if matches!(op, b'%' | b'.') || !matches!(b.kind, FLOAT | NUMBER | STRING) {
+    if matches!(op, b'%' | b'.') || !matches!(b.kind(), FLOAT | NUMBER | STRING) {
         return 0;
     }
     let Some(lhs) = safe_tv::as_float(a) else {
@@ -151,11 +153,11 @@ fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
 }
 pub fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
     let op_byte = op_cstr.to_bytes().first().copied().unwrap_or(0);
-    if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
+    if matches!(b.kind(), FUNC | DICT) || (matches!(b.kind(), BOOL | SPECIAL) && op_byte == b'.') {
         safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
         return 0;
     }
-    let result = match a.kind {
+    let result = match a.kind() {
         BLOB => tv_op_blob(a, b, op_byte),
         LIST => tv_op_list(a, b, op_byte),
         NUMBER | STRING => tv_op_nr_or_string(a, b, op_byte),
@@ -172,9 +174,9 @@ pub fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 
 /// Applies `op` to a value that stays where it is, a variable. False, with nothing changed, when
 /// the operator may report an error: a message can run a script, which can remove the variable.
 pub(crate) fn mod_op_in_place(a: &mut Value, b: &Value, op: &core::ffi::CStr) -> bool {
-    let scalar = |v: &Value| matches!(v.kind, NUMBER | FLOAT | STRING);
+    let scalar = |v: &Value| matches!(v.kind(), NUMBER | FLOAT | STRING);
     let refuses_float = matches!(op.to_bytes().first(), Some(b'.' | b'%'));
-    let float = a.kind == FLOAT || b.kind == FLOAT;
+    let float = a.kind() == FLOAT || b.kind() == FLOAT;
     scalar(a) && scalar(b) && !(float && refuses_float) && mod_op_value(a, b, op) == 1
 }
 
@@ -184,15 +186,15 @@ pub extern "C" fn entry_eexe_mod_op(a: &Cell<Value>, b: &Cell<Value>, op: CStrAr
     // Copies: an error message can run a script, which finds the two as they were.
     let copy = |cell: &Cell<Value>| {
         let value = cell.take();
-        let copy = evaluator::lvalue::OwnedValue::copy_of(&value);
+        let copy = Value::duplicate(&value);
         cell.set(value);
         copy
     };
     let (mut left, right) = (copy(a), copy(b));
-    let done = mod_op_value(left.as_mut(), right.as_ref(), op.text());
+    let done = mod_op_value(&mut left, &right, op.text());
     if done == 1 {
         let mut old = a.take();
-        a.set(left.into_value().locked(old.lock));
+        a.set(left.locked(old.lock()));
         old.clear();
     }
     done
@@ -236,8 +238,8 @@ mod numeric_op_tests {
         assert_eq!(tv_op_list(&mut null_list_a, &null_list_b, b'+'), 1);
         assert_eq!(tv_op_list(&mut null_list_a, &null_list_b, b'-'), 0);
         assert_eq!(tv_op_list(&mut null_list_a, &num, b'+'), 0);
-        assert_eq!(null_list_a.kind, LIST);
-        assert_eq!(null_blob_a.kind, BLOB);
-        assert_eq!(num.kind, NUMBER);
+        assert_eq!(null_list_a.kind(), LIST);
+        assert_eq!(null_blob_a.kind(), BLOB);
+        assert_eq!(num.kind(), NUMBER);
     }
 }

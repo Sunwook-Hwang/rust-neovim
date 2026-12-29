@@ -1,7 +1,5 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
-use super::{
-    Entry, EntryMark, HeldValue, List, ListHandle, Stack, control, flow, input::Source, retired,
-};
+use super::{Entry, EntryMark, List, ListHandle, Stack, control, flow, input::Source, retired};
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::{Value, list_walk::ListWalk, shared::OwnedDict};
 use core::ffi::CStr;
@@ -151,7 +149,7 @@ fn add_dict(l: &ListHandle, d: &DictRef, first: bool) -> bool {
     let kind = d.with_text(b"type", |kind| kind.to_bytes_with_nul()[0] as i8);
     let pattern = text(b"pattern");
     let message = text(b"text").unwrap_or_default();
-    let user = d.value(b"user_data").map(HeldValue::copy_of);
+    let user = d.value(b"user_data").map(Value::duplicate);
     let mut valid = !((filename.is_none() && buffer == 0) || (line == 0 && pattern.is_none()));
     if buffer != 0 && !BufferNumber::from(buffer).is_live() {
         if !retired::buffer_error_seen() {
@@ -230,14 +228,14 @@ pub(crate) fn reovim_qf_add_entries(
     let mut walk = ListWalk::new(items);
     while let Some(walk) = &mut walk
         // The entry can be freed while its buffer is made: the walk gives a reference of our own.
-        && let Some(entry) = walk.step_to_new(|value| value.as_dict().cloned())
+        && let Some(entry) = walk.step_to_new()
     {
-        let Some(entry) = entry else {
+        let Some(entry) = entry.as_dict() else {
             continue;
         };
         valid |= add_dict(
             &place,
-            &DictRef::from_ref(&entry),
+            &DictRef::from_ref(entry),
             walk.position() == Some(0),
         );
         select = place.with(|l| {
@@ -329,7 +327,7 @@ fn set_lines(
 }
 
 fn set_context(l: &mut List, given: &Value) -> bool {
-    l.context = Some(HeldValue::copy_of(given));
+    l.context = Some(given.duplicate());
     true
 }
 
@@ -400,7 +398,7 @@ pub(super) fn reovim_qf_set_properties(
         // Autocommands can change the dictionary: each key is looked up when its turn comes, and
         // its value is a copy.
         let given = what.find_value(key.as_bytes());
-        let Some(given) = given.map(|given| HeldValue::copy_of(&given)) else {
+        let Some(given) = given.map(|given| given.duplicate()) else {
             continue;
         };
         // Autocommands of an earlier key may have made the stack smaller: the place of the list
@@ -416,7 +414,7 @@ pub(super) fn reovim_qf_set_properties(
             "items" => set_items(s, &l, idx, &given, act),
             "lines" => {
                 let format = what.find_value(b"efm");
-                let format = format.as_deref().map(TypvalRef::from_ref);
+                let format = format.as_ref().map(TypvalRef::from_ref);
                 set_lines(s, &l, idx, format, &given, act)
             }
             "context" => l.with(|l| set_context(l, &given)),
@@ -436,7 +434,7 @@ pub(super) fn reovim_qf_set_properties(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{UNKNOWN, ValueView};
+    use crate::value::UNKNOWN;
 
     fn make_entry(buffer: i32, line: i32, column: i32) -> Entry {
         Entry {

@@ -1737,7 +1737,7 @@ fn add_description(
                     );
                     // The function began with the reference that this name is.
                     let name =
-                        crate::value::function::FunctionName::from_heap(name.as_c_str().into());
+                        crate::value::function::FunctionName::counted(name.as_c_str().into());
                     dict.insert(key, name.into());
                 }
             }
@@ -1810,15 +1810,15 @@ fn get_maparg(args: &[Value], ret: &mut Value, exact: bool) {
     let action = &mapping.action;
     let text = if let Some(callback) = &action.callback {
         let name = crate::upcalls::reovim_lua_funcref_text(callback.reference());
-        reovim_base::c_memory::ValueText::copy_of(name.to_bytes())
+        reovim_base::heap_text::HeapText::copy_of(name.to_bytes())
     } else if action.text.is_empty() {
-        reovim_base::c_memory::ValueText::copy_of(b"<Nop>")
+        reovim_base::heap_text::HeapText::copy_of(b"<Nop>")
     } else {
         crate::message::with_str2special(
             action.text.as_bytes(),
             false,
             false,
-            reovim_base::c_memory::ValueText::copy_of,
+            reovim_base::heap_text::HeapText::copy_of,
         )
     };
     ret.set_owned_string(Some(text));
@@ -1970,12 +1970,12 @@ pub fn mapset(args: &mut [Value], _ret: &mut Value) {
     let unknown = Value::unknown();
     let mode_value;
     let argument = |at: usize| args.get(at).unwrap_or(&unknown);
-    let (mode_text, abbreviation, dictionary) = if argument(0).kind == VAL_DICT {
+    let (mode_text, abbreviation, dictionary) = if argument(0).kind() == VAL_DICT {
         let entries = argument(0).as_dict();
         // A mode that is no string is told before a missing "abbr".
         mode_value = entries.and_then(|entries| entries.find_value(b"mode"));
         let mode = mode_value
-            .as_deref()
+            .as_ref()
             .map(|mode| text_or_empty(Some(mode), &mut buffer));
         let abbreviation = entries
             .and_then(|entries| entries.find_value(b"abbr"))

@@ -819,9 +819,9 @@ safe_entry! {
         fname.map(CStrArg::text),
         dir_name.text().to_bytes(),
     )
-    .map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(name.to_bytes()));
+    .map_or(ptr::null_mut(), |name| reovim_base::c_memory::text(name.to_bytes()));
     "get_file_in_dir" fn get_file_in_dir(fname: CStrArg<'_>, dname: CStrArg<'_>) -> *mut u8 =
-        crate::value::duplicate_bytes(&super::lifecycle::file_in_directory(
+        reovim_base::c_memory::text(&super::lifecycle::file_in_directory(
             fname.text().to_bytes(),
             dname.text().to_bytes(),
         ));
@@ -849,7 +849,7 @@ pub extern "C-unwind" fn make_percent_swname(
     if let Some(separator) = dir.get_mut(last) {
         *separator = 0;
     }
-    crate::value::duplicate_bytes(&percent)
+    reovim_base::c_memory::text(&percent)
 }
 
 #[cfg(test)]

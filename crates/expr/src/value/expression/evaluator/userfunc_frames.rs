@@ -146,7 +146,7 @@ fn scope_in_view<R>(scope: impl FnOnce(&Call) -> R) -> Option<R> {
     with_current_call(scope)
 }
 
-/// Runs `read`, which runs no script code and shows no message, on `l:`; `None` outside of a function.
+/// Runs `read`, which runs no script code, on `l:`; `None` outside of a function.
 #[inline]
 pub fn read_locals<R>(read: impl FnOnce(&Dict) -> R) -> Option<R> {
     scope_in_view(|call| read(&call.locals))
@@ -211,20 +211,7 @@ pub(super) fn begin(function: FunctionRef, state: BodyState, result: Value) -> C
 /// Takes the locks off the values of `a:` and `a:000`, as nvim does when it copies them for a script that
 /// has one of the two after the call.
 fn unlock_arguments(args: &Dict) {
-    args.change().for_each_item_mut(|item| {
-        if !item.is_named(b"000") {
-            item.value.lock = 0;
-        }
-    });
-}
-
-fn unlock_items(list: &List) {
-    let mut values = list.items.change();
-    for at in 0..values.len() {
-        if let Some(value) = values.get_mut(at) {
-            value.lock = 0;
-        }
-    }
+    args.unlock_values_but(b"000");
 }
 
 /// `cleanup_function_call()`: `call`, which runs, is over.
@@ -235,7 +222,7 @@ pub(super) fn finish(mut call: CallRef) {
         empty_scopes(frame)
     } else {
         unlock_arguments(&call.args);
-        unlock_items(&call.varargs);
+        call.varargs.items.unlock_values();
         false
     };
     if !emptied {
@@ -261,16 +248,11 @@ fn empty_scopes(frame: &mut Call) -> bool {
         emptied = false;
     }
     if frame.args.references() == 1 {
-        let list = {
-            let mut args = frame.args.change();
-            let list = args.find_known_mut(b"000");
-            list.map(|list| core::mem::replace(list, number_value(0)))
-        };
-        if let Some(mut list) = list {
+        if let Some(mut list) = frame.args.replace_known(b"000", number_value(0)) {
             list.clear();
         }
         let places = frame.fixed.get();
-        if !places.is_some_and(|places| frame.args.change().keep_first(&places)) {
+        if !places.is_some_and(|places| frame.args.keep_first(&places)) {
             frame.args.clear_variables();
             frame.fixed.set(None);
         }
@@ -281,7 +263,7 @@ fn empty_scopes(frame: &mut Call) -> bool {
     if frame.varargs.references() == 1 {
         frame.varargs.items.release();
     } else {
-        unlock_items(&frame.varargs);
+        frame.varargs.items.unlock_values();
         emptied = false;
     }
     emptied

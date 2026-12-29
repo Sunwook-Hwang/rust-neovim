@@ -152,7 +152,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     }
     let names_only = flags & 2 != 0;
     for tv in returned.list_values().iter() {
-        if tv.kind != 5 {
+        if tv.kind() != 5 {
             invalid();
             break;
         }
@@ -160,7 +160,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
         let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
         let items = tv.as_dict().map(|dict| dict.read()).unwrap_or_default();
         for (item, _) in items.items() {
-            let text = Some(&item.value).filter(|value| value.kind == 2);
+            let text = Some(&item.value).filter(|value| value.kind() == 2);
             let Some(text) = text.and_then(Value::as_text) else {
                 continue;
             };

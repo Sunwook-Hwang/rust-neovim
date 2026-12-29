@@ -138,7 +138,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
     let mut show_error = true;
     let asked = motion;
     let register = 'convert: {
-        if result.kind != 4 {
+        if result.kind() != 4 {
             if result.as_number() == Some(0) {
                 show_error = false;
             }
@@ -149,12 +149,12 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
             .as_list()
             .filter(|list| list.len() == 2)
             .and_then(|list| list.front().zip(list.find(1)))
-            .filter(|(first, _)| first.kind == 4);
+            .filter(|(first, _)| first.kind() == 4);
         motion = MOTION_UNKNOWN;
         if let Some((_, kind)) = &pair {
             motion = match kind
                 .as_text()
-                .filter(|_| kind.kind == 2)
+                .filter(|_| kind.kind() == 2)
                 .map(CStr::to_bytes)
             {
                 Some([]) => MOTION_UNKNOWN,
@@ -177,10 +177,10 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
         let mut texts = Vec::new();
         if let Some(lines) = answer {
             texts.reserve_exact(lines.items.len());
-            let is_text = |line: &Value| line.kind == 2;
+            let is_text = |line: &Value| line.kind() == 2;
             // The answer has the other reference.
             if held_alone && lines.references() == 2 {
-                let mut lines = lines.items.change();
+                let mut lines = lines.items.remove_range(0, lines.items.len());
                 if !lines.iter().all(is_text) {
                     break 'convert None;
                 }
@@ -188,7 +188,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
                     texts.extend(lines.get_mut(index).map(register::taken_text));
                 }
             } else {
-                let lines = lines.look();
+                let lines = lines.read();
                 if !lines.iter().all(is_text) {
                     break 'convert None;
                 }

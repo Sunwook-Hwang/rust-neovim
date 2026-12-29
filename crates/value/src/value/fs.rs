@@ -122,7 +122,7 @@ fn file_type_name(mode: u64) -> &'static core::ffi::CStr {
 /// `chdir({dir} [, {scope}])`
 pub fn f_chdir(args: &[Value], result: &mut Value) {
     result.set_empty_string();
-    if args[0].kind != STRING {
+    if args[0].kind() != STRING {
         return;
     }
     if let Ok(mut cwd) = crate::runtime_rs::uv::os::cwd() {
@@ -558,7 +558,7 @@ fn find_file_or_dir(args: &[Value], result: &mut Value, find_what: i32) {
             }
         }
     }
-    if result.kind == STRING
+    if result.kind() == STRING
         && let Some(name) = found
     {
         result.set_bytes(name.to_bytes());
@@ -717,7 +717,7 @@ pub fn f_writefile(args: &[Value], result: &mut Value) {
         return;
     }
     let object = &args[0];
-    let kind = object.kind;
+    let kind = object.kind();
     if kind == LIST {
         for value in object.list_values().iter() {
             if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(value) {

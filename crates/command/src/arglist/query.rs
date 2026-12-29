@@ -3,7 +3,7 @@ use super::current_args;
 use crate::value::window::{
     find_tabpage, find_win_by_nr_live_view, find_win_by_nr_or_id_live, host,
 };
-use crate::value::{EvalArgs, NUMBER, Value, ValueMut, ValueRef, duplicate_bytes};
+use crate::value::{EvalArgs, NUMBER, Value, ValueMut, ValueRef};
 use reovim_base::arglist::{ArgList, Args};
 use reovim_state::typed_refs::{LiveWindow, win};
 

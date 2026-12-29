@@ -23,7 +23,7 @@ impl Arguments for PrintfValues<'_> {
         let value = &self.0[index];
         if let Some(float) = safe_tv::as_float(value) {
             float
-        } else if value.kind == NUMBER {
+        } else if value.kind() == NUMBER {
             safe_tv::number_or_minus_one(value) as f64
         } else {
             safe_tv::emit_error(c"E807: Expected Float argument for printf()");
@@ -35,11 +35,11 @@ impl Arguments for PrintfValues<'_> {
     }
     fn text(&mut self, index: usize) -> Option<Cow<'_, [u8]>> {
         let value = &mut self.0[index];
-        if value.kind == NUMBER {
+        if value.kind() == NUMBER {
             let number = safe_tv::number_or_zero(value);
             return Some(Cow::Owned(number.to_string().into_bytes()));
         }
-        if value.kind == STRING {
+        if value.kind() == STRING {
             return TypvalRef::from_ref(value).as_str_bytes().map(Cow::Borrowed);
         }
         Some(Cow::Owned(encode::echo(value)))
@@ -100,7 +100,7 @@ pub fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
     let format = safe_tv::get_string_buf(format, &mut buf).unwrap_or(c"");
     let given = values
         .iter()
-        .position(|value| value.kind == UNKNOWN)
+        .position(|value| value.kind() == UNKNOWN)
         .unwrap_or(values.len());
     let saved = reovim_base::editor_globals::take_did_emsg();
     printf_into(ret, format, &mut values[..given]);

@@ -33,41 +33,6 @@ use reovim_state::typed_refs::{LiveWindowMut, win};
 use stacks::{EntryKey, EntryMark, ListHandle, Stack, StackKind};
 use std::ffi::CString;
 use std::rc::Rc;
-/// A value that is cleared when its owner goes.
-#[derive(Default)]
-pub struct HeldValue(Value);
-
-impl HeldValue {
-    /// A copy of `value`. One that is no value at all gives an error message, as in nvim.
-    pub(super) fn copy_of(value: &Value) -> Self {
-        Self(value.duplicate())
-    }
-
-    /// Takes over `value`.
-    pub(super) const fn owning(value: Value) -> Self {
-        Self(value)
-    }
-}
-
-impl Drop for HeldValue {
-    fn drop(&mut self) {
-        self.0.clear();
-    }
-}
-
-impl Deref for HeldValue {
-    type Target = Value;
-    fn deref(&self) -> &Value {
-        &self.0
-    }
-}
-
-impl DerefMut for HeldValue {
-    fn deref_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-}
-
 #[derive(Default)]
 pub struct Entry {
     pub line: i32,
@@ -81,7 +46,7 @@ pub struct Entry {
     pub filename: Option<CString>,
     pub pattern: Option<CString>,
     pub text: CString,
-    pub user: HeldValue,
+    pub user: Value,
     pub visual: i8,
     pub kind: i8,
     /// Its line was deleted.
@@ -128,7 +93,7 @@ pub struct ListContents {
     pub none_valid: bool,
     pub has_user: bool,
     title: Option<CString>,
-    pub context: Option<HeldValue>,
+    pub context: Option<Value>,
     pub callback: Callback,
     pub directories: Vec<CString>,
     pub files: Vec<CString>,

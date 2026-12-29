@@ -104,7 +104,7 @@ pub(crate) fn reovim_tag_stack_set(w: LiveWindow<'_>, d: &Dict, action: i32) -> 
     }
     let mut list = None;
     if let Some(items) = d.find_value(b"items") {
-        if items.kind != LIST {
+        if items.kind() != LIST {
             error(1);
             return 0;
         }

@@ -306,7 +306,9 @@ impl<S: Sink> Walker<'_, S> {
     fn value(&mut self, value: &Value) -> Next {
         match value.view() {
             ValueView::Number(number) => self.sink.number(number),
-            ValueView::Text(text) => self.sink.string(text.map_or(&[], CStr::to_bytes))?,
+            ValueView::Text(text) => self
+                .sink
+                .string(text.map_or(&[], crate::allocation::HeapText::to_bytes))?,
             ValueView::Float(float) => self.sink.float(float)?,
             ValueView::Bool(small) => match small {
                 0 => self.sink.boolean(false),
@@ -331,10 +333,11 @@ impl<S: Sink> Walker<'_, S> {
                 None => self.sink.empty_dict(),
             },
             ValueView::Blob(blob) => match blob {
-                Some(blob) => self.sink.blob(&blob.reading(!S::RUNS_OTHERS)),
+                Some(blob) => self.sink.blob(&blob.read()),
                 None => self.sink.blob(&[]),
             },
             ValueView::Func(name) => {
+                let name = name.map(crate::value::function::FunctionName::as_cstr);
                 if self.sink.function(name, false)? {
                     self.sink.arguments(0);
                     self.sink.own_dict(false);
@@ -368,7 +371,7 @@ impl<S: Sink> Walker<'_, S> {
     fn key_of_map(&mut self, pair: &OwnedList) -> Written {
         let map = self.stack.len() - 1;
         let key = {
-            let pair = pair.items.reading(!S::RUNS_OTHERS);
+            let pair = pair.items.read();
             let key = pair.iter().next().expect("a key");
             self.sink.check_map_key(key)?;
             self.value(key)?
@@ -385,7 +388,7 @@ impl<S: Sink> Walker<'_, S> {
 
     /// Writes the values of `list` from number `at` on, up to one to go into.
     fn values(&mut self, list: &List, at: &mut usize) -> Next {
-        let values = list.items.reading(!S::RUNS_OTHERS);
+        let values = list.items.read();
         if *at == 0 {
             let mut leaves = values.iter().peekable();
             if self.sink.leaves(&mut leaves) {
@@ -406,7 +409,7 @@ impl<S: Sink> Walker<'_, S> {
 
     /// Writes the items of `dict` from `slot` on, up to one to go into.
     fn items(&mut self, dict: &Dict, slot: &mut usize, left: &mut usize) -> Next {
-        let items = dict.reading(!S::RUNS_OTHERS);
+        let items = dict.read();
         for (at, item, _) in items.table().entries_from(*slot).take(*left) {
             if *slot > 0 {
                 self.sink.next_pair();
@@ -487,7 +490,7 @@ impl<S: Sink> Walker<'_, S> {
     /// Goes on with the map on top of the stack: its key can be a container that comes above it.
     fn map(&mut self) -> Written {
         while let Some(Frame::Map { list, at, saved }) = self.stack.last() {
-            let pair = list.look().get(*at).and_then(Value::as_list).cloned();
+            let pair = list.items.get(*at).and_then(|pair| pair.as_list().cloned());
             // The values were pairs when the map began; only the sink of Lua lets anything change them.
             let Some(pair) = pair.filter(|pair| pair.len() == 2) else {
                 list.copy_id.set(*saved);
@@ -500,7 +503,7 @@ impl<S: Sink> Walker<'_, S> {
             }
             self.key_of_map(&pair)?;
             let next = {
-                let pair = pair.items.reading(!S::RUNS_OTHERS);
+                let pair = pair.items.read();
                 let value = pair.get(1).expect("a value");
                 self.value(value)?
             };
@@ -553,13 +556,15 @@ fn path(stack: &[Frame]) -> Vec<u8> {
         }
         match frame {
             Frame::Dict { dict, slot, .. } => {
-                let items = dict.look();
-                let item = slot.checked_sub(1).and_then(|at| items.item_at(at));
+                let name = slot.checked_sub(1).and_then(|at| dict.name_at(at));
                 out.extend_from_slice(b"key ");
-                quoted(&mut out, item.map_or(&[], |item| item.name().to_bytes()));
+                quoted(&mut out, name.unwrap_or_default().to_bytes());
             }
             Frame::Map { list, at, .. } if *at > 0 => {
-                let pair = list.look().get(*at - 1).and_then(Value::as_list).cloned();
+                let pair = list
+                    .items
+                    .get(*at - 1)
+                    .and_then(|pair| pair.as_list().cloned());
                 out.extend_from_slice(b"key ");
                 if let Some(key) = pair.and_then(|pair| pair.front()) {
                     append_echo(&key, &mut out);
@@ -592,9 +597,8 @@ fn special_value(dict: &Dict) -> Option<Special> {
     if dict.len() != 2 {
         return None;
     }
-    let items = dict.look();
-    let kind = msgpack_type(items.find_value(b"_TYPE")?)?;
-    let value = items.find_value(b"_VAL")?;
+    let kind = msgpack_type(&dict.find_value(b"_TYPE")?)?;
+    let value = &dict.find_value(b"_VAL")?;
     let list = || matches!(value.view(), ValueView::List(_)).then(|| value.as_list());
     Some(match kind {
         0 => Special::Nil,
@@ -605,7 +609,7 @@ fn special_value(dict: &Dict) -> Option<Special> {
                 return None;
             }
             let mut numbers = [0; 4];
-            for (number, part) in numbers.iter_mut().zip(parts.look().iter()) {
+            for (number, part) in numbers.iter_mut().zip(parts.read().iter()) {
                 *number = part.as_number()?;
             }
             match decode_msgpack_int_parts(numbers)? {
@@ -619,13 +623,13 @@ fn special_value(dict: &Dict) -> Option<Special> {
         6 => {
             let pairs = list()?.filter(|pairs| !pairs.is_empty());
             let is_pair = |value: &Value| value.as_list().is_some_and(|pair| pair.len() == 2);
-            if pairs.is_some_and(|pairs| !pairs.look().iter().all(is_pair)) {
+            if pairs.is_some_and(|pairs| !pairs.read().iter().all(is_pair)) {
                 return None;
             }
             Special::Map(pairs.cloned())
         }
         _ => {
-            let pair = list()?.filter(|pair| pair.len() == 2)?.look();
+            let pair = list()?.filter(|pair| pair.len() == 2)?.read();
             let (kind, lines) = (pair.get(0)?, pair.get(1)?);
             let kind = i8::try_from(kind.as_number()?).ok()?;
             let ValueView::List(_) = lines.view() else {
@@ -650,11 +654,10 @@ fn is_json_key(key: &Value) -> bool {
     let Some(dict) = key.as_dict().filter(|dict| dict.len() == 2) else {
         return false;
     };
-    let items = dict.look();
-    let is_text = items
+    let is_text = dict
         .find_value(b"_TYPE")
-        .is_some_and(|value| msgpack_type(value) == Some(TEXT));
-    let Some(value) = items.find_value(b"_VAL") else {
+        .is_some_and(|value| msgpack_type(&value) == Some(TEXT));
+    let Some(value) = dict.find_value(b"_VAL") else {
         return false;
     };
     let is_string = |value: &Value| matches!(value.view(), ValueView::Text(_));
@@ -662,7 +665,7 @@ fn is_json_key(key: &Value) -> bool {
         && matches!(value.view(), ValueView::List(_))
         && value
             .as_list()
-            .is_none_or(|lines| lines.look().iter().all(is_string))
+            .is_none_or(|lines| lines.read().iter().all(is_string))
 }
 
 /// How the text differs between the functions that give one.
@@ -1381,7 +1384,7 @@ pub fn lines_to_bytes(list: &List) -> Option<Vec<u8>> {
         matches!(value.view(), ValueView::Text(_))
             .then(|| value.as_text().map_or(&[][..], CStr::to_bytes))
     }
-    let values = list.look();
+    let values = list.read();
     let mut size = 0;
     for value in values.iter() {
         size += text(value)?.len() + 1;
@@ -1413,18 +1416,15 @@ pub fn append_lines(list: &List, bytes: &[u8]) {
     if let Some(last) = list.items.len().checked_sub(1) {
         let end = ends.next().unwrap_or(bytes.len());
         if end > 0
-            && let Some(last) = list.items.change().get_mut(last)
+            && let Some(value) = list.items.get(last)
         {
-            let mut text = last.as_text().map_or(&[][..], CStr::to_bytes).to_vec();
+            let mut text = value.as_text().map_or(&[][..], CStr::to_bytes).to_vec();
             if has_nul {
                 text.extend(without_nul(&bytes[..end]));
             } else {
                 text.extend_from_slice(&bytes[..end]);
             }
-            let lock = last.lock;
-            last.clear();
-            last.set_bytes(&text);
-            last.lock = lock;
+            drop(list.items.put(last, Value::string(Some(&text))));
         }
         start = end + 1;
     }

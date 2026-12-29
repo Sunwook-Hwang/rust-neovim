@@ -210,7 +210,7 @@ pub fn getcompletion(args: &[Value], ret: &mut Value) {
     if !filtered {
         options |= 0x20;
     }
-    if pattern.kind != crate::value::STRING {
+    if pattern.kind() != crate::value::STRING {
         crate::message::emsg_cstr(c"E474: Invalid argument");
         return;
     }

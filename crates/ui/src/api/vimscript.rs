@@ -224,47 +224,17 @@ const fn empty_value() -> Value {
     Value::unknown()
 }
 
-/// RAII owner that clears a Vimscript `Value` (`typval_T`) on drop when `must_free` is set.
-struct OwnedValue {
-    value: Value,
-    must_free: bool,
-}
-
-impl OwnedValue {
-    const fn new(must_free: bool) -> Self {
-        Self {
-            value: empty_value(),
-            must_free,
-        }
-    }
-}
-
-impl Drop for OwnedValue {
-    fn drop(&mut self) {
-        if self.must_free {
-            self.value.clear();
-        }
-    }
-}
-
 /// Evaluates the expression `expr` into an owned `Value`.
-fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Option<OwnedValue> {
-    let mut owned = OwnedValue::new(true);
+fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Option<Value> {
     let s = begin();
     let text =
         CString::new(super::variables::until_nul(helpers::text_bytes(expr))).unwrap_or_default();
-    let ok = match evaluator::text_value(&text) {
-        Some(value) => {
-            owned.value = value;
-            true
-        }
-        None => false,
-    };
+    let value = evaluator::text_value(&text);
     end(s, e);
     if e.kind != -1 {
         return None;
     }
-    if !ok {
+    if value.is_none() {
         if format_error {
             let mut message = [0u8; EVAL_ERROR_BUF_LEN];
             let message_len = format_eval_error(helpers::text_bytes(expr), &mut message);
@@ -272,9 +242,8 @@ fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Optio
         } else {
             unreachable!("an error without a message");
         }
-        return None;
     }
-    Some(owned)
+    value
 }
 
 fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -282,7 +251,7 @@ fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
     let Some(mut owned) = eval_expr_to_value(&expr, true, e) else {
         return helpers::nil();
     };
-    converter::vim_to_object(&mut owned.value, a, false)
+    converter::vim_to_object(&mut owned, a, false)
 }
 
 /// Arguments of one Vimscript call, cleared last to first.
@@ -337,7 +306,7 @@ fn call(
         helpers::set_error(e, 1, b"Function called with too many arguments");
         return helpers::nil();
     }
-    let mut out = OwnedValue::new(true);
+    let mut out = Value::unknown();
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
     let mut execution = evaluator::FuncExec {
         selfdict: selfdict.and_then(|value| value.as_dict().cloned()),
@@ -348,12 +317,12 @@ fn call(
         helpers::string_bytes(name),
         &mut values.values,
         values.count,
-        &mut out.value,
+        &mut out,
         &mut execution,
     );
     end(s, e);
     if e.kind == -1 {
-        converter::vim_to_object(&mut out.value, a, false)
+        converter::vim_to_object(&mut out, a, false)
     } else {
         helpers::nil()
     }
@@ -383,8 +352,8 @@ fn call_dict(
             None => return helpers::nil(),
         },
         Some(ApiValue::Dict(_)) => {
-            let mut v = OwnedValue::new(false);
-            converter::object_to_vim(&mut input, &mut v.value, false);
+            let mut v = Value::unknown();
+            converter::object_to_vim(&mut input, &mut v, false);
             (v, false)
         }
         _ => {
@@ -394,7 +363,7 @@ fn call_dict(
     };
     // Keeps the name of the function that is called.
     let function;
-    let Some(dict) = owned.value.as_dict() else {
+    let Some(dict) = owned.as_dict() else {
         helpers::set_error(e, 1, b"dict not found");
         return helpers::nil();
     };
@@ -405,11 +374,11 @@ fn call_dict(
             return helpers::nil();
         };
         function = found;
-        if function.kind == 9 {
+        if function.kind() == 9 {
             helpers::set_error(e, 1, b"partial function not supported");
             return helpers::nil();
         }
-        if function.kind != 3 {
+        if function.kind() != 3 {
             format_prefixed_error(b"Not a function: ", helpers::text_bytes(&name), e);
             return helpers::nil();
         }
@@ -421,7 +390,7 @@ fn call_dict(
         helpers::set_error(e, 1, b"Invalid function name: (empty)");
         return helpers::nil();
     }
-    call(&name, args, Some(&mut owned.value), a, e)
+    call(&name, args, Some(&mut owned), a, e)
 }
 
 /// Pure Safe Rust parser for `nvim_parse_expression` flag string (`"m"`, `"E"`, `"l"`).

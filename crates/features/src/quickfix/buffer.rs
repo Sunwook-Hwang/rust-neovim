@@ -1,7 +1,6 @@
 //! Buffer replacement/append and window state preserve live autocmd boundaries.
 use super::{
-    EntryKey, HeldValue, ListHandle, Stack, StackKind, properties, render, retired, stacks,
-    window_state,
+    EntryKey, ListHandle, Stack, StackKind, properties, render, retired, stacks, window_state,
 };
 use crate::storage::undo::extmark::Extent;
 use crate::value::{
@@ -139,11 +138,9 @@ pub(super) fn reovim_qf_buffer_fill(
         while let Some(place) = at
             && l.with(|l| n < l.count() && place < l.entries().len())
         {
-            let value = texts
-                .as_mut()
-                .and_then(|texts| texts.step(HeldValue::copy_of));
+            let value = texts.as_mut().and_then(|texts| texts.step());
             let mut number = [0; size_of::<NumberBuffer>()];
-            let custom = value.as_deref().and_then(|value| value.text(&mut number));
+            let custom = value.as_ref().and_then(|value| value.text(&mut number));
             if value.is_some() && custom.is_none() {
                 texts = None;
             }

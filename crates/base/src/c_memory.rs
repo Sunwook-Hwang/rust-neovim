@@ -295,10 +295,6 @@ impl CText {
     }
 }
 
-/// The text of a script value: code that makes a text only for a value makes one of these, which the
-/// value takes over. `crates/lua` still reads the word of a value as an address, so it is memory of C.
-pub type ValueText = CText;
-
 /// `bytes` and a NUL in memory that a caller in C frees: `xmemdupz()`.
 #[inline]
 #[must_use]

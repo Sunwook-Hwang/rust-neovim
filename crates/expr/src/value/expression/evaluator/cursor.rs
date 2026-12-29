@@ -362,7 +362,7 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
     let mut set_wanted = true;
     let mut line;
     let mut column;
-    if args[0].kind == LIST {
+    if args[0].kind() == LIST {
         let mut pos = Position::default();
         let mut wanted = -1;
         if !list2fpos(&args[0], &mut pos, None, Some(&mut wanted), charcol) {
@@ -379,8 +379,8 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
             set_wanted = false;
         }
     } else if args.len() >= 2
-        && matches!(args[0].kind, NUMBER | STRING)
-        && matches!(args[1].kind, NUMBER | STRING)
+        && matches!(args[0].kind(), NUMBER | STRING)
+        && matches!(args[1].kind(), NUMBER | STRING)
     {
         line = tv_get_lnum(&args[0]);
         if line < 0 {
@@ -429,7 +429,7 @@ pub fn reovim_f_setcursorcharpos(args: &mut [Value], ret: &mut Value) {
 }
 
 fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
-    if !matches!(args[0].kind, STRING | LIST) {
+    if !matches!(args[0].kind(), STRING | LIST) {
         safe_tv::emit_arg_error(c"E1222: String or List required for argument %d", 1);
         return;
     }

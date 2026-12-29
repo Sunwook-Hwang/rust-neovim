@@ -303,7 +303,7 @@ export!("server_init", entry_server_init, |endpoint| -> bool {
 export!(
     "server_address_new",
     entry_server_address_new,
-    |name| -> *mut u8 { crate::value::duplicate_bytes(new_address(name).to_bytes()) }
+    |name| -> *mut u8 { reovim_base::c_memory::text(new_address(name).to_bytes()) }
 );
 export!(
     "server_owns_pipe_address",

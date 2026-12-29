@@ -1,6 +1,6 @@
 //! Input builtins use the existing Rust prompt and typeahead implementations directly.
 use self::input_builtins_funcs_retired::{inputsecret_get, inputsecret_set};
-use super::lvalue::OwnedValue;
+use super::Value;
 use super::*;
 use crate::value::expression::safe_tv;
 use reovim_base::key_input::{SavedTypeahead, restore_typeahead, save_typeahead};
@@ -36,7 +36,7 @@ pub fn reovim_f_inputsecret(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
-    if args[0].kind != LIST {
+    if args[0].kind() != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"inputlist()");
         return;
     }
@@ -51,12 +51,9 @@ pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     let ui_messages = input_builtins_funcs_retired::reovim_evaluator_input_messages();
     // Showing a line can wait for a key, and a timer that runs meanwhile can change the list.
     let mut lines = ListWalk::new(&args[0]);
-    while let Some(line) = lines
-        .as_mut()
-        .and_then(|lines| lines.step_to_new(OwnedValue::copy_of))
-    {
+    while let Some(line) = lines.as_mut().and_then(ListWalk::step_to_new) {
         let mut buf = [0u8; 65];
-        let text = safe_tv::get_string_buf(line.as_ref(), &mut buf).unwrap_or(c"");
+        let text = safe_tv::get_string_buf(&line, &mut buf).unwrap_or(c"");
         crate::message::msg_puts_bytes(text.to_bytes());
         if !ui_messages || !lines.as_ref().is_some_and(ListWalk::is_on_last) {
             funcs_retired::native::msg_putchar(10);

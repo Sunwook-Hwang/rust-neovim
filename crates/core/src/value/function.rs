@@ -9,60 +9,66 @@ use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 use core::ops::Deref;
-use reovim_base::c_memory::CText;
 use reovim_base::hash::hash_bytes;
+use reovim_base::heap_text::HeapText;
 use reovim_base::table::{Named, Place, Table};
 use std::ffi::CString;
 use std::rc::{Rc, Weak};
 
 /// The name of a function, as a Funcref has it. The name of a numbered function or a lambda counts
 /// as a reference to that function.
-pub struct FunctionName(Option<CText>);
+pub struct FunctionName(HeapText);
 
 impl FunctionName {
     #[inline]
     pub fn new(name: &CStr) -> Self {
         reovim_upcall_l4e_e_func_ref(name);
-        Self(Some(CText::from(name)))
+        Self(HeapText::from(name))
     }
 
     /// `text` as a name whose reference is counted already.
     #[inline]
-    pub const fn from_heap(text: CText) -> Self {
-        Self(Some(text))
-    }
-
-    /// Hands the name with its reference to the caller.
-    #[inline]
-    pub fn into_raw(mut self) -> *mut u8 {
-        self.0.take().map_or(core::ptr::null_mut(), CText::into_raw)
+    pub const fn counted(text: HeapText) -> Self {
+        Self(text)
     }
 
     #[inline]
     pub fn as_cstr(&self) -> &CStr {
-        self.0.as_deref().unwrap_or(c"")
+        &self.0
+    }
+
+    /// The name with its length.
+    #[inline]
+    pub const fn text(&self) -> &HeapText {
+        &self.0
+    }
+
+    /// See [`HeapText::address`].
+    #[inline]
+    pub fn address(&self) -> usize {
+        self.0.address()
     }
 }
 
 impl From<FunctionName> for super::Value {
     /// A Funcref, which has the name from then on.
+    #[inline]
     fn from(name: FunctionName) -> Self {
-        Self::new(super::TypedPayload::Func(name.into_raw()))
+        Self::Func(0, Some(name))
     }
 }
 
 impl Clone for FunctionName {
     fn clone(&self) -> Self {
-        Self::new(self.as_cstr())
+        reovim_upcall_l4e_e_func_ref(&self.0);
+        Self(self.0.clone())
     }
 }
 
 impl Drop for FunctionName {
     #[inline]
     fn drop(&mut self) {
-        if let Some(name) = self.0.take() {
-            reovim_upcall_l4e_e_func_unref(&name);
-        }
+        reovim_upcall_l4e_e_func_unref(&self.0);
     }
 }
 

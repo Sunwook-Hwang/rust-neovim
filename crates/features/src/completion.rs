@@ -684,7 +684,7 @@ pub(crate) extern "C" fn reovim_get_cmdline_type() -> i32 {
     .unwrap_or(0)
 }
 /// The text being entered as an allocated C string; null when there is none or it is secret.
-pub(crate) fn command_line_c_string() -> Option<reovim_base::c_memory::ValueText> {
+pub(crate) fn command_line_c_string() -> Option<reovim_base::heap_text::HeapText> {
     if reovim_base::editor_globals::cmdline_star() > 0 {
         return None;
     }
@@ -4169,7 +4169,7 @@ pub fn reovim_script_get(command: &mut ExCommand<'_>) -> Option<Vec<u8>> {
         return None;
     }
     let mut script = Vec::new();
-    for line in list.look().iter().filter_map(crate::value::Value::as_text) {
+    for line in list.read().iter().filter_map(crate::value::Value::as_text) {
         script.extend_from_slice(line.to_bytes());
         script.push(b'\n');
     }
@@ -6470,6 +6470,8 @@ pub(crate) fn reovim_get_user_input(
     secret: bool,
 ) -> crate::value::Value {
     use crate::value::{Callback, DICT, Value};
+    // `crates/lua` lends its prompt.
+    crate::script::bridge_value::own_texts(arguments);
     let mut answer = Value::empty(crate::value::STRING);
     if reovim_base::live_state::command_preview() {
         return answer;
@@ -6479,7 +6481,7 @@ pub(crate) fn reovim_get_user_input(
     let mut completion = None;
     let mut cancel = None;
     let mut callback = Callback::None;
-    let has_options = arguments[0].kind == DICT;
+    let has_options = arguments[0].kind() == DICT;
     let prompt = if has_options {
         if arguments.len() > 1 {
             crate::message::emsg_cstr(c"E5050: {opts} must be the only argument");
@@ -6578,7 +6580,7 @@ pub(crate) fn reovim_get_user_input(
             .as_dict()
             .and_then(|options| options.find_value(b"cancelreturn"))
     {
-        answer = value.into_inner();
+        answer = value;
     }
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);

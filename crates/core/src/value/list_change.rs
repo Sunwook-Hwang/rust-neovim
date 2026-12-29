@@ -1,6 +1,6 @@
 //! Changes of a whole range of a list: slices, `:let l[1:3] = [..]`, `flatten()`.
 use super::shared::OwnedList;
-use super::{List, NumberBuffer, OwnedValue, Value, ValueView, refusal};
+use super::{List, NumberBuffer, Value, ValueView, refusal};
 use crate::message::FormatArg;
 use core::ffi::CStr;
 use core::ptr;
@@ -76,7 +76,7 @@ impl Value {
                 return false;
             }
             Some(ListSliceOp::Index(at)) => list
-                .and_then(|list| list.look().get(at as usize).map(Self::duplicate))
+                .and_then(|list| list.look().get(at as usize).map(Self::counted))
                 .unwrap_or_default(),
             // Every range over no list is empty, and gives a new empty list.
             Some(ListSliceOp::Range(first, last)) => {
@@ -131,7 +131,7 @@ impl List {
         let from_list = source.unwrap_or(self);
         let old_len = from_list.items.len();
         for at in (start..).take(old_len) {
-            let Some(lock) = self.look().get(at).map(|value| value.lock) else {
+            let Some(lock) = self.look().get(at).map(|value| value.lock()) else {
                 break;
             };
             if lock != 0 && refusal::refuse_locked(lock, name.to_bytes()) {
@@ -156,27 +156,26 @@ impl List {
                 // The value to copy may be the one that goes, and is empty then.
                 let mut old = self.items.replace(at, Value::unknown());
                 old.clear();
-                self.items.replace(at, old);
+                drop(self.items.replace(at, old));
             }
-            let new = from_list.items.look().get(from).map(Value::duplicate);
-            let new = new.map(OwnedValue);
+            let new = from_list.items.get(from);
             if let Some(mut new) = new {
                 if let Some(op) = op {
                     // The value stays in its place too: the list that `+=` copies may be this one.
                     let old = self
                         .look()
                         .get(at)
-                        .map(|old| old.duplicate().locked(old.lock));
+                        .map(|old| old.counted().locked(old.lock()));
                     let Some(old) = old else {
                         return false;
                     };
-                    let mut value = OwnedValue(old);
+                    let mut value = old;
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op(
                         &mut value, &mut new, op,
                     );
                     new = value;
                 }
-                drop(OwnedValue(self.items.replace(at, new.into_inner())));
+                drop(self.items.replace(at, new));
             }
             from += 1;
             if from == source_len() || is_last(at) {
@@ -234,7 +233,7 @@ impl List {
                             .collect()
                     } else {
                         inner.map_or_else(Default::default, |inner| {
-                            inner.look().iter().copies().into()
+                            inner.items.copies_from(0).into()
                         })
                     };
                     kept = false;

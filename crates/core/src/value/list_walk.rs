@@ -33,22 +33,31 @@ impl ListWalk {
 
     /// Stands on the value at `at`.
     pub fn standing_on(list: &Value, at: usize) -> Option<Self> {
-        let mut walk = Self::starting_at(list, at)?;
-        walk.step(|_| ());
+        let walk = Self::starting_at(list, at)?;
+        walk.list.items.step(&walk.watch, |_| ());
         Some(walk)
     }
 
-    /// Goes to the next value and lets `read` look at it. `read` runs no script code. The walk is
-    /// over once it stood on the last value, also when others are added behind that later on.
+    /// Goes to the next value and gives a copy of it. The walk is over once it stood on the last value, also
+    /// when others are added behind that later on.
     #[inline]
-    pub fn step<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        self.list.items.step(&self.watch, read)
+    pub fn step(&mut self) -> Option<Value> {
+        let copy = self.list.items.step(&self.watch, Value::counted);
+        copy.map(Value::known)
     }
 
     /// As [`Self::step`], but also goes to a value that came behind the last one meanwhile.
     #[inline]
-    pub fn step_to_new<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        self.list.items.step_to_new(&self.watch, read)
+    pub fn step_to_new(&mut self) -> Option<Value> {
+        Some(self.step_to_new_with_lock()?.0)
+    }
+
+    /// [`Self::step_to_new`] with the lock of the value too, which the copy does not have.
+    #[inline]
+    pub fn step_to_new_with_lock(&mut self) -> Option<(Value, i32)> {
+        let copy = |value: &Value| (value.counted(), value.lock());
+        let (value, lock) = self.list.items.step_to_new(&self.watch, copy)?;
+        Some((value.known(), lock))
     }
 
     /// The index of the value that the walk stands on, while the list has it.
@@ -57,11 +66,9 @@ impl ListWalk {
         self.list.items.stands_on(&self.watch)
     }
 
-    /// Lets `read`, which runs no script code, look at the value that the walk stands on, while the list
-    /// has it.
-    pub fn current<R>(&self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        let at = self.position()?;
-        self.list.look().get(at).map(read)
+    /// A copy of the value that the walk stands on, while the list has it.
+    pub fn current(&self) -> Option<Value> {
+        self.list.items.get(self.position()?)
     }
 
     /// Whether no value follows the one that the walk stands on.
@@ -141,16 +148,16 @@ mod tests {
         let (list, value) = list_of(&[1, 2, 3]);
         let mut walk = ListWalk::new(&value).expect("a list");
         assert_eq!(list.references(), 3);
-        assert_eq!(walk.step(Value::as_number), Some(Some(1)));
+        assert_eq!(walk.step().and_then(|v| v.as_number()), Some(1));
         list.items.insert(0, number(0));
         assert_eq!(walk.position(), Some(1));
-        assert_eq!(walk.step(Value::as_number), Some(Some(2)));
+        assert_eq!(walk.step().and_then(|v| v.as_number()), Some(2));
         list.items.remove(2);
         assert_eq!(walk.position(), None);
-        assert_eq!(walk.step(Value::as_number), Some(Some(3)));
+        assert_eq!(walk.step().and_then(|v| v.as_number()), Some(3));
         assert!(walk.is_on_last());
         list.append_number(4);
-        assert_eq!(walk.step(Value::as_number), None);
+        assert_eq!(walk.step().and_then(|v| v.as_number()), None);
         drop(walk);
         assert!(!list.items.is_watched());
         assert_eq!(list.references(), 2);
@@ -160,17 +167,17 @@ mod tests {
     fn a_walk_can_go_to_added_values() {
         let (list, value) = list_of(&[1]);
         let mut walk = ListWalk::new(&value).expect("a list");
-        assert_eq!(walk.step_to_new(Value::as_number), Some(Some(1)));
+        assert_eq!(walk.step_to_new().and_then(|v| v.as_number()), Some(1));
         list.append_number(2);
-        assert_eq!(walk.step_to_new(Value::as_number), Some(Some(2)));
-        assert_eq!(walk.step_to_new(Value::as_number), None);
+        assert_eq!(walk.step_to_new().and_then(|v| v.as_number()), Some(2));
+        assert_eq!(walk.step_to_new().and_then(|v| v.as_number()), None);
     }
 
     #[test]
     fn a_walk_takes_and_replaces_values() {
         let (list, value) = list_of(&[1, 2, 3, 4]);
         let mut walk = ListWalk::new(&value).expect("a list");
-        while let Some(n) = walk.step_to_new(Value::as_number) {
+        while let Some(n) = walk.step_to_new().map(|v| v.as_number()) {
             if n == Some(3) {
                 assert_eq!(walk.replace(number(30)).as_number(), Some(3));
                 walk.keep();

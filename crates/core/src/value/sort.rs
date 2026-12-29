@@ -42,7 +42,7 @@ impl<'a> SortBy<'a> {
         let Some(how) = args.get(1) else {
             return Some(Self::Text);
         };
-        let mut by = match how.kind {
+        let mut by = match how.kind() {
             UNKNOWN => return Some(Self::Text),
             FUNC => how
                 .as_text()
@@ -61,8 +61,8 @@ impl<'a> SortBy<'a> {
                 }
                 match number {
                     1 => Self::Fold,
-                    0 if how.kind == NUMBER => Self::Text,
-                    _ if how.kind == NUMBER => {
+                    0 if how.kind() == NUMBER => Self::Text,
+                    _ if how.kind() == NUMBER => {
                         emsg_cstr(c"E474: Invalid argument");
                         return None;
                     }
@@ -70,7 +70,7 @@ impl<'a> SortBy<'a> {
                 }
             }
         };
-        if let Some(dict) = args.get(2).filter(|dict| dict.kind != UNKNOWN) {
+        if let Some(dict) = args.get(2).filter(|dict| dict.kind() != UNKNOWN) {
             if !ArgType::Dict.check(dict, 2) {
                 return None;
             }
@@ -132,7 +132,7 @@ impl<'a> SortBy<'a> {
                 };
                 order(rank(first), rank(second))
             }
-            _ if first.kind == STRING && second.kind == STRING => {
+            _ if first.kind() == STRING && second.kind() == STRING => {
                 let (first, second) = (first.as_text(), second.as_text());
                 self.compare_texts(first.unwrap_or_default(), second.unwrap_or_default())
             }
@@ -180,8 +180,8 @@ const NEXT_TO_OTHER: &CStr = c"'";
 /// The text that `value` is compared by with `other`.
 #[inline]
 fn sort_text<'a>(value: &'a Value, other: &Value, buffer: &'a mut NumberBuffer) -> Cow<'a, CStr> {
-    match value.kind {
-        STRING if other.kind != STRING => Cow::Borrowed(NEXT_TO_OTHER),
+    match value.kind() {
+        STRING if other.kind() != STRING => Cow::Borrowed(NEXT_TO_OTHER),
         STRING | NUMBER => Cow::Borrowed(value.text(buffer).unwrap_or_default()),
         _ => {
             let mut text = string_of(value);
@@ -230,7 +230,7 @@ struct TextAlone<'a> {
 fn texts_alone(list: &Values) -> Option<Vec<TextAlone<'_>>> {
     let alone = |value| match value {
         value if !Value::is_leaf(value) => None,
-        value if value.kind == STRING => Some(TextAlone {
+        value if value.kind() == STRING => Some(TextAlone {
             text: value.as_text().unwrap_or_default().into(),
             is_string: true,
         }),
@@ -322,7 +322,7 @@ impl List {
                 }
                 let result = callee.compare(|argv| {
                     for (arg, at) in argv.iter_mut().zip([a, b]) {
-                        self.items.held(&held, at, |value| value.clone_into(arg));
+                        *arg = self.items.held(&held, at).unwrap_or_default();
                     }
                 });
                 error = result.is_none();
@@ -371,7 +371,7 @@ fn uniq_plain(items: &ListItems, by: &SortBy) {
     values.for_each(|value| {
         at += 1;
         // Two Numbers have the same text only when they are the same.
-        let is_same = if as_text && last.kind == NUMBER && value.kind == NUMBER {
+        let is_same = if as_text && last.kind() == NUMBER && value.kind() == NUMBER {
             last.as_number() == value.as_number()
         } else {
             are_same(by, last, value)
@@ -393,7 +393,7 @@ fn uniq_by(list: &Value, callee: &Callee) {
     let Some(mut walk) = ListWalk::starting_at(list, 1) else {
         return;
     };
-    while walk.step_to_new(|_| ()).is_some() {
+    while walk.step_to_new().is_some() {
         // The first value of the list has none before it that could be the same.
         let places = walk
             .position()
@@ -401,10 +401,8 @@ fn uniq_by(list: &Value, callee: &Callee) {
         let result = places.map_or(Some(1), |places| {
             callee.compare(|argv| {
                 for (arg, at) in argv.iter_mut().zip(places) {
-                    if let Some(list) = list.as_list()
-                        && let Some(value) = list.look().get(at)
-                    {
-                        value.clone_into(arg);
+                    if let Some(value) = list.as_list().and_then(|list| list.items.get(at)) {
+                        *arg = value;
                     }
                 }
             })

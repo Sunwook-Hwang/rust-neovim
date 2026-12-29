@@ -79,8 +79,14 @@ pub(super) fn check_count(definition: &Definition, count: usize) -> FuncCallErro
     }
 }
 
-/// Calls the builtin `name`, inside of a script (`own_work::Script`). The arguments are all of `args` but the last, which `run` needs.
+/// [`call_builtin`] for `crates/lua`, which lends texts to it.
 pub fn call_function(name: &[u8], args: &mut [Value], ret: &mut Value) -> FuncCallError {
+    crate::script::bridge_value::own_texts(args);
+    call_builtin(name, args, ret)
+}
+
+/// Calls the builtin `name`, inside of a script (`own_work::Script`). The arguments are all of `args` but the last, which `run` needs.
+pub(super) fn call_builtin(name: &[u8], args: &mut [Value], ret: &mut Value) -> FuncCallError {
     let Some(place) = find(name) else {
         return FuncCallError::Unknown;
     };

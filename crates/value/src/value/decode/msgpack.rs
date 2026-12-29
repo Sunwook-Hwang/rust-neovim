@@ -321,7 +321,7 @@ impl BlockReader {
 }
 
 fn key_bytes_if_valid<'a>(key: &'a Value, numbuf: &'a mut [u8; 65]) -> Option<&'a [u8]> {
-    if key.kind != STRING
+    if key.kind() != STRING
         || ValueRef::from_value(key).scalar_snapshot()
             == Some(ScalarSnapshot::NullContainer(STRING))
     {

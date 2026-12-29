@@ -3,7 +3,7 @@ use super::blob::Blob;
 use super::chain::Chained;
 use super::expr_types::Partial;
 use super::list_items::ListItems;
-use super::{Dict, List, OwnedValue, Value};
+use super::{Dict, List, Value};
 use core::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -89,6 +89,11 @@ impl<T> Owned<T> {
 }
 
 impl<T: Chained> Owned<T> {
+    /// A reference to the container that a caller outside of Rust gives by its address.
+    pub fn found(container: &T) -> Option<Self> {
+        super::chain::owner(container).map(Self)
+    }
+
     /// Makes an empty container that only this refers to.
     #[inline]
     pub fn new() -> Self {
@@ -112,8 +117,8 @@ where
 {
     /// A value that refers to this too.
     #[inline]
-    pub fn as_value(&self) -> OwnedValue {
-        OwnedValue(self.clone().into())
+    pub fn as_value(&self) -> Value {
+        self.clone().into()
     }
 }
 

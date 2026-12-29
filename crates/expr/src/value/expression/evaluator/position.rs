@@ -159,7 +159,7 @@ pub(crate) fn var2fpos(
     window: LiveWindow<'_>,
 ) -> Option<(Position, Option<i32>)> {
     let buffer = window.buffer()?;
-    if tv.kind == LIST {
+    if tv.kind() == LIST {
         return var2fpos_list(tv, buffer, charcol).map(|position| (position, None));
     }
     let mut number_text = [0u8; 65];

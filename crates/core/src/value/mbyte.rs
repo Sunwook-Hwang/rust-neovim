@@ -133,7 +133,7 @@ pub fn enc_locale_bytes() -> Option<Vec<u8>> {
 }
 
 fn enc_locale() -> *mut u8 {
-    enc_locale_bytes().map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(&name))
+    enc_locale_bytes().map_or(ptr::null_mut(), |name| reovim_base::c_memory::text(&name))
 }
 
 /// # Safety

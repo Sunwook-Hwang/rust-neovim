@@ -142,13 +142,12 @@ pub fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
                 FeatureQuery::LookupTableOrProvider => {
                     // Native get_vim_var_nr reads the union during Lua bootstrap, before
                     // all builtin variable type tags have been initialized.
-                    let saved = vars::with_vim_value(SHELL_ERROR, Value::as_number).flatten();
+                    let saved = vars::retired::vim_number(SHELL_ERROR);
                     let feature = alias.unwrap_or(name);
                     let provider_found = provider::provider_has(feature.to_bytes(), true);
                     if let Some(status) = saved {
-                        vars::with_vim_value_mut(SHELL_ERROR, |value| {
-                            value.set_number(i64::from(status as i32));
-                        });
+                        let status = i64::from(status as i32).into();
+                        drop(vars::retired::put_vim_value(SHELL_ERROR, status));
                     }
                     provider_found
                 }

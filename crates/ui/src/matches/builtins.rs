@@ -48,7 +48,7 @@ impl MatchOptions<'_> {
             conceal: 0,
             window: live_state::current_window_mut()?,
         };
-        let mut given = args.iter().take_while(|arg| arg.kind != 0);
+        let mut given = args.iter().take_while(|arg| arg.kind() != 0);
         let mut error = false;
         if let Some(priority) = given.next() {
             options.priority = priority.get_number(Some(&mut error)) as i32;
@@ -64,7 +64,7 @@ impl MatchOptions<'_> {
 
     /// The `conceal` and `window` keys; `None` after an error was reported.
     fn apply_dict(&mut self, tv: &Value) -> Option<()> {
-        if tv.kind != 5 {
+        if tv.kind() != 5 {
             report_match_error(MatchError::DictRequired, MatchErrorArg::Plain);
             return None;
         }
@@ -165,7 +165,7 @@ fn has_match_keys(entry: &DictRef) -> bool {
 fn saved_positions(entry: &DictRef) -> Option<Vec<TypvalRef<'_>>> {
     (1..9)
         .map_while(|i| entry.value(&position_key(i)))
-        .map(|pos| (pos.kind == 4).then(|| TypvalRef::from_ref(pos)))
+        .map(|pos| (pos.kind() == 4).then(|| TypvalRef::from_ref(pos)))
         .collect()
 }
 
@@ -194,7 +194,7 @@ pub fn f_setmatches(args: &mut [Value], ret: &mut Value) {
     let Some(list) = args.first() else {
         return;
     };
-    if list.kind != 4 {
+    if list.kind() != 4 {
         report_match_error(MatchError::ListRequired, MatchErrorArg::Plain);
         return;
     }
@@ -277,7 +277,7 @@ pub fn f_matchaddpos(args: &[Value], ret: &mut Value) {
     let Some(group) = ValueRef::from_value(group).str_bytes(&mut group_buf) else {
         return;
     };
-    if positions.kind != 4 {
+    if positions.kind() != 4 {
         report_match_error(MatchError::MatchAddPosListArg, MatchErrorArg::Plain);
         return;
     }

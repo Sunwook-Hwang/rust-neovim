@@ -42,12 +42,10 @@ fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
         };
         s.to_bytes().first().copied().unwrap_or(0)
     } else {
-        vars::with_vim_value(VIM_REGISTER, |register| {
-            let text = safe_tv::get_string_buf(register, &mut buf)?;
-            text.to_bytes().first().copied()
-        })
-        .flatten()
-        .unwrap_or(0)
+        let register = vars::retired::vim_value(VIM_REGISTER).unwrap_or_default();
+        let text = safe_tv::get_string_buf(&register, &mut buf);
+        text.and_then(|text| text.to_bytes().first().copied())
+            .unwrap_or(0)
     };
     if byte == 0 {
         i32::from(b'"')
@@ -272,7 +270,7 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
     let mut text_buf = [0u8; 65];
 
     let empty_dict =
-        args[1].kind == DICT && safe_tv::dict_ref(&args[1]).is_none_or(|d| d.is_empty());
+        args[1].kind() == DICT && safe_tv::dict_ref(&args[1]).is_none_or(|d| d.is_empty());
 
     let given = safe_tv::dict_ref(&args[1]).map(|dict| DictRef::from_ref(dict));
     let listed;
@@ -330,11 +328,11 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
         }
 
         match contents {
-            Some(contents_val) if contents_val.kind == LIST => {
+            Some(contents_val) if contents_val.kind() == LIST => {
                 let mut failed = false;
                 listed = safe_tv::list_values(contents_val);
                 for item in listed.iter() {
-                    if item.kind == STRING {
+                    if item.kind() == STRING {
                         list_lines
                             .push(Cow::Borrowed(item.as_text().unwrap_or_default().to_bytes()));
                     } else {

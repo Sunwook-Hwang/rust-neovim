@@ -850,7 +850,7 @@ fn info_event(ch: &Rc<Channel>, event: i32) {
     let info = info(ch.id(), Some(&mut arena));
     let mut tv = value();
     reovim_api_object_to_vim_native(dictionary(info), &mut tv);
-    assert_eq!(tv.kind, 5);
+    assert_eq!(tv.kind(), 5);
     v_event.insert(b"info", tv);
     v_event.set_keys_readonly();
     crate::autocmd::dispatch::fire(reovim_base::autocmd_event::AutoEvent::current(event).forced());

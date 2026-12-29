@@ -110,7 +110,7 @@ fn header(out: &mut File, limit: usize) -> bool {
 }
 /// A Funcref cannot be written, nor a container that is in itself.
 fn variable_allowed(v: &Value) -> bool {
-    !matches!(v.kind, 3 | 9) && !contains_itself(v)
+    !matches!(v.kind(), 3 | 9) && !contains_itself(v)
 }
 fn write_variables(w: &mut WriterState, out: &mut File, limit: usize) -> bool {
     let stamp = now_timestamp();

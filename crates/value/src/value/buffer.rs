@@ -457,7 +457,7 @@ fn set_buffer_lines(
     let mut succeeded = false;
     let text = |line: &Value| crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(line, false);
     while let Some(line_cstr) = match &mut walk {
-        Some(walk) => walk.step(text),
+        Some(walk) => walk.step().map(|line| text(&line)),
         None => single.take().map(|line| text(line.value())),
     } {
         result.set_number(1);
@@ -652,22 +652,22 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             let right = first.str_bytes(&mut nbuf).unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                    reovim_base::c_memory::ValueText::concat(&[left, right])
+                    reovim_base::heap_text::HeapText::concat(&[left, right])
                 })
             } else {
-                reovim_base::c_memory::ValueText::copy_of(right)
+                reovim_base::heap_text::HeapText::copy_of(right)
             };
-            let new = Value::from(Some(new)).locked(first.lock);
-            drop(OwnedValue(list.items.replace(0, new)));
+            let new = Value::from(Some(new)).locked(first.lock());
+            drop(list.items.replace(0, new));
         } else if lines_kind == STRING {
             let mut nbuf = [0u8; 65];
             let right = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                    reovim_base::c_memory::ValueText::concat(&[left, right])
+                    reovim_base::heap_text::HeapText::concat(&[left, right])
                 })
             } else {
-                reovim_base::c_memory::ValueText::copy_of(right)
+                reovim_base::heap_text::HeapText::copy_of(right)
             };
             let mut value = Value::unknown();
             value.set_owned_string(Some(new));
@@ -681,7 +681,7 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             let first = list.front().unwrap_or_default();
             ok = set_buffer_lines(live_ro, number, false, ValueRef::from_value(&first), result);
             if ok {
-                drop(list.items.pop_front().map(OwnedValue));
+                drop(list.items.pop_front());
                 ok = set_buffer_lines(live_ro, number, true, arg1, result);
             }
         } else {
@@ -699,9 +699,7 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         live_buf.write(buf::PROMPT_APPEND, false);
         let tail_target = match lines_kind {
             LIST => arg1.as_list().and_then(|list| list.find(-1)),
-            STRING => Some(OwnedValue(
-                replaced_string.as_ref().unwrap_or(arg1.value()).duplicate(),
-            )),
+            STRING => Some(replaced_string.as_ref().unwrap_or(arg1.value()).duplicate()),
             _ => None,
         };
         if let Some(target_ref) = tail_target {

@@ -26,7 +26,7 @@
 use crate::message::{FormatArg, semsg_fmt};
 use crate::value::list_walk::ListWalk;
 use crate::value::shared::Arguments;
-use crate::value::{Callback, OwnedValue, Value, ValueRef, ValueView};
+use crate::value::{Callback, Value, ValueRef, ValueView};
 use core::ffi::CStr;
 use reovim_base::errors;
 const MAX: usize = 1024;
@@ -718,14 +718,6 @@ enum TextOf {
     Nothing,
 }
 
-/// What the text of an item needs.
-enum Asked {
-    Done,
-    /// The dictionary, with a reference of its own, for the callback or for the key: a value there that
-    /// has no text shows a message.
-    Dictionary(OwnedValue),
-}
-
 /// Matches the items of `list`, until there are `limit` matches when that is positive.
 fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf, limit: i32) {
     // The callback may change the list.
@@ -733,34 +725,31 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf, li
         return;
     };
     while limit <= 0 || matcher.items.len() < limit as usize {
-        let asked = walk.step_to_new(|value| {
-            let matched = match (value.view(), text_of) {
-                (ValueView::Text(_), _) => value
-                    .as_text()
-                    .and_then(|text| matcher.score(text.to_bytes())),
-                (ValueView::Dict(_), TextOf::Key(_) | TextOf::Callback(_)) => {
-                    return Asked::Dictionary(OwnedValue(value.duplicate()));
-                }
-                _ => None,
-            };
-            if let Some(matched) = matched {
-                matcher.keep(value.duplicate(), matched);
+        let Some(value) = walk.step_to_new() else {
+            break;
+        };
+        if let Value::Text(..) = value {
+            let score = |text: &CStr| matcher.score(text.to_bytes());
+            if let Some(matched) = value.as_text().and_then(score) {
+                matcher.keep(value, matched);
             }
-            Asked::Done
-        });
-        match (asked, text_of) {
-            (None, _) => break,
-            (Some(Asked::Dictionary(dictionary)), TextOf::Key(key)) => {
-                let text = dictionary.as_dict().and_then(|dict| dict.find_value(key));
+            continue;
+        }
+        let Value::Dict(_, dict) = &value else {
+            continue;
+        };
+        match text_of {
+            TextOf::Key(key) => {
+                let text = dict.as_ref().and_then(|dict| dict.find_value(key));
                 let matched = text.and_then(|text| {
                     matcher.score(text.str_bytes(&mut [0; 65]).unwrap_or_default())
                 });
                 if let Some(matched) = matched {
-                    matcher.keep(dictionary.into_inner(), matched);
+                    matcher.keep(value, matched);
                 }
             }
-            (Some(Asked::Dictionary(dictionary)), TextOf::Callback(callback)) => {
-                let mut arguments = Arguments::from([dictionary.into_inner(), Value::unknown()]);
+            TextOf::Callback(callback) => {
+                let mut arguments = [value, Value::unknown()];
                 let mut returned = Value::unknown();
                 let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                     callback,
@@ -774,9 +763,9 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf, li
                     _ => None,
                 };
                 if let Some(matched) = matched {
-                    matcher.keep(core::mem::take(&mut arguments[0]), matched);
+                    let [value, _] = arguments;
+                    matcher.keep(value, matched);
                 }
-                returned.clear();
             }
             _ => {}
         }

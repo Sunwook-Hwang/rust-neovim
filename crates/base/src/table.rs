@@ -42,17 +42,6 @@ pub enum Place {
     Free(usize),
 }
 
-/// The items of a table by their slots, while none comes or goes.
-pub struct Slots<'a, V>(&'a mut [Slot<V>]);
-
-impl<V> Slots<'_, V> {
-    /// The item in the slot at `at`.
-    #[inline(always)]
-    pub fn get_mut(&mut self, at: usize) -> Option<&mut V> {
-        self.0.get_mut(at)?.item.as_mut()
-    }
-}
-
 /// The items that came to a locked table when it had one unused slot left. That one stays unused, as the
 /// end of every search; nvim fills it, and then its next search never ends. The places of these items go
 /// on behind the slots of the table.
@@ -106,12 +95,6 @@ impl<V> Table<V> {
     #[inline]
     fn late_slots(&self) -> &[Slot<V>] {
         self.late.as_ref().map_or(&[], |late| &late.slots)
-    }
-
-    /// The items by their slots, for a caller that asks for several.
-    #[inline]
-    pub fn items_mut(&mut self) -> Slots<'_, V> {
-        Slots(self.slots_mut())
     }
 
     #[inline]

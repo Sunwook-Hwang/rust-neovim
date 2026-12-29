@@ -229,7 +229,7 @@ pub fn next_name() -> Option<CString> {
 /// `vim_tempname()`: [`next_name`] as an allocated string, or null.
 pub fn tempname() -> *mut u8 {
     next_name().map_or(ptr::null_mut(), |name| {
-        crate::value::duplicate_bytes(name.to_bytes())
+        reovim_base::c_memory::text(name.to_bytes())
     })
 }
 

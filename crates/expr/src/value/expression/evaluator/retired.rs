@@ -95,23 +95,61 @@ pub fn ex_echohl(command: &Exarg) {
 pub fn ex_execute(command: &mut crate::value::ex_command::ExCommand<'_>) {
     super::message::reovim_message_execute(command);
 }
+/// `typval_T` as a C function gives it back. The caller frees the text or has a reference to the container.
+#[repr(C)]
+pub struct CValue {
+    kind: i32,
+    lock: i32,
+    word: *const c_void,
+}
+
+impl From<Value> for CValue {
+    fn from(value: Value) -> Self {
+        let scalar = |bits: u64| core::ptr::without_provenance(bits as usize);
+        let text = |text: &core::ffi::CStr| {
+            let copy = reovim_base::c_memory::text_or_null(Some(text.to_bytes()));
+            copy.cast_const().cast()
+        };
+        let word = |address: Option<*const c_void>| address.unwrap_or(core::ptr::null());
+        Self {
+            kind: value.kind(),
+            lock: value.lock(),
+            word: match value {
+                Value::Number(_, number) => scalar(number as u64),
+                Value::Float(_, float) => scalar(float.to_bits()),
+                Value::Bool(_, small) | Value::Special(_, small) => scalar(small as u64),
+                Value::Text(_, own) => word(own.map(|own| text(&own))),
+                Value::Func(_, name) => word(name.map(|name| text(name.as_cstr()))),
+                Value::List(_, list) => word(list.map(|list| list.into_address().cast())),
+                Value::Dict(_, dict) => word(dict.map(|dict| dict.into_address().cast())),
+                Value::Blob(_, blob) => word(blob.map(|blob| blob.into_address().cast())),
+                Value::Partial(_, own) => word(own.map(|own| own.into_address().cast())),
+                _ => word(None),
+            },
+        }
+    }
+}
+
 /// `eval_call_provider()` of the retired `eval.c`.
 #[unsafe(no_mangle)]
-pub fn eval_call_provider(
+pub extern "C-unwind" fn eval_call_provider(
     key: Option<reovim_base::cstr_arg::CStrArg<'_>>,
     method: Option<reovim_base::cstr_arg::CStrArg<'_>>,
-    arguments: Option<&crate::value::shared::OwnedList>,
+    arguments: Option<&List>,
     discard: bool,
-) -> Value {
+) -> CValue {
     let Some(key) = key else {
-        return Value::from_scalar(crate::value::ScalarSnapshot::Number(0), 0);
+        return Value::number(0).into();
     };
     super::provider::provider_call(
         key.text(),
         method.map(reovim_base::cstr_arg::CStrArg::text),
-        arguments,
+        arguments
+            .and_then(crate::value::shared::OwnedList::found)
+            .as_ref(),
         discard,
     )
+    .into()
 }
 /// `eval_has_provider()` of the retired `eval.c`.
 #[unsafe(no_mangle)]

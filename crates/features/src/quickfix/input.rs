@@ -236,10 +236,9 @@ impl State {
         let limit = MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1);
         let (growing, length) = (&mut self.growing, &mut self.length);
         // Values that are no strings are passed over.
-        while let Some(found) = walk.step(|value| {
-            let value = TypvalRef::from_ref(value);
-            let Some(text) = value.as_nonnull_str_bytes() else {
-                return false;
+        while let Some(value) = walk.step() {
+            let Some(text) = value.as_heap_text().map(|text| text.to_bytes()) else {
+                continue;
             };
             let src = &text[..text.len().min(limit)];
             copy_bounded_into(
@@ -247,11 +246,7 @@ impl State {
                 src,
                 cap_line_len(src.len()),
             );
-            true
-        }) {
-            if found {
-                return LineStatus::Line;
-            }
+            return LineStatus::Line;
         }
         LineStatus::Eof
     }

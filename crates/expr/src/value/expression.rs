@@ -5,6 +5,7 @@ pub use crate::value::expr_types::Partial;
 pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
+use crate::value::dict_item::ItemState;
 use crate::value::dict_walk::{self, DictWalk, ExtendAction};
 use crate::value::function::{FunctionName, PartialFunction};
 use crate::value::list_items::Items;
@@ -155,7 +156,7 @@ fn tv_check_str_or_nr_error(kind: i32) -> Result<(), Option<&'static core::ffi::
 }
 #[inline]
 pub(crate) fn check_str_or_nr_val(tv: &Value) -> bool {
-    match tv_check_str_or_nr_error(tv.kind) {
+    match tv_check_str_or_nr_error(tv.kind()) {
         Ok(()) => true,
         Err(Some(message)) => {
             safe_tv::emit_error(message);
@@ -169,7 +170,7 @@ pub(crate) fn check_str_or_nr_val(tv: &Value) -> bool {
 }
 #[inline]
 pub(crate) fn container_lock(tv: &Value) -> i32 {
-    match tv.kind {
+    match tv.kind() {
         BLOB => with_blob(tv, |b| b.lock.get()).unwrap_or(0),
         LIST => safe_tv::list_ref(tv).map_or(0, |l| l.lock.get()),
         DICT => safe_tv::dict_ref(tv).map_or(0, |d| d.lock.get()),
@@ -180,7 +181,7 @@ pub(crate) fn container_lock(tv: &Value) -> i32 {
 pub fn tv_get_lnum(tv: &Value) -> i32 {
     let before = reovim_base::editor_globals::did_emsg();
     let mut line = safe_tv::number_or_minus_one(tv) as i32;
-    if line <= 0 && before == reovim_base::editor_globals::did_emsg() && tv.kind != NUMBER {
+    if line <= 0 && before == reovim_base::editor_globals::did_emsg() && tv.kind() != NUMBER {
         let named = crate::value::window::host::curwin_live()
             .and_then(|window| evaluator::position::var2fpos(tv, true, false, window));
         if let Some((position, _)) = named {
@@ -444,7 +445,7 @@ pub(crate) fn eval_addlist(a: &mut Value, b: &Value) {
 pub(crate) fn eval_concat_str(a: &mut Value, b: &mut Value) -> i32 {
     // A non-string `a` is converted (and may report its error) before `b`, as in C.
     let mut one = [0u8; 65];
-    let prefix = (a.kind != STRING).then(|| {
+    let prefix = (a.kind() != STRING).then(|| {
         safe_tv::get_string_buf(a, &mut one)
             .unwrap_or(c"")
             .to_bytes()
@@ -603,7 +604,7 @@ pub fn vim_type_code(kind: i32) -> Option<i64> {
     }
 }
 pub fn reovim_f_type(args: &mut [Value], ret: &mut Value) {
-    let code = match vim_type_code(args[0].kind) {
+    let code = match vim_type_code(args[0].kind()) {
         Some(code) => code,
         None => {
             safe_tv::emit_internal_error(c"f_type(UNKNOWN)");
@@ -614,7 +615,7 @@ pub fn reovim_f_type(args: &mut [Value], ret: &mut Value) {
 }
 pub fn reovim_f_nr2char(args: &mut [Value], ret: &mut Value) {
     if let Some(arg1) = args.get(1)
-        && arg1.kind != UNKNOWN
+        && arg1.kind() != UNKNOWN
         && !safe_tv::check_num(arg1)
     {
         return;
@@ -644,7 +645,7 @@ pub fn reovim_f_deepcopy(args: &mut [Value], ret: &mut Value) {
     }
     let noref = args
         .get(1)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .map_or(0, safe_tv::number_or_minus_one);
     safe_tv::deep_copy_into(&args[0], ret, true, noref == 0);
 }
@@ -690,7 +691,7 @@ pub fn reovim_f_range(args: &mut [Value], ret: &mut Value) {
     let (mut start, mut error) = safe_tv::get_number_checked(&args[0]);
     let end;
     let mut stride = 1;
-    if args.get(1).is_none_or(|v| v.kind == UNKNOWN) {
+    if args.get(1).is_none_or(|v| v.kind() == UNKNOWN) {
         end = start.wrapping_sub(1);
         start = 0;
     } else {
@@ -698,7 +699,7 @@ pub fn reovim_f_range(args: &mut [Value], ret: &mut Value) {
         end = e_val;
         error |= e_err;
         if let Some(arg2) = args.get(2)
-            && arg2.kind != UNKNOWN
+            && arg2.kind() != UNKNOWN
         {
             let (s_val, s_err) = safe_tv::get_number_checked(arg2);
             stride = s_val;
@@ -754,7 +755,7 @@ pub fn xoshiro128starstar_step(s: &mut [u32; 4]) -> u32 {
 }
 pub fn reovim_f_srand(args: &mut [Value], ret: &mut Value) {
     let mut list = safe_tv::ListOut::alloc_ret(ret, 4);
-    let mut seed = if args.first().is_none_or(|v| v.kind == UNKNOWN) {
+    let mut seed = if args.first().is_none_or(|v| v.kind() == UNKNOWN) {
         safe_tv::random_seed_u32()
     } else {
         let (n, error) = safe_tv::get_number_checked(&args[0]);
@@ -769,7 +770,7 @@ pub fn reovim_f_srand(args: &mut [Value], ret: &mut Value) {
     }
 }
 pub(crate) fn flatten_common(args: &mut [Value], ret: &mut Value, make_copy: bool) {
-    if args[0].kind != LIST {
+    if args[0].kind() != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"flatten()");
         return;
     }
@@ -930,14 +931,14 @@ fn count_string(haystack: &CStr, needle: &CStr, ic: bool) -> i64 {
 pub fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
     let mut n = 0;
     let (ic, error) = match args.get(2) {
-        Some(arg2) if arg2.kind != UNKNOWN => {
+        Some(arg2) if arg2.kind() != UNKNOWN => {
             let (v, err) = safe_tv::get_number_checked(arg2);
             (v as i32, err)
         }
         _ => (0, false),
     };
     if !error {
-        match args[0].kind {
+        match args[0].kind() {
             STRING => {
                 let mut buf = [0u8; 65];
                 if let Some(needle) = safe_tv::get_string_buf(&args[1], &mut buf) {
@@ -946,7 +947,7 @@ pub fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
             }
             LIST => {
                 let (index, idx_err) = match (args.get(2), args.get(3)) {
-                    (Some(a2), Some(a3)) if a2.kind != UNKNOWN && a3.kind != UNKNOWN => {
+                    (Some(a2), Some(a3)) if a2.kind() != UNKNOWN && a3.kind() != UNKNOWN => {
                         safe_tv::get_number_checked(a3)
                     }
                     _ => (0, false),
@@ -957,8 +958,8 @@ pub fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
             }
             DICT => {
                 if !is_null_container(&args[0], DICT) {
-                    if args.get(2).is_some_and(|v| v.kind != UNKNOWN)
-                        && args.get(3).is_some_and(|v| v.kind != UNKNOWN)
+                    if args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+                        && args.get(3).is_some_and(|v| v.kind() != UNKNOWN)
                     {
                         safe_tv::emit_error(c"E474: Invalid argument");
                     } else {
@@ -996,7 +997,7 @@ pub(crate) fn max_min(tv: &Value, ret: &mut Value, maximum: bool) {
         }
         ControlFlow::Continue(())
     };
-    match tv.kind {
+    match tv.kind() {
         // An error is noted by `visit`.
         LIST => _ = list_values(tv).iter().try_each(visit),
         DICT => for_each_dict(tv, |_, value| visit(value).is_continue()),
@@ -1105,7 +1106,7 @@ pub fn reovim_f_has_key(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(safe_tv::dict_has_key(&args[0], key_val)));
 }
 pub fn reovim_f_items(args: &mut [Value], ret: &mut Value) {
-    match args.first().map_or(UNKNOWN, |v| v.kind) {
+    match args.first().map_or(UNKNOWN, |v| v.kind()) {
         STRING => tv_string2items(&args[0], ret),
         LIST => tv_list2items(&args[0], ret),
         BLOB => tv_blob2items(&args[0], ret),
@@ -1131,9 +1132,9 @@ pub fn reovim_f_list2str(args: &mut [Value], ret: &mut Value) {
 }
 pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
-    if args[0].kind == BLOB {
+    if args[0].kind() == BLOB {
         let start_raw = match args.get(2) {
-            Some(arg2) if arg2.kind != UNKNOWN => {
+            Some(arg2) if arg2.kind() != UNKNOWN => {
                 let (n, error) = safe_tv::get_number_checked(arg2);
                 if error {
                     return;
@@ -1156,7 +1157,7 @@ pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
         }
         return;
     }
-    if args[0].kind != LIST {
+    if args[0].kind() != LIST {
         safe_tv::emit_error(c"E897: List or Blob required");
         return;
     }
@@ -1166,13 +1167,13 @@ pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
     let mut idx = 0i32;
     let mut ic = false;
     if let Some(arg2) = args.get(2)
-        && arg2.kind != UNKNOWN
+        && arg2.kind() != UNKNOWN
     {
         let (raw_idx, mut error) = safe_tv::get_number_checked(arg2);
         let len = safe_tv::value_len(&args[0]).unwrap_or(0) as i32;
         let resolved = resolve_list_start_index(len, raw_idx as i32);
         if let Some(arg3) = args.get(3)
-            && arg3.kind != UNKNOWN
+            && arg3.kind() != UNKNOWN
         {
             let (ic_val, ic_err) = safe_tv::get_number_checked(arg3);
             ic = ic_val != 0;
@@ -1209,7 +1210,7 @@ fn find_from(values: Items<'_>, mut at: i32, is_it: impl Fn(&Value) -> bool) -> 
 }
 pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
     let (n, _error) = safe_tv::get_number_checked(&args[1]);
-    match args[0].kind {
+    match args[0].kind() {
         LIST => {
             let item_len = safe_tv::value_len(&args[0]).unwrap_or(0);
             let cap = if n > 0 {
@@ -1223,7 +1224,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             };
             let values = list_values(&args[0]);
             for _ in 0..n.max(0) {
-                list.items.change().extend_copies(values.iter());
+                list.items.extend_copies(values.iter());
             }
         }
         BLOB => {
@@ -1238,7 +1239,9 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             }
             let count = n as usize;
             if src.len().checked_mul(count) == Some(len as usize) {
-                fill_repeated_bytes(&src, count, &mut dest.change());
+                let mut bytes = vec![0; len as usize];
+                fill_repeated_bytes(&src, count, &mut bytes);
+                ret.set_blob_bytes(bytes);
             } else {
                 let slen = src.len() as i32;
                 for i in 0..n {
@@ -1298,7 +1301,7 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         return;
     };
     // Like C, the end index is evaluated only once the start index is found.
-    let Some(end_arg) = args.get(2).filter(|v| v.kind != UNKNOWN) else {
+    let Some(end_arg) = args.get(2).filter(|v| v.kind() != UNKNOWN) else {
         if let Some(Some(value)) = safe_tv::with_list_items(&args[0], |items| items.remove(first)) {
             *ret = value;
         }
@@ -1321,7 +1324,7 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
     if let Some(taken) = taken
         && let Some(list) = ret.alloc_list(0)
     {
-        *list.items.change() = taken;
+        list.items.set(taken);
     }
 }
 fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
@@ -1347,14 +1350,16 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         }
     }
     // Copied before the list changes: both may be the same one.
-    let added = list_values_from(&args[1], 0, |items| items.copies()).unwrap_or_default();
+    let added = args[1]
+        .as_list()
+        .map_or_else(Vec::new, |list| list.items.copies_from(0));
     if is_new {
         let len = one.items.len() + added.len();
         if let Some(list) = ValueMut::from_value(ret).alloc_list(len as isize) {
-            let (values, mut sum) = (one.look(), list.items.change());
-            sum.extend_copies(values.iter().first(at));
-            sum.extend(added);
-            sum.extend_copies(values.iter_from(at));
+            let values = one.read();
+            list.items.extend_copies(values.iter().first(at));
+            list.items.extend(added);
+            list.items.extend_copies(values.iter_from(at));
         }
     } else {
         safe_tv::with_list_items(&args[0], |items| items.insert_all(at, added));
@@ -1364,7 +1369,7 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
 /// The action of `extend()`, for two dictionaries.
 fn parse_dict_extend_action(args: &[Value]) -> Option<ExtendAction> {
     match args.get(2) {
-        Some(arg2) if arg2.kind != UNKNOWN => {
+        Some(arg2) if arg2.kind() != UNKNOWN => {
             let mut buf = [0u8; 65];
             let name = safe_tv::get_string_buf(arg2, &mut buf)?;
             let action = ExtendAction::from_name(name.to_bytes());
@@ -1404,9 +1409,9 @@ fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
 }
 /// `extend()` and `extendnew()`.
 pub fn reovim_extend(args: &mut [Value], ret: &mut Value, message: &CStr, is_new: bool) {
-    if args[0].kind == LIST && args[1].kind == LIST {
+    if args[0].kind() == LIST && args[1].kind() == LIST {
         extend_list(args, message, is_new, ret);
-    } else if args[0].kind == DICT && args[1].kind == DICT {
+    } else if args[0].kind() == DICT && args[1].kind() == DICT {
         extend_dict(args, message, is_new, ret);
     } else {
         safe_tv::emit_string_error(
@@ -1418,7 +1423,7 @@ pub fn reovim_extend(args: &mut [Value], ret: &mut Value, message: &CStr, is_new
 pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 1);
     let message = c"add() argument";
-    match args[0].kind {
+    match args[0].kind() {
         LIST => {
             if !refuse_locked(list_lock_val(&args[0]), message.to_bytes())
                 && list_insert_at(&args[0], &args[1], None)
@@ -1432,7 +1437,7 @@ pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
                 if !refuse_locked(b.lock.get(), message.to_bytes()) {
                     let (n, error) = safe_tv::get_number_checked(&args[1]);
                     if !error {
-                        b.change().push(n as u8);
+                        b.push(n as u8);
                         appended = true;
                     }
                 }
@@ -1446,7 +1451,7 @@ pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
 }
 pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
     let message = c"insert() argument";
-    if args[0].kind == BLOB {
+    if args[0].kind() == BLOB {
         let mut inserted = false;
         with_blob(&args[0], |b| {
             if refuse_locked(b.lock.get(), message.to_bytes()) {
@@ -1454,7 +1459,7 @@ pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
             }
             let len = b.len();
             let before = match args.get(2) {
-                Some(arg2) if arg2.kind != UNKNOWN => {
+                Some(arg2) if arg2.kind() != UNKNOWN => {
                     let (pos, error) = safe_tv::get_number_checked(arg2);
                     if error {
                         return;
@@ -1476,20 +1481,20 @@ pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
                 emit_invalid_arg_val(&args[1]);
                 return;
             }
-            b.change().insert(before as usize, n as u8);
+            b.insert(before as usize, n as u8);
             inserted = true;
         });
         if inserted {
             copy_temporary(&args[0], ret);
         }
-    } else if args[0].kind != LIST {
+    } else if args[0].kind() != LIST {
         safe_tv::emit_string_error(c"E899: Argument of %s must be a List or Blob", c"insert()");
     } else {
         if refuse_locked(list_lock_val(&args[0]), message.to_bytes()) {
             return;
         }
         let before = match args.get(2) {
-            Some(arg2) if arg2.kind != UNKNOWN => {
+            Some(arg2) if arg2.kind() != UNKNOWN => {
                 let (b, error) = safe_tv::get_number_checked(arg2);
                 if error {
                     return;
@@ -1509,9 +1514,9 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
     if !ArgType::StringOrListOrBlob.check_slot(args, 0) {
         return;
     }
-    match args[0].kind {
+    match args[0].kind() {
         BLOB => {
-            with_blob(&args[0], |b| b.change().reverse());
+            with_blob(&args[0], |b| b.reverse());
             copy_temporary(&args[0], ret);
         }
         STRING => {
@@ -1576,12 +1581,12 @@ pub fn callback_duplicate(src: &Callback) -> Callback {
 /// Stores the callback in `tv` as a Funcref or Partial, or `v:null` for other kinds.
 /// The lock of `tv` is kept, as in C.
 pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {
-    let lock = tv.lock;
+    let lock = tv.lock();
     match callback_funcref(cb) {
         Some(funcref) => *tv = funcref,
         None => tv.put(Value::null()),
     }
-    tv.lock = lock;
+    tv.set_lock(lock);
 }
 
 /// What the editor shows for `cb`; the text for a Vim function has at most 99 bytes.
@@ -1617,7 +1622,7 @@ pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedD
     if let Some(new) = new {
         change.add_copy(b"new", new);
     }
-    if let Some(old) = old.filter(|old| old.kind != UNKNOWN) {
+    if let Some(old) = old.filter(|old| old.kind() != UNKNOWN) {
         change.add_copy(b"old", old);
     }
     change
@@ -1663,7 +1668,7 @@ pub fn tell_watchers(dict: &OwnedDict, key: &CStr, new: Option<&Value>, old: Opt
     notify_watchers(dict, key, &change);
 }
 fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
-    if args.get(2).is_some_and(|v| v.kind != UNKNOWN) {
+    if args.get(2).is_some_and(|v| v.kind() != UNKNOWN) {
         safe_tv::emit_string_error(c"E118: Too many arguments for function: %s", c"remove()");
         return;
     }
@@ -1686,20 +1691,20 @@ fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
         safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", key);
         return;
     };
-    let refusal = dict.look().item_at(at).and_then(DictItem::removal_refusal);
+    let refusal = dict.state_at(at).and_then(ItemState::removal_refusal);
     if let Some(refusal) = refusal {
         report(refusal, message.to_bytes());
         return;
     }
     let watched = dict.is_watched();
-    *ret = dict.change().take_at(at).unwrap_or_default();
+    *ret = dict.take_at(at).unwrap_or_default();
     if watched {
         tell_watchers(dict, key, None, Some(ret));
     }
 }
 pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
     let message = c"remove() argument";
-    match args[0].kind {
+    match args[0].kind() {
         DICT => tv_dict_remove_impl(args, ret, message),
         BLOB => crate::value::blob::blob_remove(args, ret, message),
         LIST => tv_list_remove_impl(args, ret, message),
@@ -1744,13 +1749,13 @@ fn collect_join_parts(list_val: &Value, sep_len: usize) -> (JoinParts, usize) {
     (parts, sum)
 }
 pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
-    if args[0].kind != LIST {
+    if args[0].kind() != LIST {
         safe_tv::emit_error(c"E714: List required");
         return;
     }
     let mut buf = [0u8; 65];
     let sep = match args.get(1) {
-        Some(arg1) if arg1.kind != UNKNOWN => safe_tv::get_string_buf(arg1, &mut buf),
+        Some(arg1) if arg1.kind() != UNKNOWN => safe_tv::get_string_buf(arg1, &mut buf),
         _ => Some(c" "),
     };
     ValueMut::from_value(ret).set_empty_string();
@@ -1784,26 +1789,22 @@ fn filter_map_one_str<const MODE: i32>(
     newtv: &mut Value,
     remove: &mut bool,
 ) -> bool {
-    e.with_val(|slot| {
-        clear_val(slot);
-        safe_tv::set_string_bytes(slot, cluster_bytes);
-    });
+    e.set_val(Value::string(Some(cluster_bytes)));
     filter_map_eval_body::<MODE>(e, expr, newtv, remove)
 }
 /// Releases what `value` owns. A number or the like, which most values here are, owns nothing and
 /// stays what it is: nobody reads the value again but for its kind.
 #[inline]
 fn release(value: &mut Value) {
-    if !matches!(value.kind, UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
+    if !matches!(value.kind(), UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
         clear_val(value);
     }
 }
 /// Evaluates `expr` for `v:key` and `v:val`. Only a function gets the two as arguments.
 #[inline]
 fn eval_with_vars(e: &mut KeyVal, expr: &mut Value, ret: &mut Value) -> bool {
-    if matches!(expr.kind, FUNC | PARTIAL) {
-        let key = e.with_key(|key| key.duplicate());
-        let value = e.with_val(|value| value.duplicate());
+    if matches!(expr.kind(), FUNC | PARTIAL) {
+        let (key, value) = (e.key(), e.val());
         let mut argv = [key, value, empty_value()];
         let done = eval_expr(expr, false, &mut argv, ret);
         argv.iter_mut().for_each(release);
@@ -1819,7 +1820,7 @@ fn filter_map_eval_body<const MODE: i32>(
     remove: &mut bool,
 ) -> bool {
     *newtv = empty_value();
-    let result = if MODE == 3 && expr.kind == STRING {
+    let result = if MODE == 3 && expr.kind() == STRING {
         crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(
             expr.as_text().unwrap_or_default(),
         );
@@ -1844,7 +1845,7 @@ fn filter_map_eval_body<const MODE: i32>(
             true
         }
     };
-    e.with_val(release);
+    e.release_val();
     result
 }
 #[inline(always)]
@@ -1872,13 +1873,11 @@ fn filter_map_list_mode<const MODE: i32>(
         let mut index = 0i32;
         let mut walk = ListWalk::new(list_val);
         while let Some(walk) = &mut walk
-            && let Some(lock) = walk.step_to_new(|value| {
-                e.with_val(|slot| value.clone_into(slot));
-                value.lock
-            })
+            && let Some((value, lock)) = walk.step_to_new_with_lock()
         {
+            e.set_val(value);
             if MODE == 1 && refuse_locked(lock, message.to_bytes()) {
-                e.with_val(release);
+                e.release_val();
                 break;
             }
             e.set_key_number(i64::from(index));
@@ -1891,7 +1890,7 @@ fn filter_map_list_mode<const MODE: i32>(
                 break;
             }
             if MODE == 1 {
-                newtv.lock = 0;
+                newtv.set_lock(0);
                 release(&mut walk.replace(newtv));
             } else if MODE == 2
                 && let Some(new_list) = &mut new_list
@@ -1934,48 +1933,22 @@ fn filter_map_dict_mode<const MODE: i32>(
     let Some(mut walk) = DictWalk::new_locked(dict_val) else {
         return;
     };
-    // `v:key` and `v:val` are in there too, and nobody may look at it when they change.
-    let is_vim = dict_val
-        .as_dict()
-        .is_some_and(evaluator::eval_host::is_vim_scope);
     loop {
-        let mut show = |name: &CStr, value: &Value| {
-            e.with_key(|slot| {
-                clear_val(slot);
-                safe_tv::set_string_bytes(slot, name.to_bytes());
-            });
-            e.with_val(|slot| value.clone_into(slot));
+        let Some((name, value, state)) = walk.step() else {
+            // The callback closed the window, tab or buffer that had these variables.
+            if walk.lost_items() {
+                crate::message::internal_error(c"tv_copy(UNKNOWN)");
+            }
+            break;
         };
-        let next = walk.step(|item| {
-            if MODE == 1
-                && let Some(refusal) = item.change_refusal()
-            {
-                return Err(refusal);
-            }
-            if is_vim {
-                return Ok(Some((
-                    item.name().to_owned(),
-                    evaluator::lvalue::OwnedValue::copy_of(&item.value),
-                )));
-            }
-            show(item.name(), &item.value);
-            Ok(None)
-        });
-        match next {
-            Some(Ok(None)) => {}
-            Some(Ok(Some((name, value)))) => show(&name, value.as_ref()),
-            Some(Err(refusal)) => {
-                report(refusal, message.to_bytes());
-                break;
-            }
-            None => {
-                // The callback closed the window, tab or buffer that had these variables.
-                if walk.lost_items() {
-                    crate::message::internal_error(c"tv_copy(UNKNOWN)");
-                }
-                break;
-            }
+        if MODE == 1
+            && let Some(refusal) = state.change_refusal()
+        {
+            report(refusal, message.to_bytes());
+            break;
         }
+        e.set_key(name);
+        e.set_val(value);
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
@@ -1985,7 +1958,7 @@ fn filter_map_dict_mode<const MODE: i32>(
             break;
         }
         if MODE == 1 {
-            newtv.lock = 0;
+            newtv.set_lock(0);
             release(&mut walk.replace(newtv));
         } else if MODE == 2
             && let Some(new_dict) = &mut new_dict
@@ -1994,7 +1967,7 @@ fn filter_map_dict_mode<const MODE: i32>(
                 break;
             }
         } else if MODE == 0 && remove {
-            match walk.current(DictItem::removal_refusal) {
+            match walk.state().map(ItemState::removal_refusal) {
                 Some(Some(refusal)) => {
                     report(refusal, message.to_bytes());
                     break;
@@ -2004,7 +1977,7 @@ fn filter_map_dict_mode<const MODE: i32>(
             }
         }
     }
-    e.with_key(release);
+    e.release_key();
 }
 #[inline]
 fn filter_map_blob_mode<const MODE: i32>(
@@ -2041,12 +2014,12 @@ fn filter_map_blob_mode<const MODE: i32>(
     };
     let (mut i, mut index) = (0i32, 0i32);
     while i < safe_tv::value_len(blob_val).unwrap_or(0) as i32 {
-        let Some(byte) = with_blob(blob_val, |b| b.look()[i as usize]) else {
+        let Some(byte) = blob_val.as_blob().and_then(|blob| blob.byte(i as usize)) else {
             break;
         };
         let val = i64::from(byte);
         e.set_key_number(i64::from(index));
-        e.with_val(|slot| slot.set_number(val));
+        e.set_val(val.into());
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
@@ -2064,19 +2037,10 @@ fn filter_map_blob_mode<const MODE: i32>(
             // The callback may have shortened the Blob: then the byte is gone already.
             if MODE != 0 {
                 if n != val {
-                    with_blob(dest, |d| {
-                        if let Some(byte) = d.change().get_mut(i as usize) {
-                            *byte = n as u8;
-                        }
-                    });
+                    with_blob(dest, |d| d.set_byte(i as usize, n as u8));
                 }
             } else if remove {
-                with_blob(blob_val, |b| {
-                    let mut bytes = b.change();
-                    if (i as usize) < bytes.len() {
-                        bytes.remove(i as usize);
-                    }
-                });
+                with_blob(blob_val, |b| b.remove(i as usize));
                 i -= 1;
             }
         }
@@ -2109,7 +2073,7 @@ fn filter_map_string_mode<const MODE: i32>(
             break;
         }
         if MODE == 1 || MODE == 2 {
-            if newtv.kind != STRING {
+            if newtv.kind() != STRING {
                 clear_val(&mut newtv);
                 safe_tv::emit_error(c"E928: String required");
                 break;
@@ -2133,7 +2097,7 @@ fn filter_map_dispatch<const MODE: i32>(
     let mut buf = [0u8; 65];
     let (container, rest) = args.split_at_mut(1);
     let expr = &mut rest[0];
-    match container[0].kind {
+    match container[0].kind() {
         DICT => filter_map_dict_mode::<MODE>(e, &container[0], message, expr, ret),
         BLOB => filter_map_blob_mode::<MODE>(e, &container[0], expr, message, ret),
         STRING => {
@@ -2147,17 +2111,17 @@ fn filter_map_dispatch<const MODE: i32>(
 /// `filter()` with mode 0, `map()` with 1, `mapnew()` with 2 and `foreach()` with 3.
 pub fn reovim_filter_map(args: &mut [Value], ret: &mut Value, mode: i32) {
     let (name, message) = filter_map_labels(mode);
-    if mode != 2 && args[0].kind != STRING {
+    if mode != 2 && args[0].kind() != STRING {
         copy_temporary(&args[0], ret);
     }
-    if !matches!(args[0].kind, BLOB | LIST | DICT | STRING) {
+    if !matches!(args[0].kind(), BLOB | LIST | DICT | STRING) {
         safe_tv::emit_string_error(
             c"E1250: Argument of %s must be a List, String, Dictionary or Blob",
             name,
         );
         return;
     }
-    if args.get(1).is_none_or(|v| v.kind == UNKNOWN) {
+    if args.get(1).is_none_or(|v| v.kind() == UNKNOWN) {
         return;
     }
     let mut frame = KeyVal::enter();
@@ -2189,7 +2153,8 @@ fn indexof_blob(e: &mut KeyVal, blob_val: &Value, start: i64, expr: &mut Value) 
     let before = reovim_base::editor_globals::called_emsg();
     while idx < safe_tv::value_len(blob_val).unwrap_or(0) {
         e.set_key_number(idx);
-        e.with_val(|slot| slot.set_number(i64::from(blob_val.blob_bytes()[idx as usize])));
+        let byte = blob_val.as_blob().and_then(|blob| blob.byte(idx as usize));
+        e.set_val(i64::from(byte.unwrap_or(0)).into());
         if indexof_eval_expr(e, expr) != 0 {
             return idx;
         }
@@ -2214,13 +2179,11 @@ fn indexof_list(e: &mut KeyVal, list_val: &Value, start: i64, expr: &mut Value) 
     };
     let mut idx = i64::from(start_idx);
     let before = reovim_base::editor_globals::called_emsg();
-    while walk
-        .step_to_new(|value| e.with_val(|slot| value.clone_into(slot)))
-        .is_some()
-    {
+    while let Some(value) = walk.step_to_new() {
+        e.set_val(value);
         e.set_key_number(idx);
         let found = indexof_eval_expr(e, expr) != 0;
-        e.with_val(release);
+        e.release_val();
         if found {
             return idx;
         }
@@ -2235,11 +2198,11 @@ pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
     if !ArgType::ListOrBlob.check_slot(args, 0)
         || !ArgType::StringOrFunc.check_slot(args, 1)
-        || (args.get(2).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
     {
         return;
     }
-    let empty_expr = match args[1].kind {
+    let empty_expr = match args[1].kind() {
         STRING | FUNC => safe_tv::is_empty(&args[1]),
         _ => false,
     };
@@ -2252,7 +2215,7 @@ pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
     let mut frame = KeyVal::enter();
     let (container, rest) = args.split_at_mut(1);
     let expr = &mut rest[0];
-    let found = if container[0].kind == BLOB {
+    let found = if container[0].kind() == BLOB {
         indexof_blob(&mut frame, &container[0], start, expr)
     } else {
         indexof_list(&mut frame, &container[0], start, expr)
@@ -2262,7 +2225,7 @@ pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
 fn reduce_blob(args: &mut [Value], ret: &mut Value) {
     let before = reovim_base::editor_globals::called_emsg();
     let mut index = 0;
-    if args.get(2).is_none_or(|v| v.kind == UNKNOWN) {
+    if args.get(2).is_none_or(|v| v.kind() == UNKNOWN) {
         let bytes = args[0].blob_bytes();
         if bytes.is_empty() {
             safe_tv::emit_string_error(
@@ -2284,7 +2247,7 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
     let (container, rest) = args.split_at_mut(1);
     let expr = &mut rest[0];
     while index < safe_tv::value_len(&container[0]).unwrap_or(0) as usize {
-        let Some(byte) = with_blob(&container[0], |blob| blob.look()[index]) else {
+        let Some(byte) = container[0].as_blob().and_then(|blob| blob.byte(index)) else {
             return;
         };
         let mut argv = [
@@ -2314,7 +2277,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
     let before = reovim_base::editor_globals::called_emsg();
     let (list_arg, rest) = args.split_at_mut(1);
     let list_val = &list_arg[0];
-    let skip = if rest.get(1).is_none_or(|v| v.kind == UNKNOWN) {
+    let skip = if rest.get(1).is_none_or(|v| v.kind() == UNKNOWN) {
         let Some(first_val) = list_val.as_list().and_then(|list| list.front()) else {
             safe_tv::emit_string_error(
                 c"E998: Reduce of an empty %s with no initial value",
@@ -2322,7 +2285,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
             );
             return;
         };
-        *ret = first_val.into_inner();
+        *ret = first_val;
         1usize
     } else {
         copy_temporary(&rest[1], ret);
@@ -2336,9 +2299,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
         // The lock does not keep `:let l[i:j] =` from adding values or `:let l[i] =` from
         // replacing one, so each value is found by its index and copied.
         let mut at = skip;
-        while let Some(value) =
-            safe_tv::list_ref(list_val).and_then(|list| list.look().get(at).map(Value::duplicate))
-        {
+        while let Some(value) = safe_tv::list_ref(list_val).and_then(|list| list.items.get(at)) {
             let mut argv = [core::mem::take(ret), value, empty_value()];
             let ok = eval_expr(expr, true, &mut argv, ret);
             clear_val(&mut argv[0]);
@@ -2351,7 +2312,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
     });
 }
 fn reduce_string(args: &mut [Value], ret: &mut Value) {
-    let has_initial = args.get(2).is_some_and(|v| v.kind != UNKNOWN);
+    let has_initial = args.get(2).is_some_and(|v| v.kind() != UNKNOWN);
     if has_initial && !safe_tv::check_string_arg(args, 2) {
         return;
     }
@@ -2390,12 +2351,12 @@ fn reduce_string(args: &mut [Value], ret: &mut Value) {
     }
 }
 pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
-    if !matches!(args[0].kind, STRING | LIST | BLOB) {
+    if !matches!(args[0].kind(), STRING | LIST | BLOB) {
         safe_tv::emit_error(c"E1098: String, List or Blob required");
         return;
     }
     let mut buf = [0u8; 65];
-    let missing_func = match args[1].kind {
+    let missing_func = match args[1].kind() {
         FUNC | STRING => safe_tv::is_empty(&args[1]),
         PARTIAL => args[1]
             .as_partial()
@@ -2406,7 +2367,7 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_error(c"E1132: Missing function argument");
         return;
     }
-    match args[0].kind {
+    match args[0].kind() {
         LIST => reduce_list(args, ret),
         STRING => reduce_string(args, ret),
         BLOB => reduce_blob(args, ret),

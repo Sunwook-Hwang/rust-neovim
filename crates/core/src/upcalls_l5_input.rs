@@ -9,7 +9,7 @@ use crate::event::multiqueue::Queue;
 
 /// What a register holds for `get_reg_contents`: owned text (null when absent) or a list.
 pub enum RegisterContents {
-    Text(Option<reovim_base::c_memory::ValueText>),
+    Text(Option<reovim_base::heap_text::HeapText>),
     List(Option<crate::value::shared::OwnedList>),
 }
 #[allow(clashing_extern_declarations, dead_code)]

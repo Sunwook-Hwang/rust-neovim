@@ -254,7 +254,7 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
 }
 fn expr_core(e: &ExCommand<'_>, tv: &mut Value) -> i32 {
     let (s, win) = command::allocated_stack(e.cmdidx);
-    if !is_valid_expr_value(tv.kind, tv.as_text().is_some()) {
+    if !is_valid_expr_value(tv.kind(), tv.as_text().is_some()) {
         intake_error(3);
         return 0;
     }

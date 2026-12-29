@@ -6,7 +6,7 @@
 use super::*;
 use crate::value::expression::evaluator::{self, retired::hosts};
 use crate::value::{
-    OwnedPayload, ScalarSnapshot, ValueMut, ValueRef, ValueView,
+    ScalarSnapshot, ValueMut, ValueRef, ValueView,
     list_items::{Items, ListItems, Values},
 };
 use core::ffi::CStr;
@@ -142,7 +142,7 @@ pub(crate) fn get_float(v: &Value) -> f64 {
             0.0
         }
         _ => {
-            if let Some(error) = crate::value::float_conversion_error(v.kind) {
+            if let Some(error) = crate::value::float_conversion_error(v.kind()) {
                 emit_error(error);
             }
             0.0
@@ -190,18 +190,13 @@ pub(crate) fn set_string_bytes(ret: &mut Value, bytes: &[u8]) {
     ValueMut::from_value(ret).set_bytes(bytes);
 }
 
-/// Appends `tail` to the string `a` owns, growing its allocation in place. False, with `a` as it
-/// was, when `a` holds no string.
+/// Appends `tail` to the string of `a`, in place when only that has it. False, with `a` as it was, when `a`
+/// holds no string.
 pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
-    if a.kind != STRING {
-        return false;
-    }
-    let OwnedPayload::Text(Some(text)) = a.take_owned() else {
+    let Value::Text(_, Some(text)) = a else {
         return false;
     };
-    let mut text = CArray::from(text);
-    text.append_text(&[tail.to_bytes()]);
-    a.put(text.into_text().into());
+    text.append(tail.to_bytes());
     true
 }
 
@@ -251,7 +246,7 @@ pub(crate) const fn list_index_err_fmt() -> &'static CStr {
 /// Returns `true` when `v` does not match `expected_kind` or holds a null container pointer.
 #[inline]
 pub(crate) fn is_null_container(v: &Value, expected_kind: i32) -> bool {
-    v.kind != expected_kind
+    v.kind() != expected_kind
         || v.scalar_snapshot() == Some(ScalarSnapshot::NullContainer(expected_kind))
 }
 
@@ -268,7 +263,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
             true
         }
         Some(ScalarSnapshot::NullContainer(_)) => true,
-        None => match v.kind {
+        None => match v.kind() {
             STRING => TypvalRef::from_ref(v)
                 .as_nonnull_str_bytes()
                 .is_none_or(<[u8]>::is_empty),
@@ -285,7 +280,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
 /// Safe Vimscript `len(v)` length query; returns `None` for invalid types (caller emits E701).
 #[inline]
 pub(crate) fn value_len(v: &Value) -> Option<i64> {
-    match v.kind {
+    match v.kind() {
         NUMBER | STRING => {
             let mut buf = [0u8; 65];
             let s = get_string_buf(v, &mut buf).unwrap_or(c"");
@@ -313,7 +308,7 @@ pub(crate) fn is_non_zero(v: &Value) -> bool {
 /// Safe Vimscript `tv_check_num(v)` check (emits diagnostic on invalid type).
 #[inline]
 pub(crate) fn check_num(v: &Value) -> bool {
-    let msg = match v.kind {
+    let msg = match v.kind() {
         NUMBER | BOOL | SPECIAL | STRING => return true,
         UNKNOWN => c"E685: using an invalid value as a Number",
         FUNC | PARTIAL => c"E703: Using a Funcref as a Number",
@@ -330,7 +325,7 @@ pub(crate) fn check_num(v: &Value) -> bool {
 /// Safe Vimscript `tv_check_str(v)` check (emits diagnostic on invalid type).
 #[inline]
 pub(crate) fn check_str(v: &Value) -> bool {
-    let msg = match v.kind {
+    let msg = match v.kind() {
         NUMBER | FLOAT | BOOL | SPECIAL | STRING => return true,
         UNKNOWN => c"E908: Using an invalid value as a String",
         FUNC | PARTIAL => c"E729: Using a Funcref as a String",
@@ -361,7 +356,7 @@ pub(crate) fn deep_copy_into(src: &Value, dst: &mut Value, ref_copy: bool, use_c
         0
     };
     let copy = crate::value::copy::Copying::new(None, ref_copy, id).value(src);
-    *dst = copy.unwrap_or(Value::empty(src.kind));
+    *dst = copy.unwrap_or(Value::empty(src.kind()));
 }
 
 /// Safe wrapper over `char2bytes_slice` returning the encoded UTF-8 byte slice.
@@ -405,7 +400,7 @@ pub(crate) fn dict_has_key(dict_val: &Value, key_val: &Value) -> bool {
 /// Converts a `LIST` of integer codepoints into an owned UTF-8 `Vec<u8>`.
 #[inline]
 pub(crate) fn list_codepoints_to_bytes(list_val: &Value) -> Option<Vec<u8>> {
-    if list_val.kind != LIST {
+    if list_val.kind() != LIST {
         return None;
     }
     let Some(l) = list_ref(list_val) else {
@@ -556,38 +551,41 @@ impl KeyVal {
         }
     }
 
-    /// Runs `f`, which runs no script code, on `v:key`.
-    #[inline(always)]
-    pub(crate) fn with_key<R>(&mut self, f: impl FnOnce(&mut Value) -> R) -> R {
-        self.with(self.key, hosts::VV_KEY, f)
+    #[inline]
+    pub(crate) fn set_key(&mut self, key: Value) {
+        drop(self.vim.put_at(self.key, key));
     }
 
-    /// Runs `f`, which runs no script code, on `v:val`.
-    #[inline(always)]
-    pub(crate) fn with_val<R>(&mut self, f: impl FnOnce(&mut Value) -> R) -> R {
-        self.with(self.val, hosts::VV_VAL, f)
-    }
-
-    #[inline(always)]
-    fn with<R>(&mut self, at: usize, index: i32, f: impl FnOnce(&mut Value) -> R) -> R {
-        let mut items = self.vim.change();
-        if let Some(item) = items.item_at_mut(at) {
-            return f(&mut item.value);
-        }
-        drop(items);
-        Self::with_parked(index, f)
-    }
-
-    /// [`Self::with`] for a variable that `v:` does not have.
-    #[cold]
-    #[inline(never)]
-    fn with_parked<R>(index: i32, f: impl FnOnce(&mut Value) -> R) -> R {
-        evaluator::vars::with_vim_value_mut(index, f).expect("a known index")
+    #[inline]
+    pub(crate) fn set_val(&mut self, val: Value) {
+        drop(self.vim.put_at(self.val, val));
     }
 
     #[inline]
     pub(crate) fn set_key_number(&mut self, number: i64) {
-        self.with_key(|slot| slot.set_number(number));
+        self.set_key(number.into());
+    }
+
+    #[inline]
+    pub(crate) fn key(&self) -> Value {
+        self.vim.value_at(self.key).unwrap_or_default()
+    }
+
+    #[inline]
+    pub(crate) fn val(&self) -> Value {
+        self.vim.value_at(self.val).unwrap_or_default()
+    }
+
+    /// Releases the value of `v:key`, which keeps its type.
+    #[inline]
+    pub(crate) fn release_key(&mut self) {
+        drop(self.vim.take_value_at(self.key));
+    }
+
+    /// As [`Self::release_key`], for `v:val`.
+    #[inline]
+    pub(crate) fn release_val(&mut self) {
+        drop(self.vim.take_value_at(self.val));
     }
 }
 
@@ -644,15 +642,14 @@ pub(crate) fn list_values(v: &Value) -> Rc<Values> {
     v.list_values()
 }
 
-/// Reads the values of a list from item `idx` on; `read` runs no script and shows no message. `None` when
-/// a list with items has no such item.
+/// Reads the values that a list has now from item `idx` on. `None` when a list with items has no such item.
 #[inline]
 pub(crate) fn list_values_from<R>(
     v: &Value,
     idx: i32,
     read: impl FnOnce(Items<'_>) -> R,
 ) -> Option<R> {
-    let values = list_ref(v).map(|list| list.look());
+    let values = list_ref(v).map(|list| list.read());
     let Some(values) = values.filter(|values| !values.is_empty()) else {
         return Some(read(Items::default()));
     };

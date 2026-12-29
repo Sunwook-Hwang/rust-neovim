@@ -5,7 +5,6 @@ use super::*;
 use crate::search::patterns::SearchArgs;
 use std::ffi::CString;
 
-const UNKNOWN_VALUE: Value = Value::unknown();
 const NOMOVE: i32 = 1;
 const REPEAT: i32 = 2;
 const COUNT: i32 = 4;
@@ -415,7 +414,8 @@ fn reovim_search_common(
 ) -> i32 {
     let _wrapscan = reovim_base::option_values::WRAPSCAN.restore_on_drop();
     let pattern = safe_tv::get_string(&args[0]);
-    let arg1 = args.get(1).unwrap_or(&UNKNOWN_VALUE);
+    let missing = Value::unknown();
+    let arg1 = args.get(1).unwrap_or(&missing);
     let direction = remaining_builtins::reovim_remaining_search_flags(arg1, Some(output_flags));
     if direction == 0 {
         return 0;
@@ -672,7 +672,8 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
         return 0;
     };
     let mut flags = 0;
-    let arg3 = args.get(3).unwrap_or(&UNKNOWN_VALUE);
+    let missing = Value::unknown();
+    let arg3 = args.get(3).unwrap_or(&missing);
     let direction = remaining_builtins::reovim_remaining_search_flags(arg3, Some(&mut flags));
     if direction == 0 {
         return 0;
@@ -764,11 +765,10 @@ mod tests {
     use super::{
         AsciiPairScanConfig, AsciiPairScanState, COLUMN, COUNT, END, KEEP, LineScanOutcome, MARK,
         NOMOVE, NUMBER, REPEAT, SEARCH_COLUMN, SEARCH_END, SEARCH_START, START, STRING, SUBPAT,
-        TypvalRef, UNKNOWN_VALUE, Value, ValueView, build_pair_patterns, invalid_pair_flags,
-        invalid_search_flags, is_multibyte_cluster_at, scan_line_ascii_pair,
-        search_options_from_flags, skip_is_trivially_false, skip_is_valid_expr,
+        TypvalRef, Value, build_pair_patterns, invalid_pair_flags, invalid_search_flags,
+        is_multibyte_cluster_at, scan_line_ascii_pair, search_options_from_flags,
+        skip_is_trivially_false, skip_is_valid_expr,
     };
-    use core::ptr;
 
     #[test]
     fn build_pair_patterns_formats_empty_and_non_empty_middle() {
@@ -838,7 +838,7 @@ mod tests {
         let empty_str = Value::empty(crate::value::STRING);
         let empty_nonnull = Value::from(c"");
         let valid_expr = Value::from(c"1");
-        assert!(!skip_is_valid_expr(&UNKNOWN_VALUE));
+        assert!(!skip_is_valid_expr(&Value::unknown()));
         assert!(!skip_is_valid_expr(&empty_str));
         assert!(!skip_is_valid_expr(&empty_nonnull));
         assert!(skip_is_valid_expr(&zero_num));

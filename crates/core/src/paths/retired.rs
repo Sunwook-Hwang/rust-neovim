@@ -101,7 +101,7 @@ pub extern "C" fn entry_concat_fnames(f1: CStrArg<'_>, f2: CStrArg<'_>, sep: boo
         PLATFORM,
         PATHSEP_CHAR as u8,
     );
-    crate::value::duplicate_bytes(&joined)
+    reovim_base::c_memory::text(&joined)
 }
 
 /// Takes `f1` over and gives back a text that the caller frees.
@@ -123,17 +123,17 @@ pub extern "C" fn entry_full_name_save(fname: Option<CStrArg<'_>>, force: bool) 
         return core::ptr::null_mut();
     };
     let full = native::full_name_text(fname.text(), force);
-    crate::value::duplicate_bytes(full.to_bytes())
+    reovim_base::c_memory::text(full.to_bytes())
 }
 
 #[unsafe(export_name = "save_abs_path")]
 pub extern "C" fn entry_save_abs_path(name: CStrArg<'_>) -> *mut u8 {
     let cstr = name.text();
     if is_absolute_bytes(cstr.to_bytes(), PLATFORM) {
-        crate::value::duplicate_bytes(cstr.to_bytes())
+        reovim_base::c_memory::text(cstr.to_bytes())
     } else {
         let full = native::full_name_text(cstr, true);
-        crate::value::duplicate_bytes(full.to_bytes())
+        reovim_base::c_memory::text(full.to_bytes())
     }
 }
 /// Whether `text` has a character that asks for the files that match.
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn entry_vim_full_name(
 
 #[unsafe(export_name = "fix_fname")]
 pub extern "C" fn entry_fix_fname(fname: CStrArg<'_>) -> *mut u8 {
-    crate::value::duplicate_bytes(native::fix_name_text(fname.text()).to_bytes())
+    reovim_base::c_memory::text(native::fix_name_text(fname.text()).to_bytes())
 }
 
 #[unsafe(export_name = "path_fix_case")]

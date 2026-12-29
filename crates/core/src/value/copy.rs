@@ -1,6 +1,6 @@
 //! Copies of lists, dictionaries and what they hold.
 use super::shared::{OwnedDict, OwnedList};
-use super::{OwnedValue, Value, ValueView};
+use super::{Value, ValueView};
 use reovim_base::conversion::Conversion;
 use reovim_base::editor_globals::got_int;
 
@@ -37,11 +37,11 @@ impl<'a> Copying<'a> {
     /// The copy of what [`below`] gave. When the containers inside are copied too, one that lies in
     /// another has one reference more than script code gave it.
     #[inline]
-    fn item(&mut self, value: OwnedValue) -> Option<Value> {
+    fn item(&mut self, value: Value) -> Option<Value> {
         if self.deep {
             self.copy(&value, 1)
         } else {
-            Some(value.into_inner())
+            Some(value)
         }
     }
 
@@ -87,7 +87,7 @@ impl<'a> Copying<'a> {
             .zip(value.as_text())
             .and_then(|(conversion, text)| conversion.convert(text.to_bytes()));
         converted.map_or_else(
-            || value.duplicate(),
+            || value.counted(),
             |text| crate::value::Value::string(Some(&text)),
         )
     }
@@ -114,7 +114,7 @@ impl<'a> Copying<'a> {
         if !self.deep {
             // Nothing runs in between that could notice a CTRL-C.
             if !got_int() {
-                copy.items.change().extend_copies(source.look().iter());
+                copy.items.extend_copies(source.look().iter());
             }
             return Some(copy);
         }
@@ -131,7 +131,7 @@ impl<'a> Copying<'a> {
                     at += 1;
                     match next {
                         Some(value) if self.is_plain(value) => _ = to.push(self.plain(value)),
-                        next => break next.map(|value| OwnedValue(value.duplicate())),
+                        next => break next.map(Value::counted),
                     }
                 }
             };
@@ -157,7 +157,7 @@ impl<'a> Copying<'a> {
                 copy.copy_blob_from(blob);
                 copy
             }
-            _ => value.duplicate(),
+            _ => value.counted(),
         }
     }
 
@@ -197,11 +197,7 @@ impl<'a> Copying<'a> {
                     if self.conversion.is_none() && is_plain {
                         copy.insert_hashed(name, hash, self.plain(&item.value));
                     } else {
-                        break Some((
-                            item.name().to_owned(),
-                            hash,
-                            OwnedValue(item.value.duplicate()),
-                        ));
+                        break Some((item.name().to_owned(), hash, item.value.counted()));
                     }
                 }
             };

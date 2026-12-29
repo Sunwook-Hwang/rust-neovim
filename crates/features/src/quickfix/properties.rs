@@ -1,5 +1,5 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
-use super::{Entry, HeldValue, List, Stack, StackKind, control, input::Source, retired, stacks};
+use super::{Entry, List, Stack, StackKind, control, input::Source, retired, stacks};
 use crate::safe_facade::{DictRef, TypvalRef};
 use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List as Values, window};
@@ -87,7 +87,7 @@ fn entry(ent: &Entry, list: &Values) {
         && d.add_text(b"pattern", Some(ent.pattern.as_deref().unwrap_or(c"")))
         && d.add_text(b"text", Some(&ent.text))
         && d.add_bytes(b"type", &[ent.kind as u8])
-        && (ent.user.kind == 0 || d.add_copy(b"user_data", &ent.user))
+        && (ent.user.kind() == 0 || d.add_copy(b"user_data", &ent.user))
         && d.add_number(b"valid", i64::from(ent.valid));
     if !complete {
         std::process::abort();
@@ -293,9 +293,7 @@ fn write_callback(l: &mut List, out: &Dict) -> i32 {
     if l.callback.is_none() {
         return i32::from(out.add_bytes(b"quickfixtextfunc", b""));
     }
-    let callback = HeldValue::owning(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(
-        &l.callback,
-    ));
+    let callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(&l.callback);
     i32::from(out.add_copy(b"quickfixtextfunc", &callback))
 }
 

@@ -1,5 +1,5 @@
 //! For-loop state owns its container and advances list watches before assignment.
-use super::lvalue::OwnedValue;
+use super::Value;
 use super::vars::{LetMode, TargetCount};
 use super::*;
 use crate::value::list_walk::ListWalk;
@@ -75,7 +75,7 @@ pub(crate) fn reovim_iteration_eval(
     let tv_ref = TypvalRef::from_ref(&tv_val);
     match tv_ref.kind() {
         TypvalKind::List => {
-            fi.walk = ListWalk::new(OwnedValue::take(&mut tv_val).as_ref());
+            fi.walk = ListWalk::new(&core::mem::take(&mut tv_val));
         }
         TypvalKind::Blob => {
             fi.blob = tv_val.blob_bytes().to_vec();
@@ -101,32 +101,32 @@ pub(crate) fn reovim_iteration_eval(
 impl LoopItems for ForInfo {
     fn assign_next(&mut self, arg: LineText<'_>) -> bool {
         let mut value = if let Some(walk) = &mut self.walk {
-            let Some(value) = walk.step(OwnedValue::copy_of) else {
+            let Some(value) = walk.step() else {
                 return false;
             };
             value
         } else {
-            let mut value = OwnedValue::empty();
+            let mut value = Value::unknown();
             if let Some(text) = &self.string {
                 let Some(character) = next_character(&text[self.byte_index..]) else {
                     return false;
                 };
                 self.byte_index += character.len();
-                *value.as_mut() = Value::string(Some(character));
+                *&mut value = Value::string(Some(character));
             } else {
                 let index = self.blob_index as usize;
                 let Some(&byte) = self.blob.get(index) else {
                     return false;
                 };
                 self.blob_index += 1;
-                ValueMut::from_value(value.as_mut()).set_number(i64::from(byte));
+                ValueMut::from_value(&mut value).set_number(i64::from(byte));
             }
             value
         };
         let mode = &LetMode::PLAIN;
         vars::let_vars(
             arg,
-            value.as_mut(),
+            &mut value,
             self.walk.as_ref(),
             false,
             self.targets,

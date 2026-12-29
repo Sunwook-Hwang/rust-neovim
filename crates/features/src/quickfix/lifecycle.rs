@@ -129,7 +129,7 @@ fn mark_stack_roots(s: &Stack, id: i32) -> bool {
     };
     let all = s.capacity.get();
     s.any_list(all, |l| {
-        l.context.as_deref_mut().is_some_and(mark)
+        l.context.as_mut().is_some_and(mark)
             || crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_mark(&l.callback, id)
     }) || s.any_list(all, |l| {
         l.has_user

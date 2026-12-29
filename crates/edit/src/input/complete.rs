@@ -2505,7 +2505,7 @@ const LIST: i32 = 4;
 fn ins_compl_add_dict(dref: &Dict) {
     compl_state(|s| s.refresh_always.set(false));
     if let Some(refresh) = dref.find_value(b"refresh")
-        && refresh.kind == 2
+        && refresh.kind() == 2
         && refresh.as_text() == Some(c"always")
     {
         compl_state(|s| s.refresh_always.set(true));

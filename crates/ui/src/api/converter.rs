@@ -235,7 +235,7 @@ fn primitive_object(tv: &Value) -> Option<Object> {
 }
 #[inline]
 fn direct_leaf(tv: &Value) -> bool {
-    matches!(tv.kind, 2 | 10) || primitive_object(tv).is_some()
+    matches!(tv.kind(), 2 | 10) || primitive_object(tv).is_some()
 }
 fn leaf_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     if let Some(o) = primitive_object(tv) {
@@ -341,7 +341,7 @@ fn container_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
 
 /// A funcref to the function called `name`, which has the reference that the function began with.
 fn funcref(name: &CStr) -> Value {
-    crate::value::function::FunctionName::from_heap(name.into()).into()
+    crate::value::function::FunctionName::counted(name.into()).into()
 }
 
 pub fn script_arg(tv: &mut Value) -> crate::script::Object {

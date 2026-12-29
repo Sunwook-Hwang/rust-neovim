@@ -618,7 +618,7 @@ pub fn digraph_get(args: &mut [Value], ret: &mut Value) {
         argument_error_bytes(c"E1214: Digraph must be just two characters: %s", bytes);
         return;
     };
-    ret.set_owned_string(Some(reovim_base::c_memory::ValueText::copy_of(
+    ret.set_owned_string(Some(reovim_base::heap_text::HeapText::copy_of(
         &buffer[..out_len],
     )));
 }
@@ -639,7 +639,7 @@ pub fn digraph_set(args: &mut [Value], ret: &mut Value) {
 /// `digraph_setlist({digraphlist})`
 pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
     ret.put(crate::value::Value::boolean(false));
-    let Some(list) = args.first().filter(|list| list.kind == 4) else {
+    let Some(list) = args.first().filter(|list| list.kind() == 4) else {
         error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
         return;
     };

@@ -142,7 +142,7 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand<'_>) {
                 let bytes = ValueRef::from_value(&ret).str_bytes(&mut buffer);
                 out.extend_from_slice(bytes.unwrap_or(b""));
             } else {
-                out.extend_from_slice(&if ret.kind == STRING {
+                out.extend_from_slice(&if ret.kind() == STRING {
                     encode::echo(&ret)
                 } else {
                     encode::string(&ret)

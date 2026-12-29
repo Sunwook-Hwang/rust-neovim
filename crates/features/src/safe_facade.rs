@@ -77,7 +77,7 @@ impl<'a> TypvalRef<'a> {
     /// Returns the typed discriminant (`TypvalKind::Unknown` for unrecognized tags).
     #[inline]
     pub fn kind(&self) -> TypvalKind {
-        match TypvalKind::from_raw(self.0.kind) {
+        match TypvalKind::from_raw(self.0.kind()) {
             Some(k) => k,
             None => TypvalKind::Unknown,
         }
@@ -86,20 +86,20 @@ impl<'a> TypvalRef<'a> {
     /// Returns the lock level (`VAR_LOCKED` / `VAR_FIXED`).
     #[inline]
     pub const fn lock(&self) -> i32 {
-        self.0.lock
+        self.0.lock()
     }
 
     /// Returns `true` when the value is `VAR_UNKNOWN`.
     #[inline]
     pub fn is_unknown(&self) -> bool {
-        self.0.kind == UNKNOWN
+        self.0.kind() == UNKNOWN
     }
 
     /// Returns `true` for container/callable/special values that may hold GC references
     /// (everything other than `NUMBER`, `STRING`, and `FLOAT`).
     #[inline]
     pub fn is_complex(&self) -> bool {
-        !matches!(self.0.kind, NUMBER | STRING | FLOAT)
+        !matches!(self.0.kind(), NUMBER | STRING | FLOAT)
     }
 
     /// Extracts the `i64` payload when `kind == NUMBER`.
@@ -119,7 +119,7 @@ impl<'a> TypvalRef<'a> {
     /// another tag or a NULL pointer).
     #[inline]
     fn string_member(&self, kind: i32) -> Option<&'a CStr> {
-        if self.0.kind == kind {
+        if self.0.kind() == kind {
             self.0.as_text()
         } else {
             None
@@ -135,7 +135,7 @@ impl<'a> TypvalRef<'a> {
     /// Returns the byte slice of a `STRING` value, treating Vim's NULL empty string as `b""`.
     #[inline]
     pub fn as_str_bytes(&self) -> Option<&'a [u8]> {
-        if self.0.kind != STRING {
+        if self.0.kind() != STRING {
             return None;
         }
         Some(self.as_nonnull_str_bytes().unwrap_or(b""))
@@ -221,7 +221,7 @@ impl<'a> TypvalMut<'a> {
     #[inline]
     pub fn set_number(&mut self, n: i64) {
         self.0.set_number(n);
-        self.0.lock = 0;
+        self.0.set_lock(0);
     }
 
     /// Releases any heap payload owned by this `Value` and resets it to `UNKNOWN`.
@@ -332,8 +332,6 @@ impl ListRef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::ValueView;
-    use core::ptr;
 
     #[test]
     fn typval_kind_roundtrip_and_unknown() {
@@ -390,7 +388,7 @@ mod tests {
 
     #[test]
     fn list_ref_iterates_the_values() {
-        let mut list = crate::value::shared::OwnedList::new();
+        let list = crate::value::shared::OwnedList::new();
         list.append_number(10);
         list.append_number(20);
         let lref = ListRef::from_ref(&list);

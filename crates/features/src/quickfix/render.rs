@@ -1,5 +1,5 @@
 //! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
-use super::{Entry, HeldValue, ListHandle, retired};
+use super::{Entry, ListHandle, retired};
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback};
 use core::ffi::CStr;
@@ -279,7 +279,7 @@ pub(super) fn reovim_qf_render_callback(
     d.add_number(b"id", i64::from(id));
     d.add_number(b"start_idx", i64::from(first));
     d.add_number(b"end_idx", i64::from(last));
-    let mut ret = HeldValue::default();
+    let mut ret = crate::value::Value::default();
     let _lock = reovim_base::live_state::TextLock::enter();
     let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
         &held,

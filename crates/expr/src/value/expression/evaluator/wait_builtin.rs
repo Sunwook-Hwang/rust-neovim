@@ -28,7 +28,7 @@ pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
     };
     let (interval_kind, interval_val) = match args.get(2) {
         Some(arg2) => (
-            arg2.kind,
+            arg2.kind(),
             TypvalRef::from_ref(arg2).as_number().unwrap_or(0),
         ),
         None => (UNKNOWN, 0),

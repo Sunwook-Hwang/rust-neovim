@@ -2,86 +2,49 @@
 use super::retired::hosts;
 use super::scope::VarScope;
 use super::*;
-use crate::value::ValueView;
 use crate::value::expression::Partial;
+use crate::value::links::{Link, Links};
 use crate::value::window::scope_vars;
 use core::cell::Cell;
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveRef, WindowRef, buf, win};
 
-/// The containers that were marked and whose values are still to be looked at.
-struct Marking {
-    id: i32,
-    dicts: Vec<OwnedDict>,
-    lists: Vec<OwnedList>,
-}
+/// Follows what the containers lead to.
+struct Marking(Links);
 
 impl Marking {
     const fn new(id: i32) -> Self {
-        Self {
-            id,
-            dicts: Vec::new(),
-            lists: Vec::new(),
-        }
+        Self(Links::new(id))
     }
 
-    /// Marks the container in `value`, which is new then.
-    fn value(&mut self, value: &Value) {
-        match value.kind {
-            DICT => {
-                if let Some(dict) = value.as_dict() {
-                    self.dict(dict);
-                }
+    fn function(&mut self, function: &Value) {
+        match function {
+            Value::Func(_, Some(name)) => {
+                userfunc::set_ref_in_named_func(name.as_cstr(), self.0.id())
             }
-            LIST => {
-                if let Some(list) = value.as_list()
-                    && self.is_new(&list.copy_id)
-                {
-                    self.lists.push(list.clone());
-                }
-            }
-            FUNC => {
-                if let Some(name) = value.as_text() {
-                    userfunc::set_ref_in_named_func(name, self.id);
-                }
-            }
-            PARTIAL => {
-                if let Some(partial) = value.as_partial() {
-                    self.partial(partial);
-                }
-            }
+            Value::Partial(_, Some(partial)) => self.partial(partial),
             _ => {}
         }
     }
 
-    fn is_new(&self, copy_id: &Cell<i32>) -> bool {
-        copy_id.replace(self.id) != self.id
-    }
-
-    fn dict(&mut self, dict: &OwnedDict) {
-        if self.is_new(&dict.copy_id) {
-            self.dicts.push(dict.clone());
-        }
-    }
-
     fn partial(&mut self, partial: &Partial) {
-        if !self.is_new(&partial.copy_id) {
+        if !self.0.is_new(&partial.copy_id) {
             return;
         }
         match &partial.function {
             PartialFunction::Named(name) => {
-                userfunc::set_ref_in_named_func(name.as_cstr(), self.id);
+                userfunc::set_ref_in_named_func(name.as_cstr(), self.0.id());
             }
             PartialFunction::Bound(function) => {
-                userfunc::set_ref_in_func_scoped(function, self.id);
+                userfunc::set_ref_in_func_scoped(function, self.0.id());
             }
         }
         if let Some(dict) = &partial.dict {
-            self.dict(dict);
+            self.0.dict(dict);
         }
         for arg in &partial.args {
-            self.value(arg);
+            self.0.value(arg);
         }
     }
 
@@ -94,12 +57,6 @@ impl Marking {
         }
     }
 
-    fn items(&mut self, dict: &Dict) {
-        for (item, _) in dict.look().items() {
-            self.value(&item.value);
-        }
-    }
-
     fn watchers(&mut self, dict: &Dict) {
         for watcher in dict.watchers().iter() {
             self.callback(&watcher.callback);
@@ -108,16 +65,11 @@ impl Marking {
 
     /// Looks at the values of what was marked, until nothing new turns up.
     fn finish(mut self) {
-        loop {
-            if let Some(dict) = self.dicts.pop() {
-                self.items(&dict);
-                self.watchers(&dict);
-            } else if let Some(list) = self.lists.pop() {
-                for value in list.look().iter() {
-                    self.value(value);
-                }
-            } else {
-                return;
+        while let Some(link) = self.0.next() {
+            match link {
+                Link::Function(function) => self.function(&function),
+                Link::Dict(dict) => self.watchers(&dict),
+                Link::List => {}
             }
         }
     }
@@ -126,7 +78,7 @@ impl Marking {
 /// Marks what `value` leads to with `id`.
 pub(crate) fn mark(value: &Value, id: i32) {
     let mut marking = Marking::new(id);
-    marking.value(value);
+    marking.0.value(value);
     marking.finish();
 }
 
@@ -134,7 +86,7 @@ pub(crate) fn mark(value: &Value, id: i32) {
 /// nvim forgets the watchers: what only they led to is gone at the next change of the scope.
 fn mark_scope_items(dict: &Dict, id: i32) {
     let mut marking = Marking::new(id);
-    marking.items(dict);
+    marking.0.items_of(dict);
     marking.watchers(dict);
     marking.finish();
 }
@@ -229,17 +181,17 @@ pub fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
 /// Whether the List or Dict in `value` is in itself, at any depth.
 pub fn contains_itself(value: &Value) -> bool {
     let id = next_copy_id();
-    match value.kind {
+    match value.kind() {
         DICT => value.as_dict().is_some_and(|dict| {
             let mut marking = Marking::new(id);
-            marking.items(dict);
+            marking.0.items_of(dict);
             marking.finish();
             dict.copy_id.get() == id
         }),
         LIST => value.as_list().is_some_and(|list| {
-            for value in list.look().iter() {
-                mark(value, id);
-            }
+            let mut marking = Marking::new(id);
+            marking.0.values_of(list);
+            marking.finish();
             list.copy_id.get() == id
         }),
         _ => false,
@@ -265,7 +217,7 @@ mod tests {
         for callback in [Callback::None, Callback::Func(FuncName::new(c"F"))] {
             let mut marking = Marking::new(4);
             marking.callback(&callback);
-            assert!(marking.dicts.is_empty() && marking.lists.is_empty());
+            assert!(marking.0.next().is_none());
         }
     }
 
@@ -281,8 +233,8 @@ mod tests {
             Value::empty(crate::value::PARTIAL),
         ] {
             let mut marking = Marking::new(4);
-            marking.value(&tv);
-            assert!(marking.dicts.is_empty() && marking.lists.is_empty());
+            marking.0.value(&tv);
+            assert!(marking.0.next().is_none());
         }
     }
 }

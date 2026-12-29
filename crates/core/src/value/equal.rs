@@ -109,8 +109,8 @@ pub fn functions_equal(a: &Value, b: &Value, ic: bool) -> bool {
 impl Value {
     /// `tv_equal()`: whether the values are of one kind and equal; `ic` ignores case in texts.
     pub fn equals(&self, other: &Self, ic: bool) -> bool {
-        let callable = |value: &Self| matches!(value.kind, FUNC | PARTIAL);
-        if self.kind != other.kind && !(callable(self) && callable(other)) {
+        let callable = |value: &Self| matches!(value.kind(), FUNC | PARTIAL);
+        if self.kind() != other.kind() && !(callable(self) && callable(other)) {
             return false;
         }
         let depth = DEPTH.load(Ordering::Relaxed);

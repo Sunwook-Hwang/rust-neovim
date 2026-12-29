@@ -11,7 +11,7 @@ pub fn f_rpcstart(args: &mut [Value], ret: &mut Value) {
     if retired::check_secure() {
         return;
     }
-    if args[0].kind != STRING || args.get(1).is_some_and(|words| words.kind != LIST) {
+    if args[0].kind() != STRING || args.get(1).is_some_and(|words| words.kind() != LIST) {
         crate::message::emsg_cstr(reovim_base::errors::E_INVARG);
         return;
     }
@@ -19,7 +19,7 @@ pub fn f_rpcstart(args: &mut [Value], ret: &mut Value) {
         .get(1)
         .map(|words| words.list_values())
         .unwrap_or_default();
-    if let Some(index) = words.iter().position(|word| word.kind != STRING) {
+    if let Some(index) = words.iter().position(|word| word.kind() != STRING) {
         let text = format!("E5010: List item {index} of the second argument is not a string");
         crate::message::semsg_bytes(text.as_bytes());
         return;
@@ -41,7 +41,7 @@ pub fn f_rpcstop(args: &mut [Value], ret: &mut Value) {
     if retired::check_secure() {
         return;
     }
-    if args[0].kind != NUMBER {
+    if args[0].kind() != NUMBER {
         crate::message::emsg_cstr(reovim_base::errors::E_INVARG);
         return;
     }
@@ -70,7 +70,7 @@ pub fn f_termopen(args: &mut [Value], ret: &mut Value) {
         args[0] = core::mem::take(&mut call[0]);
         return;
     }
-    if args[1].kind != DICT {
+    if args[1].kind() != DICT {
         crate::message::semsg_fmt(
             reovim_base::errors::E_INVARG2,
             &[crate::message::FormatArg::Str(c"expected dictionary")],

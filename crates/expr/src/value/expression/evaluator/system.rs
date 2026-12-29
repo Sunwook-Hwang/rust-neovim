@@ -5,8 +5,9 @@ use crate::event::channel::{ChannelFacts, ChannelKind, JobRequest};
 use crate::os_shell;
 use crate::value::expression::safe_tv;
 use crate::value::shared::{OwnedDict, OwnedList};
-use crate::value::{ValueMut, ValueRef, duplicate_bytes};
+use crate::value::{ValueMut, ValueRef};
 use core::ffi::CStr;
+use reovim_base::c_memory::text as duplicate_bytes;
 use reovim_features::safe_facade::{DictRef, TypvalRef};
 use reovim_state::typed_refs::{LiveBuffer, buf, win};
 use std::ffi::CString;
@@ -99,17 +100,17 @@ pub(crate) enum SystemInput {
 }
 
 pub(crate) fn reovim_system_save_string(tv: &Value, endnl: bool, crlf: bool) -> SystemInput {
-    if tv.kind == UNKNOWN {
+    if tv.kind() == UNKNOWN {
         return SystemInput::None;
     }
     let mut buf = [0u8; 65];
-    if !matches!(tv.kind, LIST | NUMBER) {
+    if !matches!(tv.kind(), LIST | NUMBER) {
         let Some(bytes) = ValueRef::from_value(tv).str_bytes(&mut buf) else {
             return SystemInput::Invalid;
         };
         return SystemInput::Text(bytes.to_vec());
     }
-    if tv.kind == NUMBER {
+    if tv.kind() == NUMBER {
         let Some(buf_nr) = TypvalRef::from_ref(tv).as_number() else {
             return SystemInput::None;
         };
@@ -155,7 +156,7 @@ pub(crate) fn reovim_system_argv(
     executable: Option<&mut bool>,
 ) -> Option<Vec<CString>> {
     let mut buf = [0u8; 65];
-    if tv.kind == STRING {
+    if tv.kind() == STRING {
         let text = safe_tv::get_string_buf(tv, &mut buf).unwrap_or(c"");
         if let Some(cmd_out) = command {
             *cmd_out = text.to_owned();
@@ -163,7 +164,7 @@ pub(crate) fn reovim_system_argv(
         let words = crate::os_shell::argv::shell_argv(Some(text), None);
         return Some(words.iter().map(|word| os_shell::word(word)).collect());
     }
-    if tv.kind != LIST {
+    if tv.kind() != LIST {
         emit_system_diag(SystemDiag::ExpectedStringOrList);
         return None;
     }

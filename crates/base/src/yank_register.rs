@@ -5,8 +5,9 @@
 //! that stay. `append_lines` moves the array at most once (16 bytes a line, never the text), and
 //! `RegisterLine::push` copies the pushed text and at most once the line. Nothing inserts or
 //! deletes in the middle of a register.
-use crate::c_memory::{self, CText, ValueText};
+use crate::c_memory::{self, CText};
 use crate::change_list::ExtraFields;
+use crate::heap_text::HeapText;
 use crate::registers::Shape;
 use core::ffi::CStr;
 
@@ -45,8 +46,8 @@ impl RegisterLine {
     }
 
     /// A copy for a value; `None` for a line that has no text.
-    pub fn to_text(&self) -> Option<ValueText> {
-        self.is_text().then(|| ValueText::copy_of(self.as_bytes()))
+    pub fn to_text(&self) -> Option<HeapText> {
+        self.is_text().then(|| HeapText::copy_of(self.as_bytes()))
     }
 
     /// Adds `text` at the end. The line grows in place when the allocator can do that.

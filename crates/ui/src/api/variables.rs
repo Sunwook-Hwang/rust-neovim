@@ -11,7 +11,7 @@ use crate::value::expression::evaluator::vars::VimStore;
 use crate::value::shared::OwnedDict;
 use crate::value::window::scope_vars;
 use crate::value::{
-    self, Dict, DictItems, FUNC, OwnedValue, PARTIAL, Value,
+    self, Dict, DictItems, FUNC, PARTIAL, Value,
     expression::{self, evaluator, evaluator::eval_host},
 };
 use crate::{
@@ -108,9 +108,9 @@ pub(crate) fn has_writable_item(
     delete: bool,
     err: &mut Error,
 ) -> Result<bool, Reported> {
-    let flags = dict.with_item(value::name_found_by(key), |item| item.flags);
-    let refusal = match flags {
-        Some(flags) => match check_dict_item_writable(flags, delete, shown) {
+    let state = dict.state_of(value::name_found_by(key));
+    let refusal = match state {
+        Some(state) => match check_dict_item_writable(state.flags, delete, shown) {
             Ok(()) => return Ok(true),
             Err(message) => (0, Cow::Owned(message)),
         },
@@ -133,10 +133,16 @@ impl Variables {
         self.0
     }
 
-    /// The entries for a short look.
+    /// The value of `key` as an API object. With `reuse` its texts are those of the variable, for as long as
+    /// that keeps the value.
     #[inline]
-    pub(super) fn items(&self) -> Ref<'_, DictItems> {
-        self.0.look()
+    pub(super) fn object(
+        &self,
+        key: &[u8],
+        arena: Option<&mut Arena>,
+        reuse: bool,
+    ) -> Option<Object> {
+        Some(vim_to_object(&self.0.find_value(key)?, arena, reuse))
     }
 
     /// Moves `value` under the new `key`, or releases it when the key is taken.
@@ -163,9 +169,7 @@ impl Variables {
 
     #[inline]
     fn object_of(&self, key: &[u8], arena: Option<&mut Arena>, reuse: bool) -> Option<Object> {
-        let items = self.items();
-        let value = items.find_value(value::name_found_by(key))?;
-        Some(vim_to_object(value, arena, reuse))
+        self.object(value::name_found_by(key), arena, reuse)
     }
 
     /// Deletes `key` and returns its last value when `retval` asks for it.
@@ -188,7 +192,7 @@ impl Variables {
         let name = value::name_found_by(bytes);
         if self.has_watchers() {
             let old = self.0.find_value(name);
-            self.notify(key, None, old.as_deref());
+            self.notify(key, None, old.as_ref());
             // A watcher may have deleted the entry.
             if !self.0.contains_key(name) {
                 return nil();
@@ -238,7 +242,7 @@ impl Variables {
                         set_error(err, 1, &format_vvar_type_error(key_text(key)));
                     } else if watched {
                         let stored = self.0.find_value(name);
-                        self.notify(key, stored.as_deref(), old.as_deref());
+                        self.notify(key, stored.as_ref(), old.as_ref());
                     }
                     drop(old);
                     new.clear();
@@ -255,10 +259,10 @@ impl Variables {
                 None => stored,
             };
             if !watched {
-                drop(OwnedValue(gone));
+                drop(gone);
                 return replaced;
             }
-            old = Some(OwnedValue(gone));
+            old = Some(gone);
         } else {
             let stored = if watched {
                 new.duplicate()
@@ -272,7 +276,7 @@ impl Variables {
             self.notify(
                 key,
                 Some(&new),
-                Some(old.as_deref().unwrap_or(&Value::unknown())),
+                Some(old.as_ref().unwrap_or(&Value::unknown())),
             );
             drop(old);
             new.clear();
@@ -282,7 +286,7 @@ impl Variables {
 
     /// Inserts `value` as nvim does here: without the check of function names (E704).
     fn insert_any(&self, key: &[u8], value: Value) {
-        if !matches!(value.kind, FUNC | PARTIAL) {
+        if !matches!(value.kind(), FUNC | PARTIAL) {
             return self.insert(key, value);
         }
         let mut left = value;

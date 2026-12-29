@@ -18,16 +18,17 @@ impl Content for Vec<u8> {
 enum State<T> {
     /// Nobody reads it.
     Own(T),
-    /// It was read with [`Kept::read`], and may still be.
+    /// It was read with [`Kept::read`], and is while there is another reference.
     Shared(Rc<T>),
 }
 
 /// The content of a container, behind a cell: everyone who has the container can change it.
 ///
 /// There are two ways to read. [`Self::look`] and [`Self::change`] borrow the cell and end the editor
-/// when they meet: nothing that evaluates, prints a message or calls back runs before the borrow ends.
-/// Whoever needs that takes [`Self::read`] instead, which borrows nothing: a change meanwhile goes to a
-/// copy, one for the whole time of the read, and the reader keeps what it saw.
+/// when they meet: nothing that evaluates, prints a message or calls back runs before the borrow ends,
+/// and no value is released before that. So they stay in this module, inside of operations that end the
+/// borrow themselves. Everyone else takes [`Self::read`], which borrows nothing: a change meanwhile goes
+/// to a copy, one for the whole time of the read, and the reader keeps what it saw.
 pub struct Kept<T>(RefCell<State<T>>);
 
 impl<T: Default> Default for Kept<T> {
@@ -45,7 +46,7 @@ impl<T> Kept<T> {
 
     /// The content for a short look.
     #[inline(always)]
-    pub fn look(&self) -> Ref<'_, T> {
+    pub(in crate::value) fn look(&self) -> Ref<'_, T> {
         Ref::map(self.0.borrow(), |state| match state {
             State::Own(content) => content,
             State::Shared(content) => content,
@@ -53,36 +54,7 @@ impl<T> Kept<T> {
     }
 }
 
-/// The content of a [`Kept`] while it is read, in one of the two ways.
-pub enum Reading<'a, T> {
-    Look(Ref<'a, T>),
-    AsItWas(Rc<T>),
-}
-
-impl<T> core::ops::Deref for Reading<'_, T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &T {
-        match self {
-            Self::Look(content) => content,
-            Self::AsItWas(content) => content,
-        }
-    }
-}
-
 impl<T: Content> Kept<T> {
-    /// The content for a reader that knows how long it reads: [`Self::look`] when that is `short`, else
-    /// [`Self::read`].
-    #[inline]
-    pub fn reading(&self, short: bool) -> Reading<'_, T> {
-        if short {
-            Reading::Look(self.look())
-        } else {
-            Reading::AsItWas(self.read())
-        }
-    }
-
     /// The content as it is now, for a reader that may run anything.
     pub fn read(&self) -> Rc<T> {
         let state = &mut *self.0.borrow_mut();
@@ -96,14 +68,18 @@ impl<T: Content> Kept<T> {
 
     /// The content for a change.
     #[inline(always)]
-    pub fn change(&self) -> RefMut<'_, T> {
+    pub(in crate::value) fn change(&self) -> RefMut<'_, T> {
         RefMut::map(self.0.borrow_mut(), |state| {
-            if let State::Shared(_) = state {
+            if let State::Shared(content) = state
+                && Rc::strong_count(content) > 1
+            {
                 own(state);
             }
             match state {
                 State::Own(content) => content,
-                State::Shared(_) => unreachable!("it was made its own"),
+                State::Shared(content) => {
+                    Rc::get_mut(content).expect("the readers have a content of their own")
+                }
             }
         })
     }
@@ -125,11 +101,11 @@ impl<T: Content> Kept<T> {
     }
 }
 
-/// Takes the content back from its readers. The last one of them has already gone, nearly always.
+/// Leaves the content to its readers and goes on with a copy.
 #[cold]
 fn own<T: Content>(state: &mut State<T>) {
-    if let State::Shared(shared) = core::mem::replace(state, State::Own(T::default())) {
-        *state = State::Own(Rc::try_unwrap(shared).unwrap_or_else(|shared| shared.copied()));
+    if let State::Shared(content) = state {
+        *state = State::Own(content.copied());
     }
 }
 

@@ -1077,7 +1077,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
         if !crate::value::arg_check::ArgType::Dict.check_optional(options, 1) {
             return;
         }
-        if options.kind == 5 {
+        if options.kind() == 5 {
             let dictionary = options.as_dict();
             let flag = |name: &[u8]| dictionary.and_then(|d| d.flag(name)).unwrap_or(1) != 0;
             let has_number = dictionary.is_some_and(|d| d.contains_key(b"number"));
@@ -1152,7 +1152,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
     if as_text {
         let (bytes, length) =
             encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
-        result.set_owned_string(Some(reovim_base::c_memory::ValueText::copy_of(
+        result.set_owned_string(Some(reovim_base::heap_text::HeapText::copy_of(
             &bytes[..length],
         )));
     } else if !allow_number {

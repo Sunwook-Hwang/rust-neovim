@@ -56,7 +56,7 @@ fn step_slice(bytes: &[u8], combining: bool) -> usize {
 
 #[inline]
 fn alloc_nul_terminated(bytes: &[u8]) -> *mut u8 {
-    crate::value::duplicate_bytes(bytes)
+    reovim_base::c_memory::text(bytes)
 }
 
 /// Pure Safe Rust encoded byte length of a Vim/UTF-8 codepoint (`utf_char2len`).
@@ -251,7 +251,7 @@ pub fn reovim_byteidx_common(args: &mut [Value], ret: &mut Value, count_combinin
         return;
     }
     let mut utf16 = false;
-    if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+    if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
         let (val, error) = safe_tv::get_bool_checked(arg2);
         if error {
             return;
@@ -324,7 +324,8 @@ pub fn reovim_f_charidx(args: &mut [Value], ret: &mut Value) {
     if !safe_tv::check_string_arg(args, 0)
         || !safe_tv::check_number_arg(args, 1)
         || !safe_tv::check_opt_bool_arg(args, 2)
-        || (args.get(2).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_opt_bool_arg(args, 3))
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+            && !safe_tv::check_opt_bool_arg(args, 3))
     {
         return;
     }
@@ -337,12 +338,12 @@ pub fn reovim_f_charidx(args: &mut [Value], ret: &mut Value) {
     }
     let countcc = args
         .get(2)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
-    let utf16 = args.get(2).is_some_and(|v| v.kind != UNKNOWN)
+    let utf16 = args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
         && args
             .get(3)
-            .filter(|v| v.kind != UNKNOWN)
+            .filter(|v| v.kind() != UNKNOWN)
             .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
     safe_tv::set_number(
         ret,
@@ -433,7 +434,7 @@ pub fn reovim_f_str2nr(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut base = 10i32;
     let mut quotes = false;
-    if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
         base = safe_tv::number_or_zero(arg1) as i32;
         if !matches!(base, 2 | 8 | 10 | 16) {
             safe_tv::emit_error(c"E474: Invalid argument");
@@ -441,7 +442,7 @@ pub fn reovim_f_str2nr(args: &mut [Value], ret: &mut Value) {
         }
         quotes = args
             .get(2)
-            .filter(|v| v.kind != UNKNOWN)
+            .filter(|v| v.kind() != UNKNOWN)
             .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
     }
     let s = safe_tv::get_string(&args[0]);
@@ -551,7 +552,7 @@ pub fn reovim_f_stridx(args: &mut [Value], ret: &mut Value) {
     let (Some(needle), Some(haystack)) = (needle, haystack) else {
         return;
     };
-    let start = if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+    let start = if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
         let (n, error) = safe_tv::get_number_checked(arg2);
         if error {
             return;
@@ -648,7 +649,7 @@ pub fn reovim_strchar_common(args: &mut [Value], ret: &mut Value, skipcc: bool) 
 pub fn reovim_f_strchars(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut skip = 0;
-    if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
         let (val, error) = safe_tv::get_bool_checked(arg1);
         if error {
             return;
@@ -670,7 +671,7 @@ pub fn reovim_f_strutf16len(args: &mut [Value], ret: &mut Value) {
     }
     let countcc = args
         .get(1)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
     let text = safe_tv::get_string(&args[0]);
     let bytes = text.to_bytes();
@@ -711,7 +712,7 @@ pub fn reovim_f_strdisplaywidth(args: &mut [Value], ret: &mut Value) {
     let s = safe_tv::get_string(&args[0]);
     let col = args
         .get(1)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .map_or(0, |v| safe_tv::number_or_zero(v) as i32);
     safe_tv::set_number(
         ret,
@@ -801,10 +802,10 @@ pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let text = safe_tv::get_string(&args[0]);
     let bytes = text.to_bytes();
-    if args[0].kind == STRING
-        && args.get(1).is_some_and(|v| v.kind == NUMBER)
-        && args.get(2).is_some_and(|v| v.kind == NUMBER)
-        && args.get(3).is_none_or(|v| v.kind == UNKNOWN)
+    if args[0].kind() == STRING
+        && args.get(1).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(2).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(3).is_none_or(|v| v.kind() == UNKNOWN)
     {
         let start = safe_tv::number_or_zero(&args[1]);
         let length = safe_tv::number_or_zero(&args[2]);
@@ -826,8 +827,8 @@ pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
     let (chars, error) = safe_tv::get_number_checked(&args[1]);
     let mut skip = false;
     if !error
-        && args.get(2).is_some_and(|v| v.kind != UNKNOWN)
-        && let Some(arg3) = args.get(3).filter(|v| v.kind != UNKNOWN)
+        && args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+        && let Some(arg3) = args.get(3).filter(|v| v.kind() != UNKNOWN)
     {
         let (val, err) = safe_tv::get_bool_checked(arg3);
         if err {
@@ -841,7 +842,7 @@ pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
     }
     let len_chars = args
         .get(2)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .map(safe_tv::number_or_zero);
     let slice = strcharpart_bytes(bytes, chars, error, len_chars, skip, step_slice);
     safe_tv::set_string_bytes(ret, slice);
@@ -888,10 +889,10 @@ pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let text = safe_tv::get_string(&args[0]);
     let bytes = text.to_bytes();
-    if args[0].kind == STRING
-        && args.get(1).is_some_and(|v| v.kind == NUMBER)
-        && args.get(2).is_some_and(|v| v.kind == NUMBER)
-        && args.get(3).is_none_or(|v| v.kind == UNKNOWN)
+    if args[0].kind() == STRING
+        && args.get(1).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(2).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(3).is_none_or(|v| v.kind() == UNKNOWN)
     {
         let start = safe_tv::number_or_zero(&args[1]);
         let length = safe_tv::number_or_zero(&args[2]);
@@ -907,10 +908,10 @@ pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
     // The length is not looked at when the start has a wrong type.
     let len_arg = args
         .get(2)
-        .filter(|v| !error && v.kind != UNKNOWN)
+        .filter(|v| !error && v.kind() != UNKNOWN)
         .map(safe_tv::number_or_zero);
-    let count_clusters = args.get(2).is_some_and(|v| v.kind != UNKNOWN)
-        && args.get(3).is_some_and(|v| v.kind != UNKNOWN);
+    let count_clusters = args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+        && args.get(3).is_some_and(|v| v.kind() != UNKNOWN);
     let slice = strpart_bytes(bytes, n, error, len_arg, count_clusters, |rest| {
         step_slice(rest, true)
     });
@@ -960,7 +961,7 @@ pub fn reovim_f_strridx(args: &mut [Value], ret: &mut Value) {
     };
     let end = args
         .get(2)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .map(safe_tv::number_or_minus_one);
     safe_tv::set_number(
         ret,
@@ -1045,9 +1046,10 @@ pub fn reovim_f_utf16idx(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     safe_tv::set_number(ret, -1);
     if !safe_tv::check_string_arg(args, 0)
-        || (args.get(1).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_number_arg(args, 1))
+        || (args.get(1).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_number_arg(args, 1))
         || !safe_tv::check_opt_bool_arg(args, 2)
-        || (args.get(2).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_opt_bool_arg(args, 3))
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+            && !safe_tv::check_opt_bool_arg(args, 3))
     {
         return;
     }
@@ -1060,12 +1062,12 @@ pub fn reovim_f_utf16idx(args: &mut [Value], ret: &mut Value) {
     }
     let countcc = args
         .get(2)
-        .filter(|v| v.kind != UNKNOWN)
+        .filter(|v| v.kind() != UNKNOWN)
         .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
-    let charidx = args.get(2).is_some_and(|v| v.kind != UNKNOWN)
+    let charidx = args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
         && args
             .get(3)
-            .filter(|v| v.kind != UNKNOWN)
+            .filter(|v| v.kind() != UNKNOWN)
             .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
     let bytes = s.to_bytes();
     let result = if countcc && bytes.first().is_some_and(|&b| b < 128) {
@@ -1252,18 +1254,18 @@ pub fn reovim_f_trim(args: &mut [Value], ret: &mut Value) {
     let Some(head) = safe_tv::get_string_buf(&args[0], &mut one) else {
         return;
     };
-    if args.get(1).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_string_arg(args, 1) {
+    if args.get(1).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_string_arg(args, 1) {
         return;
     }
     let mut mask_bytes: Option<&[u8]> = None;
     let mut dir = 0i32;
-    if let Some(arg1) = args.get(1).filter(|v| v.kind == STRING) {
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() == STRING) {
         if let Some(mask) = safe_tv::get_string_buf(arg1, &mut two)
             && !mask.to_bytes().is_empty()
         {
             mask_bytes = Some(mask.to_bytes());
         }
-        if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+        if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
             let (n, error) = safe_tv::get_number_checked(arg2);
             if error {
                 return;

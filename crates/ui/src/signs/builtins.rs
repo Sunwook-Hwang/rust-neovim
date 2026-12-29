@@ -152,7 +152,7 @@ pub fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
     let mut group: Option<&CStr> = None;
 
     if let Some(arg0) = args.first_mut()
-        && arg0.kind != UNKNOWN
+        && arg0.kind() != UNKNOWN
     {
         buf = resolve_buffer_arg(arg0);
         if buf.is_none() {

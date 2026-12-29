@@ -2,7 +2,7 @@
 
 use core::ffi::CStr;
 
-use super::DictItem;
+use super::dict_item::ItemState;
 use crate::message::{FormatArg, semsg_fmt};
 
 /// The message for a value with this lock state that cannot change; `named` when it quotes a name.
@@ -55,17 +55,17 @@ pub fn refuse_locked(lock: i32, name: &[u8]) -> bool {
         .is_some()
 }
 
-impl DictItem {
+impl ItemState {
     /// Why the value may not be changed, for [`report`]: a message can run script code, so it comes when
     /// nobody looks at the item any more.
     #[inline]
-    pub fn change_refusal(&self) -> Option<&'static CStr> {
-        lock_error(self.value.lock, true).or_else(|| read_only_error(i32::from(self.flags)))
+    pub fn change_refusal(self) -> Option<&'static CStr> {
+        lock_error(self.lock, true).or_else(|| read_only_error(i32::from(self.flags)))
     }
 
     /// As [`Self::change_refusal`], for taking the item out of its dictionary.
     #[inline]
-    pub fn removal_refusal(&self) -> Option<&'static CStr> {
+    pub fn removal_refusal(self) -> Option<&'static CStr> {
         let flags = i32::from(self.flags);
         fixed_error(flags).or_else(|| read_only_error(flags))
     }

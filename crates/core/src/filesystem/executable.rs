@@ -307,7 +307,7 @@ pub extern "C" fn c_os_can_exe(
     let found = find_executable(name.text(), use_path, absolute_name);
     let is_found = found.is_some();
     if let Some(found) = found {
-        *path = crate::value::duplicate_bytes(found.to_bytes());
+        *path = reovim_base::c_memory::text(found.to_bytes());
     }
     is_found
 }

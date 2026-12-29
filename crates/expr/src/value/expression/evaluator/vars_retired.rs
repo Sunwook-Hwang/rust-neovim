@@ -23,7 +23,6 @@ pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_h
 use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::value::dict_item::OwnedItem;
 use core::cell::Cell;
-use reovim_base::table::Slots;
 
 const UPD_SOME_VALID: i32 = 35;
 pub(crate) const SID_STR: i32 = -10;
@@ -50,6 +49,8 @@ const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {
 /// editor on the table keeps its slots, whatever comes and goes.
 struct VimScope {
     dict: ManuallyDrop<OwnedDict>,
+    /// Has the items of the variables that `v:` does not have now.
+    hidden: ManuallyDrop<OwnedDict>,
     places: [Cell<u16>; VIMVAR_COUNT],
     /// The name in `v:register`, while nothing else can have written there.
     register: Cell<Option<u8>>,
@@ -67,6 +68,7 @@ thread_local! {
     static GLOBALS: ManuallyDrop<OwnedDict> = new_editor_scope(2);
     static VIM_VARIABLES: VimScope = VimScope {
         dict: new_editor_scope(1),
+        hidden: new_editor_scope(1),
         places: [const { Cell::new(NOWHERE) }; VIMVAR_COUNT],
         register: Cell::new(None),
     };
@@ -104,88 +106,84 @@ pub(in crate::value::expression) fn vim_name(index: usize) -> &'static CStr {
 
 pub(in crate::value::expression) const VIMVAR_COUNT: usize = 107;
 pub(in crate::value::expression) const VIM_REGISTER: i32 = 32;
-thread_local! {
-    /// The items of the `v:` variables that `v:` does not have now.
-    static PARKED: [Cell<Option<OwnedItem>>; VIMVAR_COUNT] =
-        const { [const { Cell::new(None) }; VIMVAR_COUNT] };
-}
 
-/// The items of `v:` by their indices, for as long as nothing runs that can add or remove one.
-pub(in crate::value::expression) struct VimItems<'a> {
-    slots: Slots<'a, OwnedItem>,
-    places: &'a [Cell<u16>; VIMVAR_COUNT],
-    register: &'a Cell<Option<u8>>,
-}
-
-/// Runs `f`, which runs no script code and shows no message, on the items of `v:`.
-#[inline(always)]
-pub(in crate::value::expression) fn with_vim_items<R>(f: impl FnOnce(VimItems<'_>) -> R) -> R {
-    VIM_VARIABLES.with(|scope| {
-        f(VimItems {
-            slots: scope.dict.change().slots(),
-            places: &scope.places,
-            register: &scope.register,
-        })
-    })
-}
-
-/// Runs `f`, which runs no script code and shows no message, on the item of the `v:` variable at `index`,
-/// also when `v:` does not have it now. `None` when the table has no such index.
-#[inline(always)]
-pub(in crate::value::expression) fn read_vim_item<R>(
-    index: i32,
-    f: impl FnOnce(&DictItem) -> R,
-) -> Option<R> {
-    VIM_VARIABLES.with(|scope| {
-        let place = scope.places.get(index as usize)?;
-        match scope.dict.look().item_at(usize::from(place.get())) {
-            Some(item) => {
-                debug_assert_eq!(item.name(), VIMVARS[index as usize].name);
-                Some(f(item))
-            }
-            None => with_parked(index, |item| f(item)),
-        }
-    })
-}
-
-impl VimItems<'_> {
-    /// Runs `f` on the item of the variable at `index`, also when `v:` does not have it now. `None` when
-    /// the table has no such index.
+impl VimScope {
+    /// The dictionary and the slot in it of the item of the `v:` variable at `index`. `None` when the table
+    /// has no such index.
     #[inline(always)]
-    pub(in crate::value::expression) fn with<R>(
-        &mut self,
-        index: i32,
-        f: impl FnOnce(&mut DictItem) -> R,
-    ) -> Option<R> {
-        let place = self.places.get(index as usize)?;
+    fn slot(&self, index: i32) -> Option<(&Dict, usize)> {
+        match self.places.get(index as usize)?.get() {
+            NOWHERE => self.hidden_slot(index),
+            place => Some((&self.dict, usize::from(place))),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn hidden_slot(&self, index: i32) -> Option<(&Dict, usize)> {
+        let VimVar { name, hash, .. } = VIMVARS[index as usize];
+        let at = self.hidden.place_of_hashed(name.to_bytes(), hash)?;
+        Some((&self.hidden, at))
+    }
+
+    /// [`Self::slot`] for a change of the value.
+    #[inline(always)]
+    fn slot_to_change(&self, index: i32) -> Option<(&Dict, usize)> {
         if index == VIM_REGISTER {
             self.register.set(None);
         }
-        match self.slots.get_mut(usize::from(place.get())) {
-            Some(item) => {
-                debug_assert_eq!(item.name(), VIMVARS[index as usize].name);
-                Some(f(item))
-            }
-            None => with_parked(index, f),
-        }
+        self.slot(index)
     }
 }
 
-/// [`VimItems::with`] for a variable that `v:` does not have now.
-#[cold]
-#[inline(never)]
-fn with_parked<R>(index: i32, f: impl FnOnce(&mut DictItem) -> R) -> Option<R> {
-    let mut item = unpark(index)?;
-    let result = f(&mut item);
-    park(index, item);
-    Some(result)
+/// A copy of the value of the `v:` variable at `index`, also when `v:` does not have it now. `None` when the
+/// table has no such index.
+#[inline]
+pub(in crate::value::expression) fn vim_value(index: i32) -> Option<Value> {
+    VIM_VARIABLES.with(|scope| scope.slot(index).and_then(|(dict, at)| dict.value_at(at)))
 }
-fn unpark(index: i32) -> Option<OwnedItem> {
-    PARKED.with(|parked| parked[index as usize].take())
+
+/// The number in the `v:` variable at `index`; `None` when it holds none.
+#[inline(always)]
+pub(in crate::value::expression) fn vim_number(index: i32) -> Option<i64> {
+    VIM_VARIABLES.with(|scope| scope.slot(index).and_then(|(dict, at)| dict.number_at(at)))
 }
-/// Keeps the item of the variable at `index` while `v:` does not have it.
-fn park(index: i32, item: OwnedItem) {
-    PARKED.with(|parked| parked[index as usize].set(Some(item)));
+
+/// Puts `value` into the `v:` variable at `index`, which keeps its lock, and gives the old value; gives
+/// `value` back when the table has no such index.
+#[inline]
+#[must_use = "a value is released when nobody looks at the variables"]
+pub(in crate::value::expression) fn put_vim_value(index: i32, value: Value) -> Value {
+    VIM_VARIABLES.with(|scope| match scope.slot_to_change(index) {
+        Some((dict, at)) => dict.put_at(at, value),
+        None => value,
+    })
+}
+
+/// As [`put_vim_value`], but the variable gets the lock of `value`.
+#[inline]
+#[must_use = "a value is released when nobody looks at the variables"]
+pub(in crate::value::expression) fn replace_vim_value(index: i32, value: Value) -> Value {
+    VIM_VARIABLES.with(|scope| match scope.slot_to_change(index) {
+        Some((dict, at)) => dict.replace_at(at, value),
+        None => value,
+    })
+}
+
+/// Takes the value of the `v:` variable at `index`, which keeps its type and its lock.
+pub(in crate::value::expression) fn take_vim_value(index: i32) -> Option<Value> {
+    VIM_VARIABLES.with(|scope| {
+        let (dict, at) = scope.slot_to_change(index)?;
+        dict.take_value_at(at)
+    })
+}
+
+/// Makes the `v:` variable at `index` the String `text`, and gives the old value unless that is the same.
+pub(in crate::value::expression) fn set_vim_text(index: i32, text: Option<&[u8]>) -> Option<Value> {
+    VIM_VARIABLES.with(|scope| {
+        let (dict, at) = scope.slot_to_change(index)?;
+        dict.set_text_at(at, text)
+    })
 }
 
 /// Whether `v:register` holds `name`, as [`note_register_name`] was told.
@@ -200,42 +198,46 @@ pub(in crate::value::expression) fn note_register_name(name: u8) {
 
 /// Gives the variable at `index`, which `v:` does not have, to `v:`.
 pub(in crate::value::expression) fn show_vim_variable(index: i32) {
-    let Some(item) = unpark(index) else {
-        return;
-    };
     let VimVar { name, hash, .. } = VIMVARS[index as usize];
     VIM_VARIABLES.with(|scope| {
-        if scope.dict.add_owned(item).is_ok()
-            && let Some(at) = scope.dict.look().place_of_hashed(name.to_bytes(), hash)
+        let place = &scope.places[index as usize];
+        if place.get() != NOWHERE {
+            return;
+        }
+        let item = scope
+            .hidden_slot(index)
+            .and_then(|(hidden, at)| hidden.take_item_at(at));
+        if let Some(item) = item
+            && scope.dict.add_owned(item).is_ok()
+            && let Some(at) = scope.dict.place_of_hashed(name.to_bytes(), hash)
         {
-            scope.places[index as usize].set(at as u16);
+            place.set(at as u16);
         }
     });
 }
 
 /// Takes the variable at `index` out of `v:`. False when it is not there.
 pub(in crate::value::expression) fn hide_vim_variable(index: i32) -> bool {
-    let item = VIM_VARIABLES.with(|scope| {
+    VIM_VARIABLES.with(|scope| {
         let at = scope.places[index as usize].replace(NOWHERE);
-        scope.dict.change().table_mut().remove(usize::from(at))
-    });
-    item.map(|item| park(index, item)).is_some()
+        let item = scope.dict.take_item_at(usize::from(at));
+        item.is_some_and(|item| scope.hidden.add_owned(item).is_ok())
+    })
 }
 
 /// Makes all `v:` variables.
 pub(super) fn init_vim_items(vim: &Dict) {
-    for (index, variable) in (0..).zip(&VIMVARS) {
+    for variable in &VIMVARS {
         let flags = super::vimvar_item_flags(variable.flags);
         let value = zero_value(variable.kind);
         let item = OwnedItem::new(variable.name.to_bytes(), value, flags);
-        if variable.kind == UNKNOWN {
-            park(index, item);
+        let _ = if variable.kind == UNKNOWN {
+            VIM_VARIABLES.with(|scope| scope.hidden.add_owned(item))
         } else {
-            let _ = vim.add_owned(item);
-        }
+            vim.add_owned(item)
+        };
     }
-    vim.change().table_mut().lock();
-    let vim = vim.look();
+    vim.lock_table();
     VIM_VARIABLES.with(|scope| {
         for (variable, place) in VIMVARS.iter().zip(&scope.places) {
             let at = vim.place_of_hashed(variable.name.to_bytes(), variable.hash);
@@ -653,26 +655,29 @@ mod vim_items_tests {
 
     #[test]
     fn every_index_finds_its_own_variable() {
-        let mut vim = crate::value::expression::evaluator::eval_host::vim_scope();
-        init_vim_items(&mut vim);
+        let vim = crate::value::expression::evaluator::eval_host::vim_scope();
+        init_vim_items(&vim);
         for (index, variable) in (0..).zip(&VIMVARS) {
-            let name =
-                with_vim_items(|mut items| items.with(index, |item| item.name() == variable.name));
-            assert_eq!(name, Some(true), "{:?}", variable.name);
+            let name = VIM_VARIABLES.with(|scope| {
+                let (dict, at) = scope.slot(index)?;
+                dict.name_at(at)
+            });
+            assert_eq!(name.as_deref(), Some(variable.name));
             assert_eq!(
                 vim_place(index) == usize::from(NOWHERE),
                 variable.kind == UNKNOWN
             );
         }
-        assert!(with_vim_items(|mut items| items.with(-1, |_| ())).is_none());
-        assert!(with_vim_items(|mut items| items.with(VIMVAR_COUNT as i32, |_| ())).is_none());
+        assert!(vim_value(-1).is_none() && vim_number(VIMVAR_COUNT as i32).is_none());
+        let refused = put_vim_value(VIMVAR_COUNT as i32, Value::number(1));
+        assert_eq!(refused.as_number(), Some(1));
         assert_eq!(VIMVARS[VIM_REGISTER as usize].name, c"register");
     }
 
     #[test]
     fn a_variable_that_comes_and_goes_leaves_the_others_in_place() {
-        let mut vim = crate::value::expression::evaluator::eval_host::vim_scope();
-        init_vim_items(&mut vim);
+        let vim = crate::value::expression::evaluator::eval_host::vim_scope();
+        init_vim_items(&vim);
         let before: Vec<_> = (0..VIMVAR_COUNT as i32).map(vim_place).collect();
         let hidden: Vec<_> = (0..VIMVAR_COUNT as i32)
             .filter(|&i| VIMVARS[i as usize].kind == UNKNOWN)
@@ -698,10 +703,11 @@ mod vim_items_tests {
     }
 
     #[test]
-    fn the_name_of_the_register_is_forgotten_when_its_variable_is_visited() {
+    fn the_name_of_the_register_is_forgotten_when_its_variable_changes() {
         note_register_name(b'a');
         assert!(has_register_name(b'a') && !has_register_name(b'b'));
-        with_vim_items(|mut items| items.with(VIM_REGISTER, |_| ()));
+        let old = put_vim_value(VIM_REGISTER, Value::string(Some(b"b")));
+        drop(put_vim_value(VIM_REGISTER, old));
         assert!(!has_register_name(b'a'));
     }
 }

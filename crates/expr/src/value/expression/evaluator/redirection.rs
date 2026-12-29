@@ -1,5 +1,5 @@
 //! `:redir => {lvalue}`: the output that goes to a variable.
-use super::lvalue::{LValue, LvalueError, OwnedValue, Purpose, get_lval};
+use super::lvalue::{LValue, LvalueError, Purpose, get_lval};
 use super::*;
 use core::ffi::CStr;
 use std::cell::RefCell;
@@ -69,7 +69,7 @@ pub(super) fn stop() {
 
 fn assign(lv: &LValue<'_>, text: &[u8], op: &CStr) {
     let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
-    let mut value = OwnedValue::empty();
-    safe_tv::set_string_bytes(value.as_mut(), text);
-    lv.assign(value.as_mut(), false, false, Some(op));
+    let mut value = Value::unknown();
+    safe_tv::set_string_bytes(&mut value, text);
+    lv.assign(&mut value, false, false, Some(op));
 }

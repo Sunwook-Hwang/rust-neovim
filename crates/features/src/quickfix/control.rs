@@ -1,6 +1,6 @@
 //! List initialization, copying and navigation keep live Native state boundaries.
 use super::{
-    Entry, EntryMark, HeldValue, List, Stack,
+    Entry, EntryMark, List, Stack,
     adjacent::EntryNode,
     flow,
     flow::NextLine,
@@ -140,10 +140,10 @@ fn copy_entry(entry: &Entry) -> Entry {
         filename: None,
         pattern: entry.pattern.clone(),
         text: entry.text.clone(),
-        user: if entry.user.kind == 0 {
-            HeldValue::default()
+        user: if entry.user.kind() == 0 {
+            crate::value::Value::default()
         } else {
-            HeldValue::copy_of(&entry.user)
+            entry.user.duplicate()
         },
         visual: entry.visual,
         kind: entry.kind,
@@ -158,7 +158,7 @@ pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) {
     to.none_valid = from.none_valid;
     to.has_user = from.has_user;
     to.set_title(from.title());
-    to.context = from.context.as_deref().map(HeldValue::copy_of);
+    to.context = from.context.as_ref().map(crate::value::Value::duplicate);
     to.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&from.callback);
     to.entries.reserve_exact(from.entries.len());
     for (at, entry) in from.entries().iter().enumerate() {

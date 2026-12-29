@@ -1,7 +1,7 @@
 //! User-function objects and closure frames share typed native storage.
 //! Mutation remains on the main thread; no reference survives a host callback.
-use super::builtin_table::{call_function, call_method, check_count};
-use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
+use super::builtin_table::{call_builtin, call_method, check_count};
+use super::lvalue::{LValue, LvalueError, Target};
 use super::scope::{ScopeDict, find_in_scope, scope_of};
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
@@ -377,7 +377,7 @@ macro_rules! function {
 const FC_LUAREF: i32 = 0x800;
 /// The Lua function that the funcref `value` calls, if it does. The reference is not a new one.
 pub fn lua_function(value: &Value) -> Option<i32> {
-    if value.kind != 3 {
+    if value.kind() != 3 {
         return None;
     }
     lua_function_named(value.as_text()?)
@@ -452,8 +452,8 @@ const FIXED_ARGUMENTS: [&[u8]; 4] = [b"0", b"000", b"firstline", b"lastline"];
 fn set_fixed_arguments(call: &Call, args: &Dict, values: [Value; 4]) {
     if let Some(places) = call.fixed.get() {
         for (at, mut value) in places.into_iter().zip(values) {
-            value.lock = 2;
-            args.replace_at(at, value);
+            value.set_lock(2);
+            drop(args.replace_at(at, value));
         }
         return;
     }
@@ -760,7 +760,7 @@ impl ExposedArguments {
     #[inline(never)]
     fn list(args: &[Value]) -> Self {
         // An end mark or the result of a failed call has nothing to keep, and a copy of it is an error.
-        let kept = args.iter().filter(|arg| arg.kind != UNKNOWN);
+        let kept = args.iter().filter(|arg| arg.kind() != UNKNOWN);
         let copies: Vec<Value> = kept.map(Value::duplicate).collect();
         EXPOSED_ARGUMENTS.with_borrow_mut(|listed| {
             let before = listed.len();
@@ -1007,8 +1007,9 @@ impl CallArguments<'_> {
 }
 
 /// Calls the function `name` for a caller that has evaluated the first `count` values of `args`; the
-/// messages of an unknown function are shown.
+/// messages of an unknown function are shown. `crates/lua` lends texts to it.
 pub fn call_evaluated(name: &[u8], args: &mut [Value], count: usize, result: &mut Value) {
+    crate::script::bridge_value::own_texts(args);
     let line = crate::value::window::host::curwin_live()
         .expect("live curwin")
         .read(reovim_base::typed_refs::win::CURSOR)
@@ -1150,7 +1151,7 @@ pub fn call_func(
                 call_method(translated, arguments.set(), result, base)
             } else {
                 let count = arguments.count;
-                call_function(translated, &mut arguments.all()[..=count], result)
+                call_builtin(translated, &mut arguments.all()[..=count], result)
             })
         };
         safe_tv::update_force_abort();
@@ -1357,8 +1358,8 @@ impl FunctionDict {
     /// The kind and the lock of the value of the item, if it is still there.
     fn value(&self) -> Option<(i32, i32)> {
         let item = self.item.as_ref()?;
-        let kind = |item: &DictItem| (item.value.kind, item.value.lock);
-        self.dict.as_ref()?.with_item(item.to_bytes(), kind)
+        let state = self.dict.as_ref()?.state_of(item.to_bytes())?;
+        Some((state.kind, state.lock))
     }
 }
 
@@ -1524,24 +1525,24 @@ fn function_of_value<'t>(
     match &lv.target {
         Target::Lua | Target::Variable => {
             let slot = lv.slot();
-            value = slot.and_then(|slot| slot.with(|value| OwnedValue::copy_of(value)));
+            value = slot.and_then(|slot| slot.value());
         }
         Target::Item { dict, at } => {
-            place.dict = dict.as_ref().as_dict().cloned();
+            place.dict = dict.as_dict().cloned();
             if let Some(dict) = &place.dict
-                && let Some(item) = dict.look().item_at(*at)
+                && let Some(name) = dict.name_at(*at)
             {
-                place.item = Some(item.name().to_owned());
-                value = Some(OwnedValue::copy_of(&item.value));
+                place.item = Some(name);
+                value = dict.value_at(*at);
             }
         }
         Target::NewKey { dict, key } => {
-            place.dict = dict.as_ref().as_dict().cloned();
+            place.dict = dict.as_dict().cloned();
             place.new_key = Some(key.clone());
         }
         Target::ListItem { list, at } => {
-            let list = safe_tv::list_ref(list.as_ref());
-            value = list.and_then(|list| list.look().get(*at).map(OwnedValue::copy_of));
+            let list = safe_tv::list_ref(list);
+            value = list.and_then(|list| list.items.get(*at));
         }
         _ => {}
     }
@@ -1550,9 +1551,9 @@ fn function_of_value<'t>(
     if let Some(out) = dict.filter(|_| place.dict.is_some()) {
         *out = place;
     }
-    let value = value.as_ref().map(OwnedValue::as_ref);
+    let value = value.as_ref();
     if let Some(value) = value
-        && value.kind == FUNC
+        && value.kind() == FUNC
         && let Some(name) = value.as_text()
     {
         *cursor = source;
@@ -2845,7 +2846,7 @@ fn call_user_func(
         let value = if is_default {
             default
         } else {
-            args[index as usize].duplicate()
+            args[index as usize].counted()
         };
         if local {
             add_argument(locals, key_slice, value);
@@ -2857,7 +2858,7 @@ fn call_user_func(
         }
         // nvim has places for so many items; a method or a partial can give one argument more.
         if (0..i32::from(crate::builtin_definitions::MAX_FUNC_ARGS)).contains(&argument) {
-            rest.append_owned(args[index as usize].duplicate().locked(2));
+            rest.append_owned(args[index as usize].counted().locked(2));
         }
         index += 1;
     }
@@ -2948,7 +2949,7 @@ fn call_user_func(
     *result = fc.result.replace(empty_value());
     reovim_base::editor_globals::adjust_redrawing_disabled(-1);
     if (reovim_base::editor_globals::did_emsg() != 0 && fp.flags.get() & FC_ABORT != 0)
-        || result.kind == UNKNOWN
+        || result.kind() == UNKNOWN
     {
         TypvalMut::from_mut(result).clear();
         *result = number_value(-1);
@@ -3003,11 +3004,7 @@ fn call_user_func(
     if !defaults.is_empty() {
         for name in &fp.args[defaults] {
             if let Some(at) = fc.args.place_of(name.to_bytes()) {
-                let kind = fc
-                    .args
-                    .look()
-                    .item_at(at)
-                    .map_or(UNKNOWN, |item| item.value.kind);
+                let kind = fc.args.state_at(at).map_or(UNKNOWN, |state| state.kind);
                 fc.args.replace_at(at, Value::empty(kind).locked(2)).clear();
             }
         }
@@ -3191,7 +3188,7 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
         let mut key = key.take().unwrap_or_default();
         if dictionary.dict.is_none() {
             let name = key.to_bytes();
-            if read_variable(name, false, |item| item.value.kind) == Some(FUNC) {
+            if variable_state(name, false).is_some_and(|state| state.kind == FUNC) {
                 emit_funcname_error(c"E707: Function name conflicts with variable: %s", &key);
                 break 'define;
             }
@@ -3252,17 +3249,13 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
         }
         let in_dict = dictionary.dict.is_some();
         if let Some(dict) = &dictionary.dict {
-            let name = FunctionName::from_heap(reovim_base::c_memory::CText::copy_of(key_bytes));
+            let name = FunctionName::counted(HeapText::copy_of(key_bytes));
             let mut value = Value::from(name);
             let added = match (&dictionary.item, &dictionary.new_key) {
                 (Some(item), _) => {
-                    let mut items = dict.change();
-                    let own = items.find_value_mut(item.to_bytes());
-                    own.map(|own| {
-                        value.lock = own.lock;
-                        core::mem::swap(own, &mut value);
-                    })
-                    .is_some()
+                    let at = dict.place_of(item.to_bytes());
+                    at.map(|at| value = dict.put_at(at, core::mem::take(&mut value)))
+                        .is_some()
                 }
                 (None, Some(new)) => dict
                     .add_item(new.to_bytes(), core::mem::take(&mut value), 0)
@@ -3729,13 +3722,13 @@ mod heredoc_tests {
         ];
         super::clear_values_rev(&mut vals);
         // As tv_clear() in C: a cleared number is 0 and stays a number.
-        assert!(vals[..2].iter().all(|v| v.kind == super::NUMBER));
+        assert!(vals[..2].iter().all(|v| v.kind() == super::NUMBER));
         assert!(
             vals[..2]
                 .iter()
                 .all(|v| crate::value::expression::safe_tv::number_or_zero(v) == 0)
         );
-        assert_eq!(vals[2].kind, super::UNKNOWN);
+        assert_eq!(vals[2].kind(), super::UNKNOWN);
     }
 
     #[test]
@@ -3846,14 +3839,6 @@ mod heredoc_tests {
 
     #[test]
     fn stage3_safe_helpers_work_without_unsafe() {
-        let mut locked_num = super::Value::from_scalar(crate::value::ScalarSnapshot::Number(42), 2);
-        super::clone_value_in_place(&mut locked_num);
-        assert_eq!(locked_num.lock, 0);
-        assert_eq!(
-            locked_num.scalar_snapshot(),
-            Some(crate::value::ScalarSnapshot::Number(42))
-        );
-
         let mut given = [30, 0].map(super::number_value);
         let mut arguments = super::CallArguments {
             given: &mut given,

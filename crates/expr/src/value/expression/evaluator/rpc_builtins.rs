@@ -44,7 +44,7 @@ fn convert_arguments_slice<'a>(
     let mut count = 0;
     for (arg, slot) in args
         .iter_mut()
-        .take_while(|arg| arg.kind != UNKNOWN)
+        .take_while(|arg| arg.kind() != UNKNOWN)
         .zip(storage.iter_mut())
     {
         *slot = funcs_retired::native::reovim_api_vim_to_object_native(
@@ -101,7 +101,7 @@ pub fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
         rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
         return;
     };
-    if args.get(1).is_none_or(|v| v.kind != STRING) {
+    if args.get(1).is_none_or(|v| v.kind() != STRING) {
         rpc_builtins_funcs_retired::rpc_invalid(c"Event type must be a string");
         return;
     }
@@ -130,7 +130,7 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
         rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
         return;
     };
-    if args.get(1).is_none_or(|v| v.kind != STRING) {
+    if args.get(1).is_none_or(|v| v.kind() != STRING) {
         rpc_builtins_funcs_retired::rpc_invalid(c"Method name must be a string");
         return;
     }

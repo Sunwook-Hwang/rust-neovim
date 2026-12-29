@@ -74,7 +74,7 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
     }
     let library = args[0].as_text();
     let function = args[1].as_text();
-    let string = (args[2].kind == crate::value::STRING)
+    let string = (args[2].kind() == crate::value::STRING)
         .then(|| args[2].as_text())
         .flatten();
     let input = libcall_int_arg(&args[2]);

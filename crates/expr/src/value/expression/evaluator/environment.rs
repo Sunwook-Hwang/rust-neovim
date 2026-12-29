@@ -119,7 +119,7 @@ pub fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
     if crate::value::expression::safe_tv::is_secure() {
         return;
     }
-    let unset = args[1].kind == SPECIAL && safe_tv::is_empty(&args[1]);
+    let unset = args[1].kind() == SPECIAL && safe_tv::is_empty(&args[1]);
     if unset {
         crate::environment::access::vim_unsetenv(name);
     } else {

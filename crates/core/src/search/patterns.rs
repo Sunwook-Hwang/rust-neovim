@@ -1401,7 +1401,7 @@ pub fn f_searchcount(
             return;
         }
         if let Some(val) = dict.find_value(b"pos") {
-            if val.kind != 4 {
+            if val.kind() != 4 {
                 invalid_count_pos(c"pos");
                 return;
             }

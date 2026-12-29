@@ -46,51 +46,6 @@ impl Drop for ParserRecurseGuard {
     }
 }
 
-/// RAII wrapper for a stack-allocated `Value` initialized to `UNKNOWN` and cleared on drop.
-#[repr(transparent)]
-struct OwnedValue(Value);
-
-impl OwnedValue {
-    #[inline]
-    const fn empty() -> Self {
-        Self(empty_value())
-    }
-
-    #[inline]
-    fn as_value(&self) -> &Value {
-        &self.0
-    }
-
-    #[inline]
-    fn as_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-
-    #[inline]
-    fn as_ptr(&self) -> *const Value {
-        &self.0
-    }
-
-    #[inline]
-    fn as_mut_value(&mut self) -> &mut Value {
-        &mut self.0
-    }
-
-    #[inline]
-    fn take(mut self) -> Value {
-        core::mem::replace(&mut self.0, empty_value())
-    }
-}
-
-impl Drop for OwnedValue {
-    #[inline]
-    fn drop(&mut self) {
-        if self.0.kind != UNKNOWN {
-            TypvalMut::from_mut(&mut self.0).clear();
-        }
-    }
-}
-
 /// Runs `f` with the current `funccal` saved on this stack frame and guaranteed restored on return.
 #[inline]
 fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
@@ -337,7 +292,7 @@ pub(super) fn eval7(
         && (!evaluate || leaders.is_empty() || eval7_leader(ret, false, &mut leaders))
 }
 /// The contents of a register as an owned string, null when it is empty.
-fn register_contents(name: u8) -> Option<reovim_base::c_memory::ValueText> {
+fn register_contents(name: u8) -> Option<reovim_base::heap_text::HeapText> {
     match crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2) {
         crate::upcalls_l5_input::RegisterContents::Text(text) => text,
         crate::upcalls_l5_input::RegisterContents::List(_) => None,
@@ -367,8 +322,11 @@ fn eval_name(
         return eval_func(e, cursor, context, (text, len), ret, None);
     }
     if evaluate {
-        let copy = |item: &DictItem| safe_tv::copy_temporary(&item.value, ret);
-        return read_or_report(name.bytes(), copy).is_some();
+        let Some(value) = read_or_report(name.bytes()) else {
+            return false;
+        };
+        *ret = value;
+        return true;
     }
     note_local_use(text, len);
     if text.to_bytes().starts_with(b"v:lua.") {
@@ -376,20 +334,20 @@ fn eval_name(
     }
     true
 }
-/// Runs `read`, which runs no script code and shows no message, on the variable `name`, or reports that
-/// there is none. The script that a name with a `#` belongs to is sourced.
+/// A copy of the value of the variable `name`, or `None` after the message that there is none. The script
+/// that a name with a `#` belongs to is sourced.
 #[inline]
-pub(super) fn read_or_report<R>(name: &[u8], read: impl FnOnce(&DictItem) -> R) -> Option<R> {
-    let read = scope::read_variable(name, true, read);
-    if read.is_none() {
+pub(super) fn read_or_report(name: &[u8]) -> Option<Value> {
+    let value = scope::variable_value(name, true);
+    if value.is_none() {
         crate::value::refusal::report(c"E121: Undefined variable: %.*s", name);
     }
-    read
+    value
 }
 /// Copies the value of the variable `name` to `ret`; false when there is none.
 pub(super) fn read_variable(name: &[u8], ret: &mut Value, autoload: bool) -> bool {
-    let copy = |item: &DictItem| safe_tv::copy_temporary(&item.value, ret);
-    scope::read_variable(name, autoload, copy).is_some()
+    let value = scope::variable_value(name, autoload);
+    value.map(|value| *ret = value).is_some()
 }
 /// Tells the lambda being parsed, if any, that its body names this variable or function.
 fn note_local_use(text: LineText<'_>, len: usize) {
@@ -423,7 +381,7 @@ fn eval_func(
     };
     let name = name.to_bytes();
     let called = get_func_tv(e, (name, name.len()), ret, cursor, context, &mut call);
-    if !evaluate && ret.kind == UNKNOWN && cursor.peek() == b'(' {
+    if !evaluate && ret.kind() == UNKNOWN && cursor.peek() == b'(' {
         // What follows is parsed as another call. The value owns its name, so there is none.
         ret.put(crate::value::Value::empty(crate::value::FUNC));
     }
@@ -769,12 +727,11 @@ fn eval_index(
         return !evaluate
             || eval_index_inner(ret, false, None, None, false, Some(&rest[..len]), verbose);
     }
-    let mut bound = |cursor: &mut Cursor<'_>, value: &mut OwnedValue| {
-        eval1(e, cursor, value.as_mut(), context.as_deref_mut())
-            && (!evaluate || safe_tv::check_str(value.as_value()))
+    let mut bound = |cursor: &mut Cursor<'_>, value: &mut Value| {
+        eval1(e, cursor, value, context.as_deref_mut()) && (!evaluate || safe_tv::check_str(value))
     };
-    let mut first = OwnedValue::empty();
-    let mut second = OwnedValue::empty();
+    let mut first = Value::unknown();
+    let mut second = Value::unknown();
     cursor.advance_white(1);
     let has_first = cursor.peek() != b':';
     if has_first && !bound(cursor, &mut first) {
@@ -796,8 +753,8 @@ fn eval_index(
         return false;
     }
     cursor.advance_white(1);
-    let first = has_first.then_some(first.as_value());
-    let second = has_second.then_some(second.as_value());
+    let first = has_first.then_some(&first);
+    let second = has_second.then_some(&second);
     !evaluate || eval_index_inner(ret, range, first, second, false, None, verbose)
 }
 /// Pure Safe Rust subscript range resolver for `eval_index_inner`.
@@ -850,10 +807,10 @@ fn eval_index_inner(
     key: Option<&[u8]>,
     verbose: bool,
 ) -> bool {
-    let Some((n1, n2)) = resolve_index_bounds(ret.kind, first, second, range, verbose) else {
+    let Some((n1, n2)) = resolve_index_bounds(ret.kind(), first, second, range, verbose) else {
         return false;
     };
-    match ret.kind {
+    match ret.kind() {
         NUMBER | STRING if exclusive => {
             let mut buf = [0u8; 65];
             let text = safe_tv::get_string_buf(ret, &mut buf).unwrap_or(c"");
@@ -899,7 +856,7 @@ fn eval_index_inner(
                 return false;
             }
             safe_tv::clear_val(ret);
-            *ret = value.into_inner();
+            *ret = value;
         }
         _ => {}
     }
@@ -968,7 +925,7 @@ pub(super) fn handle_subscript(
 ) -> bool {
     let evaluate = is_evaluating(context.as_deref());
     // A counted reference to the Dictionary that the last subscript was taken from.
-    let mut dict = lvalue::OwnedValue::empty();
+    let mut dict = Value::unknown();
     let mut lua_name = None;
     if is_lua_callable(ret) {
         if !evaluate {
@@ -989,7 +946,7 @@ pub(super) fn handle_subscript(
     let mut ok = true;
     while ok {
         let after_white = matches!(cursor.previous(), b' ' | b'\t');
-        let action = classify_subscript_step(cursor.bytes(), after_white, ret.kind, evaluate);
+        let action = classify_subscript_step(cursor.bytes(), after_white, ret.kind(), evaluate);
         let Some(action) = action else {
             break;
         };
@@ -997,7 +954,7 @@ pub(super) fn handle_subscript(
         match action {
             SubscriptAction::Call => {
                 let site = CallSite {
-                    selfdict: dict.as_ref().as_dict().cloned(),
+                    selfdict: dict.as_dict().cloned(),
                     base: None,
                     lua_name,
                 };
@@ -1008,14 +965,14 @@ pub(super) fn handle_subscript(
                     }
                     ok = false;
                 }
-                dict.reset();
+                dict = Value::unknown();
             }
             SubscriptAction::Lambda => ok = eval_lambda(e, cursor, ret, context, verbose),
             SubscriptAction::Method => ok = eval_method(e, cursor, ret, context, verbose),
             SubscriptAction::Index => {
-                dict = match ret.kind {
-                    DICT => lvalue::OwnedValue::copy_of(ret),
-                    _ => lvalue::OwnedValue::empty(),
+                dict = match ret.kind() {
+                    DICT => Value::duplicate(ret),
+                    _ => Value::unknown(),
                 };
                 ok = eval_index(e, cursor, ret, context, verbose);
                 if !ok {
@@ -1024,8 +981,8 @@ pub(super) fn handle_subscript(
             }
         }
     }
-    if let Some(dict) = dict.as_ref().as_dict()
-        && matches!(ret.kind, FUNC | PARTIAL)
+    if let Some(dict) = dict.as_dict()
+        && matches!(ret.kind(), FUNC | PARTIAL)
     {
         set_selfdict(ret, dict);
     }
@@ -1082,22 +1039,22 @@ pub fn classify_variable_bytes(source: &[u8]) -> i32 {
 /// `call_func_retstr()`: the text that the function `name` gives for all of `args` but the last, which
 /// has no value.
 pub(crate) fn call_for_text(name: &CStr, args: &mut [Value]) -> Option<CString> {
-    let mut ret = OwnedValue::empty();
-    if !call_vim_function(name, args, ret.as_mut_value()) {
+    let mut ret = Value::unknown();
+    if !call_vim_function(name, args, &mut ret) {
         return None;
     }
     let mut buf = [0u8; 65];
-    let text = safe_tv::get_string_buf(ret.as_value(), &mut buf);
+    let text = safe_tv::get_string_buf(&ret, &mut buf);
     Some(text.unwrap_or_default().to_owned())
 }
 
 /// `call_func_retlist()`: the list that it gives; `None` for another value.
 pub(crate) fn call_for_list(name: &CStr, args: &mut [Value]) -> Option<OwnedList> {
-    let mut ret = OwnedValue::empty();
-    if !call_vim_function(name, args, ret.as_mut_value()) {
+    let mut ret = Value::unknown();
+    if !call_vim_function(name, args, &mut ret) {
         return None;
     }
-    ret.as_value().as_list().cloned()
+    ret.as_list().cloned()
 }
 /// Pure Safe Rust byte-index to character-index conversion on a line slice (`buf_byteidx_to_charidx`).
 pub fn byteidx_to_charidx_bytes(
@@ -1170,7 +1127,7 @@ pub(crate) fn typval_text(value: Option<&Value>, quotes: bool) -> CString {
     let Some(value) = value else {
         return c"(does not exist)".to_owned();
     };
-    if !quotes && value.kind == STRING {
+    if !quotes && value.kind() == STRING {
         return value.as_text().unwrap_or_default().to_owned();
     }
     let text = encode::string(value);
@@ -1401,12 +1358,12 @@ pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMod
         return false;
     }
     let previous = match op {
-        LetStringOp::Concat => OwnedValue(register_contents(register as u8).into()),
-        _ => OwnedValue::empty(),
+        LetStringOp::Concat => register_contents(register as u8).into(),
+        _ => Value::unknown(),
     };
     let mut buffer = [0u8; 65];
     let mut scratch = Vec::new();
-    let previous = previous.as_value().as_text().map(CStr::to_bytes);
+    let previous = previous.as_text().map(CStr::to_bytes);
     let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
         return false;
     };
@@ -1434,19 +1391,19 @@ pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
             force
         }
         Target::ListRange { list, first, last } => {
-            if refuse_locked(safe_tv::list_lock_val(list.as_ref()), name) {
+            if refuse_locked(safe_tv::list_lock_val(list), name) {
                 return false;
             }
-            safe_tv::with_list_items(list.as_ref(), |items| {
+            safe_tv::with_list_items(list, |items| {
                 tv_list_unlet_range(items, *first, *last);
             })
             .is_some()
         }
         Target::ListItem { list, at } => {
-            if refuse_locked(safe_tv::list_lock_val(list.as_ref()), name) {
+            if refuse_locked(safe_tv::list_lock_val(list), name) {
                 return false;
             }
-            let removed = safe_tv::with_list_items(list.as_ref(), |items| items.remove(*at));
+            let removed = safe_tv::with_list_items(list, |items| items.remove(*at));
             let is_list = removed.is_some();
             if let Some(Some(mut value)) = removed {
                 value.clear();
@@ -1454,17 +1411,14 @@ pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
             is_list
         }
         Target::Item { dict, at } => {
-            if refuse_locked(safe_tv::dict_lock_val(dict.as_ref()), name) {
+            if refuse_locked(safe_tv::dict_lock_val(dict), name) {
                 return false;
             }
-            let Some(dict) = dict.as_ref().as_dict() else {
+            let Some(dict) = dict.as_dict() else {
                 return false;
             };
-            let name = dict.is_watched().then(|| {
-                let items = dict.look();
-                items.item_at(*at).map(|item| item.name().to_owned())
-            });
-            let Some(mut old) = dict.change().take_at(*at) else {
+            let name = dict.is_watched().then(|| dict.name_at(*at));
+            let Some(mut old) = dict.take_at(*at) else {
                 return true;
             };
             if let Some(Some(name)) = name {
@@ -1496,10 +1450,8 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
         }
         return force;
     };
-    let flags = owner.with(|dict| {
-        let items = dict.look();
-        items.item_at(at).map_or(0, |item| i32::from(item.flags))
-    });
+    let state = owner.with(|dict| dict.state_at(at));
+    let flags = state.map_or(0, |state| i32::from(state.flags));
     if let Some(message) = fixed_error(flags).or_else(|| read_only_error(flags)) {
         variable_error(message, VarErrName::CStr(name));
         return false;
@@ -1508,7 +1460,7 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
         return false;
     }
     let watched = scope.with(|dict| dict.is_watched());
-    let Some(mut old) = owner.with(|dict| dict.change().take_at(at)) else {
+    let Some(mut old) = owner.with(|dict| dict.take_at(at)) else {
         return true;
     };
     if watched {
@@ -1529,38 +1481,31 @@ enum VimVarSlot {
     Register = 32,
 }
 
-#[inline]
-fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(&mut Value) -> R) -> R {
-    vars::with_vim_value_mut(slot as i32, f).expect("the table has these variables")
-}
-
 pub(super) fn set_reg_var(register: i32) {
     let name = normalize_reg_var_byte(register);
     // Every Normal mode command comes here, and few change the register.
     if vars::retired::has_register_name(name) {
         return;
     }
-    with_vim_var(VimVarSlot::Register, |value| {
-        safe_tv::clear_val(value);
-        safe_tv::set_string_bytes(value, &[name]);
-    });
+    let new = Value::string(Some(&[name]));
+    drop(vars::retired::put_vim_value(
+        VimVarSlot::Register as i32,
+        new,
+    ));
     vars::retired::note_register_name(name);
 }
 fn set_vcount(count: i64, count1: i64, previous: bool) {
-    vars::retired::with_vim_items(|mut items| {
-        let mut set = |slot: VimVarSlot, number| {
-            items.with(slot as i32, |item| {
-                let last = item.value.as_number().unwrap_or(0);
-                item.value.set_number(number);
-                last
-            })
-        };
-        let last = set(VimVarSlot::Count, count);
-        if previous && let Some(last) = last {
-            set(VimVarSlot::PrevCount, last);
-        }
-        set(VimVarSlot::Count1, count1);
-    });
+    let set = |slot: VimVarSlot, number: i64| {
+        drop(vars::retired::put_vim_value(slot as i32, number.into()));
+    };
+    if previous {
+        set(
+            VimVarSlot::PrevCount,
+            vars::vim_var_number(VimVarSlot::Count as i32),
+        );
+    }
+    set(VimVarSlot::Count, count);
+    set(VimVarSlot::Count1, count1);
 }
 /// Whether `text` names a variable that exists, with any subscripts.
 pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
@@ -1568,10 +1513,10 @@ pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
     let Ok(name) = read_name(e, &mut cursor, true, false) else {
         return false;
     };
-    let mut value = OwnedValue::empty();
-    read_variable(name.bytes(), value.as_mut(), false)
+    let mut value = Value::unknown();
+    read_variable(name.bytes(), &mut value, false)
         && with_evaluate_context(|context| {
-            handle_subscript(e, &mut cursor, value.as_mut(), Some(context), false)
+            handle_subscript(e, &mut cursor, &mut value, Some(context), false)
         })
         && cursor.peek() == 0
 }
@@ -1717,23 +1662,22 @@ pub(super) struct CalledName {
 
 /// `deref_func_name()`: looks for a variable `name` that has a Funcref.
 pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
-    let called = scope::read_variable(name, !no_autoload, |item| {
-        let value = &item.value;
-        let (name, partial) = match value.kind {
-            FUNC => (Some(value.as_text().unwrap_or_default()), None),
-            PARTIAL => (
-                Some(value.as_partial().map_or(c"", |partial| partial.name())),
-                value.as_partial().cloned(),
-            ),
-            _ => (None, None),
-        };
-        CalledName {
-            name: name.map(CStr::to_owned),
-            partial,
-            found: true,
-        }
-    });
-    called.unwrap_or_default()
+    let Some(value) = scope::variable_value(name, !no_autoload) else {
+        return CalledName::default();
+    };
+    let (name, partial) = match value.kind() {
+        FUNC => (Some(value.as_text().unwrap_or_default()), None),
+        PARTIAL => (
+            Some(value.as_partial().map_or(c"", |partial| partial.name())),
+            value.as_partial().cloned(),
+        ),
+        _ => (None, None),
+    };
+    CalledName {
+        name: name.map(CStr::to_owned),
+        partial,
+        found: true,
+    }
 }
 /// Pure Safe Rust helper copying a `LIST` value's elements into `argv` up to `limit` slots.
 /// Returns `(argc, valid)`; sets `valid = false` and emits `E699` if the list exceeds `limit`.
@@ -1890,15 +1834,15 @@ pub fn eval_foldexpr(window: LiveWindow<'_>) -> (i32, i32) {
     source.skip_white();
     let _lock = EvalLockGuard::enter(sandbox, true, Some(window.read(win::FOLDEXPR_CONTEXT)));
     let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(window));
-    let mut value = OwnedValue::empty();
+    let mut value = Value::unknown();
     let evaluated = with_evaluate_context(|context| {
         let frame = EvaluatorFrame::new();
-        eval0_simple(&frame, source.rest(), value.as_mut(), Some(context))
+        eval0_simple(&frame, source.rest(), &mut value, Some(context))
     });
     if !evaluated {
         return (0, 0);
     }
-    resolve_foldexpr_value(value.as_value())
+    resolve_foldexpr_value(&value)
 }
 /// `eval_foldtext()`: what 'foldtext' of `window` gives, a List as an array and any other value as
 /// a text. `None` when the expression failed.
@@ -1910,17 +1854,16 @@ pub fn reovim_eval_foldtext(window: LiveWindow<'_>) -> Option<OwnedObject> {
     with_saved_funccal(|| {
         let _lock = EvalLockGuard::enter(sandbox, false, None);
         let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(window));
-        let mut tv = OwnedValue::empty();
+        let mut tv = Value::unknown();
         let source = source.as_deref().unwrap_or_default();
-        with_evaluate_context(|context| eval0_simple(e, source.into(), tv.as_mut(), Some(context)))
+        with_evaluate_context(|context| eval0_simple(e, source.into(), &mut tv, Some(context)))
             .then(|| {
-                if TypvalRef::from_ref(tv.as_value()).kind()
-                    == reovim_features::safe_facade::TypvalKind::List
+                if TypvalRef::from_ref(&tv).kind() == reovim_features::safe_facade::TypvalKind::List
                 {
-                    return OwnedObject::of(tv.as_mut_value());
+                    return OwnedObject::of(&mut tv);
                 }
                 let mut buf = [0u8; 65];
-                let text = safe_tv::get_string_buf(tv.as_value(), &mut buf).unwrap_or(c"");
+                let text = safe_tv::get_string_buf(&tv, &mut buf).unwrap_or(c"");
                 ApiOwned::<ApiString>::copy_of(text.to_bytes()).into()
             })
     })
@@ -1999,8 +1942,8 @@ fn eval_callee(
     verbose: bool,
 ) -> (usize, Option<CString>) {
     let mut cursor = Cursor::new(callee);
-    let mut reference = OwnedValue::empty();
-    if !eval7(e, &mut cursor, reference.as_mut(), context, false) {
+    let mut reference = Value::unknown();
+    if !eval7(e, &mut cursor, &mut reference, context, false) {
         return (0, None);
     }
     let end = cursor.pos();
@@ -2010,10 +1953,10 @@ fn eval_callee(
         }
         return (end, None);
     }
-    if let Some(name) = func_name_bytes(reference.as_value()) {
+    if let Some(name) = func_name_bytes(&reference) {
         return (end, CString::new(name).ok());
     }
-    let Some(partial) = reference.as_value().as_partial() else {
+    let Some(partial) = reference.as_partial() else {
         if verbose {
             safe_tv::emit_string_error(c"E1085: Not a callable type: %s", callee);
         }
@@ -2351,7 +2294,7 @@ mod fold_option_index_tests {
 
     #[test]
     fn resolve_foldexpr_value_decodes_numbers_strings_and_unknown() {
-        use crate::value::{NUMBER, STRING, UNKNOWN, Value, ValueView};
+        use crate::value::{NUMBER, STRING, UNKNOWN, Value};
 
         let num = Value::number(3);
         assert_eq!(super::resolve_foldexpr_value(&num), (3, 0));

@@ -52,7 +52,7 @@ impl<'n> OptionRef<'n> {
     pub(super) fn convert(&self, value: &Value) -> Result<Option<OptionVal>, ()> {
         let has_type = |kind| vars::retired::reovim_evaluator_option_type(self.index, kind);
         if !self.tty
-            && matches!(value.kind, FUNC | PARTIAL)
+            && matches!(value.kind(), FUNC | PARTIAL)
             && vars::retired::reovim_evaluator_option_func(self.index)
         {
             let text = SizedText::copy_of(&encode::string(value));
@@ -68,7 +68,7 @@ impl<'n> OptionRef<'n> {
             self.check_number(value, number, failed)?;
             return Ok(Some(OptionVal::Boolean(coerce_optval_bool(number))));
         }
-        if matches!(value.kind, BOOL | SPECIAL) {
+        if matches!(value.kind(), BOOL | SPECIAL) {
             if self.tty {
                 return Ok(None);
             }
@@ -85,7 +85,7 @@ impl<'n> OptionRef<'n> {
         if failed {
             return Err(());
         }
-        if value.kind != STRING || number != 0 {
+        if value.kind() != STRING || number != 0 {
             return Ok(());
         }
         let mut buffer = [0u8; 65];

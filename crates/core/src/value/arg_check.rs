@@ -65,7 +65,7 @@ impl ArgType {
     /// The error `tv` gives as an argument of this type, `None` when it has the type.
     #[inline]
     fn mismatch(self, tv: &Value) -> Option<&'static str> {
-        if self.kinds() & (1 << tv.kind) == 0 {
+        if self.kinds() & (1 << tv.kind()) == 0 {
             return Some(self.message());
         }
         match self {
@@ -100,7 +100,7 @@ impl ArgType {
     /// Checks an argument the caller may omit: `UNKNOWN` is accepted (`tv_check_for_opt_*_arg()`).
     #[inline]
     pub fn check_optional(self, tv: &Value, idx: usize) -> bool {
-        tv.kind == UNKNOWN || self.check(tv, idx)
+        tv.kind() == UNKNOWN || self.check(tv, idx)
     }
 
     /// Checks slot `idx` of `args`; an absent argument is a mismatch and is reported.
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn an_omitted_argument_passes_only_the_optional_check() {
         let unknown = Value::default();
-        assert_eq!(unknown.kind, UNKNOWN);
+        assert_eq!(unknown.kind(), UNKNOWN);
         assert!(ArgType::Number.check_optional(&unknown, 0));
         assert!(ArgType::Number.mismatch(&unknown).is_some());
     }

@@ -204,7 +204,7 @@ impl<'a> JsonDecoder<'a> {
                 pair.append_owned(object.value);
             }
             ContainerKind::Dict(dict) => {
-                if !object.special && object.value.kind != STRING {
+                if !object.special && object.value.kind() != STRING {
                     self.slice_error_at(c"E474: Expected string key: %.*s", self.pos);
                     object.value.clear();
                     return 0;
@@ -244,7 +244,7 @@ impl<'a> JsonDecoder<'a> {
                 self.stack.push(StackEntry::Value(object));
             }
             ContainerKind::SpecialMap(_) => {
-                if !object.special && object.value.kind != STRING {
+                if !object.special && object.value.kind() != STRING {
                     self.slice_error_at(c"E474: Expected string key: %.*s", self.pos);
                     object.value.clear();
                     return 0;
@@ -391,7 +391,7 @@ impl<'a> JsonDecoder<'a> {
         self.pos = p;
         self.pop_value(
             JsonValue {
-                special: value.kind != STRING,
+                special: value.kind() != STRING,
                 comma: self.comma,
                 colon: self.colon,
                 value,

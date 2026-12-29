@@ -24,7 +24,7 @@ pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<Live
     if let Some(number) = tv.as_number() {
         return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(number as i32));
     }
-    if tv.kind != STRING {
+    if tv.kind() != STRING {
         return None;
     }
     let Some(name) = tv.as_text() else {

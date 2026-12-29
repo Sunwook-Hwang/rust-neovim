@@ -1,21 +1,18 @@
 //! Reading a Vimscript list.
 
-use super::{List, OwnedValue, Value};
+use super::{List, Value};
 
 impl List {
     /// A copy of the first value.
     #[inline]
-    pub fn front(&self) -> Option<OwnedValue> {
+    pub fn front(&self) -> Option<Value> {
         self.find(0)
     }
 
     /// Copies of the values, for a reader that runs script code between two of them and wants them as they
     /// are now.
-    pub fn values(&self) -> Vec<OwnedValue> {
-        self.look()
-            .iter()
-            .map(|value| OwnedValue(value.duplicate()))
-            .collect()
+    pub fn values(&self) -> Vec<Value> {
+        self.look().iter().map(|value| value.counted()).collect()
     }
 
     /// Lets `read`, which runs no script code and shows no message, look at each value.

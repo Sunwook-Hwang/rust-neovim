@@ -1,6 +1,6 @@
 //! A Blob, the bytes that a script value refers to, and what the builtins do with one.
 use super::arg_check::ArgType;
-use super::kept::{Kept, Reading};
+use super::kept::Kept;
 use super::shared::OwnedBlob;
 use super::{BLOB, EvalArgs, Value, ValueMut, ValueView, refusal};
 use crate::message::{FormatArg, emsg_cstr, semsg_fmt};
@@ -30,7 +30,7 @@ impl Blob {
 
     /// The bytes for a short look: see [`Kept::look`].
     #[inline]
-    pub fn look(&self) -> Ref<'_, Vec<u8>> {
+    pub(in crate::value) fn look(&self) -> Ref<'_, Vec<u8>> {
         self.bytes.look()
     }
 
@@ -40,16 +40,48 @@ impl Blob {
         self.bytes.read()
     }
 
-    /// See [`Kept::reading`].
-    #[inline]
-    pub fn reading(&self, short: bool) -> Reading<'_, Vec<u8>> {
-        self.bytes.reading(short)
-    }
-
     /// The bytes for a change: see [`Kept::change`].
     #[inline]
-    pub fn change(&self) -> RefMut<'_, Vec<u8>> {
+    pub(in crate::value) fn change(&self) -> RefMut<'_, Vec<u8>> {
         self.bytes.change()
+    }
+
+    #[inline]
+    pub fn byte(&self, at: usize) -> Option<u8> {
+        self.look().get(at).copied()
+    }
+
+    /// Puts `byte` in the place of the one at `at`, if there is one.
+    pub fn set_byte(&self, at: usize, byte: u8) {
+        if let Some(own) = self.change().get_mut(at) {
+            *own = byte;
+        }
+    }
+
+    pub fn push(&self, byte: u8) {
+        self.change().push(byte);
+    }
+
+    /// Adds `bytes`, which are none of this Blob, behind the last one.
+    pub fn extend(&self, bytes: &[u8]) {
+        self.change().extend_from_slice(bytes);
+    }
+
+    /// Puts `byte` before the one at `at`, or behind the last one when `at` is the length.
+    pub fn insert(&self, at: usize, byte: u8) {
+        self.change().insert(at, byte);
+    }
+
+    /// Takes out the byte at `at`, if there is one.
+    pub fn remove(&self, at: usize) {
+        let mut bytes = self.change();
+        if at < bytes.len() {
+            bytes.remove(at);
+        }
+    }
+
+    pub fn reverse(&self) {
+        self.change().reverse();
     }
 
     fn make(bytes: Vec<u8>) -> OwnedBlob {
@@ -124,7 +156,7 @@ impl Value {
 
     /// Makes this value a Blob with the bytes of `from`, not locked. A null Blob gives a null one.
     pub fn copy_blob_from(&mut self, from: Option<&OwnedBlob>) {
-        self.lock = 0;
+        self.set_lock(0);
         match from {
             Some(from) => self.set_blob_bytes(from.look().clone()),
             None => self.put(Self::empty(BLOB)),
@@ -272,7 +304,7 @@ pub fn blob_remove(args: &mut [Value], ret: &mut Value, name: &CStr) {
         Err(at) => return report_blob_index_error(at),
     };
     // The end is evaluated only once the start is in range.
-    let end = if rest.get(1).is_some_and(|end| end.kind != super::UNKNOWN) {
+    let end = if rest.get(1).is_some_and(|end| end.kind() != super::UNKNOWN) {
         let Some(end) = number(1) else { return };
         match resolve_blob_remove_end(len, at, end) {
             Ok(end) => Some(end),

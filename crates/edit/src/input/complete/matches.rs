@@ -99,7 +99,7 @@ impl MatchList {
                 .filter(|bytes| !bytes.is_empty())
                 .map(|bytes| self.text.add(bytes))
         });
-        let user_data = (new.user_data.kind != 0).then(|| {
+        let user_data = (new.user_data.kind() != 0).then(|| {
             self.values.push(new.user_data);
             number(self.values.len())
         });

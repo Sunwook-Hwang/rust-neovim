@@ -4,7 +4,7 @@ use crate::{
     environment::expand::expand_env_owned,
     message::{emsg_cstr, smsg_bytes},
     runtime_rs::uv,
-    value::{duplicate_bytes, window::host},
+    value::window::host,
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::option_text::{OptionText, StringOption};

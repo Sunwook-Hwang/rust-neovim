@@ -3,10 +3,10 @@
 
 use core::ffi::CStr;
 
-use super::dict_item::{DictItem, OwnedItem};
+use super::dict_item::{DictItem, ItemState, OwnedItem};
 use super::refusal::{refuse_variable_name, report};
 use super::shared::OwnedDict;
-use super::{Dict, OwnedValue, Value};
+use super::{Dict, Value};
 use reovim_base::hash::hash_bytes;
 use reovim_base::table::Place;
 
@@ -33,7 +33,7 @@ impl ExtendAction {
 /// What became of one item of the other dictionary.
 enum Taken {
     /// The key was new, or its value is another one now; the old value, when it was asked for.
-    Changed(Option<OwnedValue>),
+    Changed(Option<Value>),
     Nothing,
     Refused,
 }
@@ -58,7 +58,7 @@ impl Dict {
             Place::Taken(at) => at,
             Place::Free(_) if self.refuses_function(item) => return Taken::Nothing,
             Place::Free(at) => {
-                let copy = item.value.duplicate();
+                let copy = item.value.counted();
                 self.change().fill_slot(at, name, hash, copy);
                 return Taken::Changed(None);
             }
@@ -71,7 +71,11 @@ impl Dict {
             }
             ExtendAction::Force => {}
         }
-        let Some(refusal) = self.look().item_at(at).map(DictItem::change_refusal) else {
+        let Some(refusal) = self
+            .look()
+            .item_at(at)
+            .map(|item| item.state().change_refusal())
+        else {
             return Taken::Nothing;
         };
         if let Some(refusal) = refusal {
@@ -81,7 +85,7 @@ impl Dict {
         if self.refuses_function(item) {
             return Taken::Refused;
         }
-        let old = OwnedValue(self.replace_at(at, item.value.duplicate()));
+        let old = self.replace_at(at, item.value.counted());
         Taken::Changed(watched.then_some(old))
     }
 }
@@ -94,7 +98,7 @@ fn key_exists(name: &CStr) {
 }
 
 /// Tells the watchers of `dict` about the value that `name` has now.
-fn notify(dict: &OwnedDict, name: &CStr, old: Option<OwnedValue>) {
+fn notify(dict: &OwnedDict, name: &CStr, old: Option<Value>) {
     let Some(new) = dict.find_value(name.to_bytes()) else {
         return;
     };
@@ -102,7 +106,7 @@ fn notify(dict: &OwnedDict, name: &CStr, old: Option<OwnedValue>) {
         dict,
         name,
         Some(&new),
-        old.as_deref(),
+        old.as_ref(),
     );
 }
 
@@ -147,7 +151,7 @@ pub fn extend_dict(to: &Value, from: &Value, action: ExtendAction) {
         if let Taken::Changed(old) = taken {
             notify(&target, item.name(), old);
         }
-        drop(OwnedValue(item.into_value()));
+        drop(item.into_value());
         if is_refused {
             break;
         }
@@ -216,10 +220,15 @@ impl DictWalk {
         Some(read(item, hash))
     }
 
-    /// Goes to the next item and lets `read` look at it. `read` runs no script code.
+    /// Goes to the next item and gives its name as a String, a copy of its value and what may be done with
+    /// it.
     #[inline]
-    pub fn step<R>(&mut self, read: impl FnOnce(&DictItem) -> R) -> Option<R> {
-        self.step_with_hash(|item, _| read(item))
+    pub fn step(&mut self) -> Option<(Value, Value, ItemState)> {
+        let (name, value, state) = self.step_with_hash(|item, _| {
+            let name = Value::string(Some(item.name_bytes()));
+            (name, item.value.counted(), item.state())
+        })?;
+        Some((name, value.known(), state))
     }
 
     /// Whether the walk has gone to all items that are left and there were less than it began with.
@@ -228,10 +237,15 @@ impl DictWalk {
         self.left > 0
     }
 
+    /// What may be done with the item that the walk stands on, while the dictionary has it.
+    pub fn state(&self) -> Option<ItemState> {
+        self.current(DictItem::state)
+    }
+
     /// Lets `read`, which runs no script code, look at the item that the walk stands on, while the
     /// dictionary has it.
     #[inline]
-    pub fn current<R>(&self, read: impl FnOnce(&DictItem) -> R) -> Option<R> {
+    fn current<R>(&self, read: impl FnOnce(&DictItem) -> R) -> Option<R> {
         let items = self.dict.look();
         let item = items.item_at(self.at)?;
         (item.number() == self.item).then(|| read(item))
@@ -272,7 +286,7 @@ impl DictWalk {
     pub fn remove(&mut self) {
         if self.is_on_item() {
             let gone = self.dict.change().take_at(self.at);
-            drop(gone.map(OwnedValue));
+            drop(gone);
         }
     }
 }

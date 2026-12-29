@@ -7,8 +7,8 @@ use super::{eval_host, safe_tv, userfunc};
 use crate::value::shared::OwnedDict;
 use crate::value::window::{host, scope_vars};
 use crate::value::{
-    Dict, Value,
-    dict_item::{DictItem, OwnedItem},
+    DICT, Dict, Value,
+    dict_item::{DictItem, ItemState},
 };
 
 /// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
@@ -128,31 +128,77 @@ pub(super) struct Variable {
 }
 
 impl Variable {
-    /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
+    /// A copy of the value. `None` when the variable is there no more.
     #[inline]
-    pub(super) fn with<R>(&self, f: impl FnOnce(&mut DictItem) -> R) -> Option<R> {
+    pub(super) fn value(&self) -> Option<Value> {
         match self.at {
-            Some(at) => self.scope.0.change().item_at_mut(at).map(f),
-            None => Some(self.with_scope_item(f)),
+            Some(at) => self.scope.0.value_at(at),
+            None => Some(self.scope.share().into()),
         }
     }
 
-    /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
     #[inline]
-    pub(super) fn read<R>(&self, f: impl FnOnce(&DictItem) -> R) -> Option<R> {
+    pub(super) fn state(&self) -> Option<ItemState> {
         match self.at {
-            Some(at) => self.scope.0.look().item_at(at).map(f),
-            None => Some(self.with_scope_item(|item| f(item))),
+            Some(at) => self.scope.0.state_at(at),
+            // Script code cannot change what `g:` and so on is itself.
+            None => Some(ItemState {
+                kind: DICT,
+                lock: 2,
+                flags: DictItem::READ_ONLY | DictItem::FIXED,
+            }),
         }
     }
 
-    /// Runs `f` on the variable that the scope is itself, which script code cannot change.
-    fn with_scope_item<R>(&self, f: impl FnOnce(&mut DictItem) -> R) -> R {
-        let value = Value::from(self.scope.share()).locked(2);
-        let mut item = OwnedItem::new(b"", value, DictItem::READ_ONLY | DictItem::FIXED);
-        let result = f(&mut item);
-        item.into_value().clear();
-        result
+    /// Puts `value` in the place of the old one and gives that; gives `value` back when there is no place.
+    #[inline]
+    #[must_use = "a value is released when nobody looks at the scope"]
+    pub(super) fn replace(&self, value: Value) -> Value {
+        match self.at {
+            Some(at) => self.scope.0.replace_at(at, value),
+            None => value,
+        }
+    }
+
+    /// As [`Self::replace`], but the variable keeps its lock.
+    #[inline]
+    #[must_use = "a value is released when nobody looks at the scope"]
+    pub(super) fn put(&self, value: Value) -> Value {
+        match self.at {
+            Some(at) => self.scope.0.put_at(at, value),
+            None => value,
+        }
+    }
+
+    /// As [`Self::replace`] for a variable that has no flags and no lock; `value` is the error for any other.
+    #[inline]
+    pub(super) fn replace_free(&self, value: Value) -> Result<Value, Value> {
+        match self.at {
+            Some(at) => self.scope.0.replace_free_at(at, value),
+            None => Err(value),
+        }
+    }
+
+    /// Takes the value for a change, until [`Self::put`], when script code may change it and it is a Number, a
+    /// Float or a String.
+    #[inline]
+    pub(super) fn take_scalar(&self) -> Option<Value> {
+        self.scope.0.take_scalar_at(self.at?)
+    }
+
+    /// See [`Dict::relock_at`].
+    pub(super) fn relock(&self, lock: bool) -> Option<Value> {
+        match self.at {
+            Some(at) => self.scope.0.relock_at(at, lock),
+            None => self.value(),
+        }
+    }
+
+    /// Sets or takes away `flag`.
+    pub(super) fn set_flag(&self, flag: u8, on: bool) {
+        if let Some(at) = self.at {
+            self.scope.0.set_flag_at(at, flag, on);
+        }
     }
 
     /// The scope that has the variable.
@@ -261,46 +307,52 @@ pub(super) fn find_variable(name: &[u8], autoload: bool) -> Option<Variable> {
         .or_else(|| userfunc::find_in_closures(name, autoload))
 }
 
-/// Runs `read`, which runs no script code and shows no message, on the variable that [`find_variable`]
-/// gives.
+/// A copy of the value of the variable that [`find_variable`] gives.
 #[inline]
-pub(super) fn read_variable<R>(
+pub(super) fn variable_value(name: &[u8], autoload: bool) -> Option<Value> {
+    read_variable(name, autoload, Dict::find_value, Variable::value)
+}
+
+/// What script code may do with the variable that [`find_variable`] gives.
+#[inline]
+pub(super) fn variable_state(name: &[u8], autoload: bool) -> Option<ItemState> {
+    read_variable(name, autoload, Dict::state_of, Variable::state)
+}
+
+/// Finds the variable `name` with `find`, which looks into one scope, or with `read` when that takes more.
+#[inline(always)]
+fn read_variable<R>(
     name: &[u8],
     autoload: bool,
-    read: impl FnOnce(&DictItem) -> R,
+    find: impl Fn(&Dict, &[u8]) -> Option<R>,
+    read: impl Fn(&Variable) -> Option<R>,
 ) -> Option<R> {
-    let mut read = Some(read);
-    // Nearly every read is of a local variable or of `v:val` and the like: no reference is counted for it.
-    let mut find = |key: &[u8], dict: &Dict| {
-        let items = dict.look();
-        let item = items.find_item(key)?;
-        read.take().map(|read| read(item))
-    };
+    // Nearly every read is of a local variable or of `v:val` and the like: no reference is counted for the
+    // scope then.
     let hot = match split_name(name)? {
         VarName::Scoped(VarScope::Vim, key @ [_, ..]) => {
-            Some(eval_host::read_vim_scope(|dict| find(key, dict)))
+            Some(eval_host::read_vim_scope(|dict| find(dict, key)))
         }
         VarName::Bare(key) if key != NAME_WITHOUT_SCOPE => {
-            userfunc::read_locals(|dict| find(key, dict))
+            userfunc::read_locals(|dict| find(dict, key))
         }
         _ => None,
     };
     if let Some(Some(value)) = hot {
         return Some(value);
     }
-    let read = read?;
     if hot.is_some() {
-        return userfunc::find_in_closures(name, autoload)?.read(|item| read(item));
+        return read(&userfunc::find_in_closures(name, autoload)?);
     }
     let (scope, key) = scope_of(name)?;
     if !key.is_empty()
-        && let Some(item) = scope.0.look().find_item(key)
+        && let Some(value) = find(&scope.0, key)
     {
-        return Some(read(item));
+        return Some(value);
     }
-    find_missing(name, (scope, key), autoload)
-        .or_else(|| userfunc::find_in_closures(name, autoload))?
-        .read(|item| read(item))
+    let variable = find_missing(name, (scope, key), autoload)
+        .or_else(|| userfunc::find_in_closures(name, autoload))?;
+    read(&variable)
 }
 
 #[cfg(test)]

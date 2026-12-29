@@ -61,7 +61,7 @@ pub(super) fn store_session_globals(out: &mut impl Write) -> bool {
         if crate::value::expression::evaluator::parser::classify_variable_bytes(name) != 2 {
             continue;
         }
-        let written = match value.kind {
+        let written = match value.kind() {
             NUMBER | STRING => {
                 let mut number = [0u8; 65];
                 let text = value.text(&mut number).unwrap_or_default();
@@ -70,7 +70,7 @@ pub(super) fn store_session_globals(out: &mut impl Write) -> bool {
                 let text = text.to_bytes();
                 let mut escaped =
                     reovim_base::text_unicode::escape_chars(text, special, b'\\', arabic);
-                write_session_scalar(out, name, value.kind == STRING, &mut escaped)
+                write_session_scalar(out, name, value.kind() == STRING, &mut escaped)
             }
             FLOAT => match ValueRef::from_value(value).scalar_snapshot() {
                 Some(ScalarSnapshot::Float(float)) => write_session_float(out, name, float),

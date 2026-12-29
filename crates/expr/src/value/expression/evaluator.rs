@@ -3,6 +3,7 @@
 use super::*;
 use crate::allocation::HeapText;
 use crate::value::control::item_lock;
+use crate::value::dict_item::ItemState;
 use crate::value::equal::{dict_equal, list_equal};
 use crate::value::ex_command::ExCommand;
 pub use crate::value::expr_types::{EvalArg, FuncExec};
@@ -16,7 +17,7 @@ use crate::value::{ValueMut, ValueRef};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
-use scope::{VarScope, Variable, find_variable, read_variable};
+use scope::{VarScope, Variable, find_variable, variable_state, variable_value};
 use source::{Cursor, Name, NameError, command_argument};
 use std::borrow::Cow;
 use std::ffi::CString;
@@ -974,8 +975,8 @@ fn eval4(
 fn eval5_check_lhs(lhs: &Value, op: u8) -> bool {
     match op {
         b'.' => safe_tv::check_str(lhs),
-        b'+' if matches!(lhs.kind, LIST | BLOB | FLOAT) => true,
-        b'-' if lhs.kind == FLOAT => true,
+        b'+' if matches!(lhs.kind(), LIST | BLOB | FLOAT) => true,
+        b'-' if lhs.kind() == FLOAT => true,
         _ => safe_tv::check_num(lhs),
     }
 }
@@ -1013,10 +1014,10 @@ fn eval5(
         }
         let result = if op == b'.' {
             eval_concat_str(ret, &mut second)
-        } else if op == b'+' && ret.kind == BLOB && second.kind == BLOB {
+        } else if op == b'+' && ret.kind() == BLOB && second.kind() == BLOB {
             eval_addblob(ret, &second);
             1
-        } else if op == b'+' && ret.kind == LIST && second.kind == LIST {
+        } else if op == b'+' && ret.kind() == LIST && second.kind() == LIST {
             eval_addlist(ret, &second);
             1
         } else {
@@ -1056,7 +1057,7 @@ fn eval6(
 fn eval_addsub_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
     let mut fa = 0.0;
     let mut fb = 0.0;
-    let is_float = a.kind == FLOAT || b.kind == FLOAT;
+    let is_float = a.kind() == FLOAT || b.kind() == FLOAT;
     let na = if let Some(f) = safe_tv::as_float(a) {
         fa = f;
         0
@@ -1067,7 +1068,7 @@ fn eval_addsub_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
             TypvalMut::from_mut(b).clear();
             return 0;
         }
-        if b.kind == FLOAT {
+        if b.kind() == FLOAT {
             fa = n as f64;
         }
         n
@@ -1082,7 +1083,7 @@ fn eval_addsub_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
             TypvalMut::from_mut(b).clear();
             return 0;
         }
-        if a.kind == FLOAT {
+        if a.kind() == FLOAT {
             fb = n as f64;
         }
         n
@@ -1196,7 +1197,7 @@ fn eval7_leader(ret: &mut Value, numeric_only: bool, leaders: &mut &[u8]) -> boo
     true
 }
 fn check_can_index_val(ret: &Value, evaluate: bool, verbose: bool) -> i32 {
-    let message = match ret.kind {
+    let message = match ret.kind() {
         FUNC | PARTIAL => c"E695: Cannot index a Funcref",
         FLOAT => c"E806: Using a Float as a String",
         BOOL | SPECIAL => c"E909: Cannot index a special variable",
@@ -1242,7 +1243,7 @@ fn eval_env_var(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> boo
         Some(value) => ret.set_bytes(&value),
         None => ret.set_empty_string(),
     }
-    ret.lock = 0;
+    ret.set_lock(0);
     true
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1345,7 +1346,7 @@ pub(super) fn skip_expr_text(text: &CStr) -> (bool, usize) {
     (ok, cursor.pos())
 }
 fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
-    if join && tv.kind == LIST {
+    if join && tv.kind() == LIST {
         let mut out = Vec::new();
         if let Some(list) = safe_tv::list_ref(tv)
             && !list.is_empty()
@@ -1363,7 +1364,7 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
             out.push(b'\n');
         }
         HeapText::copy_of(&out)
-    } else if matches!(tv.kind, LIST | DICT) {
+    } else if matches!(tv.kind(), LIST | DICT) {
         HeapText::copy_of(&encode::string(tv))
     } else {
         let mut buf = [0u8; 65];
@@ -1546,7 +1547,7 @@ fn eval_list(
             break false;
         }
         if let Some(list) = &mut list {
-            item.lock = 0;
+            item.set_lock(0);
             list.append_owned(item);
         }
         let comma = cursor.peek() == b',';
@@ -1724,7 +1725,7 @@ fn eval_interp_string(
 fn eval_expr_callable(expr: &Value, args: &mut [Value], argc: usize, ret: &mut Value) -> bool {
     assert!(argc < args.len());
     let mut buf = [0u8; 65];
-    let name = match expr.kind {
+    let name = match expr.kind() {
         PARTIAL => expr.as_partial().map(|bound| bound.name()),
         FUNC => expr.as_text(),
         _ => safe_tv::get_string_buf(expr, &mut buf),
@@ -1775,7 +1776,7 @@ pub fn eval_expr_value(
     argc: usize,
     ret: &mut Value,
 ) -> bool {
-    if want_func || matches!(expr.kind, PARTIAL | FUNC) {
+    if want_func || matches!(expr.kind(), PARTIAL | FUNC) {
         eval_expr_callable(expr, args, argc, ret)
     } else {
         eval_text_of(expr, ret)
@@ -1897,16 +1898,17 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
     let a_ref = &*a;
     let identity = op.is_some_and(CompareOp::is_identity);
     let mut n;
-    if identity && a_ref.kind != b_ref.kind {
+    if identity && a_ref.kind() != b_ref.kind() {
         n = op == Some(CompareOp::IsNot);
-    } else if let Some(container) = ContainerKind::from_pair(a_ref.kind, b_ref.kind) {
+    } else if let Some(container) = ContainerKind::from_pair(a_ref.kind(), b_ref.kind()) {
         if identity {
-            n = a_ref.kind == b_ref.kind && a_ref.identity() == b_ref.identity();
+            n = a_ref.kind() == b_ref.kind() && a_ref.identity() == b_ref.identity();
             if op == Some(CompareOp::IsNot) {
                 n = !n;
             }
-        } else if a_ref.kind != b_ref.kind || !matches!(op, Some(CompareOp::Eq | CompareOp::Ne)) {
-            safe_tv::emit_error(container.mismatch_or_op_error(a_ref.kind != b_ref.kind));
+        } else if a_ref.kind() != b_ref.kind() || !matches!(op, Some(CompareOp::Eq | CompareOp::Ne))
+        {
+            safe_tv::emit_error(container.mismatch_or_op_error(a_ref.kind() != b_ref.kind()));
             safe_tv::clear_val(a);
             return false;
         } else {
@@ -1925,7 +1927,7 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
                 n = !n;
             }
         }
-    } else if matches!(a_ref.kind, FUNC | PARTIAL) || matches!(b_ref.kind, FUNC | PARTIAL) {
+    } else if matches!(a_ref.kind(), FUNC | PARTIAL) || matches!(b_ref.kind(), FUNC | PARTIAL) {
         if !matches!(
             op,
             Some(CompareOp::Eq | CompareOp::Ne | CompareOp::Is | CompareOp::IsNot)
@@ -1936,15 +1938,15 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
         }
         let a_partial = a_ref.as_partial().map(|partial| partial.address());
         let b_partial = b_ref.as_partial().map(|partial| partial.address());
-        if (a_ref.kind == PARTIAL && a_partial.is_none())
-            || (b_ref.kind == PARTIAL && b_partial.is_none())
+        if (a_ref.kind() == PARTIAL && a_partial.is_none())
+            || (b_ref.kind() == PARTIAL && b_partial.is_none())
         {
             n = a_ref.identity() == b_ref.identity();
         } else if identity {
-            n = if a_ref.kind == FUNC && b_ref.kind == FUNC {
+            n = if a_ref.kind() == FUNC && b_ref.kind() == FUNC {
                 safe_tv::values_equal(a_ref, b_ref, ic)
             } else {
-                a_ref.kind == PARTIAL && b_ref.kind == PARTIAL && a_partial == b_partial
+                a_ref.kind() == PARTIAL && b_ref.kind() == PARTIAL && a_partial == b_partial
             };
         } else {
             n = safe_tv::values_equal(a_ref, b_ref, ic);
@@ -1952,9 +1954,12 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
         if matches!(op, Some(CompareOp::Ne | CompareOp::IsNot)) {
             n = !n;
         }
-    } else if (a_ref.kind == FLOAT || b_ref.kind == FLOAT) && !op.is_some_and(CompareOp::is_regex) {
+    } else if (a_ref.kind() == FLOAT || b_ref.kind() == FLOAT)
+        && !op.is_some_and(CompareOp::is_regex)
+    {
         n = op.is_some_and(|o| o.apply_ord(safe_tv::get_float(a_ref), safe_tv::get_float(b_ref)));
-    } else if (a_ref.kind == NUMBER || b_ref.kind == NUMBER) && !op.is_some_and(CompareOp::is_regex)
+    } else if (a_ref.kind() == NUMBER || b_ref.kind() == NUMBER)
+        && !op.is_some_and(CompareOp::is_regex)
     {
         n = compare_number_values(a_ref, b_ref, op);
     } else {
@@ -2000,8 +2005,8 @@ fn variable_error(message: &CStr, name: VarErrName<'_>) {
 
 /// Reports a variable that cannot get another value: it is read-only or locked.
 fn reports_fixed(variable: &Variable, name: &CStr) -> bool {
-    let of = |item: &mut DictItem| (i32::from(item.flags), item.value.lock);
-    let (flags, lock) = variable.with(of).unwrap_or_default();
+    let ItemState { lock, flags, .. } = variable.state().unwrap_or_default();
+    let flags = i32::from(flags);
     let report = |message| variable_error(message, VarErrName::CStr(name));
     if let Some(message) = read_only_error(flags) {
         report(message);
@@ -2046,26 +2051,17 @@ fn tv_list_unlet_range(items: &ListItems, first: usize, last: Option<usize>) {
 }
 /// Puts `value` into the `v:` variable at `index`. The script cannot change the keys of a dictionary.
 pub fn set_vim_var(index: i32, value: Value) {
-    let old = vars::with_vim_value_mut(index, |slot| {
-        let old = core::mem::replace(slot, value);
-        if let Some(dict) = slot.as_dict() {
-            dict.set_keys_readonly();
-        }
-        old
-    });
-    if let Some(mut old) = old {
-        old.clear();
+    if let Some(dict) = value.as_dict() {
+        dict.set_keys_readonly();
     }
+    drop(vars::retired::replace_vim_value(index, value));
 }
 /// `prepare_vimvar()`: takes the value of the `v:` variable at `index`. The variable keeps its type, and
 /// is found by its name from now on.
 pub fn prepare_vim_variable(index: i32) -> Value {
-    let saved = vars::with_vim_value_mut(index, |value| {
-        let empty = Value::empty(value.kind).locked(value.lock);
-        core::mem::replace(value, empty)
-    });
+    let saved = vars::retired::take_vim_value(index);
     let saved = saved.expect("the table has every index that nvim names");
-    if saved.kind == UNKNOWN {
+    if saved.kind() == UNKNOWN {
         vars::retired::show_vim_variable(index);
     }
     saved
@@ -2073,8 +2069,8 @@ pub fn prepare_vim_variable(index: i32) -> Value {
 /// `restore_vimvar()`: puts `saved` back into the `v:` variable at `index`; without a type it is no
 /// longer found.
 pub fn restore_vim_variable(index: i32, saved: Value) {
-    let kind = saved.kind;
-    vars::with_vim_value_mut(index, |value| *value = saved);
+    let kind = saved.kind();
+    drop(vars::retired::replace_vim_value(index, saved));
     if kind == UNKNOWN && !vars::retired::hide_vim_variable(index) {
         safe_tv::emit_internal_error(c"restore_vimvar()");
     }
@@ -2410,11 +2406,11 @@ pub use crate::value::abi_types::CallbackReader;
 fn callback_of_name(arg: &Value) -> Option<Callback> {
     let name = arg.as_text()?;
     match name.to_bytes().first() {
-        Some(first) if arg.kind == STRING && first.is_ascii_digit() => return None,
+        Some(first) if arg.kind() == STRING && first.is_ascii_digit() => return None,
         None => return Some(Callback::None),
         Some(_) => {}
     }
-    let script_local = (arg.kind == STRING)
+    let script_local = (arg.kind() == STRING)
         .then(|| userfunc::scriptlocal_function_name(name))
         .flatten();
     let name = FuncName::new(script_local.as_deref().unwrap_or(name));
@@ -2422,7 +2418,7 @@ fn callback_of_name(arg: &Value) -> Option<Callback> {
 }
 /// The callback `arg` stands for, with a reference of its own; `None` after the error E921.
 pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
-    let found = match arg.kind {
+    let found = match arg.kind() {
         PARTIAL => arg
             .as_partial()
             .cloned()
@@ -2593,12 +2589,8 @@ struct ListSource {
 impl LineSource for ListSource {
     fn next_line(&self, _prompt: i32, _indent: i32, _join: bool) -> Option<SourceLine> {
         // A value without a text shows a message, so nobody looks at the list then.
-        let value = self
-            .lines
-            .borrow_mut()
-            .as_mut()?
-            .step(lvalue::OwnedValue::copy_of)?;
-        safe_tv::get_string_buf(value.as_ref(), &mut [0; 65])
+        let value = self.lines.borrow_mut().as_mut()?.step()?;
+        safe_tv::get_string_buf(&value, &mut [0; 65])
             .map(|text| SourceLine::copy_of(text.to_bytes()))
     }
 }
@@ -2671,7 +2663,7 @@ fn escape_bytes_with(src: &[u8], escapes: &[u8], arabic: bool) -> Vec<u8> {
 
 pub fn reovim_f_char2nr(args: &mut [Value], ret: &mut Value) {
     if let Some(arg1) = args.get(1)
-        && arg1.kind != UNKNOWN
+        && arg1.kind() != UNKNOWN
         && !safe_tv::check_num(arg1)
     {
         return;
@@ -2751,7 +2743,7 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_arg_error(c"E935: Invalid submatch number: %d", index);
         return;
     }
-    let list = if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
+    let list = if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
         let (v, err) = safe_tv::get_number_checked(arg1);
         if err {
             return;
@@ -2805,7 +2797,7 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
         userfunc::call_func(name, &mut args, 1, &mut ret, &mut call);
     }
     drop(args);
-    let out = if ret.kind == 0 {
+    let out = if ret.kind() == 0 {
         None
     } else {
         let mut buf = [0u8; 65];
@@ -2833,7 +2825,7 @@ pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
         .and_then(|v| safe_tv::get_string_buf(v, &mut flagbuf));
     let mut callback_eval;
     let new = match sub_slice.first() {
-        Some(v) if matches!(v.kind, FUNC | PARTIAL) => {
+        Some(v) if matches!(v.kind(), FUNC | PARTIAL) => {
             callback_eval = || eval_substitute_callback(v);
             Some(crate::regex::Replacement::Callback(&mut callback_eval))
         }
@@ -2933,7 +2925,7 @@ pub fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
-    if args[0].kind != DICT {
+    if args[0].kind() != DICT {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"dict");
         return;
     }
@@ -2944,7 +2936,7 @@ pub fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
         );
         return;
     }
-    if !matches!(args[1].kind, STRING | NUMBER) {
+    if !matches!(args[1].kind(), STRING | NUMBER) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"key");
         return;
     }
@@ -2965,11 +2957,11 @@ pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
-    if args[0].kind != DICT {
+    if args[0].kind() != DICT {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"dict");
         return;
     }
-    if !matches!(args[2].kind, FUNC | STRING) {
+    if !matches!(args[2].kind(), FUNC | STRING) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
         return;
     }
@@ -2996,7 +2988,7 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let registered = lua_table_function(&args[0]);
     let partial = args[0].as_partial().cloned();
-    let name = match args[0].kind {
+    let name = match args[0].kind() {
         FUNC => args[0].as_text(),
         PARTIAL => args[0].as_partial().map(|partial| partial.name()),
         // One that can not be called gives nothing, without an error.
@@ -3006,7 +2998,7 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     let Some(name) = name.filter(|name| !name.is_empty()) else {
         return;
     };
-    let translated = (args[0].kind == STRING).then(|| userfunc::leading_function_name(name, 3).0);
+    let translated = (args[0].kind() == STRING).then(|| userfunc::leading_function_name(name, 3).0);
     let name = match &translated {
         Some(translated) => match translated.as_deref() {
             Some(translated) => translated,
@@ -3017,7 +3009,7 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
         },
         None => name,
     };
-    let has_dict = args.get(2).is_some_and(|arg| arg.kind != UNKNOWN);
+    let has_dict = args.get(2).is_some_and(|arg| arg.kind() != UNKNOWN);
     if !has_dict || safe_tv::check_dict_arg(args, 2) {
         let selfdict = args
             .get(2)
@@ -3163,7 +3155,7 @@ fn is_valid_rand_seed(arg: &Value) -> bool {
         if l.len() != 4 {
             return false;
         }
-        l.look().iter().all(|value| value.kind == NUMBER)
+        l.items.all_of(NUMBER)
     })
 }
 
@@ -3173,7 +3165,7 @@ thread_local! {
 }
 
 pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
-    let seed_arg = args.first().filter(|v| v.kind != UNKNOWN);
+    let seed_arg = args.first().filter(|v| v.kind() != UNKNOWN);
     let result = match seed_arg {
         None => {
             let mut words = RANDOM.get().unwrap_or_else(|| {
@@ -3187,16 +3179,16 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
         Some(arg) => {
             let stepped = if is_valid_rand_seed(arg) {
                 safe_tv::with_list_items(arg, |items| {
-                    let mut items = items.change();
                     let mut seed = [0u32; 4];
                     for (at, word) in seed.iter_mut().enumerate() {
-                        *word = items.get(at).map_or(0, safe_tv::number_or_minus_one) as u32;
+                        *word = items
+                            .get(at)
+                            .map_or(0, |value| safe_tv::number_or_minus_one(&value))
+                            as u32;
                     }
                     let val = super::xoshiro128starstar_step(&mut seed);
                     for (at, word) in seed.into_iter().enumerate() {
-                        if let Some(slot) = items.get_mut(at) {
-                            safe_tv::set_number(slot, i64::from(word));
-                        }
+                        drop(items.put(at, i64::from(word).into()));
                     }
                     val
                 })
@@ -3223,7 +3215,7 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
 fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
     let name = lv.name.text();
     let lock_slot = |slot: lvalue::Slot<'_>| {
-        item_lock(|change| _ = slot.with(change), deep, lock, false);
+        item_lock(|lock| slot.relock(lock), deep, lock, false);
     };
     match &lv.target {
         lvalue::Target::Environment => {
@@ -3234,28 +3226,17 @@ fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
             let Some(variable) = find_variable(lv.name.bytes(), false) else {
                 return false;
             };
-            let fixed = |item: &mut DictItem| {
-                item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST)
-            };
-            if variable.with(fixed) == Some(true) {
+            let state = variable.state().unwrap_or_default();
+            if state.flags & DictItem::FIXED != 0 && !matches!(state.kind, DICT | LIST) {
                 safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                 return false;
             }
-            variable.with(|item| {
-                if lock {
-                    item.flags |= 8;
-                } else {
-                    item.flags &= !8;
-                }
-            });
-            let value = |change: &mut dyn FnMut(&mut Value)| {
-                variable.with(|item| change(&mut item.value));
-            };
-            item_lock(value, deep, lock, false);
+            variable.set_flag(8, lock);
+            item_lock(|lock| variable.relock(lock), deep, lock, false);
         }
         _ if deep == 0 && lv.is_place() => {}
         lvalue::Target::ListRange { list, first, last } => {
-            let len = safe_tv::list_ref(list.as_ref()).map_or(0, |list| list.items.len());
+            let len = safe_tv::list_ref(list).map_or(0, |list| list.items.len());
             let end = last.map_or(len, |last| len.min(last + 1));
             for at in *first..end {
                 lock_slot(lvalue::Slot::ListItem { list, at });
@@ -3348,7 +3329,7 @@ fn format_scoped_var_name<'a>(
 pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let owned_list_bytes: Vec<u8>;
-    let text_bytes: &[u8] = if args[0].kind == LIST {
+    let text_bytes: &[u8] = if args[0].kind() == LIST {
         if let Some(list_ref) = args[0].as_list() {
             let Some(encoded) = encode::lines_to_bytes(list_ref) else {
                 safe_tv::emit_error(c"E474: Failed to convert list to string");
@@ -3374,11 +3355,11 @@ pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
         crate::value::refusal::report(c"E474: Failed to parse %.*s", text_bytes);
         ValueMut::from_value(ret).set_number(0);
     }
-    debug_assert_ne!(ret.kind, UNKNOWN);
+    debug_assert_ne!(ret.kind(), UNKNOWN);
 }
 /// `msgpackdump()`.
 pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
-    if args[0].kind != LIST {
+    if args[0].kind() != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"msgpackdump()");
         return;
     }
@@ -3395,7 +3376,7 @@ pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
     let mut namebuf = [0u8; 65];
     let is_blob = args
         .get(1)
-        .filter(|kind| kind.kind != UNKNOWN)
+        .filter(|kind| kind.kind() != UNKNOWN)
         .and_then(|kind| safe_tv::get_string_buf(kind, &mut namebuf))
         .is_some_and(|kind| kind == c"B");
     if is_blob {
@@ -3432,7 +3413,7 @@ impl<'a, I: Iterator<Item = &'a Value>> ListReader<'a, I> {
     }
 }
 pub fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
-    if !matches!(args[0].kind, LIST | BLOB) {
+    if !matches!(args[0].kind(), LIST | BLOB) {
         safe_tv::emit_string_error(
             c"E899: Argument of %s must be a List or Blob",
             c"msgpackparse()",
@@ -3443,7 +3424,7 @@ pub fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
     let Some(mut list) = ret_val.alloc_list(-3) else {
         return;
     };
-    if args[0].kind == LIST {
+    if args[0].kind() == LIST {
         msgpackparse_unpack_list(&args[0], &mut list);
     } else {
         msgpackparse_unpack_blob(&args[0], &mut list);
@@ -3562,7 +3543,7 @@ impl PartialQuery {
 pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
     let mut source: Option<Value> = None;
     let mut found = false;
-    match args[0].kind {
+    match args[0].kind() {
         BLOB => {
             let (idx_i64, error) = safe_tv::get_number_checked(&args[1]);
             if !error {
@@ -3581,7 +3562,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                 && let (idx, false) = safe_tv::get_number_checked(&args[1])
             {
                 let value = args[0].as_list().and_then(|list| list.find(idx as i32));
-                source = value.map(crate::value::OwnedValue::into_inner);
+                source = value;
             }
         }
         DICT => {
@@ -3589,7 +3570,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                 let mut buf = [0u8; 65];
                 let name = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
                 let value = dict.find_value(name.to_bytes());
-                source = value.map(crate::value::OwnedValue::into_inner);
+                source = value;
             }
         }
         FUNC | PARTIAL => {
@@ -3601,7 +3582,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                 .map(|partial| partial.name())
                 .or_else(|| args[0].as_text());
             // A partial that is null has nothing to tell.
-            let of_function = args[0].kind == FUNC || partial.is_some();
+            let of_function = args[0].kind() == FUNC || partial.is_some();
             if of_function {
                 let name = name.unwrap_or(c"");
                 match query {
@@ -3664,7 +3645,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
     }
     if let Some(value) = source {
         *ret = value;
-    } else if !found && let Some(default) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+    } else if !found && let Some(default) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
         safe_tv::copy_temporary(default, ret);
     }
 }
@@ -3692,7 +3673,7 @@ fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, Commo
     }
     let (mut arg_index, mut dict_index) = if args.len() >= 3 {
         (Some(1), Some(2))
-    } else if args[1].kind == DICT {
+    } else if args[1].kind() == DICT {
         (None, Some(1))
     } else {
         (Some(1), None)
@@ -3707,7 +3688,7 @@ fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, Commo
     }
     let mut list_len = 0i32;
     if let Some(a_idx) = arg_index {
-        if args[a_idx].kind != LIST {
+        if args[a_idx].kind() != LIST {
             return Err(CommonFuncArgError::NotListOrDict);
         }
         list_len = safe_tv::list_ref(&args[a_idx]).map_or(0, |list| list.len());
@@ -3729,9 +3710,9 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
     let mut buf = [0u8; 65];
     let of_function = match arg_partial {
         Some(bound) => Some(bound.name()),
-        None => args[0].as_text().filter(|_| args[0].kind == FUNC),
+        None => args[0].as_text().filter(|_| args[0].kind() == FUNC),
     };
-    let string = args[0].kind != FUNC && arg_partial.is_none();
+    let string = args[0].kind() != FUNC && arg_partial.is_none();
     let given = match of_function {
         None if string => safe_tv::get_string_buf(&args[0], &mut buf).or(Some(c"")),
         name => name,
@@ -3840,12 +3821,12 @@ pub fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
     let mut error = false;
     let mut keep = false;
     let mut pat_opt: Option<&CStr> = None;
-    if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
         pat_opt = safe_tv::get_string_buf(arg1, &mut patbuf);
         if pat_opt.is_none() {
             error = true;
         }
-        if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+        if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
             let (v, err) = safe_tv::get_bool_checked(arg2);
             if err {
                 error = true;
@@ -3898,7 +3879,7 @@ pub fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
 }
 #[inline]
 fn submatches(opt: Option<&Value>) -> Result<bool, ()> {
-    let Some(opt) = opt.filter(|v| v.kind != UNKNOWN) else {
+    let Some(opt) = opt.filter(|v| v.kind() != UNKNOWN) else {
         return Ok(false);
     };
     let Some(raw_dict) = safe_tv::dict_ref(opt) else {
@@ -3908,7 +3889,7 @@ fn submatches(opt: Option<&Value>) -> Result<bool, ()> {
     let Some(val) = dict.find("submatches") else {
         return Ok(false);
     };
-    if val.as_raw().kind != BOOL {
+    if val.as_raw().kind() != BOOL {
         safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"submatches");
         return Err(());
     }
@@ -3964,7 +3945,7 @@ pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     };
     if !check_list_arg(args, 0)
         || !safe_tv::check_string_arg(args, 1)
-        || (args.get(2).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
     {
         return;
     }
@@ -4000,7 +3981,7 @@ pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
         || !safe_tv::check_string_arg(args, 1)
         || !check_string_or_number_arg(args, 2)
         || !check_string_or_number_arg(args, 3)
-        || (args.get(4).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_dict_arg(args, 4))
+        || (args.get(4).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_dict_arg(args, 4))
     {
         return;
     }
@@ -4157,14 +4138,14 @@ fn write_match_outcome(
 
 fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kind: i32) {
     let match_kind = MatchKind::from_raw(kind);
-    let list_len_opt = (args[0].kind == LIST)
+    let list_len_opt = (args[0].kind() == LIST)
         .then(|| safe_tv::list_ref(&args[0]).map(|list| list.len()))
         .flatten();
     let is_nonnull_list = list_len_opt.is_some();
 
     let mut textbuf = [0u8; 65];
     let mut patbuf = [0u8; 65];
-    let text_cstr = if args[0].kind == LIST {
+    let text_cstr = if args[0].kind() == LIST {
         c""
     } else {
         safe_tv::get_string_buf(&args[0], &mut textbuf).unwrap_or(c"")
@@ -4175,7 +4156,7 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
     let mut start_offset = 0usize;
     let mut column = 0i32;
     let mut nth = 1i64;
-    let mut valid = args[0].kind != LIST || is_nonnull_list;
+    let mut valid = args[0].kind() != LIST || is_nonnull_list;
 
     let pat_cstr = if valid {
         match safe_tv::get_string_buf(&args[1], &mut patbuf) {
@@ -4318,7 +4299,6 @@ pub mod direct {
 #[cfg(test)]
 mod plain_name_tests {
     use super::{EvalArg, eval_host, is_evaluating, plain_name_length_bytes};
-    use core::ptr;
 
     #[test]
     fn plain_name_length_fast_paths_and_fallbacks() {
@@ -4573,7 +4553,7 @@ mod plain_name_tests {
     #[test]
     fn safe_eval_arithmetic_and_validation_helpers() {
         use super::{
-            FLOAT, NUMBER, STRING, Value, ValueView, check_can_index_val, eval_addsub_number_val,
+            FLOAT, NUMBER, STRING, Value, check_can_index_val, eval_addsub_number_val,
             eval_expr_valid_arg_val, eval_multdiv_number_val,
         };
 
@@ -4583,7 +4563,7 @@ mod plain_name_tests {
         let mut a = num(10);
         let mut b = num(25);
         assert_eq!(eval_addsub_number_val(&mut a, &mut b, i32::from(b'+')), 1);
-        assert_eq!(a.kind, NUMBER);
+        assert_eq!(a.kind(), NUMBER);
         assert_eq!(
             crate::value::expression::safe_tv::number_or_minus_one(&a),
             35
@@ -4592,7 +4572,7 @@ mod plain_name_tests {
         let mut fa = flt(1.5);
         let mut nb = num(2);
         assert_eq!(eval_addsub_number_val(&mut fa, &mut nb, i32::from(b'-')), 1);
-        assert_eq!(fa.kind, FLOAT);
+        assert_eq!(fa.kind(), FLOAT);
         assert_eq!(crate::value::expression::safe_tv::as_float(&fa), Some(-0.5));
 
         let mut ma = num(6);
@@ -4632,7 +4612,7 @@ mod plain_name_tests {
     fn eval5_lhs_and_lit_string_and_common_func_arg_plan_helpers() {
         use super::{
             BLOB, CommonFuncArgError, CommonFuncArgsPlan, FLOAT, LIST, LitStringOutcome, NUMBER,
-            STRING, Value, ValueView, eval5_check_lhs, parse_lit_string, plan_common_function_args,
+            STRING, Value, eval5_check_lhs, parse_lit_string, plan_common_function_args,
         };
 
         let num = Value::number(1);
@@ -4710,9 +4690,9 @@ mod plain_name_tests {
     #[test]
     fn safe_name_end_cluster_number_and_blob_helpers() {
         use super::{
-            LIST, NUMBER, NumberLiteralPrefix, Value, ValueView, classify_number_literal,
-            cluster_at, cluster_len_cstr, find_name_end_bytes, format_scoped_var_name,
-            get_blob_byte, is_valid_rand_seed, str2float_prefix, strip_option_prefix,
+            LIST, NUMBER, NumberLiteralPrefix, Value, classify_number_literal, cluster_at,
+            cluster_len_cstr, find_name_end_bytes, format_scoped_var_name, get_blob_byte,
+            is_valid_rand_seed, str2float_prefix, strip_option_prefix,
         };
 
         assert_eq!(cluster_len_cstr(b""), 0);
@@ -4799,7 +4779,7 @@ mod plain_name_tests {
     fn exists_target_container_kind_and_partial_query_helpers() {
         use super::{
             BLOB, CompareOp, ContainerKind, DICT, ExistsTarget, LIST, NUMBER, PartialQuery, Value,
-            ValueView, classify_exists_target, compare_number_values,
+            classify_exists_target, compare_number_values,
         };
 
         assert_eq!(
@@ -4928,24 +4908,23 @@ mod plain_name_tests {
         assert_eq!(coerce_optval_bool(-1), -1);
 
         let num_bool = optval_bool_to_value(-1, true);
-        assert_eq!(num_bool.kind, NUMBER);
+        assert_eq!(num_bool.kind(), NUMBER);
         assert_eq!(
             crate::value::expression::safe_tv::number_or_minus_one(&num_bool),
             -1
         );
 
         let unset_bool = optval_bool_to_value(-1, false);
-        assert_eq!(unset_bool.kind, SPECIAL);
+        assert_eq!(unset_bool.kind(), SPECIAL);
 
         let true_bool = optval_bool_to_value(1, false);
-        assert_eq!(true_bool.kind, BOOL);
+        assert_eq!(true_bool.kind(), BOOL);
     }
 
     #[test]
     fn skip_var_list_bytes_and_list2fpos_val_are_pure_safe() {
         use super::{
-            LIST, NUMBER, Position, SkipVarListError, Value, ValueView, list2fpos_val,
-            skip_var_list_bytes,
+            LIST, NUMBER, Position, SkipVarListError, Value, list2fpos_val, skip_var_list_bytes,
         };
 
         let mut count = 0;

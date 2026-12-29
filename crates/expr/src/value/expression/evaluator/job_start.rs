@@ -91,7 +91,10 @@ fn read_options(options: &OwnedDict, request: &mut JobRequest) -> Option<(bool, 
             _ => diagnostic(1, Some(&input), 0),
         }
     }
-    let invalid = if options.find_value(b"term").is_some_and(|v| v.kind != BOOL) {
+    let invalid = if options
+        .find_value(b"term")
+        .is_some_and(|v| v.kind() != BOOL)
+    {
         Some(c"'term' must be Boolean")
     } else if request.pty && request.rpc {
         Some(c"job cannot have both 'pty' and 'rpc' options set")
@@ -111,7 +114,7 @@ fn read_options(options: &OwnedDict, request: &mut JobRequest) -> Option<(bool, 
         diagnostic(0, Some(c"expected valid directory"), 0);
         return None;
     }
-    if options.find_value(b"env").is_some_and(|v| v.kind != DICT) {
+    if options.find_value(b"env").is_some_and(|v| v.kind() != DICT) {
         diagnostic(0, Some(c"env"), 0);
         return None;
     }
@@ -171,7 +174,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         ValueMut::from_value(result).set_number(if executable { 0 } else { -1 });
         return;
     };
-    if args.get(1).is_some_and(|v| v.kind != DICT) {
+    if args.get(1).is_some_and(|v| v.kind() != DICT) {
         job_start_funcs_retired::reovim_job_diagnostic(0, Some(c"expected dictionary"), 0);
         return;
     }
@@ -204,7 +207,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
     };
     let own = options.and_then(|options| options.find_value(b"env"));
     request.env = Some(job_environment::reovim_job_environment(
-        own.as_deref(),
+        own.as_ref(),
         clear,
         request.pty,
         true,

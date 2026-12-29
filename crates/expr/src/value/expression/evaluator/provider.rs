@@ -6,8 +6,8 @@ use crate::value::shared::OwnedList;
 use crate::value::{ScalarSnapshot, ValueView};
 use core::cell::RefCell;
 use core::ffi::CStr;
-use reovim_base::c_memory::ValueText;
 use reovim_base::editor_globals::SharedCStr;
+use reovim_base::heap_text::HeapText;
 use reovim_features::safe_facade::TypvalRef;
 
 /// Context of the latest provider call, restored while an RPC request the
@@ -150,7 +150,7 @@ pub fn provider_call(
     }
     let function = [b"provider#", key.to_bytes(), b"#Call"].concat();
     let mut args = Arguments::from([
-        method.map(ValueText::from).into(),
+        method.map(HeapText::from).into(),
         arguments.map_or(Value::empty(LIST), |list| list.clone().into()),
         Value::unknown(),
     ]);

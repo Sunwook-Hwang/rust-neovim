@@ -208,9 +208,9 @@ impl CommandLine {
     }
 
     /// A copy of the text as an allocated C string; null when there is none.
-    pub(super) fn text_as_c_string(&self) -> Option<reovim_base::c_memory::ValueText> {
+    pub(super) fn text_as_c_string(&self) -> Option<reovim_base::heap_text::HeapText> {
         self.is_active()
-            .then(|| reovim_base::c_memory::ValueText::copy_of(&self.text()))
+            .then(|| reovim_base::heap_text::HeapText::copy_of(&self.text()))
     }
 
     /// Moves the text out, as the end of a command line does; the length stays.

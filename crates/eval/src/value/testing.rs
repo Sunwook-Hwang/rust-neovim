@@ -5,7 +5,7 @@ use crate::value::execution_stack::{self, SourceName};
 use crate::value::expression::evaluator::{encode, pattern_match};
 use crate::value::shared::{Arguments, OwnedDict};
 use core::ffi::CStr;
-use reovim_base::c_memory::ValueText;
+use reovim_base::heap_text::HeapText;
 use std::ffi::CString;
 mod retired;
 
@@ -108,7 +108,7 @@ fn reovim_testing_append(out: &mut Vec<u8>, args: &[Value], command: Option<&CSt
 
 fn reovim_testing_inrange(args: &[Value]) -> i64 {
     let mut expected = [0u8; 200];
-    let text = if args[..3].iter().any(|arg| arg.kind == FLOAT) {
+    let text = if args[..3].iter().any(|arg| arg.kind() == FLOAT) {
         let [lower, upper, actual] = [0, 1, 2].map(|at: usize| args[at].get_float());
         if !(actual < lower || actual > upper) {
             return 0;
@@ -338,7 +338,7 @@ fn reovim_testing_fill(
     claim: Claim,
 ) {
     let is_empty = |message: &Value| {
-        message.kind == STRING && message.as_text().unwrap_or_default().is_empty()
+        message.kind() == STRING && message.as_text().unwrap_or_default().is_empty()
     };
     if let Some(message) = message.filter(|message| !is_empty(message)) {
         encode::append_echo(message, out);
@@ -555,7 +555,7 @@ pub fn f_assert_exception(args: &mut [Value], ret: &mut Value) {
 
 /// A copy of `text`, as the messages want a value.
 fn text_value(text: Option<&CStr>) -> Arguments<1> {
-    Arguments::from([text.map(ValueText::from).into()])
+    Arguments::from([text.map(HeapText::from).into()])
 }
 
 /// What `assert_fails()` wanted and did not get: one of its arguments, or a pattern out of the list.
@@ -577,12 +577,12 @@ fn fails_difference(args: &[Value]) -> Result<Option<(WantedError, Actual)>, i32
         .get()
         .unwrap_or_else(|| c"[unknown]".to_owned());
     let mut wanted = None;
-    if args[1].kind == STRING {
+    if args[1].kind() == STRING {
         let expected = args[1].as_text().unwrap_or_default();
         if !contains_bytes(actual.to_bytes(), expected.to_bytes()) {
             wanted = Some(WantedError::Argument(1));
         }
-    } else if args[1].kind == LIST {
+    } else if args[1].kind() == LIST {
         let list = args[1].as_list().filter(|list| list.len() <= 2);
         let Some((list, first)) = list.and_then(|list| Some((list, list.front()?))) else {
             return Err(2);
@@ -611,7 +611,7 @@ fn fails_difference(args: &[Value]) -> Result<Option<(WantedError, Actual)>, i32
     let Some(line) = args.get(3) else {
         return Ok(None);
     };
-    let Some(number) = line.as_number().filter(|_| line.kind == NUMBER) else {
+    let Some(number) = line.as_number().filter(|_| line.kind() == NUMBER) else {
         return Err(4);
     };
     let actual_line = editor::emsg_assert_fails_lnum();
@@ -621,7 +621,7 @@ fn fails_difference(args: &[Value]) -> Result<Option<(WantedError, Actual)>, i32
     let Some(context) = args.get(4) else {
         return Ok(None);
     };
-    if context.kind != STRING {
+    if context.kind() != STRING {
         return Err(5);
     }
     let actual_context = editor::EMSG_ASSERT_FAILS_CONTEXT.get();
@@ -712,11 +712,10 @@ pub fn f_assert_fails(args: &mut [Value], ret: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        BOOL, DICT, NUMBER, STRING, Value, ValueRef, ValueView, compare_files_for_assert,
-        compare_readers, format_equalfile_diff, format_int_out_of_range, format_shortened_text,
+        BOOL, DICT, NUMBER, STRING, Value, ValueRef, compare_files_for_assert, compare_readers,
+        format_equalfile_diff, format_int_out_of_range, format_shortened_text,
         matches_expected_bool, push_escaped_char,
     };
-    use core::ptr;
     use std::io::BufReader;
 
     #[test]

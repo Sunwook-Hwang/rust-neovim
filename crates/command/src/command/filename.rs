@@ -731,7 +731,7 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
     drop(lock);
     let mut list = None;
     if status {
-        if result.kind == LIST {
+        if result.kind() == LIST {
             let copy_id = super::ex_docmd_retired::get_copyID();
             list = result.as_list().and_then(|names| names.copy(copy_id));
         } else {

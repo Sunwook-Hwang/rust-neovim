@@ -1,13 +1,14 @@
 //! The items of a dictionary.
 
+use std::ffi::CString;
 use std::rc::Rc;
 
-use super::dict_item::{DictItem, OwnedItem, item_name};
-use super::kept::{Content, Reading};
-use super::{Dict, DictItems, FUNC, OwnedValue, PARTIAL, Value};
+use super::dict_item::{DictItem, ItemState, OwnedItem, item_name};
+use super::kept::Content;
+use super::{Dict, DictItems, FUNC, PARTIAL, Value};
 use core::cell::{Ref, RefMut};
 use reovim_base::hash::hash_bytes;
-use reovim_base::table::{Place, Slots, Table};
+use reovim_base::table::{Place, Table};
 
 /// A free slot of a table, until that changes.
 pub(crate) struct Room {
@@ -57,7 +58,7 @@ impl DictItems {
     }
 
     #[inline]
-    pub fn item_at_mut(&mut self, at: usize) -> Option<&mut DictItem> {
+    pub(crate) fn item_at_mut(&mut self, at: usize) -> Option<&mut DictItem> {
         self.0.get_mut(at).map(|item| &mut **item)
     }
 
@@ -77,13 +78,13 @@ impl DictItems {
     }
 
     #[inline(always)]
-    pub fn find_item_mut(&mut self, name: &[u8]) -> Option<&mut DictItem> {
+    pub(crate) fn find_item_mut(&mut self, name: &[u8]) -> Option<&mut DictItem> {
         self.find_hashed_mut(name, hash_bytes(name))
     }
 
     /// The item with this name, whose hash is `hash`.
     #[inline(always)]
-    pub fn find_hashed_mut(&mut self, name: &[u8], hash: usize) -> Option<&mut DictItem> {
+    pub(crate) fn find_hashed_mut(&mut self, name: &[u8], hash: usize) -> Option<&mut DictItem> {
         match self.0.place(name, hash) {
             Place::Taken(at) => self.item_at_mut(at),
             Place::Free(_) => None,
@@ -91,14 +92,14 @@ impl DictItems {
     }
 
     #[inline(always)]
-    pub fn find_value_mut(&mut self, name: &[u8]) -> Option<&mut Value> {
+    pub(crate) fn find_value_mut(&mut self, name: &[u8]) -> Option<&mut Value> {
         self.find_item_mut(name).map(|item| &mut item.value)
     }
 
     /// [`Self::find_value_mut`] for a name that the program knows and looks up often. Such a variable is
     /// there before those of the scripts, so it nearly always lies at its first place.
     #[inline]
-    pub fn find_known_mut<const N: usize>(&mut self, name: &[u8; N]) -> Option<&mut Value> {
+    pub(crate) fn find_known_mut<const N: usize>(&mut self, name: &[u8; N]) -> Option<&mut Value> {
         let at = self.0.first_place(hash_bytes(name));
         if self.item_at(at).is_some_and(|item| item.is_named(name)) {
             return Some(&mut self.item_at_mut(at)?.value);
@@ -159,14 +160,8 @@ impl DictItems {
     }
 
     #[inline]
-    pub const fn table_mut(&mut self) -> &mut Table<OwnedItem> {
+    pub(crate) const fn table_mut(&mut self) -> &mut Table<OwnedItem> {
         &mut self.0
-    }
-
-    /// The items by their slots, for a caller that asks for several.
-    #[inline]
-    pub fn slots(&mut self) -> Slots<'_, OwnedItem> {
-        self.0.items_mut()
     }
 
     /// Puts a new item into the free slot at `at`, where its name belongs.
@@ -176,13 +171,13 @@ impl DictItems {
     }
 
     /// Takes the item at `at` out and gives its value.
-    pub fn take_at(&mut self, at: usize) -> Option<Value> {
+    pub(crate) fn take_at(&mut self, at: usize) -> Option<Value> {
         self.0.remove(at).map(OwnedItem::into_value)
     }
 
     /// Lets `change` change every item. It runs no script code.
     #[inline]
-    pub fn for_each_item_mut(&mut self, mut change: impl FnMut(&mut DictItem)) {
+    pub(crate) fn for_each_item_mut(&mut self, mut change: impl FnMut(&mut DictItem)) {
         let (mut left, mut at) = (self.len(), 0);
         while left > 0 {
             if let Some(item) = self.item_at_mut(at) {
@@ -193,15 +188,20 @@ impl DictItems {
         }
     }
 
-    /// Takes all items out but those at `places`, which came first of all, and releases their values. False
-    /// when these may have moved since: all stay.
+    /// Takes all items out but those at `places`, which came first of all. False when these may have moved
+    /// since: all stay. The values that take others along go to `later`.
     #[inline]
-    pub fn keep_first(&mut self, places: &[usize]) -> bool {
-        self.0.keep_first(places, |item| item.into_value().clear())
+    fn keep_first(&mut self, places: &[usize], later: &mut Vec<Value>) -> bool {
+        self.0.keep_first(places, |item| {
+            let value = item.into_value();
+            if !value.takes_nothing_along() {
+                later.push(value);
+            }
+        })
     }
 
     /// Takes the items out, one after the other, and releases their values.
-    pub fn release(&mut self) {
+    fn release(&mut self) {
         let mut at = 0;
         while let Some(item) = self.0.drain_next(&mut at) {
             item.into_value().clear();
@@ -212,7 +212,7 @@ impl DictItems {
 impl Dict {
     /// The items for a short look: see [`super::kept::Kept::look`].
     #[inline(always)]
-    pub fn look(&self) -> Ref<'_, DictItems> {
+    pub(in crate::value) fn look(&self) -> Ref<'_, DictItems> {
         self.items.look()
     }
 
@@ -222,15 +222,9 @@ impl Dict {
         self.items.read()
     }
 
-    /// See [`super::kept::Kept::reading`].
-    #[inline]
-    pub fn reading(&self, short: bool) -> Reading<'_, DictItems> {
-        self.items.reading(short)
-    }
-
     /// The items for a change: see [`super::kept::Kept::change`].
     #[inline(always)]
-    pub fn change(&self) -> RefMut<'_, DictItems> {
+    pub(in crate::value) fn change(&self) -> RefMut<'_, DictItems> {
         self.items.change()
     }
 
@@ -251,21 +245,65 @@ impl Dict {
         self.look().place_of(name)
     }
 
+    /// [`Self::place_of`] for a name whose hash is `hash`.
+    #[inline(always)]
+    pub fn place_of_hashed(&self, name: &[u8], hash: usize) -> Option<usize> {
+        self.look().place_of_hashed(name, hash)
+    }
+
     #[inline(always)]
     pub fn contains_key(&self, name: &[u8]) -> bool {
         self.place_of(name).is_some()
     }
 
-    /// Lets `read`, which runs no script code and shows no message, look at the item with this name.
-    #[inline(always)]
-    pub fn with_item<R>(&self, name: &[u8], read: impl FnOnce(&DictItem) -> R) -> Option<R> {
-        self.look().find_item(name).map(read)
-    }
-
     /// A copy of the value under `name`.
     #[inline(always)]
-    pub fn find_value(&self, name: &[u8]) -> Option<OwnedValue> {
-        self.with_item(name, |item| OwnedValue(item.value.duplicate()))
+    pub fn find_value(&self, name: &[u8]) -> Option<Value> {
+        let copy = self.look().find_value(name).map(Value::counted);
+        copy.map(Value::known)
+    }
+
+    /// A copy of the value in the slot at `at`.
+    #[inline(always)]
+    pub fn value_at(&self, at: usize) -> Option<Value> {
+        let copy = self.look().item_at(at).map(|item| item.value.counted());
+        copy.map(Value::known)
+    }
+
+    /// The number in the slot at `at`, if there is one.
+    #[inline(always)]
+    pub fn number_at(&self, at: usize) -> Option<i64> {
+        self.look().item_at(at)?.value.as_number()
+    }
+
+    #[inline(always)]
+    pub fn state_of(&self, name: &[u8]) -> Option<ItemState> {
+        self.look().find_item(name).map(DictItem::state)
+    }
+
+    #[inline]
+    pub fn state_at(&self, at: usize) -> Option<ItemState> {
+        self.look().item_at(at).map(DictItem::state)
+    }
+
+    pub fn name_at(&self, at: usize) -> Option<CString> {
+        self.look().item_at(at).map(|item| item.name().to_owned())
+    }
+
+    /// The names of the items, in the order of the table.
+    pub fn names(&self) -> Vec<CString> {
+        let items = self.look();
+        items
+            .items()
+            .map(|(item, _)| item.name().to_owned())
+            .collect()
+    }
+
+    /// The first item at or behind the slot at `at`: its slot and its name.
+    pub fn name_from(&self, at: usize) -> Option<(usize, CString)> {
+        let items = self.look();
+        let (at, item, _) = items.table().entries_from(at).next()?;
+        Some((at, item.name().to_owned()))
     }
 
     /// See [`DictItems::number`].
@@ -288,14 +326,143 @@ impl Dict {
         Some(read(value.text(&mut [0; 65]).unwrap_or_default()))
     }
 
-    /// Puts `value`, which the caller has looked at, in the place of the one in the slot at `at`, and
-    /// gives that one; gives `value` back when there is no item.
+    /// Puts `value` in the place of the one in the slot at `at` and gives that one; gives `value` back when
+    /// there is no item.
     #[inline]
+    #[must_use = "a value is released when nobody looks at the dictionary"]
     pub fn replace_at(&self, at: usize, value: Value) -> Value {
         match self.change().item_at_mut(at) {
             Some(item) => core::mem::replace(&mut item.value, value),
             None => value,
         }
+    }
+
+    /// As [`Self::replace_at`], but the place keeps its lock.
+    #[inline]
+    #[must_use = "a value is released when nobody looks at the dictionary"]
+    pub fn put_at(&self, at: usize, value: Value) -> Value {
+        match self.change().item_at_mut(at) {
+            Some(item) => item.value.exchange(value),
+            None => value,
+        }
+    }
+
+    /// [`Self::replace_at`] for an item that has no flags and no lock; gives `value` back as the error for
+    /// any other.
+    #[inline]
+    pub fn replace_free_at(&self, at: usize, value: Value) -> Result<Value, Value> {
+        match self.change().item_at_mut(at) {
+            Some(item) if item.is_free() => Ok(core::mem::replace(&mut item.value, value)),
+            _ => Err(value),
+        }
+    }
+
+    /// Takes the value in the slot at `at` for a change when script code may change it and it is a Number,
+    /// a Float or a String. An empty one stays there until [`Self::put_at`].
+    #[inline]
+    pub fn take_scalar_at(&self, at: usize) -> Option<Value> {
+        let mut items = self.change();
+        let item = items.item_at_mut(at)?;
+        if item.is_free() {
+            item.value.take_scalar()
+        } else {
+            None
+        }
+    }
+
+    /// Takes the value in the slot at `at` with its lock. An empty one of the same kind and lock stays.
+    #[inline]
+    pub fn take_value_at(&self, at: usize) -> Option<Value> {
+        let mut items = self.change();
+        let value = &mut items.item_at_mut(at)?.value;
+        let empty = Value::empty(value.kind());
+        Some(value.exchange(empty))
+    }
+
+    /// Lends the item under `name` with its value, until [`Self::give_back`], and gives its slot. An empty value
+    /// of the same kind and lock stays in the dictionary.
+    pub(crate) fn lend_item(&self, name: &[u8]) -> Option<(OwnedItem, usize)> {
+        let mut items = self.change();
+        let at = items.place_of(name)?;
+        let item = items.item_at_mut(at)?;
+        let nothing = Value::empty(item.value.kind()).locked(item.value.lock());
+        let value = core::mem::replace(&mut item.value, nothing);
+        Some((item.moved_to(value), at))
+    }
+
+    /// Puts the value of an item that [`Self::lend_item`] gave back into the slot at `at`, and gives the value
+    /// that goes. A text that a message put there meanwhile stays, as with `v:errmsg`.
+    pub(crate) fn give_back(&self, item: OwnedItem, at: usize) -> Value {
+        let number = item.number();
+        let mut value = item.into_value();
+        if let Some(item) = self.change().item_at_mut(at)
+            && item.number() == number
+            && !matches!(item.value, Value::Text(_, Some(_)))
+        {
+            core::mem::swap(&mut item.value, &mut value);
+        }
+        value
+    }
+
+    /// Makes the value in the slot at `at` a String without a lock and gives the one that was there, unless
+    /// that has the same text: this takes no new memory.
+    pub fn set_text_at(&self, at: usize, text: Option<&[u8]>) -> Option<Value> {
+        self.change().item_at_mut(at)?.value.set_text(text)
+    }
+
+    /// Locks or unlocks the value in the slot at `at`; see [`Value::relock`].
+    pub fn relock_at(&self, at: usize, lock: bool) -> Option<Value> {
+        let mut items = self.change();
+        items.item_at_mut(at).map(|item| item.value.relock(lock))
+    }
+
+    /// Sets or takes away `flag` of the item in the slot at `at`.
+    pub fn set_flag_at(&self, at: usize, flag: u8, on: bool) {
+        if let Some(item) = self.change().item_at_mut(at) {
+            item.flags = item.flags & !flag | if on { flag } else { 0 };
+        }
+    }
+
+    /// Takes the locks off the values, but for the one under `name`.
+    pub fn unlock_values_but<const N: usize>(&self, name: &[u8; N]) {
+        self.change().for_each_item_mut(|item| {
+            if !item.is_named(name) {
+                item.value.set_lock(0);
+            }
+        });
+    }
+
+    /// Puts `value` in the place of the one under `name` and gives that one, if there is one.
+    pub fn replace_known<const N: usize>(&self, name: &[u8; N], value: Value) -> Option<Value> {
+        let mut items = self.change();
+        let own = items.find_known_mut(name)?;
+        Some(core::mem::replace(own, value))
+    }
+
+    /// Takes the item in the slot at `at` out and gives its value.
+    #[inline]
+    pub fn take_at(&self, at: usize) -> Option<Value> {
+        self.change().take_at(at)
+    }
+
+    /// Takes the item in the slot at `at` out.
+    pub fn take_item_at(&self, at: usize) -> Option<OwnedItem> {
+        self.change().table_mut().remove(at)
+    }
+
+    /// Takes all items out but those at `places`, which came first of all, and releases their values. False
+    /// when these may have moved since: all stay.
+    #[inline]
+    pub fn keep_first(&self, places: &[usize]) -> bool {
+        let mut later = Vec::new();
+        let kept = self.change().keep_first(places, &mut later);
+        later.iter_mut().for_each(Value::clear);
+        kept
+    }
+
+    /// The table keeps its size and its slots from now on.
+    pub fn lock_table(&self) {
+        self.change().table_mut().lock();
     }
 
     /// Adds an item with `flags`, whose name has no NUL. A name that is taken is an internal error, and
@@ -342,7 +509,7 @@ impl Dict {
             }
         }
         if let Err(value) = self.add_owned(item) {
-            drop(OwnedValue(value));
+            drop(value);
         }
     }
 
@@ -359,7 +526,7 @@ impl Dict {
     /// As [`Self::insert`], for a name whose hash is known.
     #[inline]
     pub(super) fn insert_hashed(&self, name: &[u8], hash: usize, value: Value) -> bool {
-        if !matches!(value.kind, FUNC | PARTIAL) {
+        if !matches!(value.kind(), FUNC | PARTIAL) {
             let mut items = self.change();
             if let Place::Free(at) = items.table().place(name, hash) {
                 items.fill_slot(at, name, hash, value);
@@ -382,7 +549,7 @@ impl Dict {
     /// Whether the value of `item` is a function that may not have its name here; says so.
     #[inline]
     pub(super) fn refuses_function(&self, item: &DictItem) -> bool {
-        matches!(item.value.kind, FUNC | PARTIAL)
+        matches!(item.value.kind(), FUNC | PARTIAL)
             && crate::upcalls_l4_eval::reovim_upcall_l4e_x_refuses_function(self, item.name())
     }
 

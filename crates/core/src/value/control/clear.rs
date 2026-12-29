@@ -48,13 +48,13 @@ impl Value {
     /// unknown kind, which the walk reports.
     #[inline]
     pub(in crate::value) fn is_leaf(&self) -> bool {
-        matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
+        matches!(self.kind(), NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
     }
 
     /// Whether this is a List, a Dictionary or a Blob, which has a lock of its own.
     #[inline]
     pub(in crate::value) fn is_container(&self) -> bool {
-        matches!(self.kind, LIST | DICT | BLOB)
+        matches!(self.kind(), LIST | DICT | BLOB)
     }
 
     /// Whether nothing below this value goes with it: it is a leaf, an empty container or one that others have
@@ -63,13 +63,13 @@ impl Value {
     /// Only a container whose last reference goes is looked into. So nobody can have borrowed it: who does
     /// has a reference.
     #[inline]
-    fn takes_nothing_along(&self) -> bool {
-        match self.kind {
-            LIST => self
-                .as_list()
+    pub(in crate::value) fn takes_nothing_along(&self) -> bool {
+        match self {
+            Self::List(_, list) => list
+                .as_ref()
                 .is_none_or(|list| list.references() > 1 || list.is_empty()),
-            DICT => self
-                .as_dict()
+            Self::Dict(_, dict) => dict
+                .as_ref()
                 .is_none_or(|dict| dict.references() > 1 || dict.is_empty()),
             _ => self.is_leaf(),
         }
@@ -89,17 +89,17 @@ fn is_flat_list(list: &List) -> bool {
         .is_continue()
 }
 
-/// The frame that takes the container of `payload` apart. `None` when what is there could be dropped as
+/// The frame that takes the container of `value` apart. `None` when what is there could be dropped as
 /// it is: it has nothing below it, or others refer to that as well.
-fn frame_for(payload: OwnedPayload) -> Option<ClearFrame> {
-    match payload {
-        OwnedPayload::List(Some(list)) if list.references() <= 1 && !is_flat_list(&list) => {
+fn frame_for(value: Value) -> Option<ClearFrame> {
+    match value {
+        Value::List(_, Some(list)) if list.references() <= 1 && !is_flat_list(&list) => {
             Some(ClearFrame::List { list, at: 0 })
         }
-        OwnedPayload::Dict(Some(dict)) if dict.references() <= 1 && !dict.is_empty() => {
+        Value::Dict(_, Some(dict)) if dict.references() <= 1 && !dict.is_empty() => {
             Some(ClearFrame::Dict { dict, at: 0 })
         }
-        OwnedPayload::Partial(Some(partial)) => {
+        Value::Partial(_, Some(partial)) => {
             let partial = partial.into_last().ok()?;
             let stage = PartialClearStage::Args;
             Some(ClearFrame::Partial { partial, stage })
@@ -111,8 +111,7 @@ fn frame_for(payload: OwnedPayload) -> Option<ClearFrame> {
 /// Releases what `value`, which is no scalar, refers to. The value keeps its kind and is empty.
 #[inline(never)]
 pub(in crate::value) fn release_payload(value: &mut Value) {
-    value.lock = 0;
-    if let Some(frame) = frame_for(value.take_owned()) {
+    if let Some(frame) = frame_for(value.take_payload()) {
         release_graph(frame);
     }
 }
@@ -125,7 +124,7 @@ fn release_graph(first: ClearFrame) {
     // What a failed call left in a container has no kind. It is reported once.
     let mut reported = false;
     while let Some(frame) = stack.last_mut() {
-        let mut value = match frame {
+        let value = match frame {
             ClearFrame::Dict { dict, at } => {
                 let next = {
                     let mut items = dict.change();
@@ -171,7 +170,7 @@ fn release_graph(first: ClearFrame) {
                         }
                     }
                     PartialClearStage::Dict => {
-                        let dict = OwnedPayload::Dict(partial.dict.take());
+                        let dict = Value::Dict(0, partial.dict.take());
                         stack.extend(frame_for(dict));
                     }
                     PartialClearStage::End => {
@@ -189,14 +188,14 @@ fn release_graph(first: ClearFrame) {
             }
         };
         // Nothing is borrowed from `stack` any more, so it may grow.
-        if value.kind == UNKNOWN {
+        if value.kind() == UNKNOWN {
             if !core::mem::replace(&mut reported, true) {
                 let place = c"_typval_encode_nothing_convert_one_value()";
                 crate::message::internal_error(place);
             }
             continue;
         }
-        stack.extend(frame_for(value.take_owned()));
+        stack.extend(frame_for(value));
     }
 }
 

@@ -119,7 +119,7 @@ pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let id = id_num as u64;
-    let blob_slice = (arg1.kind == BLOB).then(|| arg1.blob_bytes());
+    let blob_slice = (arg1.kind() == BLOB).then(|| arg1.blob_bytes());
     if blob_slice.as_ref().is_some_and(|bytes| bytes.is_empty()) {
         return;
     }
@@ -222,7 +222,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    if args.get(2).is_some_and(|v| v.kind != DICT) {
+    if args.get(2).is_some_and(|v| v.kind() != DICT) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"expected dictionary");
         return;
     }
@@ -255,7 +255,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
-    let Some(arg0) = args.first().filter(|v| v.kind == DICT) else {
+    let Some(arg0) = args.first().filter(|v| v.kind() == DICT) else {
         invalid();
         return;
     };
@@ -298,11 +298,11 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
     if !init_num_ret(result, safe_tv::is_secure()) {
         return;
     }
-    let Some(list_arg) = args.first().filter(|v| v.kind == LIST) else {
+    let Some(list_arg) = args.first().filter(|v| v.kind() == LIST) else {
         channel_builtins_funcs_retired::jobwait_invalid();
         return;
     };
-    if args.get(1).is_some_and(|v| v.kind != NUMBER) {
+    if args.get(1).is_some_and(|v| v.kind() != NUMBER) {
         channel_builtins_funcs_retired::jobwait_invalid();
         return;
     }

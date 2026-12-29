@@ -619,7 +619,7 @@ impl<'a> EvalCtx<'a> {
 #[inline]
 fn copy_local(slot: &Cell<Value>, out: &mut Value) -> bool {
     let value = slot.take();
-    let known = value.kind != UNKNOWN;
+    let known = value.kind() != UNKNOWN;
     if known {
         super::tv_copy(&value, out);
     }
@@ -629,7 +629,7 @@ fn copy_local(slot: &Cell<Value>, out: &mut Value) -> bool {
 
 fn set_str_value(out: &mut Value, text: &CStr) {
     safe_tv::set_string_bytes(out, text.to_bytes());
-    out.lock = 0;
+    out.set_lock(0);
 }
 
 fn emit_undefined(name: &[u8]) {
@@ -695,11 +695,11 @@ fn eval_leader(op: u8, out: &mut Value) -> bool {
 fn eval_arith_binop(op: u8, kind: i32, out: &mut Value, rhs: &mut Value) -> bool {
     let ok = match op {
         b'.' => crate::value::expression::eval_concat_str(out, rhs) != 0,
-        b'+' if kind == BLOB && rhs.kind == BLOB => {
+        b'+' if kind == BLOB && rhs.kind() == BLOB => {
             crate::value::expression::eval_addblob(out, rhs);
             true
         }
-        b'+' if kind == LIST && rhs.kind == LIST => {
+        b'+' if kind == LIST && rhs.kind() == LIST => {
             crate::value::expression::eval_addlist(out, rhs);
             true
         }
@@ -771,7 +771,7 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             if !eval(ctx, lhs, out) {
                 return false;
             }
-            let (op, kind) = (*op, out.kind);
+            let (op, kind) = (*op, out.kind());
             // eval5 rejects a wrong left operand before evaluating the right one.
             let left_ok = match arith_left_check(op, kind) {
                 LeftOperandCheck::None => true,
@@ -844,7 +844,7 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
                 return false;
             }
             // Other subjects take the generic path (List items, conversion errors).
-            if !matches!(out.kind, STRING | NUMBER) {
+            if !matches!(out.kind(), STRING | NUMBER) {
                 let subject = core::mem::take(out);
                 let mut argv = [subject, super::empty_value(), super::empty_value()];
                 set_str_value(&mut argv[1], pat);
@@ -1028,11 +1028,11 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
     let slot = &ctx.locals[usize::from(slot)];
     if let_.op == b'=' {
         // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
-        if matches!(val.kind, FUNC | PARTIAL) && is_wrong_slot_funcref_name(&let_.name) {
+        if matches!(val.kind(), FUNC | PARTIAL) && is_wrong_slot_funcref_name(&let_.name) {
             TypvalMut::from_mut(&mut val).clear();
             return;
         }
-        val.lock = 0;
+        val.set_lock(0);
         TypvalMut::from_mut(&mut slot.replace(val)).clear();
         return;
     }

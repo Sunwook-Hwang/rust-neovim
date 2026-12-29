@@ -71,6 +71,12 @@ pub(super) fn leave<T: Chained>(container: &T) {
     });
 }
 
+/// A reference to `container`, unless that is on no chain.
+pub(super) fn owner<T: Chained>(container: &T) -> Option<Rc<T>> {
+    let slot = container.slot().0.get();
+    T::chain().with(|chain| chain.borrow().get(slot).and_then(Weak::upgrade))
+}
+
 /// The containers for which `is_gone` holds, the newest first.
 fn gone<T: Chained>(is_gone: impl Fn(&T) -> bool) -> Vec<Rc<T>> {
     T::chain().with(|chain| {
@@ -106,6 +112,8 @@ mod tests {
         assert_eq!(second.slot().0.get(), start + 1);
         drop(first);
         assert_eq!((second.slot().0.get(), length()), (start, start + 1));
+        assert!(owner::<Dict>(&second).is_some_and(|own| Rc::ptr_eq(&own, &second.0)));
+        assert!(owner::<Dict>(&Dict::permanent_scope(1)).is_none());
         drop(second);
         assert_eq!(length(), start);
 

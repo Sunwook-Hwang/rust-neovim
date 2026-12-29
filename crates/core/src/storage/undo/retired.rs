@@ -216,7 +216,7 @@ if let (Some(buf), Some(hash)) = (reovim_base::typed_refs::LiveBuffer::find(b), 
 });
 safe_entry!("u_get_undo_file_name",entry_u_get_undo_file_name,(name:Option<CStrArg<'_>>,reading:bool)->*mut u8,
     name.and_then(|name| metadata::file_name(name.text(), reading))
-        .map_or(core::ptr::null_mut(), |file| crate::value::duplicate_bytes(file.to_bytes())));
+        .map_or(core::ptr::null_mut(), |file| reovim_base::c_memory::text(file.to_bytes())));
 safe_entry!("u_read_undo",entry_u_read_undo,(name:Option<CStrArg<'_>>,hash:&[u8;32],original:Option<CStrArg<'_>>)->(),
     file::read_undo_file(name.map(CStrArg::text), hash, original.map(CStrArg::text)));
 safe_entry!("u_undo",entry_u_undo,(count: i32)->(),replay::undo_command(count, false));

@@ -23,12 +23,31 @@ fn should_recurse_lock(deep: i32) -> bool {
 /// How deep the lock under way is inside containers.
 static DEPTH: AtomicI32 = AtomicI32::new(0);
 
-/// `tv_item_lock()`: locks or unlocks the value that `place` gives to its argument, and what is in it `deep`
-/// levels down, or all of it when that is negative. With `check_refs`, a container that others refer to as
-/// well stays as it is. Nothing of the place is borrowed when the containers follow: one of them may be the
-/// one that has the value.
+impl Value {
+    /// Locks or unlocks this value, unless it is locked for good. Gives a copy of a container, whose own lock
+    /// and values may follow, and an unknown value for anything else.
+    pub(crate) fn relock(&mut self, lock: bool) -> Self {
+        let mut level = self.lock();
+        change_lock(&mut level, lock);
+        self.set_lock(level);
+        self.container()
+    }
+
+    fn container(&self) -> Self {
+        if self.is_container() {
+            self.counted()
+        } else {
+            Self::unknown()
+        }
+    }
+}
+
+/// `tv_item_lock()`: locks or unlocks the value for which `relock` does [`Value::relock`], and what is in it
+/// `deep` levels down, or all of it when that is negative. With `check_refs`, a container that others refer
+/// to as well stays as it is. Nothing of the place is borrowed when the containers follow: one of them may
+/// be the one that has the value.
 pub fn item_lock(
-    place: impl FnOnce(&mut dyn FnMut(&mut Value)),
+    relock: impl FnOnce(bool) -> Option<Value>,
     deep: i32,
     lock: bool,
     check_refs: bool,
@@ -36,13 +55,10 @@ pub fn item_lock(
     if is_too_deep() || deep == 0 {
         return;
     }
-    let mut container = None;
-    place(&mut |value| {
-        change_lock(&mut value.lock, lock);
-        container = value.is_container().then(|| OwnedValue(value.duplicate()));
-    });
-    if let Some(container) = container {
-        lock_container(&container, 1, deep, lock, check_refs);
+    if let Some(value) = relock(lock)
+        && value.is_container()
+    {
+        lock_container(&value, 1, deep, lock, check_refs);
     }
 }
 
@@ -66,20 +82,16 @@ fn lock_container(value: &Value, held: usize, deep: i32, lock: bool, check_refs:
     };
     DEPTH.fetch_add(1, Ordering::Relaxed);
     let inside = deep.wrapping_sub(1);
-    // One value in the container. What is below it follows when nobody looks at the container: it may
-    // hold itself.
+    // What is below a value in the container follows when nobody looks at the container: it may hold
+    // itself.
     let below = |value: &mut Value| {
         if DEPTH.load(Ordering::Relaxed) < 100 {
-            change_lock(&mut value.lock, lock);
+            value.relock(lock)
+        } else {
+            value.container()
         }
-        OwnedValue(
-            value
-                .is_container()
-                .then(|| value.duplicate())
-                .unwrap_or_default(),
-        )
     };
-    let go_below = |value: &OwnedValue| {
+    let go_below = |value: &Value| {
         if !is_too_deep() && value.is_container() {
             lock_container(value, 1, inside, lock, check_refs);
         }

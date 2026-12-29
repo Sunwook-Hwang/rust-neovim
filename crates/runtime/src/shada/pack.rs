@@ -301,7 +301,7 @@ fn pack_payload(out: &mut MsgPackVec, e: &Entry) -> bool {
             );
         }
         EntryData::Variable(var) => {
-            let blob = var.value.kind == 10;
+            let blob = var.value.kind() == 10;
             out.write_array(2 + u32::from(blob) + extra_count);
             out.write_bin(var.name.to_bytes());
             let description = format_var_description(var.name.to_bytes_with_nul());
@@ -408,7 +408,7 @@ pub(crate) fn reovim_shada_encode_gvars() -> Vec<u8> {
     let timestamp = now_timestamp();
     let mut out = Vec::new();
     for_each_shada_var(7, |name, value| {
-        if !matches!(value.kind, 3 | 9) {
+        if !matches!(value.kind(), 3 | 9) {
             let e = Entry {
                 timestamp,
                 extra: None,

@@ -43,7 +43,7 @@ pub fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0u8; 65];
-    let hex = if args[0].kind == BLOB {
+    let hex = if args[0].kind() == BLOB {
         sha256::sha256_hex(&args[0].blob_bytes())
     } else {
         let input = safe_tv::get_string_buf(&args[0], &mut buffer);
@@ -78,7 +78,7 @@ pub fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
         &escaped[..length],
         true,
         true,
-        reovim_base::c_memory::ValueText::copy_of,
+        reovim_base::heap_text::HeapText::copy_of,
     );
     ValueMut::from_value(ret).set_owned_string(Some(special));
 }

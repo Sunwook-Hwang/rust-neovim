@@ -41,7 +41,7 @@ pub fn reovim_f_execute(args: &mut [Value], ret: &mut Value) {
         reovim_base::editor_globals::set_msg_col(0);
     }
     let input = &args[0];
-    if input.kind != LIST {
+    if input.kind() != LIST {
         let mut buf = [0u8; 65];
         let command = safe_tv::get_string_buf(input, &mut buf).unwrap_or(c"");
         funcs_retired::native::do_cmdline_cmd(command);

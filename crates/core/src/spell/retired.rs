@@ -127,7 +127,7 @@ pub(crate) fn reovim_spell_sugdrive_expr_each(
     for item in list
         .read()
         .iter()
-        .filter(|item| item.kind == crate::value::LIST)
+        .filter(|item| item.kind() == crate::value::LIST)
     {
         word.clear();
         if let Some(score) = entry_get_spellword(item.as_list().map(|pair| &**pair), &mut word) {

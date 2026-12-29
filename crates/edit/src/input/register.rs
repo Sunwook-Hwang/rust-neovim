@@ -194,10 +194,10 @@ impl Drop for YankPostGuard {
 
 /// Takes the text out of `value`, which has none afterwards; `EMPTY` when it had none.
 pub(super) fn taken_text(value: &mut crate::value::Value) -> RegisterLine {
-    match value.take_owned() {
-        crate::value::OwnedPayload::Text(Some(text)) => text.into(),
-        _ => RegisterLine::EMPTY,
-    }
+    let text = value.take_text();
+    text.map_or(RegisterLine::EMPTY, |text| {
+        RegisterLine::new(text.to_bytes())
+    })
 }
 
 pub(crate) mod host {
@@ -852,8 +852,8 @@ pub(super) fn register_contents(
     let linewise = register.motion == 1;
     let lines = register.lines();
     let text = match lines {
-        [line] if !linewise => reovim_base::c_memory::ValueText::copy_of(line.as_bytes()),
-        _ => reovim_base::c_memory::ValueText::concat(&joined_register_lines(
+        [line] if !linewise => reovim_base::heap_text::HeapText::copy_of(line.as_bytes()),
+        _ => reovim_base::heap_text::HeapText::concat(&joined_register_lines(
             lines.iter().map(RegisterLine::as_bytes),
             linewise,
         )),

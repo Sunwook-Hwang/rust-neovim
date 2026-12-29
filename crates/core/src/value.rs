@@ -4,6 +4,9 @@ use self::function::FunctionName;
 use self::kept::Kept;
 use self::list_items::{ListItems, Values};
 use self::shared::{OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
+use crate::script::bridge_value;
+use crate::script::bridge_value::LentText;
+pub use crate::script::bridge_value::{TypedPayload, duplicate_bytes};
 use core::cell::{Cell, OnceCell, Ref, RefCell};
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, size_of};
@@ -11,8 +14,8 @@ use core::ptr;
 pub use dict_item::DictItem;
 use dict_item::OwnedItem;
 use reovim_base::arena::TabpageId;
-use reovim_base::c_memory::{self, CText, ValueText};
 use reovim_base::hash::hash_bytes;
+use reovim_base::heap_text::HeapText;
 use reovim_base::table::Table;
 use std::rc::Rc;
 
@@ -28,50 +31,29 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
-/// The third word of a [`Value`]: a number, the bits of a float, a text of C or a container. The kind of
-/// the value says which, and the two change only together.
-#[repr(C)]
-union Word {
-    bits: u64,
-    /// The text of a String or the name of a Funcref, or null.
-    text: *mut u8,
-    list: ManuallyDrop<Option<OwnedList>>,
-    dict: ManuallyDrop<Option<OwnedDict>>,
-    blob: ManuallyDrop<Option<OwnedBlob>>,
-    partial: ManuallyDrop<Option<OwnedPartial>>,
+/// `typval_T` of nvim: the kind, the lock level and one word, which is zero without a text or a container.
+/// The kinds are numbered as [`UNKNOWN`] to [`BLOB`].
+#[repr(i32)]
+pub enum Value {
+    Unknown(i32) = UNKNOWN,
+    Number(i32, i64) = NUMBER,
+    Text(i32, Option<HeapText>) = STRING,
+    /// The drop of the name gives the reference to the function back.
+    Func(i32, Option<FunctionName>) = FUNC,
+    List(i32, Option<OwnedList>) = LIST,
+    Dict(i32, Option<OwnedDict>) = DICT,
+    Float(i32, f64) = FLOAT,
+    Bool(i32, i32) = BOOL,
+    Special(i32, i32) = SPECIAL,
+    Partial(i32, Option<OwnedPartial>) = PARTIAL,
+    Blob(i32, Option<OwnedBlob>) = BLOB,
+    /// A text that `crates/lua` lends to a call, which begins with [`bridge_value::own_texts`].
+    Lent(i32, LentText) = bridge_value::LENT,
 }
 
 /// A C reader finds `int` in the first bytes of the word and `varnumber_T` in all of it.
-const _: () = assert!(size_of::<Word>() == size_of::<i64>() && cfg!(target_endian = "little"));
-
-impl Word {
-    /// Zero, no text or no container.
-    const NOTHING: Self = Self { bits: 0 };
-}
-
-/// `typval_T` of nvim.
-#[repr(C)]
-pub struct Value {
-    tag: ValueTag,
-    pub lock: i32,
-    data: Word,
-}
-
-/// The first word of a [`Value`]. A reader finds the kind through `Deref`; it changes only together with
-/// what the value holds.
-#[repr(transparent)]
-pub struct ValueTag {
-    pub kind: i32,
-}
-
-impl core::ops::Deref for Value {
-    type Target = ValueTag;
-
-    #[inline(always)]
-    fn deref(&self) -> &ValueTag {
-        &self.tag
-    }
-}
+const _: () = assert!(size_of::<Value>() == 16 && align_of::<Value>() == 8);
+const _: () = assert!(cfg!(target_endian = "little"));
 
 /// Safe tagged snapshot of scalar and null-container `Value` payloads.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,203 +73,197 @@ pub enum ValueView<'a> {
     Float(f64),
     Bool(i32),
     Special(i32),
-    Text(Option<&'a core::ffi::CStr>),
-    Func(Option<&'a core::ffi::CStr>),
+    Text(Option<&'a HeapText>),
+    Func(Option<&'a FunctionName>),
     List(Option<&'a OwnedList>),
     Dict(Option<&'a OwnedDict>),
     Blob(Option<&'a OwnedBlob>),
     Partial(Option<&'a OwnedPartial>),
 }
 
-/// Owned payload moved out of a [`Value`] (which is atomically cleared with `forget_payload`).
-pub enum OwnedPayload {
-    None,
-    Text(Option<CText>),
-    /// Its drop gives the reference to the function back.
-    Func(Option<FunctionName>),
-    List(Option<OwnedList>),
-    Dict(Option<OwnedDict>),
-    Blob(Option<OwnedBlob>),
-    Partial(Option<OwnedPartial>),
-}
-
-/// What `crates/lua` puts into a [`Value`] and reads from it.
-#[derive(Debug, Clone, Copy)]
-pub enum TypedPayload {
-    Unknown,
-    Number(i64),
-    Float(f64),
-    Bool(i32),
-    Special(i32),
-    Text(*mut u8),
-    Func(*mut u8),
-    /// A container, which only a [`ValueView`] shows.
-    Other,
-}
-
-impl TypedPayload {
-    /// The kind and the word that belong together.
-    #[inline]
-    const fn sealed(self) -> (i32, Word) {
-        match self {
-            Self::Unknown | Self::Other => (UNKNOWN, Word::NOTHING),
-            Self::Number(number) => (
-                NUMBER,
-                Word {
-                    bits: number as u64,
-                },
-            ),
-            Self::Float(float) => {
-                let bits = float.to_bits();
-                (FLOAT, Word { bits })
-            }
-            Self::Bool(small) => (
-                BOOL,
-                Word {
-                    bits: small as u32 as u64,
-                },
-            ),
-            Self::Special(small) => (
-                SPECIAL,
-                Word {
-                    bits: small as u32 as u64,
-                },
-            ),
-            Self::Text(text) => (STRING, Word { text }),
-            Self::Func(text) => (FUNC, Word { text }),
-        }
-    }
-}
-
 impl Value {
     /// Returns an initialized `VAR_UNKNOWN` value with zero lock and zero payload.
     #[inline]
     pub const fn unknown() -> Self {
-        Self::from_scalar(ScalarSnapshot::Unknown, 0)
+        Self::Unknown(0)
     }
 
     /// Constructs a `Value` from a safe `ScalarSnapshot` and lock level.
     #[inline]
     pub const fn from_scalar(snapshot: ScalarSnapshot, lock: i32) -> Self {
-        let payload = match snapshot {
-            ScalarSnapshot::Unknown => TypedPayload::Unknown,
-            ScalarSnapshot::Number(number) => TypedPayload::Number(number),
-            ScalarSnapshot::Float(float) => TypedPayload::Float(float),
-            ScalarSnapshot::Bool(small) => TypedPayload::Bool(small),
-            ScalarSnapshot::Special(small) => TypedPayload::Special(small),
-            ScalarSnapshot::NullContainer(kind) => {
-                return Self::empty(kind).locked(lock);
-            }
-        };
-        Self::with_lock(payload, lock)
-    }
-
-    /// An unlocked value that owns this payload.
-    ///
-    /// Only the Lua bridge may give it an address (`value_payload_owner_contract.py`): the compiler cannot
-    /// say here that the value gets the only reference to it. Everyone else has [`Self::empty`] and the
-    /// owners, which become a value with `From`.
-    #[inline]
-    pub const fn new(payload: TypedPayload) -> Self {
-        Self::with_lock(payload, 0)
-    }
-
-    /// A value that owns this payload, with a lock level.
-    #[inline]
-    pub const fn with_lock(payload: TypedPayload, lock: i32) -> Self {
-        let (kind, data) = payload.sealed();
-        let tag = ValueTag { kind };
-        Self { tag, lock, data }
+        match snapshot {
+            ScalarSnapshot::Unknown => Self::Unknown(lock),
+            ScalarSnapshot::Number(number) => Self::Number(lock, number),
+            ScalarSnapshot::Float(float) => Self::Float(lock, float),
+            ScalarSnapshot::Bool(small) => Self::Bool(lock, small),
+            ScalarSnapshot::Special(small) => Self::Special(lock, small),
+            ScalarSnapshot::NullContainer(kind) => Self::empty(kind).locked(lock),
+        }
     }
 
     /// A value of this kind that holds nothing: zero, or no text or container.
     #[inline]
     pub const fn empty(kind: i32) -> Self {
-        Self::sealed(kind, Word::NOTHING)
-    }
-
-    #[inline(always)]
-    const fn sealed(kind: i32, data: Word) -> Self {
-        let tag = ValueTag { kind };
-        Self { tag, lock: 0, data }
+        match kind {
+            NUMBER => Self::Number(0, 0),
+            STRING => Self::Text(0, None),
+            FUNC => Self::Func(0, None),
+            LIST => Self::List(0, None),
+            DICT => Self::Dict(0, None),
+            FLOAT => Self::Float(0, 0.0),
+            BOOL => Self::Bool(0, 0),
+            SPECIAL => Self::Special(0, 0),
+            PARTIAL => Self::Partial(0, None),
+            BLOB => Self::Blob(0, None),
+            _ => Self::Unknown(0),
+        }
     }
 
     /// A Number that is not locked.
     #[inline]
     pub const fn number(number: i64) -> Self {
-        Self::sealed(
-            NUMBER,
-            Word {
-                bits: number as u64,
-            },
-        )
+        Self::Number(0, number)
     }
 
     /// A Float that is not locked.
     #[inline]
     pub const fn float(float: f64) -> Self {
-        let bits = float.to_bits();
-        Self::sealed(FLOAT, Word { bits })
+        Self::Float(0, float)
     }
 
     /// `v:true` or `v:false`, not locked.
     #[inline]
     pub const fn boolean(on: bool) -> Self {
-        Self::sealed(BOOL, Word { bits: on as u64 })
+        Self::Bool(0, on as i32)
     }
 
     /// `v:null`, not locked.
     #[inline]
     pub const fn null() -> Self {
-        Self::empty(SPECIAL)
+        Self::Special(0, 0)
     }
 
     /// A String with a copy of `text`: an empty one without a text.
     #[inline]
     pub fn string(text: Option<&[u8]>) -> Self {
-        Self::new(TypedPayload::Text(c_memory::text_or_null(text)))
+        Self::Text(0, text.map(HeapText::copy_of))
+    }
+
+    /// One of [`UNKNOWN`] to [`BLOB`].
+    #[inline(always)]
+    pub const fn kind(&self) -> i32 {
+        match self {
+            Self::Unknown(_) => UNKNOWN,
+            Self::Number(..) => NUMBER,
+            Self::Text(..) => STRING,
+            Self::Func(..) => FUNC,
+            Self::List(..) => LIST,
+            Self::Dict(..) => DICT,
+            Self::Float(..) => FLOAT,
+            Self::Bool(..) => BOOL,
+            Self::Special(..) => SPECIAL,
+            Self::Partial(..) => PARTIAL,
+            Self::Blob(..) => BLOB,
+            Self::Lent(..) => bridge_value::LENT,
+        }
+    }
+
+    /// 0, 1 after `:lockvar`, or 2 for a value that no script can change.
+    #[inline(always)]
+    pub const fn lock(&self) -> i32 {
+        match self {
+            Self::Unknown(lock)
+            | Self::Number(lock, _)
+            | Self::Text(lock, _)
+            | Self::Func(lock, _)
+            | Self::List(lock, _)
+            | Self::Dict(lock, _)
+            | Self::Float(lock, _)
+            | Self::Bool(lock, _)
+            | Self::Special(lock, _)
+            | Self::Partial(lock, _)
+            | Self::Blob(lock, _)
+            | Self::Lent(lock, _) => *lock,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn set_lock(&mut self, level: i32) {
+        match self {
+            Self::Unknown(lock)
+            | Self::Number(lock, _)
+            | Self::Text(lock, _)
+            | Self::Func(lock, _)
+            | Self::List(lock, _)
+            | Self::Dict(lock, _)
+            | Self::Float(lock, _)
+            | Self::Bool(lock, _)
+            | Self::Special(lock, _)
+            | Self::Partial(lock, _)
+            | Self::Blob(lock, _)
+            | Self::Lent(lock, _) => *lock = level,
+        }
     }
 
     /// The same value with a lock level.
     #[inline]
     #[must_use]
     pub const fn locked(mut self, lock: i32) -> Self {
-        self.lock = lock;
+        self.set_lock(lock);
         self
     }
 
-    /// Takes over what `value` holds and leaves `lock` as it is. What this held before is not released:
-    /// clear it first.
+    /// Takes over what `value` holds and leaves the lock level as it is.
     #[inline]
     pub fn put(&mut self, value: Self) {
-        (self.tag, self.data) = (value.tag, value.data);
+        *self = value.locked(self.lock());
     }
 
-    /// Leaves an empty value of the same kind behind, for a payload that has a new owner or is gone.
+    /// Puts `value` here, with the lock of the one that was here, and gives that one.
     #[inline]
-    pub const fn forget_payload(&mut self) {
-        self.data = Word::NOTHING;
+    pub(crate) const fn exchange(&mut self, value: Self) -> Self {
+        let lock = self.lock();
+        core::mem::replace(self, value.locked(lock))
     }
 
-    /// What `crates/lua` reads from a value.
-    #[inline(always)]
-    pub fn payload(&self) -> TypedPayload {
-        let address = |text: Option<&core::ffi::CStr>| {
-            text.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
-        };
-        match self.view() {
-            ValueView::Unknown => TypedPayload::Unknown,
-            ValueView::Number(number) => TypedPayload::Number(number),
-            ValueView::Float(float) => TypedPayload::Float(float),
-            ValueView::Bool(small) => TypedPayload::Bool(small),
-            ValueView::Special(small) => TypedPayload::Special(small),
-            ValueView::Text(text) => TypedPayload::Text(address(text)),
-            ValueView::Func(name) => TypedPayload::Func(address(name)),
-            _ => TypedPayload::Other,
+    /// Takes this value when it is a Number, a Float or a String; an empty one with the same lock stays.
+    #[inline]
+    pub(crate) const fn take_scalar(&mut self) -> Option<Self> {
+        match self {
+            Self::Number(..) | Self::Float(..) | Self::Text(..) => {
+                Some(self.exchange(Self::empty(self.kind())))
+            }
+            _ => None,
         }
     }
 
-    /// Reads a scalar or null-container payload safely according to `self.kind`.
+    /// See [`Dict::set_text_at`].
+    pub(crate) fn set_text(&mut self, text: Option<&[u8]>) -> Option<Self> {
+        if let (Self::Text(lock, Some(own)), Some(text)) = (&mut *self, text)
+            && own.to_bytes() == text
+        {
+            *lock = 0;
+            return None;
+        }
+        Some(core::mem::replace(self, Self::string(text)))
+    }
+
+    /// Takes the value and leaves an empty one of the same kind behind, not locked.
+    #[inline]
+    pub const fn take_payload(&mut self) -> Self {
+        core::mem::replace(self, Self::empty(self.kind()))
+    }
+
+    /// Takes the text out of a String, which is empty after that. `None` for other kinds too.
+    #[inline]
+    pub const fn take_text(&mut self) -> Option<HeapText> {
+        match self {
+            Self::Text(_, text) => text.take(),
+            _ => None,
+        }
+    }
+
+    /// Reads a scalar or null-container payload safely according to its kind.
     #[inline]
     pub fn scalar_snapshot(&self) -> Option<ScalarSnapshot> {
         match self.view() {
@@ -299,7 +275,7 @@ impl Value {
             ValueView::Text(None)
             | ValueView::List(None)
             | ValueView::Dict(None)
-            | ValueView::Blob(None) => Some(ScalarSnapshot::NullContainer(self.kind)),
+            | ValueView::Blob(None) => Some(ScalarSnapshot::NullContainer(self.kind())),
             _ => None,
         }
     }
@@ -312,9 +288,8 @@ impl Value {
             ValueView::Number(number) => number as usize,
             ValueView::Float(float) => float.to_bits() as usize,
             ValueView::Bool(small) | ValueView::Special(small) => small as usize,
-            ValueView::Text(text) | ValueView::Func(text) => {
-                text.map_or(0, |text| text.as_ptr().addr())
-            }
+            ValueView::Text(text) => text.map_or(0, HeapText::address),
+            ValueView::Func(name) => name.map_or(0, FunctionName::address),
             ValueView::List(list) => list.map_or(0, OwnedList::address),
             ValueView::Dict(dict) => dict.map_or(0, OwnedDict::address),
             ValueView::Blob(blob) => blob.map_or(0, OwnedBlob::address),
@@ -322,62 +297,46 @@ impl Value {
         }
     }
 
-    /// What the value holds, by its kind.
+    /// What the value holds, without the lock level.
     ///
     /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
     #[inline(always)]
-    pub fn view(&self) -> ValueView<'_> {
-        let data = &self.data;
-        // SAFETY: the kind and the word are only set together, so the field that is read is the one that
-        // was written. A text that is not null ends with a NUL and lives as long as its value.
-        unsafe {
-            let text = |text: *mut u8| {
-                (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast_const().cast()))
-            };
-            match self.tag.kind {
-                NUMBER => ValueView::Number(data.bits as i64),
-                FLOAT => ValueView::Float(f64::from_bits(data.bits)),
-                BOOL => ValueView::Bool(data.bits as i32),
-                SPECIAL => ValueView::Special(data.bits as i32),
-                STRING => ValueView::Text(text(data.text)),
-                FUNC => ValueView::Func(text(data.text)),
-                LIST => ValueView::List(data.list.as_ref()),
-                DICT => ValueView::Dict(data.dict.as_ref()),
-                BLOB => ValueView::Blob(data.blob.as_ref()),
-                PARTIAL => ValueView::Partial(data.partial.as_ref()),
-                _ => ValueView::Unknown,
-            }
-        }
-    }
-
-    /// Moves what this holds out of it. The value keeps its kind and holds nothing.
-    #[inline]
-    pub fn take_owned(&mut self) -> OwnedPayload {
-        let data = core::mem::replace(&mut self.data, Word::NOTHING);
-        // SAFETY: as in `view`; the word was moved out of the value, so it has one owner.
-        unsafe {
-            match self.tag.kind {
-                STRING => OwnedPayload::Text(CText::from_raw(data.text)),
-                FUNC => {
-                    let name = CText::from_raw(data.text);
-                    OwnedPayload::Func(name.map(FunctionName::from_heap))
-                }
-                LIST => OwnedPayload::List(ManuallyDrop::into_inner(data.list)),
-                DICT => OwnedPayload::Dict(ManuallyDrop::into_inner(data.dict)),
-                BLOB => OwnedPayload::Blob(ManuallyDrop::into_inner(data.blob)),
-                PARTIAL => OwnedPayload::Partial(ManuallyDrop::into_inner(data.partial)),
-                _ => OwnedPayload::None,
-            }
+    pub const fn view(&self) -> ValueView<'_> {
+        match self {
+            Self::Unknown(_) | Self::Lent(..) => ValueView::Unknown,
+            Self::Number(_, number) => ValueView::Number(*number),
+            Self::Float(_, float) => ValueView::Float(*float),
+            Self::Bool(_, small) => ValueView::Bool(*small),
+            Self::Special(_, small) => ValueView::Special(*small),
+            Self::Text(_, text) => ValueView::Text(text.as_ref()),
+            Self::Func(_, name) => ValueView::Func(name.as_ref()),
+            Self::List(_, list) => ValueView::List(list.as_ref()),
+            Self::Dict(_, dict) => ValueView::Dict(dict.as_ref()),
+            Self::Blob(_, blob) => ValueView::Blob(blob.as_ref()),
+            Self::Partial(_, partial) => ValueView::Partial(partial.as_ref()),
         }
     }
 
     /// The text of a String or the name of a Funcref; `None` for a null one and for other kinds.
     #[inline]
     pub fn as_text(&self) -> Option<&core::ffi::CStr> {
-        match self.view() {
-            ValueView::Text(text) | ValueView::Func(text) => text,
+        self.as_heap_text().map(|text| &**text)
+    }
+
+    /// As [`Self::as_text`], with the length.
+    #[inline]
+    pub fn as_heap_text(&self) -> Option<&HeapText> {
+        match self {
+            Self::Text(_, text) => text.as_ref(),
+            Self::Func(_, name) => name.as_ref().map(FunctionName::text),
             _ => None,
         }
+    }
+
+    /// The bytes of [`Self::as_text`].
+    #[inline]
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        self.as_heap_text().map(HeapText::to_bytes)
     }
 
     /// The Partial, unless it is null or this is of another kind.
@@ -390,12 +349,9 @@ impl Value {
     }
 
     /// Takes the name out of a Funcref, which has none after that. `None` for other kinds.
-    pub fn take_function_name(&mut self) -> Option<FunctionName> {
-        if self.kind != FUNC {
-            return None;
-        }
-        match self.take_owned() {
-            OwnedPayload::Func(name) => name,
+    pub const fn take_function_name(&mut self) -> Option<FunctionName> {
+        match self {
+            Self::Func(_, name) => name.take(),
             _ => None,
         }
     }
@@ -409,11 +365,14 @@ impl Value {
         }
     }
 
-    /// Clears any owned payload (string/list/dict/blob/partial) in this `Value` and resets it.
+    /// Releases what this holds. The value keeps its kind and is empty and not locked.
     #[inline]
     pub fn clear(&mut self) {
-        if !clear_scalar_ref(self) {
-            control::clear::release_payload(self);
+        match self {
+            Self::List(..) | Self::Dict(..) | Self::Partial(..) => {
+                control::clear::release_payload(self);
+            }
+            _ => drop(self.take_payload()),
         }
     }
 
@@ -447,7 +406,7 @@ impl Value {
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
-        self.put(Self::new(TypedPayload::Number(n)));
+        self.put(Self::number(n));
     }
 
     /// Sets this `Value` to an empty (null-pointer) Vimscript `String` (leaving `lock` unchanged).
@@ -458,7 +417,7 @@ impl Value {
 
     /// Makes this the String `text`, or an empty one, and leaves `lock` as it is.
     #[inline]
-    pub fn set_owned_string(&mut self, text: Option<ValueText>) {
+    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
         self.put(text.into());
     }
 
@@ -486,8 +445,8 @@ impl Value {
     pub fn get_number(&self, error: Option<&mut bool>) -> i64 {
         match self.view() {
             ValueView::Number(number) => return number,
-            ValueView::Text(_) => {
-                let Some(text) = self.as_text() else {
+            ValueView::Text(text) => {
+                let Some(text) = text else {
                     return 0;
                 };
                 let Some((_, _, value, negative, _)) =
@@ -512,7 +471,7 @@ impl Value {
                 );
             }
             _ => {
-                if let Some(msg) = number_conversion_error(self.kind) {
+                if let Some(msg) = number_conversion_error(self.kind()) {
                     crate::message::emsg_cstr(msg);
                 }
             }
@@ -549,7 +508,10 @@ impl Value {
     /// The bytes of [`Self::text`], for a caller that needs the length.
     #[inline]
     pub fn str_bytes<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a [u8]> {
-        self.text(buffer).map(core::ffi::CStr::to_bytes)
+        if let ValueView::Text(text) = self.view() {
+            return Some(text.map_or(&[], HeapText::to_bytes));
+        }
+        self.text_in(buffer).map(core::ffi::CStr::to_bytes)
     }
 
     /// Converts this value to `f64`: 0.0 after the error message for a value that is no number.
@@ -559,7 +521,7 @@ impl Value {
             ValueView::Float(float) => return float,
             ValueView::Unknown => internal_error(c"tv_get_float(UNKNOWN)"),
             _ => {
-                if let Some(error) = float_conversion_error(self.kind) {
+                if let Some(error) = float_conversion_error(self.kind()) {
                     crate::message::emsg_cstr(error);
                 }
             }
@@ -569,7 +531,7 @@ impl Value {
 
     /// Whether [`Self::text`] gives a text, without an error message.
     pub fn has_text(&self) -> bool {
-        string_conversion_error(self.kind).is_none()
+        string_conversion_error(self.kind()).is_none()
     }
 
     /// The text of this value, a number or a name like `v:true` written into `buffer`. `None` after the
@@ -597,11 +559,11 @@ impl Value {
                 crate::message::format_to_buf(buffer, c"%g", &[float]);
             }
             ValueView::Bool(small) | ValueView::Special(small) => {
-                let name = bool_or_special_name(self.kind, small).unwrap_or(b"\0");
+                let name = bool_or_special_name(self.kind(), small).unwrap_or(b"\0");
                 buffer[..name.len()].copy_from_slice(name);
             }
             _ => {
-                if let Some(error) = string_conversion_error(self.kind) {
+                if let Some(error) = string_conversion_error(self.kind()) {
                     crate::message::emsg_cstr(error);
                 }
                 return None;
@@ -617,7 +579,7 @@ impl Value {
             ValueView::Float(float) => float != 0.0,
             ValueView::Partial(partial) => partial.is_some(),
             ValueView::Func(_) | ValueView::Text(_) => {
-                self.as_text().is_some_and(|text| !text.is_empty())
+                self.as_heap_text().is_some_and(|text| !text.is_empty())
             }
             ValueView::List(list) => list.is_some_and(|list| !list.is_empty()),
             ValueView::Dict(dict) => dict.is_some_and(|dict| !dict.is_empty()),
@@ -628,39 +590,51 @@ impl Value {
         }
     }
 
-    /// Puts a copy into `to`, whose content is not released before.
+    /// Puts a copy into `to`.
     #[inline]
     pub fn clone_into(&self, to: &mut Value) {
         *to = self.duplicate();
     }
 
-    /// A copy that is not locked: with a text of its own, or one more reference to the container or
-    /// function.
+    /// A copy that is not locked: one more reference to the text, the container or the function. Shows a
+    /// message for a value of unknown kind.
     #[inline]
     pub fn duplicate(&self) -> Self {
+        self.counted().known()
+    }
+
+    /// [`Self::duplicate`] without the message: for the arguments of a call, which nvim passes on as they
+    /// are, and while a container is borrowed.
+    #[inline]
+    pub fn counted(&self) -> Self {
         match self.view() {
             ValueView::Number(number) => Self::number(number),
-            ValueView::Text(text) => Self::string(text.map(core::ffi::CStr::to_bytes)),
+            ValueView::Text(text) => Self::Text(0, text.cloned()),
             ValueView::List(Some(list)) => list.clone().into(),
             ValueView::Dict(Some(dict)) => dict.clone().into(),
-            _ => self.duplicate_other(),
+            _ => self.counted_other(),
         }
     }
 
-    fn duplicate_other(&self) -> Self {
+    fn counted_other(&self) -> Self {
         match self.view() {
             ValueView::Float(float) => Self::float(float),
             ValueView::Bool(small) => Self::from_scalar(ScalarSnapshot::Bool(small), 0),
             ValueView::Special(small) => Self::from_scalar(ScalarSnapshot::Special(small), 0),
-            ValueView::Func(Some(name)) => FunctionName::new(name).into(),
+            ValueView::Func(Some(name)) => name.clone().into(),
             ValueView::Blob(Some(blob)) => blob.clone().into(),
             ValueView::Partial(Some(partial)) => partial.clone().into(),
-            ValueView::Unknown => {
-                internal_error(c"tv_copy(UNKNOWN)");
-                Self::unknown()
-            }
-            _ => Self::empty(self.kind),
+            _ => Self::empty(self.kind()),
         }
+    }
+
+    /// This value, after a message when it is of unknown kind.
+    #[inline]
+    pub(crate) fn known(self) -> Self {
+        if let Self::Unknown(_) = self {
+            internal_error(c"tv_copy(UNKNOWN)");
+        }
+        self
     }
 }
 
@@ -668,8 +642,7 @@ impl From<OwnedList> for Value {
     /// The value has the reference from then on and gives it back when it is cleared.
     #[inline]
     fn from(list: OwnedList) -> Self {
-        let list = ManuallyDrop::new(Some(list));
-        Self::sealed(LIST, Word { list })
+        Self::List(0, Some(list))
     }
 }
 
@@ -677,8 +650,7 @@ impl From<OwnedDict> for Value {
     /// As a List.
     #[inline]
     fn from(dict: OwnedDict) -> Self {
-        let dict = ManuallyDrop::new(Some(dict));
-        Self::sealed(DICT, Word { dict })
+        Self::Dict(0, Some(dict))
     }
 }
 
@@ -686,8 +658,7 @@ impl From<OwnedBlob> for Value {
     /// As a List.
     #[inline]
     fn from(blob: OwnedBlob) -> Self {
-        let blob = ManuallyDrop::new(Some(blob));
-        Self::sealed(BLOB, Word { blob })
+        Self::Blob(0, Some(blob))
     }
 }
 
@@ -695,18 +666,22 @@ impl From<OwnedPartial> for Value {
     /// As a List.
     #[inline]
     fn from(partial: OwnedPartial) -> Self {
-        let partial = ManuallyDrop::new(Some(partial));
-        Self::sealed(PARTIAL, Word { partial })
+        Self::Partial(0, Some(partial))
     }
 }
 
-impl From<Option<ValueText>> for Value {
-    /// A String that takes the memory over.
+impl From<HeapText> for Value {
     #[inline]
-    fn from(text: Option<ValueText>) -> Self {
-        Self::new(TypedPayload::Text(
-            text.map_or(ptr::null_mut(), CText::into_raw),
-        ))
+    fn from(text: HeapText) -> Self {
+        Self::Text(0, Some(text))
+    }
+}
+
+impl From<Option<HeapText>> for Value {
+    /// A String, which is empty without a text.
+    #[inline]
+    fn from(text: Option<HeapText>) -> Self {
+        Self::Text(0, text)
     }
 }
 
@@ -714,14 +689,14 @@ impl From<&core::ffi::CStr> for Value {
     /// A String with a copy of `text`.
     #[inline]
     fn from(text: &core::ffi::CStr) -> Self {
-        Self::string(Some(text.to_bytes()))
+        Self::Text(0, Some(text.into()))
     }
 }
 
 impl From<i64> for Value {
     #[inline]
     fn from(number: i64) -> Self {
-        Self::new(TypedPayload::Number(number))
+        Self::number(number)
     }
 }
 
@@ -729,47 +704,6 @@ impl Default for Value {
     #[inline]
     fn default() -> Self {
         Self::unknown()
-    }
-}
-
-/// A value that is cleared when this is dropped.
-pub struct OwnedValue(pub Value);
-
-impl core::ops::Deref for OwnedValue {
-    type Target = Value;
-
-    #[inline(always)]
-    fn deref(&self) -> &Value {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for OwnedValue {
-    #[inline(always)]
-    fn deref_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-}
-
-impl OwnedValue {
-    /// The value, which somebody else clears.
-    #[inline]
-    pub fn into_inner(mut self) -> Value {
-        core::mem::take(&mut self.0)
-    }
-}
-
-impl Default for OwnedValue {
-    #[inline]
-    fn default() -> Self {
-        Self(Value::unknown())
-    }
-}
-
-impl Drop for OwnedValue {
-    #[inline]
-    fn drop(&mut self) {
-        self.0.clear();
     }
 }
 
@@ -798,13 +732,13 @@ impl<'a> ValueRef<'a> {
     /// Returns the raw Vimscript type tag (`UNKNOWN`, `NUMBER`, `STRING`, ...).
     #[inline]
     pub const fn kind(self) -> i32 {
-        self.0.tag.kind
+        self.0.kind()
     }
 
     /// Returns `true` when this argument slot is the `VAR_UNKNOWN` sentinel.
     #[inline]
     pub const fn is_unknown(self) -> bool {
-        self.0.tag.kind == UNKNOWN
+        self.0.kind() == UNKNOWN
     }
 
     /// Reads a scalar or null-container snapshot safely.
@@ -877,7 +811,7 @@ impl<'a> EvalArgs<'a> {
     pub fn from_slice(values: &'a [Value]) -> Self {
         let len = values
             .iter()
-            .position(|v| v.kind == UNKNOWN)
+            .position(|v| v.kind() == UNKNOWN)
             .unwrap_or(values.len());
         Self {
             args: &values[..len],
@@ -925,7 +859,7 @@ impl<'a> EvalArgs<'a> {
     #[inline]
     pub fn dict(self, idx: usize) -> Option<&'a OwnedDict> {
         let slot = self.args.get(idx)?;
-        if slot.kind == DICT {
+        if slot.kind() == DICT {
             return slot.as_dict();
         }
         self.check_dict(idx)
@@ -1006,7 +940,7 @@ impl<'a> ValueMut<'a> {
 
     /// Makes the return value the String `text`, or an empty one.
     #[inline]
-    pub fn set_owned_string(&mut self, text: Option<ValueText>) {
+    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
         self.0.set_owned_string(text);
     }
 
@@ -1112,7 +1046,7 @@ impl List {
 
     /// The values for a short look: see [`kept::Kept::look`].
     #[inline(always)]
-    pub fn look(&self) -> Ref<'_, Values> {
+    pub(in crate::value) fn look(&self) -> Ref<'_, Values> {
         self.items.look()
     }
 
@@ -1135,9 +1069,9 @@ impl List {
 
     /// A copy of the value at `index`, where a negative index counts from the end.
     #[inline]
-    pub fn find(&self, index: i32) -> Option<OwnedValue> {
-        let copy = |value: &Value| OwnedValue(value.duplicate());
-        self.look().find(index).map(copy)
+    pub fn find(&self, index: i32) -> Option<Value> {
+        let copy = self.look().find(index).map(Value::counted);
+        copy.map(Value::known)
     }
 
     /// Where a range of values starts. A start before the first value means the first one. The
@@ -1178,14 +1112,14 @@ impl List {
 
     /// Appends the String `text`, or an empty one.
     #[inline]
-    pub fn append_owned_text(&self, text: Option<ValueText>) {
+    pub fn append_owned_text(&self, text: Option<HeapText>) {
         self.append_owned(text.into());
     }
 
     /// Appends an `i64` number to this list.
     #[inline]
     pub fn append_number(&self, number: i64) {
-        self.append_owned(Value::new(TypedPayload::Number(number)));
+        self.append_owned(Value::number(number));
     }
 
     /// Appends a copied byte string to this list.
@@ -1197,7 +1131,7 @@ impl List {
     /// Appends a copy of `text`: an empty string without one.
     #[inline]
     pub fn append_text(&self, text: Option<&core::ffi::CStr>) {
-        self.append_owned(Value::string(text.map(core::ffi::CStr::to_bytes)));
+        self.append_owned(text.map(HeapText::from).into());
     }
 
     /// Appends a list to this one.
@@ -1268,25 +1202,25 @@ impl Dict {
     /// Adds a numeric entry (`key -> n`) to this dictionary.
     #[inline(always)]
     pub fn add_number(&self, key: &[u8], number: i64) -> bool {
-        self.insert(key, Value::new(TypedPayload::Number(number)))
+        self.insert(key, Value::number(number))
     }
 
     /// Adds a float entry (`key -> float`) to this dictionary.
     #[inline(always)]
     pub fn add_float(&self, key: &[u8], float: f64) -> bool {
-        self.insert(key, Value::new(TypedPayload::Float(float)))
+        self.insert(key, Value::float(float))
     }
 
     /// Adds `v:true` or `v:false` under `key`.
     #[inline(always)]
     pub fn add_bool(&self, key: &[u8], on: bool) -> bool {
-        self.insert(key, Value::new(TypedPayload::Bool(i32::from(on))))
+        self.insert(key, Value::boolean(on))
     }
 
     /// Adds a copy of `text` under `key`: an empty string without one.
     #[inline(always)]
     pub fn add_text(&self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
-        self.insert(key, Value::string(text.map(core::ffi::CStr::to_bytes)))
+        self.insert(key, text.map(HeapText::from).into())
     }
 
     /// Adds a copy of `bytes` up to the first NUL under `key`.
@@ -1303,7 +1237,7 @@ impl Dict {
 
     /// Adds the String `text`, or an empty one, under `key`.
     #[inline(always)]
-    pub fn add_owned_text(&self, key: &[u8], text: Option<ValueText>) -> bool {
+    pub fn add_owned_text(&self, key: &[u8], text: Option<HeapText>) -> bool {
         self.insert(key, text.into())
     }
 
@@ -1344,7 +1278,7 @@ impl OwnedDict {
         let Some(mut value) = self.find_value(key) else {
             return Some(Callback::None);
         };
-        if !matches!(value.kind, FUNC | PARTIAL | STRING) {
+        if !matches!(value.kind(), FUNC | PARTIAL | STRING) {
             crate::message::emsg_cstr(c"E6000: Argument is not a function or function name");
             return None;
         }
@@ -1376,21 +1310,6 @@ pub fn name_found_by(key: &[u8]) -> &[u8] {
     } else {
         key
     }
-}
-
-#[inline]
-pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
-    c_memory::text(bytes)
-}
-
-fn clear_scalar_ref(tv: &mut Value) -> bool {
-    match tv.scalar_snapshot() {
-        Some(ScalarSnapshot::Unknown) => return true,
-        Some(_) => tv.forget_payload(),
-        None => return false,
-    }
-    tv.lock = 0;
-    true
 }
 
 impl Chained for List {
@@ -1683,6 +1602,7 @@ pub mod dict_watch;
 pub mod equal;
 pub mod event;
 pub mod execution_stack;
+pub mod links;
 pub mod list_change;
 pub mod list_items;
 pub mod list_walk;
@@ -1705,61 +1625,52 @@ mod layout_tests {
 
     #[test]
     fn value_struct_invariants() {
-        assert_eq!(offset_of!(Value, tag), 0);
-        assert_eq!(offset_of!(Value, data), 8);
         assert_eq!(size_of::<Value>(), 16);
         assert_eq!(offset_of!(DictItem, value), 0);
     }
 
     #[test]
-    fn scalar_clearing_preserves_locks_and_fallback_values() {
-        for lock in 0i32..3i32 {
-            let mut unknown = Value::from_scalar(ScalarSnapshot::Unknown, lock);
-            assert!(clear_scalar_ref(&mut unknown));
-            assert_eq!(unknown.kind, UNKNOWN);
-            assert_eq!(unknown.lock, lock);
-
-            let mut num = Value::from_scalar(ScalarSnapshot::Number(42), lock);
-            assert!(clear_scalar_ref(&mut num));
-            assert_eq!(num.lock, 0);
-            assert_eq!(num.scalar_snapshot(), Some(ScalarSnapshot::Number(0)));
-
-            let mut flt = Value::from_scalar(ScalarSnapshot::Float(3.5), lock);
-            assert!(clear_scalar_ref(&mut flt));
-            assert_eq!(flt.lock, 0);
-            assert_eq!(flt.scalar_snapshot(), Some(ScalarSnapshot::Float(0.0)));
-
-            let mut bval = Value::from_scalar(ScalarSnapshot::Bool(1), lock);
-            assert!(clear_scalar_ref(&mut bval));
-            assert_eq!(bval.lock, 0);
-            assert_eq!(bval.scalar_snapshot(), Some(ScalarSnapshot::Bool(0)));
-
-            let mut spec = Value::from_scalar(ScalarSnapshot::Special(2), lock);
-            assert!(clear_scalar_ref(&mut spec));
-            assert_eq!(spec.lock, 0);
-            assert_eq!(spec.scalar_snapshot(), Some(ScalarSnapshot::Special(0)));
-
-            for kind in [STRING, LIST, DICT, BLOB] {
-                let mut null_c = Value::from_scalar(ScalarSnapshot::NullContainer(kind), lock);
-                assert!(clear_scalar_ref(&mut null_c));
-                assert_eq!(null_c.lock, 0);
-                assert_eq!(
-                    null_c.scalar_snapshot(),
-                    Some(ScalarSnapshot::NullContainer(kind))
-                );
-            }
-
-            for kind in [FUNC, PARTIAL] {
-                let mut unsupported = Value::from_scalar(ScalarSnapshot::NullContainer(kind), lock);
-                assert!(!clear_scalar_ref(&mut unsupported));
-                assert_eq!(unsupported.lock, lock);
+    fn a_cleared_value_keeps_its_kind_and_has_no_lock() {
+        use ScalarSnapshot::{Bool, Float, NullContainer, Number, Special, Unknown};
+        let cleared = [
+            (Unknown, Unknown),
+            (Number(42), Number(0)),
+            (Float(3.5), Float(0.0)),
+            (Bool(1), Bool(0)),
+            (Special(2), Special(0)),
+        ];
+        let null = [STRING, LIST, DICT, BLOB].map(NullContainer);
+        for (from, to) in cleared.into_iter().chain(null.map(|kind| (kind, kind))) {
+            for lock in 0..3 {
+                let mut value = Value::from_scalar(from, lock);
+                assert_eq!(value.lock(), lock);
+                value.clear();
+                assert_eq!((value.lock(), value.scalar_snapshot()), (0, Some(to)));
             }
         }
     }
 
     #[test]
+    fn a_value_in_its_place_keeps_the_lock_of_that() {
+        let mut place = Value::string(Some(b"text")).locked(1);
+        let old = place.exchange(Value::number(3).locked(2));
+        assert_eq!((old.as_text(), old.lock()), (Some(c"text"), 1));
+        assert_eq!((place.as_number(), place.lock()), (Some(3), 1));
+        assert_eq!(place.take_scalar().and_then(|own| own.as_number()), Some(3));
+        assert_eq!((place.as_number(), place.lock()), (Some(0), 1));
+        assert!(Value::from(OwnedList::new()).take_scalar().is_none());
+
+        let mut text = Value::string(Some(b"a")).locked(1);
+        assert!(text.set_text(Some(b"a")).is_none());
+        assert_eq!(text.lock(), 0);
+        let old = text.set_text(Some(b"b"));
+        assert_eq!(old.as_ref().and_then(Value::as_text), Some(c"a"));
+        assert_eq!(text.as_text(), Some(c"b"));
+    }
+
+    #[test]
     fn a_range_of_a_list_names_the_index_that_is_out_of_range() {
-        let mut list = OwnedList::new();
+        let list = OwnedList::new();
         assert_eq!(list.range_start(0), Err(0));
         assert_eq!(list.range_start(-1), Err(0));
         for n in 0..4 {
@@ -1879,8 +1790,8 @@ mod layout_tests {
     fn value_default_and_unknown_match() {
         let d = Value::default();
         let u = Value::unknown();
-        assert_eq!(d.kind, UNKNOWN);
-        assert_eq!(d.lock, 0);
+        assert_eq!(d.kind(), UNKNOWN);
+        assert_eq!(d.lock(), 0);
         assert_eq!(d.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
         assert_eq!(u.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
     }
@@ -1914,7 +1825,7 @@ mod layout_tests {
         let mut src = Value::from_scalar(ScalarSnapshot::Number(77), 1);
         let mut dst = Value::unknown();
         src.clone_into(&mut dst);
-        assert_eq!(dst.lock, 0);
+        assert_eq!(dst.lock(), 0);
         assert_eq!(dst.scalar_snapshot(), Some(ScalarSnapshot::Number(77)));
 
         src.set_empty_string();

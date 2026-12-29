@@ -16,6 +16,15 @@ pub struct DictItem {
     name: ItemName,
 }
 
+/// What script code may do with an item, and the kind of its value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ItemState {
+    pub kind: i32,
+    /// The lock of the value.
+    pub lock: i32,
+    pub flags: u8,
+}
+
 /// The name that an item gets for `name`: it ends at the first NUL.
 #[inline]
 pub fn item_name(name: &[u8]) -> &[u8] {
@@ -84,6 +93,21 @@ impl DictItem {
         }
     }
 
+    /// Whether script code may change the value.
+    #[inline]
+    pub(crate) const fn is_free(&self) -> bool {
+        self.flags == 0 && self.value.lock() == 0
+    }
+
+    #[inline]
+    pub fn state(&self) -> ItemState {
+        ItemState {
+            kind: self.value.kind(),
+            lock: self.value.lock(),
+            flags: self.flags,
+        }
+    }
+
     #[inline]
     pub(crate) const fn number(&self) -> u32 {
         self.number
@@ -138,7 +162,7 @@ impl OwnedItem {
 
     /// The same item once more, with a copy of the value.
     pub(super) fn copied(item: &DictItem) -> Self {
-        item.moved_to(item.value.duplicate().locked(item.value.lock))
+        item.moved_to(item.value.counted().locked(item.value.lock()))
     }
 
     #[inline]

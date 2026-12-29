@@ -1,6 +1,6 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
-    Entry, EntryMark, HeldValue, List, ListHandle,
+    Entry, EntryMark, List, ListHandle,
     input::{LineStatus, State},
     parser::{self, Fields, Format},
     retired,
@@ -403,7 +403,7 @@ pub(super) struct NewEntry<'a> {
     pub pattern: Option<&'a CStr>,
     pub number: i32,
     pub kind: i8,
-    pub user: Option<HeldValue>,
+    pub user: Option<Value>,
     pub valid: bool,
 }
 
@@ -459,7 +459,7 @@ pub(super) fn reovim_qf_add_entry(list: &ListHandle, new: NewEntry<'_>) {
         valid: new.valid,
     };
     list.with(|list| {
-        list.has_user |= entry.user.kind != 0;
+        list.has_user |= entry.user.kind() != 0;
         list.push(entry);
     });
 }
@@ -504,7 +504,6 @@ pub(super) fn reovim_qf_process_line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::ValueView;
 
     #[test]
     fn format_prefix_classifies_all_errorformat_codes() {
