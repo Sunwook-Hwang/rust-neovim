@@ -164,12 +164,8 @@ entry!(safe "yank_register_mline",entry_yank_register_mline,(regname:i32,reg:&mu
 });
 entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
     let copy=YankRegister::clone(&registers::get(super::yank_register(name,0)));
-    // SAFETY: the allocation has the size of a register; C frees it with `free_register` and `xfree`.
-    unsafe {
-        let place=crate::input::allocate(size_of::<YankRegister>()).cast::<YankRegister>();
-        place.write(copy);
-        place
-    }
+    // C frees the block with `free_register` and `xfree`.
+    ptr::from_mut(crate::allocation::arena_slots(None,1)[0].write(copy))
 });
 entry!(safe "do_record",entry_do_record,(c:i32)->i32,i32::from(super::do_record(c)));
 entry!(safe "do_execreg",entry_do_execreg,(regname:i32,colon:i32,addcr:i32,silent:i32)->i32,

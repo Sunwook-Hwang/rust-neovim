@@ -19,9 +19,9 @@ pub fn os_copy_xattr(from: &core::ffi::CStr, to: &core::ffi::CStr) {
     const EACCES: i32 = 13;
     const EPERM: i32 = 1;
     const ERANGE: i32 = 34;
-    const E_XATTR_E2BIG: &[u8] = b"E1535: Failed to copy xattrs: list too big\0";
-    const E_XATTR_ERANGE: &[u8] = b"E1536: Failed to copy xattrs: buffer too small\0";
-    const E_XATTR_OTHER: &[u8] = b"E1537: Failed to copy xattrs\0";
+    const E_XATTR_E2BIG: &core::ffi::CStr = c"E1535: Failed to copy xattrs: list too big";
+    const E_XATTR_ERANGE: &core::ffi::CStr = c"E1536: Failed to copy xattrs: buffer too small";
+    const E_XATTR_OTHER: &core::ffi::CStr = c"E1537: Failed to copy xattrs";
 
     let (from, to) = (from.as_ptr().cast::<u8>(), to.as_ptr().cast::<u8>());
     // SAFETY: `from` and `to` are NUL-terminated path strings for Linux xattr syscalls.
@@ -37,7 +37,7 @@ pub fn os_copy_xattr(from: &core::ffi::CStr, to: &core::ffi::CStr) {
         keys.truncate(listed.max(0) as usize);
         let mut max_len = 0;
         let mut values = Vec::new();
-        let mut error: *const u8 = ptr::null();
+        let mut error: Option<&core::ffi::CStr> = None;
         'outer: for copy in [false, true] {
             if copy {
                 values.resize(max_len + 1, 0);
@@ -53,15 +53,15 @@ pub fn os_copy_xattr(from: &core::ffi::CStr, to: &core::ffi::CStr) {
                 if !copied {
                     let err = *errno;
                     if err == E2BIG {
-                        error = E_XATTR_E2BIG.as_ptr();
+                        error = Some(E_XATTR_E2BIG);
                         break 'outer;
                     }
                     if err == ERANGE {
-                        error = E_XATTR_ERANGE.as_ptr();
+                        error = Some(E_XATTR_ERANGE);
                         break 'outer;
                     }
                     if err != 0 && err != ENOTSUP && err != EACCES && err != EPERM {
-                        error = E_XATTR_OTHER.as_ptr();
+                        error = Some(E_XATTR_OTHER);
                         break 'outer;
                     }
                 }
@@ -70,8 +70,8 @@ pub fn os_copy_xattr(from: &core::ffi::CStr, to: &core::ffi::CStr) {
                 }
             }
         }
-        if !error.is_null() {
-            crate::upcalls::emsg(error);
+        if let Some(error) = error {
+            crate::upcalls::emsg(error.into());
         }
     }
 }

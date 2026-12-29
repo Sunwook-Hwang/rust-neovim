@@ -6,7 +6,7 @@ use crate::script::api_object::{ApiData, ApiObject};
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
-use reovim_base::message_kind::MessageKind;
+use reovim_base::{cstr_arg::CStrArg, message_kind::MessageKind};
 use std::rc::Rc;
 
 // Exact compile-time constants verified against Neovim C headers.
@@ -389,13 +389,9 @@ pub extern "C-unwind" fn clear_sb_text(all: bool) {
 }
 
 /// The name that `reovim-base` links to; the editor's own code calls `emsg_cstr`.
-///
-/// # Safety
-/// `text` is a NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn emsg(text: *const u8) -> bool {
-    // SAFETY: the caller passes a NUL-terminated string.
-    super::emsg_cstr(unsafe { CStr::from_ptr(text.cast()) })
+pub extern "C-unwind" fn emsg(text: CStrArg<'_>) -> bool {
+    super::emsg_cstr(text.text())
 }
 
 /// A chunk of a message as LuaJIT FFI users declare it.

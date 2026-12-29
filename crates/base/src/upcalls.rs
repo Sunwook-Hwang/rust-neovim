@@ -29,7 +29,7 @@ unsafe extern "C-unwind" {
     /// `mf_release_all()` of `memfile.c`: release unused memfile blocks.
     pub safe fn mf_release_all() -> bool;
     /// `emsg(text)` of `message.c`.
-    pub fn emsg(text: *const u8) -> bool;
+    pub safe fn emsg(text: CStrArg<'_>) -> bool;
     /// `preserve_exit(errmsg)` of `main.c`. Defined as `extern "C"`; it never returns or
     /// unwinds, so calling it through a `C-unwind` declaration is sound.
     pub safe fn preserve_exit(errmsg: Option<CStrArg<'_>>) -> !;

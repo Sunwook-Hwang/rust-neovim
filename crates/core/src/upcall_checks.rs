@@ -169,8 +169,10 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(bool) = crate::message::retired::clear_sb_text;
     let _: unsafe extern "C-unwind" fn() -> bool = reovim_base::upcalls::mf_release_all;
     let _: unsafe extern "C-unwind" fn() -> bool = crate::storage::memfile::mf_release_all;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool = reovim_base::upcalls::emsg;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool = crate::message::retired::emsg;
+    let _: extern "C-unwind" fn(reovim_base::cstr_arg::CStrArg<'_>) -> bool =
+        reovim_base::upcalls::emsg;
+    let _: extern "C-unwind" fn(reovim_base::cstr_arg::CStrArg<'_>) -> bool =
+        crate::message::retired::emsg;
     // `preserve_exit` is defined `extern "C"` and declared `C-unwind` in L0 (it never
     // unwinds), so each side is pinned to the same parameter and return types.
     let _: extern "C-unwind" fn(Option<reovim_base::cstr_arg::CStrArg<'_>>) -> ! =

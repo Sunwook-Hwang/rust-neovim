@@ -259,24 +259,21 @@ fn lend_records(
 
 // C entry points of the retired `statusline.c`, for plugins that call them.
 
-/// # Safety
-/// `buf` points to at least `NAME_CAPACITY` writable bytes.
+/// `buf` is C `char[MAXPATHL]`.
 #[unsafe(export_name = "build_statuscol_str")]
-pub unsafe extern "C" fn build_statuscol_str(
+pub extern "C" fn build_statuscol_str(
     wp: *mut c_void,
     lnum: i32,
     relnum: i32,
-    buf: *mut u8,
+    buf: Option<&mut [u8; super::NAME_CAPACITY]>,
     stcp: Option<&mut StatusColumn>,
 ) -> i32 {
-    let (Some(win), Some(column)) = (LiveWindow::from_raw(wp), stcp) else {
+    let (Some(win), Some(buf), Some(column)) = (LiveWindow::from_raw(wp), buf, stcp) else {
         return 0;
     };
-    // SAFETY: Caller guarantees `buf` holds `NAME_CAPACITY` writable bytes.
-    let out = unsafe { core::slice::from_raw_parts_mut(buf, super::NAME_CAPACITY) };
     let mut highlights = Vec::new();
-    let width = super::build_statuscol_str(win, (lnum, relnum), out, &mut highlights, column);
-    column.c_records = lend_records(buf, &highlights, Vec::new()).0 as usize;
+    let width = super::build_statuscol_str(win, (lnum, relnum), buf, &mut highlights, column);
+    column.c_records = lend_records(buf.as_mut_ptr(), &highlights, Vec::new()).0 as usize;
     width
 }
 
