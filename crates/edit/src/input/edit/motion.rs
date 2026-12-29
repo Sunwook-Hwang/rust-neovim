@@ -268,10 +268,12 @@ pub fn reovim_cursor_up(count: i32, update_topline: bool) -> bool {
 
 /// Moves the cursor `count` lines down. False when it is on the last line already.
 pub fn reovim_cursor_down(count: i32, update_topline: bool) -> bool {
-    let win = current();
+    let mut win = current();
     let line = win.cursor().line;
     if count > 0 {
         let last = closed_fold(win, line).map_or(line, |(_, last)| last);
+        // 'foldexpr' can have gone to another window.
+        win = win.or_current();
         if last >= win.buffer().expect("live w_buffer").line_count() {
             return false;
         }

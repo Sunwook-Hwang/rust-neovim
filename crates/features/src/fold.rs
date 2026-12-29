@@ -856,6 +856,8 @@ pub fn reovim_fold_open_cursor() {
 /// Opens the folds at the cursor of the current window `cw`.
 pub fn fold_open_cursor(cw: LiveWindow<'_>) {
     check_update(cw);
+    // 'foldexpr' can have gone to another window, here and when a fold is opened.
+    let mut cw = cw.or_current();
     if any_folding(cw) {
         loop {
             let mut done = 0;
@@ -864,6 +866,7 @@ pub fn fold_open_cursor(cw: LiveWindow<'_>) {
             if done & 1 == 0 {
                 break;
             }
+            cw = cw.or_current();
         }
     }
 }
