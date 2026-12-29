@@ -7,7 +7,11 @@
 //! deletes in the middle of a register.
 use crate::change_list::ExtraFields;
 use crate::heap_text::{HeapSlice, HeapText, SizedText};
-use core::ffi::CStr;
+use core::{
+    ffi::{CStr, c_void},
+    mem::offset_of,
+    ptr,
+};
 
 /// One line of a register: `size` bytes and a NUL, allocated with `xmalloc`; or no text at all.
 #[repr(transparent)]
@@ -201,6 +205,44 @@ impl YankRegister {
 }
 
 /// A copy has its own text and no ShaDa data: that stays with the register it was read for.
+/// What C gets for a register that it only reads: `yankreg_T` with the lines of the register itself,
+/// so it is right until the register changes. The additional data is NULL there, it is a value of ours.
+#[repr(C)]
+pub struct LentRegister {
+    lines: *const RegisterLine,
+    count: usize,
+    motion: i32,
+    width: i32,
+    timestamp: u64,
+    extra: *const c_void,
+}
+
+const _: () = {
+    assert!(offset_of!(LentRegister, motion) == offset_of!(YankRegister, motion));
+    assert!(offset_of!(LentRegister, width) == offset_of!(YankRegister, width));
+    assert!(offset_of!(LentRegister, timestamp) == offset_of!(YankRegister, timestamp));
+    assert!(offset_of!(LentRegister, extra) == offset_of!(YankRegister, extra));
+    assert!(size_of::<LentRegister>() == size_of::<YankRegister>());
+};
+
+impl From<&YankRegister> for LentRegister {
+    fn from(register: &YankRegister) -> Self {
+        let lines = register.lines();
+        Self {
+            lines: if register.is_set() {
+                lines.as_ptr()
+            } else {
+                ptr::null()
+            },
+            count: lines.len(),
+            motion: register.motion,
+            width: register.width,
+            timestamp: register.timestamp,
+            extra: ptr::null(),
+        }
+    }
+}
+
 impl Clone for YankRegister {
     fn clone(&self) -> Self {
         let mut copy = Self {

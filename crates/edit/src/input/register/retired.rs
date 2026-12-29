@@ -15,7 +15,7 @@ use core::{
 use reovim_base::{
     heap_text::HeapText,
     registers::{self, Slot},
-    yank_register::RegisterLine,
+    yank_register::{LentRegister, RegisterLine},
 };
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
@@ -88,48 +88,39 @@ entry!(safe "valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bo
 entry!(safe "get_default_register_name",entry_get_default_register_name,()->i32,
     super::reovim_get_default_register_name());
 
-/// # Safety
-/// `regs` points to an array of `Slot::OWN` initialized `YankRegister`s, `iter` is null or a
-/// pointer within `regs`, and `reg` is writable.
+/// C `op_reg_iter()`: goes on at `iter`, a register of `regs`, and returns the next one.
 #[unsafe(export_name = "op_reg_iter")]
-pub unsafe extern "C-unwind" fn entry_op_reg_iter(
+pub extern "C-unwind" fn entry_op_reg_iter(
     iter: *const c_void,
-    regs: *const YankRegister,
+    regs: &[YankRegister; Slot::OWN],
     name: &mut u8,
-    reg: Register,
+    reg: &mut MaybeUninit<LentRegister>,
     is_unnamed: &mut bool,
 ) -> *const c_void {
     *name = 0;
-    // SAFETY: Caller provides a `Slot::OWN`-element register array, valid iterator, and writable `reg`.
-    unsafe {
-        let from = if iter.is_null() {
-            0
-        } else {
-            iter.cast::<YankRegister>().offset_from(regs) as usize
-        };
-        let all = slice::from_raw_parts(regs, Slot::OWN);
-        let next = |from: usize| (from..Slot::OWN).find(|&index| !all[index].is_empty());
-        let Some(slot) = next(from).and_then(Slot::at) else {
-            return ptr::null();
-        };
-        let found = &raw const all[slot.index()];
-        *name = slot.name();
-        ptr::copy_nonoverlapping(found, reg, 1);
-        *is_unnamed =
-            registers::previous().is_some_and(|slot| ptr::eq(registers::address(slot), found));
-        next(slot.index() + 1).map_or(ptr::null(), |index| regs.add(index).cast())
-    }
+    let from = if iter.is_null() {
+        0
+    } else {
+        iter.addr().wrapping_sub(regs.as_ptr().addr()) / size_of::<YankRegister>()
+    };
+    let next = |from: usize| (from..Slot::OWN).find(|&index| !regs[index].is_empty());
+    let Some(slot) = next(from).and_then(Slot::at) else {
+        return ptr::null();
+    };
+    let found = &regs[slot.index()];
+    *name = slot.name();
+    reg.write(LentRegister::from(found));
+    *is_unnamed =
+        registers::previous().is_some_and(|slot| ptr::eq(registers::address(slot), found));
+    next(slot.index() + 1).map_or(ptr::null(), |index| ptr::from_ref(&regs[index]).cast())
 }
 
 /// The iterator is the number of the next register: the table is not one array.
-///
-/// # Safety
-/// `reg` is writable for a shallow `YankRegister` copy.
 #[unsafe(export_name = "op_global_reg_iter")]
-pub unsafe extern "C-unwind" fn entry_op_global_reg_iter(
+pub extern "C-unwind" fn entry_op_global_reg_iter(
     iter: *const c_void,
     name: &mut u8,
-    reg: Register,
+    reg: &mut MaybeUninit<LentRegister>,
     is_unnamed: &mut bool,
 ) -> *const c_void {
     *name = 0;
@@ -137,10 +128,7 @@ pub unsafe extern "C-unwind" fn entry_op_global_reg_iter(
         return ptr::null();
     };
     *name = slot.name();
-    // SAFETY: Caller provides a writable `YankRegister` destination for a shallow snapshot.
-    unsafe {
-        ptr::copy_nonoverlapping(registers::address(slot), reg, 1);
-    }
+    reg.write(LentRegister::from(&*registers::get(slot)));
     *is_unnamed = registers::previous() == Some(slot);
     super::next_filled(slot.index() + 1)
         .map_or(ptr::null(), |slot| ptr::without_provenance(slot.index()))

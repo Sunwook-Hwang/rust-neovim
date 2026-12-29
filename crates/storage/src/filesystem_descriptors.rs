@@ -79,7 +79,7 @@ pub static reovim_fs_io: IoConstants = IoConstants {
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
+    safe fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
 }
 
 #[cfg(windows)]
@@ -163,8 +163,7 @@ pub fn os_set_cloexec(fd: i32) -> i32 {
         -1
     }
     #[cfg(windows)]
-    // SAFETY: caller supplies a valid CRT file descriptor `fd`.
-    unsafe {
+    {
         let handle = _get_osfhandle(fd);
         if handle == -1 || SetHandleInformation(handle, 1, 0) == 0 {
             -1
