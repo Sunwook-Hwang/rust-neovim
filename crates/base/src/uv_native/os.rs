@@ -137,56 +137,116 @@ pub fn uv_get_total_memory() -> u64 {
     }
 }
 
+/// The free pages of macOS, and the inactive ones when `inactive` is set, in bytes.
+#[cfg(target_os = "macos")]
+fn unused_pages(inactive: bool) -> u64 {
+    const SC_PAGESIZE: c_int = 29;
+    let mut stat = VmStat64::default();
+    let mut count = VmStat64Count::new();
+    if host_vm_info64(mach_host_self(), HOST_VM_INFO64, &mut stat, &mut count) != 0 {
+        return 0;
+    }
+    let pages = u64::from(stat.free_count)
+        + if inactive {
+            u64::from(stat.inactive_count)
+        } else {
+            0
+        };
+    pages.saturating_mul(sysconf(SC_PAGESIZE).max(0) as u64)
+}
+
 pub fn uv_get_free_memory() -> u64 {
     #[cfg(target_os = "macos")]
     {
-        const SC_PAGESIZE: c_int = 29;
-        let mut stat = VmStat64::default();
-        let mut count = VmStat64Count::new();
-        let ok = host_vm_info64(mach_host_self(), HOST_VM_INFO64, &mut stat, &mut count) == 0;
-        if !ok {
-            return 0;
-        }
-        let page_sz = sysconf(SC_PAGESIZE).max(0) as u64;
-        (u64::from(stat.free_count) + u64::from(stat.inactive_count)).saturating_mul(page_sz)
+        unused_pages(false)
     }
+    // libuv counts what the system can take back from its caches as free.
     #[cfg(target_os = "linux")]
     {
         const SC_PAGESIZE: c_int = 30;
         const SC_AVPHYS_PAGES: c_int = 86;
-        let pages = sysconf(SC_AVPHYS_PAGES);
-        let page_sz = sysconf(SC_PAGESIZE);
-        if pages > 0 && page_sz > 0 {
-            (pages as u64).saturating_mul(page_sz as u64)
-        } else {
-            0
+        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let line = meminfo
+            .lines()
+            .find_map(|line| line.strip_prefix("MemAvailable:"));
+        match line.map_or(0, cgroup::number) {
+            0 => {
+                let (pages, size) = (sysconf(SC_AVPHYS_PAGES).max(0), sysconf(SC_PAGESIZE).max(0));
+                (pages as u64).saturating_mul(size as u64)
+            }
+            kib => kib.saturating_mul(1024),
         }
     }
 }
 
+/// The limits that the memory control group of this process has, read as libuv does.
+#[cfg(any(target_os = "linux", test))]
+mod cgroup {
+    /// The files with the soft limit, the hard limit and the use.
+    const V1: [&str; 3] = [
+        "memory.soft_limit_in_bytes",
+        "memory.limit_in_bytes",
+        "memory.usage_in_bytes",
+    ];
+    const V2: [&str; 3] = ["memory.high", "memory.max", "memory.current"];
+
+    /// The number `text` starts with, `u64::MAX` for "max" and 0 for anything else.
+    pub(super) fn number(text: &str) -> u64 {
+        if text == "max\n" {
+            return u64::MAX;
+        }
+        let text = text.trim_start();
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        text[..digits].parse().unwrap_or(0)
+    }
+
+    /// The limit and the use of the group that `own`, the text of /proc/self/cgroup, names. `read`
+    /// gives the number in a file, 0 when there is none. A limit of 0 is not known, `u64::MAX` is none.
+    pub(super) fn limit_and_use(
+        own: &str,
+        page_size: u64,
+        read: impl Fn(&str) -> u64,
+    ) -> (u64, u64) {
+        const ROOT: &str = "/sys/fs/cgroup";
+        let [high, max, used] = if let Some(group) = own.strip_prefix("0::/") {
+            let group = group.lines().next().unwrap_or("");
+            V2.map(|file| read(&format!("{ROOT}/{group}/{file}")))
+        } else {
+            let controller = own.lines().find_map(|line| line.split_once(":memory:/"));
+            let in_group = controller.map_or([0; 3], |(_, group)| {
+                V1.map(|file| read(&format!("{ROOT}/memory/{group}/{file}")))
+            });
+            let global = || V1.map(|file| read(&format!("{ROOT}/memory/{file}")));
+            let [high, max, used] = if in_group[0] != 0 && in_group[1] != 0 {
+                in_group
+            } else {
+                global()
+            };
+            let unlimited = i64::MAX as u64 & !(page_size - 1);
+            let limit = |value| if value == unlimited { u64::MAX } else { value };
+            [limit(high), limit(max), used]
+        };
+        (high.min(max), used)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn of_this_process() -> (u64, u64) {
+        const SC_PAGESIZE: core::ffi::c_int = 30;
+        let Ok(own) = std::fs::read_to_string("/proc/self/cgroup") else {
+            return (0, 0);
+        };
+        let page_size = super::sysconf(SC_PAGESIZE).max(1) as u64;
+        limit_and_use(&own, page_size, |file| {
+            std::fs::read_to_string(file).map_or(0, |text| number(&text))
+        })
+    }
+}
+
+/// The memory limit of the process: 0 when it is not known, `u64::MAX` when there is none.
 pub fn uv_get_constrained_memory() -> u64 {
     #[cfg(target_os = "linux")]
     {
-        for path in [
-            "/sys/fs/cgroup/memory.max",
-            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-        ] {
-            if let Ok(raw) = std::fs::read_to_string(path) {
-                let s = raw.trim();
-                if s == "max" {
-                    return 0;
-                }
-                if let Ok(limit) = s.parse::<u64>() {
-                    // Ignore kernel sentinel values >= total physical memory.
-                    let total = uv_get_total_memory();
-                    if limit > 0 && (total == 0 || limit < total) {
-                        return limit;
-                    }
-                    return 0;
-                }
-            }
-        }
-        0
+        cgroup::of_this_process().0
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -197,26 +257,15 @@ pub fn uv_get_constrained_memory() -> u64 {
 pub fn uv_get_available_memory() -> u64 {
     #[cfg(target_os = "linux")]
     {
-        let avail = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|content| {
-                content.lines().find_map(|line| {
-                    let rest = line.strip_prefix("MemAvailable:")?;
-                    let kib = rest.split_whitespace().next()?.parse::<u64>().ok()?;
-                    Some(kib.saturating_mul(1024))
-                })
-            })
-            .unwrap_or_else(uv_get_free_memory);
-        let constrained = uv_get_constrained_memory();
-        if constrained > 0 {
-            avail.min(constrained)
-        } else {
-            avail
+        let (limit, used) = cgroup::of_this_process();
+        if limit == 0 || limit > uv_get_total_memory() {
+            return uv_get_free_memory();
         }
+        limit.saturating_sub(used)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
-        uv_get_free_memory()
+        unused_pages(true)
     }
 }
 
@@ -562,6 +611,43 @@ fn until_nul(field: &[u8]) -> CString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_of_a_memory_control_group() {
+        const NONE: u64 = i64::MAX as u64 & !4095;
+        let limits = |own, files: &[(&str, &str)]| {
+            cgroup::limit_and_use(own, 4096, |path| {
+                let path = path.strip_prefix("/sys/fs/cgroup/").unwrap();
+                let file = files.iter().find(|(name, _)| *name == path);
+                file.map_or(0, |(_, text)| cgroup::number(text))
+            })
+        };
+        let v2 = [
+            ("a/b/memory.max", "4096\n"),
+            ("a/b/memory.high", "max\n"),
+            ("a/b/memory.current", "17\n"),
+        ];
+        assert_eq!(limits("0::/a/b\n", &v2), (4096, 17));
+        assert_eq!(limits("0::/\n", &v2), (0, 0));
+        let root = [("/memory.max", "max\n"), ("/memory.high", "max\n")];
+        assert_eq!(limits("0::/\n", &root), (u64::MAX, 0));
+
+        let own = "12:cpu:/x\n5:memory:/docker/1\n0::/y\n";
+        let none = NONE.to_string();
+        let global = [
+            ("memory/memory.soft_limit_in_bytes", none.as_str()),
+            ("memory/memory.limit_in_bytes", "8192\n"),
+            ("memory/memory.usage_in_bytes", "5\n"),
+            ("memory/docker/1/memory.soft_limit_in_bytes", none.as_str()),
+        ];
+        assert_eq!(limits(own, &global), (8192, 5));
+        assert_eq!(limits("1:cpu:/\n", &global), (8192, 5));
+        let group = [
+            global[3],
+            ("memory/docker/1/memory.limit_in_bytes", none.as_str()),
+        ];
+        assert_eq!(limits(own, &group), (u64::MAX, 0));
+    }
 
     #[test]
     fn stateless_os_queries_succeed() {

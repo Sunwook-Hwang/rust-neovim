@@ -328,22 +328,54 @@ pub fn parse_socket_type(name: &[u8]) -> Option<i32> {
     }
 }
 
-/// Pure Safe Rust parser for `luv` IP protocol names (`"tcp"`, `"udp"`, `"icmp"`, `"ip"`).
+/// What `find` takes from the first entry of /etc/protocols, the file of getprotobyname(3) and
+/// getprotobynumber(3), that it takes something from. It gets the number and then the names.
+fn from_protocols<T>(find: impl Fn(i32, std::str::SplitWhitespace<'_>) -> Option<T>) -> Option<T> {
+    let file = std::fs::read_to_string("/etc/protocols").ok()?;
+    file.lines().find_map(|line| {
+        let entry = line.split('#').next()?;
+        find(
+            entry.split_whitespace().nth(1)?.parse().ok()?,
+            entry.split_whitespace(),
+        )
+    })
+}
+
+/// The name of an IP protocol.
+pub fn ip_protocol_name(protocol: i32) -> Option<std::borrow::Cow<'static, str>> {
+    match protocol {
+        libc::IPPROTO_IP => Some("ip".into()),
+        libc::IPPROTO_ICMP => Some("icmp".into()),
+        libc::IPPROTO_TCP => Some("tcp".into()),
+        libc::IPPROTO_UDP => Some("udp".into()),
+        _ => from_protocols(|number, mut names| {
+            (number == protocol).then(|| names.next().map(|name| name.to_owned().into()))?
+        }),
+    }
+}
+
+/// The number of the IP protocol with this name or alias.
 pub fn parse_ip_protocol(name: &[u8]) -> Option<i32> {
     match name {
         b"tcp" => Some(libc::IPPROTO_TCP),
         b"udp" => Some(libc::IPPROTO_UDP),
         b"icmp" => Some(libc::IPPROTO_ICMP),
         b"ip" => Some(libc::IPPROTO_IP),
-        _ => None,
+        _ => from_protocols(|number, names| {
+            // The second word is the number.
+            let mut names = names.enumerate().filter(|&(at, _)| at != 1);
+            names
+                .any(|(_, known)| known.as_bytes() == name)
+                .then_some(number)
+        }),
     }
 }
 
 #[cfg(test)]
 mod tcp_safe_tests {
     use super::{
-        format_sockaddr_storage, libc, parse_address_family, parse_address_storage,
-        parse_ip_protocol, parse_socket_type,
+        format_sockaddr_storage, ip_protocol_name, libc, parse_address_family,
+        parse_address_storage, parse_ip_protocol, parse_socket_type,
     };
 
     #[test]
@@ -367,7 +399,9 @@ mod tcp_safe_tests {
         assert_eq!(parse_ip_protocol(b"udp"), Some(libc::IPPROTO_UDP));
         assert_eq!(parse_ip_protocol(b"icmp"), Some(libc::IPPROTO_ICMP));
         assert_eq!(parse_ip_protocol(b"ip"), Some(libc::IPPROTO_IP));
-        assert_eq!(parse_ip_protocol(b"sctp"), None);
+        assert_eq!(parse_ip_protocol(b"no such protocol"), None);
+        assert_eq!(ip_protocol_name(libc::IPPROTO_UDP).as_deref(), Some("udp"));
+        assert_eq!(ip_protocol_name(-999), None);
     }
 
     #[test]

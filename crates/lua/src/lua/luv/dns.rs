@@ -55,16 +55,6 @@ fn sock_num_to_string(socktype: i32) -> Option<&'static CStr> {
     }
 }
 
-fn proto_num_to_string(protocol: i32) -> Option<&'static CStr> {
-    match protocol {
-        x if x == libc::IPPROTO_IP => Some(c"ip"),
-        x if x == libc::IPPROTO_ICMP => Some(c"icmp"),
-        x if x == libc::IPPROTO_TCP => Some(c"tcp"),
-        x if x == libc::IPPROTO_UDP => Some(c"udp"),
-        _ => None,
-    }
-}
-
 /// Push a table of the addresses in `list`.
 #[inline(never)]
 fn push_addrinfo_list(s: LuvStack, list: Option<&AddressList>) {
@@ -86,8 +76,8 @@ fn push_addrinfo_list(s: LuvStack, list: Option<&AddressList>) {
             if let Some(st_name) = sock_num_to_string(ai.ai_socktype) {
                 s.set_str_field(c"socktype", st_name.to_bytes());
             }
-            if let Some(proto_name) = proto_num_to_string(ai.ai_protocol) {
-                s.set_str_field(c"protocol", proto_name.to_bytes());
+            if let Some(name) = super::tcp::ip_protocol_name(ai.ai_protocol) {
+                s.set_str_field(c"protocol", name.as_bytes());
             }
             if let Some(name) = ai.ai_canonname {
                 s.set_str_field(c"canonname", name.to_bytes());
@@ -323,8 +313,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
 #[cfg(test)]
 mod dns_safe_tests {
     use super::{
-        af_string_to_num, libc, proto_num_to_string, proto_string_to_num, sock_num_to_string,
-        sock_string_to_num,
+        af_string_to_num, libc, proto_string_to_num, sock_num_to_string, sock_string_to_num,
     };
 
     #[test]
@@ -342,7 +331,5 @@ mod dns_safe_tests {
         assert_eq!(proto_string_to_num(b"tcp"), libc::IPPROTO_TCP);
         assert_eq!(proto_string_to_num(b"udp"), libc::IPPROTO_UDP);
         assert_eq!(proto_string_to_num(b"unknown"), -1);
-        assert_eq!(proto_num_to_string(libc::IPPROTO_TCP), Some(c"tcp"));
-        assert_eq!(proto_num_to_string(-999), None);
     }
 }

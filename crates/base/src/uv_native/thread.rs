@@ -78,8 +78,17 @@ fn map_thread_priority(priority: i32, min: c_int, max: c_int) -> Option<c_int> {
     }
 }
 
+/// The normal policy of Linux has no priorities. libuv takes the nice value of the calling thread there.
+fn has_nice_value(thread: LiveThread<'_>, policy: c_int) -> bool {
+    const SCHED_OTHER: c_int = 0;
+    cfg!(target_os = "linux") && policy == SCHED_OTHER && thread.is(uv_thread_self())
+}
+
 pub fn uv_thread_getpriority(thread: LiveThread<'_>) -> Result<i32, i32> {
-    let (_, param) = get_thread_sched_param(thread)?;
+    let (policy, param) = get_thread_sched_param(thread)?;
+    if has_nice_value(thread, policy) {
+        return super::os::os_getpriority(0);
+    }
     Ok(param.sched_priority)
 }
 
@@ -88,6 +97,10 @@ pub fn uv_thread_setpriority(thread: LiveThread<'_>, priority: i32) -> Result<()
         return Err(-EINVAL);
     }
     let (policy, mut param) = get_thread_sched_param(thread)?;
+    if has_nice_value(thread, policy) {
+        let error = super::os::uv_os_setpriority(0, priority * -2);
+        return if error == 0 { Ok(()) } else { Err(error) };
+    }
     let (min, max) = (
         libc_ext::sched_get_priority_min(policy),
         libc_ext::sched_get_priority_max(policy),

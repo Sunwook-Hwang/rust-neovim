@@ -67,6 +67,21 @@ pub(super) fn push_constants_table(s: LuvStack) {
     }
     #[cfg(target_os = "macos")]
     s.set_int_field(c"O_EXLOCK", libc::O_EXLOCK as isize);
+    // Names that only Linux has.
+    #[cfg(target_os = "linux")]
+    for (name, value) in [
+        (c"O_RSYNC", libc::O_SYNC),
+        (c"AF_AX25", libc::AF_AX25),
+        (c"AF_ATMPVC", libc::AF_ATMPVC),
+        (c"AF_X25", libc::AF_X25),
+        (c"AF_NETLINK", libc::AF_NETLINK),
+        (c"AF_PACKET", libc::AF_PACKET),
+        (c"SIGSTKFLT", 16),
+        (c"SIGPOLL", libc::SIGIO),
+        (c"SIGPWR", 30),
+    ] {
+        s.set_int_field(name, value as isize);
+    }
 
     // FS utime sentinels (libuv 1.45+)
     s.set_num_field(c"FS_UTIME_NOW", f64::INFINITY);
@@ -158,7 +173,8 @@ pub(super) fn push_constants_table(s: LuvStack) {
 pub(super) fn push_errno_table(s: LuvStack) {
     s.create_table(0, 96);
 
-    // Fixed libuv error codes (platform-independent)
+    const LINUX: bool = cfg!(target_os = "linux");
+    // Error codes that are not an errno of every system
     const FIXED: &[(&CStr, isize)] = &[
         (c"EAI_ADDRFAMILY", -3000),
         (c"EAI_AGAIN", -3001),
@@ -174,9 +190,10 @@ pub(super) fn push_errno_table(s: LuvStack) {
         (c"EAI_SOCKTYPE", -3011),
         (c"EAI_BADHINTS", -3013),
         (c"EAI_PROTOCOL", -3014),
-        (c"EUNATCH", -4023),
-        (c"EREMOTEIO", -4030),
-        (c"ENONET", -4056),
+        // Linux has these three, for other systems libuv numbers them.
+        (c"EUNATCH", if LINUX { -49 } else { -4023 }),
+        (c"EREMOTEIO", if LINUX { -121 } else { -4030 }),
+        (c"ENONET", if LINUX { -64 } else { -4056 }),
         (c"ECHARSET", -4080),
         (c"UNKNOWN", -4094),
         (c"EOF", -4095),
@@ -257,7 +274,6 @@ pub(super) fn push_errno_table(s: LuvStack) {
         for &(k, v) in POSIX {
             s.set_int_field(k, -(v as isize));
         }
-        #[cfg(target_os = "macos")]
         s.set_int_field(c"EFTYPE", -(libc::EFTYPE as isize));
     }
 }
