@@ -183,12 +183,9 @@ fn cluster_len_in_slice(line: &[u8], col: usize, arabic_shaping: bool) -> usize 
 }
 
 fn cluster_len_at_pos(buffer: LiveBuffer<'_>, pos: Position) -> i32 {
-    let Ok(col) = usize::try_from(pos.col) else {
-        return 0;
-    };
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::cursor::with_buf_line(buffer, pos.line, |line| {
-        cluster_len_in_slice(line, col, arabic) as i32
+    crate::cursor::with_text_at(buffer, pos, |text| {
+        cluster_len_in_slice(text, 0, arabic) as i32
     })
 }
 
@@ -197,14 +194,11 @@ fn base_char_at_pos(buffer: LiveBuffer<'_>, pos: Position) -> (i32, i32) {
     if pos.col == i32::MAX {
         return (0, 0);
     }
-    let Ok(col) = usize::try_from(pos.col) else {
-        return (0, 0);
-    };
-    crate::cursor::with_buf_line(buffer, pos.line, |line| {
-        if col >= line.len() {
+    crate::cursor::with_text_at(buffer, pos, |text| {
+        if text.is_empty() {
             (0, 0)
         } else {
-            let (len, c) = crate::utf8::decode_with_length_slice(&line[col..]);
+            let (len, c) = crate::utf8::decode_with_length_slice(text);
             (c, len as i32)
         }
     })
@@ -218,72 +212,12 @@ fn pos_line_tail_len(pos: Position) -> i32 {
     crate::cursor::buf_line_len(crate::cursor::curbuf(), pos.line) - pos.col
 }
 
-fn inc_pos_on_slice(pos: &mut Position, line: &[u8], line_count: i32, arabic_shaping: bool) -> i32 {
-    if pos.col != i32::MAX
-        && let Ok(col) = usize::try_from(pos.col)
-        && col < line.len()
-        && line[col] != 0
-    {
-        let len = cluster_len_in_slice(line, col, arabic_shaping);
-        pos.col += len as i32;
-        return if col + len < line.len() && line[col + len] != 0 {
-            0
-        } else {
-            2
-        };
-    }
-    if pos.line != line_count {
-        pos.col = 0;
-        pos.line += 1;
-        pos.extra = 0;
-        1
-    } else {
-        -1
-    }
-}
-
 fn ml_inc(pos: &mut Position) -> i32 {
-    let b = curbuf_live();
-    let line_count = b.line_count();
-    let buf_ref = b;
-    let arabic = crate::value::mbyte::arabic_shaping();
-    crate::cursor::with_buf_line(buf_ref, pos.line, |line| {
-        inc_pos_on_slice(pos, line, line_count, arabic)
-    })
-}
-
-fn dec_pos_step(pos: &mut Position) -> Option<i32> {
-    pos.extra = 0;
-    if pos.col == i32::MAX {
-        Some(0)
-    } else if pos.col > 0 {
-        pos.col -= 1;
-        Some(0)
-    } else if pos.line > 1 {
-        pos.line -= 1;
-        Some(1)
-    } else {
-        None
-    }
-}
-
-fn dec_pos_finish_on_slice(pos: &mut Position, line: &[u8], step_result: i32) -> i32 {
-    if pos.col == i32::MAX || step_result == 1 {
-        pos.col = line.len() as i32;
-    }
-    if let Ok(col_idx) = usize::try_from(pos.col) {
-        pos.col -= crate::value::mbyte::utf_head_off_slice(line, col_idx) as i32;
-    }
-    step_result
+    crate::cursor::inc_pos(crate::cursor::curbuf(), pos)
 }
 
 fn ml_dec(pos: &mut Position) -> i32 {
-    let Some(step_result) = dec_pos_step(pos) else {
-        return -1;
-    };
-    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
-        dec_pos_finish_on_slice(pos, line, step_result)
-    })
+    crate::cursor::dec_pos(crate::cursor::curbuf(), pos)
 }
 
 fn ml_decl(pos: &mut Position) -> i32 {
@@ -1652,12 +1586,12 @@ pub(crate) fn charwise_block_prep(
     lnum: i32,
     inclusive: bool,
 ) -> BlockSpan {
-    crate::cursor::with_buf_line_cstr(crate::cursor::curbuf(), lnum, |line| {
+    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), lnum, |line| {
         charwise_span(start, end, lnum, inclusive, line)
     })
 }
 
-/// The text from `start` to `end` in `line`, the line `lnum` with its NUL.
+/// The text from `start` to `end` in `line`, all stored bytes of the line `lnum`.
 pub(crate) fn charwise_span(
     mut start: Position,
     mut end: Position,
@@ -1665,7 +1599,6 @@ pub(crate) fn charwise_span(
     inclusive: bool,
     line: &[u8],
 ) -> BlockSpan {
-    let line = &line[..line.len() - 1];
     let virt = reovim_base::editor_globals::virtual_op().is_on();
     let incl = i32::from(inclusive);
     let mut startcol = 0;
@@ -2578,24 +2511,25 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
     set_cursor(*pos);
 
     let arabic = crate::value::mbyte::arabic_shaping();
-    let (scan, linelen) = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
-        let outcome = find_addsub_target(
-            line,
-            AddsubScanConfig {
-                start_col: pos.col,
-                save_coladd,
-                length: length_in,
-                visual,
-                do_hex,
-                do_bin,
-                do_alpha,
-                do_unsigned,
-                do_blank,
-                arabic_shaping: arabic,
-            },
-        );
-        (outcome, line.len() as i32)
-    });
+    let (scan, linelen) =
+        crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
+            let outcome = find_addsub_target(
+                line,
+                AddsubScanConfig {
+                    start_col: pos.col,
+                    save_coladd,
+                    length: length_in,
+                    visual,
+                    do_hex,
+                    do_bin,
+                    do_alpha,
+                    do_unsigned,
+                    do_blank,
+                    arabic_shaping: arabic,
+                },
+            );
+            (outcome, line.len() as i32)
+        });
 
     let mut did_change = false;
     match scan {
@@ -4335,13 +4269,7 @@ fn finish_pending_visual_selection(
         oap.motion = MT_LINE_WISE;
     } else if vis_mode == i32::from(b'v') {
         oap.motion = MT_CHAR_WISE;
-        let end_on_nul = crate::cursor::with_buf_line(crate::cursor::curbuf(), oap.end.line, |s| {
-            usize::try_from(oap.end.col)
-                .ok()
-                .and_then(|i| s.get(i).copied())
-                .unwrap_or(0)
-                == 0
-        });
+        let end_on_nul = crate::cursor::byte_at_pos(oap.end) == 0;
         let virt_zero = !reovim_base::editor_globals::virtual_op().is_on();
         if end_on_nul && (include_line_break || virt_zero) {
             oap.inclusive = false;
@@ -5196,32 +5124,7 @@ mod tests {
     }
 
     #[test]
-    fn pos_slice_navigation_and_adjust_opend_match_utf8_boundaries() {
-        let mut p = Position {
-            line: 1,
-            col: 0,
-            extra: 3,
-        };
-        assert_eq!(inc_pos_on_slice(&mut p, b"a\xc3\xa9", 2, false), 0);
-        assert_eq!((p.line, p.col), (1, 1));
-        assert_eq!(inc_pos_on_slice(&mut p, b"a\xc3\xa9", 2, false), 2);
-        assert_eq!((p.line, p.col), (1, 3));
-        assert_eq!(inc_pos_on_slice(&mut p, b"a\xc3\xa9", 2, false), 1);
-        assert_eq!((p.line, p.col, p.extra), (2, 0, 0));
-        assert_eq!(inc_pos_on_slice(&mut p, b"", 2, false), -1);
-
-        let mut d = Position {
-            line: 2,
-            col: 0,
-            extra: 2,
-        };
-        let step1 = dec_pos_step(&mut d).expect("line 1");
-        assert_eq!(dec_pos_finish_on_slice(&mut d, b"a\xc3\xa9", step1), 1);
-        assert_eq!((d.line, d.col, d.extra), (1, 3, 0));
-        let step2 = dec_pos_step(&mut d).expect("prev char");
-        assert_eq!(dec_pos_finish_on_slice(&mut d, b"a\xc3\xa9", step2), 0);
-        assert_eq!((d.line, d.col), (1, 1));
-
+    fn adjust_opend_matches_utf8_boundaries() {
         // Multibyte 'é' ends at col 2 when cursor starts on either byte 1 or trail byte 2.
         assert_eq!(adjust_opend_col_on_slice(b"a\xc3\xa9z", 1, false), 2);
         assert_eq!(adjust_opend_col_on_slice(b"a\xc3\xa9z", 2, false), 2);

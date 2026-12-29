@@ -177,26 +177,24 @@ fn yanked_text(o: &OperatorArguments) -> YankRegister {
     let time = crate::os_time::entry_os_time();
     let buffer = crate::cursor::curbuf();
     let lines = (o.start.line..last + 1).map(|lnum| {
-        if motion == 1 {
-            return memline::with_stored_line(buffer, lnum, RegisterLine::new);
-        }
-        crate::cursor::with_buf_line_cstr(buffer, lnum, |line| match motion {
-            2 => {
-                let span = operators::block_span(o, lnum, false, line);
-                yanked_span(&span, line, o.exclude_whitespace)
-            }
-            0 => {
+        // All stored bytes, as nvim, but for a block: its columns end with the text.
+        match motion {
+            0 => memline::with_stored_line(buffer, lnum, |line| {
                 let span = operators::charwise_span(o.start, o.end, lnum, o.inclusive, line);
-                let text = span.text(&line[..line.len() - 1]);
                 super::yanked_line(
-                    text,
+                    memline::line_text(span.text(line)),
                     span.startspaces as usize,
                     span.endspaces as usize,
                     false,
                 )
-            }
+            }),
+            1 => memline::with_stored_line(buffer, lnum, RegisterLine::new),
+            2 => crate::cursor::with_buf_line_cstr(buffer, lnum, |line| {
+                let span = operators::block_span(o, lnum, false, line);
+                yanked_span(&span, line, o.exclude_whitespace)
+            }),
             _ => std::process::abort(),
-        })
+        }
     });
     YankRegister::new(motion, width, time, lines)
 }

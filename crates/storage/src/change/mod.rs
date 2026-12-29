@@ -479,6 +479,9 @@ fn virtually_replaced(at: usize, text: &[u8]) -> (usize, usize) {
     while bytes + 1 < tail.len() && column < target {
         let rest = &tail[bytes..];
         column += cells_at(rest, column);
+        if rest[0] == 0 {
+            break;
+        }
         // A <Tab> that reaches further than the new character stays.
         if column > target && rest[0] == b'\t' {
             break;

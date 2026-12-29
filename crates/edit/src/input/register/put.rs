@@ -574,9 +574,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
             stuff_ascii_readbuff(b"j0");
         } else {
             let pos = cursor();
-            let (past, at_end) = crate::cursor::with_buf_line(curbuf_ref(), pos.line, |bytes| {
-                let col = (pos.col.max(0) as usize).min(bytes.len());
-                let tail = &bytes[col..];
+            let (past, at_end) = crate::cursor::with_text_at(curbuf_ref(), pos, |tail| {
                 let past = tail.is_empty();
                 let at_end = !past && cluster_len(tail) >= tail.len();
                 (past, at_end)
@@ -629,10 +627,7 @@ fn put_blockwise(
             });
         }
         let pos = cursor();
-        let step = crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
-            let c = (pos.col.max(0) as usize).min(line_bytes.len());
-            cluster_len(&line_bytes[c..]) as i32
-        });
+        let step = crate::cursor::with_text_at(curbuf_ref(), pos, |text| cluster_len(text) as i32);
         update_cursor(|c| c.col += step);
         col += 1;
     } else {
@@ -898,8 +893,13 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
             let last_bytes = entries.bytes(size - 1);
             let first_yank = entries.bytes(0);
             let split_col = col.max(0) as usize;
-            let tail_line = crate::cursor::with_buf_line(curbuf_ref(), number, |old| {
-                build_charwise_tail_line(last_bytes, old.get(split_col..).unwrap_or(&[]))
+            let split_at = Position {
+                line: number,
+                col,
+                extra: 0,
+            };
+            let tail_line = crate::cursor::with_text_at(curbuf_ref(), split_at, |tail| {
+                build_charwise_tail_line(last_bytes, tail)
             });
             memline::append_current_terminated(number, tail_line.to_bytes_with_nul());
             new_line += 1;
@@ -1152,19 +1152,14 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                 }
                 view = view.again();
                 let pos = view.window.cursor();
-                let (split_idx, tail_buf) =
-                    crate::cursor::with_buf_line(view.buffer, pos.line, |cur_slice| {
-                        let orig_col = (pos.col.max(0) as usize).min(cur_slice.len());
-                        let mut split_idx = orig_col;
-                        if direction == 1 && split_idx < cur_slice.len() {
-                            split_idx = (split_idx + cluster_len(&cur_slice[split_idx..]))
-                                .min(cur_slice.len());
-                        }
-                        (
-                            split_idx,
-                            build_charwise_tail_line(&[], &cur_slice[split_idx..]),
-                        )
-                    });
+                let (before, tail_buf) = crate::cursor::with_text_at(view.buffer, pos, |here| {
+                    let before = match direction {
+                        1 if !here.is_empty() => cluster_len(here).min(here.len()),
+                        _ => 0,
+                    };
+                    (before, build_charwise_tail_line(&[], &here[before..]))
+                });
+                let split_idx = pos.col.max(0) as usize + before;
                 split = split_idx as i32;
                 memline::append_current_terminated(pos.line, tail_buf.to_bytes_with_nul());
                 splice(curbuf_live(), pos.line, split_idx..usize::MAX, b"");
@@ -1256,9 +1251,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                 if direction == 1 {
                     let pos = view.window.cursor();
                     let (ascii, mut bytes) =
-                        crate::cursor::with_buf_line(view.buffer, pos.line, |line_bytes| {
-                            let c = (pos.col.max(0) as usize).min(line_bytes.len());
-                            let here = &line_bytes[c..];
+                        crate::cursor::with_text_at(view.buffer, pos, |here| {
                             let ascii = here.first().is_none_or(u8::is_ascii);
                             (ascii, cluster_len(here) as i32)
                         });

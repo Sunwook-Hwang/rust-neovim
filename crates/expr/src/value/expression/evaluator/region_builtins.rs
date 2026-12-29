@@ -280,7 +280,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
             if inclusive
                 && !reovim_base::editor_globals::virtual_op().is_on()
                 && crate::value::window::host::curbuf_live().is_none_or(|buf| {
-                    crate::storage::memline::with_buf_line(buf, last.line, |line| {
+                    crate::storage::memline::with_stored_line(buf, last.line, |line| {
                         let col = usize::try_from(last.col).unwrap_or(usize::MAX);
                         line.get(col).copied().unwrap_or(0) == 0
                     })
@@ -312,7 +312,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         RegionKind::Linewise => {}
     }
     let length = crate::value::window::host::curbuf_live().map_or(0, |buf| {
-        crate::storage::memline::with_buf_line(buf, last.line, |line| {
+        crate::storage::memline::with_stored_line(buf, last.line, |line| {
             let col = usize::try_from(last.col).unwrap_or(usize::MAX);
             line.get(col..).map_or(0, reovim_base::mbyte::cluster_len) as i32
         })
@@ -353,7 +353,7 @@ fn for_each_region_line(
             }
         });
         let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
-        crate::storage::memline::with_buf_line(buffer, line_number, |line| {
+        crate::storage::memline::with_stored_line(buffer, line_number, |line| {
             let block = span.map(|span| RegionBlock {
                 start_spaces: span.startspaces,
                 end_spaces: span.endspaces,
@@ -390,13 +390,13 @@ pub fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
                 return;
             };
             match block {
-                None => list.append_bytes(line_bytes),
+                None => list.append_bytes(crate::storage::memline::line_text(line_bytes)),
                 Some(block) => {
-                    // A block that takes the end of the line too is cut there, as a C string.
-                    let cut = (block.text_bytes.len() as i32) < block.text_length;
+                    // A block that takes the end of the text too is cut there, as a C string.
+                    let text = crate::storage::memline::line_text(block.text_bytes);
+                    let cut = (text.len() as i32) < block.text_length;
                     let end_spaces = if cut { 0 } else { block.end_spaces };
-                    let bytes =
-                        format_block_bytes(block.start_spaces, block.text_bytes, end_spaces);
+                    let bytes = format_block_bytes(block.start_spaces, text, end_spaces);
                     list.append_bytes(&bytes);
                 }
             }

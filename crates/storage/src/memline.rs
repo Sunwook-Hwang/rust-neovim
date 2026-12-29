@@ -772,7 +772,13 @@ fn splice_edited(lines: &Lines, n: i32, range: Range<usize>, with: &[u8]) -> boo
     lines
         .change_edited(n, |text| {
             // Bytes changed in place left the line its dropped tail; a replacement ends it.
-            let len = stored_text(&text[..text.len() - 1]).len();
+            let stored = &text[..text.len() - 1];
+            let len = stored_text(stored).len();
+            if len < stored.len() && range.end > len {
+                *text = splice_behind_text(stored, range, with);
+                text.push(0);
+                return;
+            }
             let range = range_in(len, range);
             let new_len = len - range.len() + with.len();
             if new_len + 1 > text.len() {
@@ -782,6 +788,15 @@ fn splice_edited(lines: &Lines, n: i32, range: Range<usize>, with: &[u8]) -> boo
             text.truncate(new_len + 1);
         })
         .is_some()
+}
+
+/// The new line when `range` takes the NUL behind the text of `stored`, or bytes after it: what follows the
+/// range is text then, and the line ends at the first NUL that is left, as for `ml_replace()`. Without a NUL.
+fn splice_behind_text(stored: &[u8], range: Range<usize>, with: &[u8]) -> Vec<u8> {
+    let range = range_in(stored.len(), range);
+    let mut line = [&stored[..range.start], with, &stored[range.end..]].concat();
+    line.truncate(line_text(&line).len());
+    line
 }
 
 /// [`splice_edited`] for line `n`, which is `old` and still in its block, or for a line that does not exist
@@ -794,8 +809,12 @@ fn splice_unedited(
     with: &[u8],
 ) {
     let text = line_text(&old);
-    let range = range_in(text.len(), range);
-    let line = new_line(&[&text[..range.start], with, &text[range.end..]]);
+    let line = if text.len() < old.len() && range.end > text.len() {
+        new_line(&[&splice_behind_text(&old, range, with)])
+    } else {
+        let range = range_in(text.len(), range);
+        new_line(&[&text[..range.start], with, &text[range.end..]])
+    };
     drop(old);
     own_line(buf, n, line);
 }
@@ -2950,7 +2969,7 @@ pub extern "C-unwind" fn reovim_ml_position_char(pos: &Position) -> i32 {
     let Some(buf) = reovim_base::live_state::current_buffer() else {
         return 0;
     };
-    with_buf_line_cstr(buf, pos.line, |line| {
+    with_stored_line(buf, pos.line, |line| {
         if pos.col == i32::MAX || pos.col < 0 {
             return 0;
         }
@@ -3364,10 +3383,14 @@ pub extern "C-unwind" fn reovim_ml_increment(pos: &mut Position) -> i32 {
     };
     if pos.col != i32::MAX && pos.col >= 0 {
         let col = pos.col as usize;
-        let moved = with_buf_line_cstr(buf.as_ref(), pos.line, |line| {
-            let rest = line.get(col..).filter(|rest| rest.len() > 1)?;
+        // `pos` can be behind the text of the line, in the bytes that are stored after its NUL.
+        let moved = with_stored_line(buf.as_ref(), pos.line, |line| {
+            let rest = line
+                .get(col..)
+                .filter(|rest| rest.first().is_some_and(|&b| b != 0))?;
             let len = cluster_len(rest);
-            Some((len as i32, if len >= rest.len() - 1 { 2 } else { 0 }))
+            let at_end = rest.get(len).is_none_or(|&b| b == 0);
+            Some((len as i32, if at_end { 2 } else { 0 }))
         });
         if let Some((len, result)) = moved {
             pos.col += len;
@@ -3413,7 +3436,7 @@ pub extern "C-unwind" fn reovim_ml_decrement(pos: &mut Position) -> i32 {
     if pos.col == i32::MAX || result == 1 {
         pos.col = buf_line_len(buf.as_ref(), pos.line);
     }
-    pos.col -= with_buf_line_cstr(buf.as_ref(), pos.line, |line| {
+    pos.col -= with_stored_line(buf.as_ref(), pos.line, |line| {
         let at = pos.col as usize;
         if at < line.len() {
             head_off(line, at) as i32

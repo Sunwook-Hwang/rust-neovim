@@ -360,19 +360,14 @@ pub(crate) fn ptr2cells_slice(bytes: &[u8]) -> i32 {
 }
 
 /// Pure Safe Rust cursor increment (`inc_cursor` / `ml_increment`) over a NUL-terminated line slice.
-fn inc_pos_on_slice(
-    pos: &mut Position,
-    line_cstr: &[u8],
-    line_count: i32,
-    arabic_shaping: bool,
-) -> i32 {
+fn inc_pos_on_slice(pos: &mut Position, line: &[u8], line_count: i32, arabic_shaping: bool) -> i32 {
     if pos.col != MAXCOL
         && let Ok(col) = usize::try_from(pos.col)
-        && line_cstr.get(col).copied().unwrap_or(0) != 0
+        && line.get(col).copied().unwrap_or(0) != 0
     {
-        let len = cluster_len_in_cstr(line_cstr, col, arabic_shaping);
+        let len = cluster_len_in_cstr(line, col, arabic_shaping);
         pos.col += len as i32;
-        return if line_cstr.get(col + len).copied().unwrap_or(0) != 0 {
+        return if line.get(col + len).copied().unwrap_or(0) != 0 {
             0
         } else {
             2
@@ -459,7 +454,7 @@ pub(crate) fn with_curbuf_line_cstr_mut(line: i32, f: impl FnOnce(&mut [u8])) {
 #[inline]
 fn buf_line_byte_at(b: LiveBuffer<'_>, line: i32, col: i32) -> Option<u8> {
     let col_idx = usize::try_from(col).ok()?;
-    with_buf_line(b, line, |bytes| bytes.get(col_idx).copied())
+    crate::storage::memline::with_stored_line(b, line, |bytes| bytes.get(col_idx).copied())
 }
 
 /// Safe grapheme-cluster cursor over a borrowed NUL-terminated memline buffer.
@@ -927,7 +922,21 @@ pub fn reovim_gchar_cursor() -> i32 {
 /// The character under the cursor, 0 at the end of the line.
 pub(crate) fn gchar_cursor_in(view: CurrentView<'_>) -> i32 {
     let pos = cursor_pos(view.window);
-    with_buf_line(view.buffer, pos.line, |line| gchar_at_col(line, pos.col))
+    crate::storage::memline::with_stored_line(view.buffer, pos.line, |line| {
+        gchar_at_col(line, pos.col)
+    })
+}
+/// Lends the text from `pos` up to the next NUL (`ml_get_pos()`), nothing behind the end of the line. `pos`
+/// can be behind the text of the line, in the bytes that are stored after its NUL.
+pub(crate) fn with_text_at<R>(
+    buffer: LiveBuffer<'_>,
+    pos: Position,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    crate::storage::memline::with_stored_line(buffer, pos.line, |line| {
+        let col = usize::try_from(pos.col).unwrap_or(0).min(line.len());
+        f(crate::storage::memline::line_text(&line[col..]))
+    })
 }
 /// The byte at `pos`, 0 at the end of the line only: [`reovim_gchar_cursor`] also gives 0 for an
 /// overlong NUL (`C0 80`).
@@ -939,7 +948,9 @@ fn byte_at_pos_in(buffer: LiveBuffer<'_>, pos: Position) -> u8 {
     let Ok(col) = usize::try_from(pos.col) else {
         return 0;
     };
-    with_buf_line(buffer, pos.line, |line| line.get(col).copied().unwrap_or(0))
+    crate::storage::memline::with_stored_line(buffer, pos.line, |line| {
+        line.get(col).copied().unwrap_or(0)
+    })
 }
 #[inline]
 pub(crate) fn byte_at_cursor() -> u8 {
@@ -964,12 +975,16 @@ pub fn reovim_inc_cursor() -> i32 {
     inc_cursor_in(CurrentView::get())
 }
 pub(crate) fn inc_cursor_in(view: CurrentView<'_>) -> i32 {
-    let line_count = view.buffer.line_count();
+    with_cursor_mut(view.window, |pos| inc_pos(view.buffer, pos))
+}
+/// Moves `pos` to the next character: 1 when it went to the next line, 2 when it reached the end of its
+/// line, -1 at the end of the buffer, else 0. A position can be behind the text of a line, in the bytes
+/// that are stored after its NUL.
+pub(crate) fn inc_pos(buffer: LiveBuffer<'_>, pos: &mut Position) -> i32 {
+    let line_count = buffer.line_count();
     let arabic = crate::value::mbyte::arabic_shaping();
-    with_cursor_mut(view.window, |pos| {
-        with_buf_line_cstr(view.buffer, pos.line, |line_cstr| {
-            inc_pos_on_slice(pos, line_cstr, line_count, arabic)
-        })
+    crate::storage::memline::with_stored_line(buffer, pos.line, |line| {
+        inc_pos_on_slice(pos, line, line_count, arabic)
     })
 }
 #[inline]
@@ -977,13 +992,16 @@ pub fn reovim_dec_cursor() -> i32 {
     dec_cursor_in(CurrentView::get())
 }
 pub(crate) fn dec_cursor_in(view: CurrentView<'_>) -> i32 {
-    with_cursor_mut(view.window, |pos| {
-        let Some(step_result) = dec_pos_step(pos) else {
-            return -1;
-        };
-        crate::storage::memline::with_stored_line(view.buffer, pos.line, |line| {
-            dec_pos_finish_on_slice(pos, line, step_result)
-        })
+    with_cursor_mut(view.window, |pos| dec_pos(view.buffer, pos))
+}
+/// Moves `pos` to the previous character: 1 when it went to the previous line, -1 at the start of the
+/// buffer, else 0.
+pub(crate) fn dec_pos(buffer: LiveBuffer<'_>, pos: &mut Position) -> i32 {
+    let Some(step_result) = dec_pos_step(pos) else {
+        return -1;
+    };
+    crate::storage::memline::with_stored_line(buffer, pos.line, |line| {
+        dec_pos_finish_on_slice(pos, line, step_result)
     })
 }
 pub fn check_cursor(w: LiveWindow<'_>) {
@@ -1005,7 +1023,7 @@ pub(crate) fn adjust_cursor_col(view: CurrentView<'_>) {
             pos.col,
             reovim_base::editor_globals::visual_active(),
             selection_first_byte(),
-            || with_buf_line(view.buffer, pos.line, |line| gchar_at_col(line, pos.col)),
+            || with_text_at(view.buffer, *pos, |text| gchar_at_col(text, 0)),
         ) {
             pos.col -= 1;
         }

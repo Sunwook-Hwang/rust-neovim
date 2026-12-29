@@ -128,31 +128,7 @@ fn gchar_at_pos(pos: Position) -> i32 {
 }
 
 fn ml_inc(pos: &mut Position) -> i32 {
-    let line_count = lines();
-    let arabic = crate::value::mbyte::arabic_shaping();
-    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
-        if pos.col != i32::MAX
-            && let Ok(col) = usize::try_from(pos.col)
-            && col < line.len()
-            && line[col] != 0
-        {
-            let len = cluster_len_in_slice(line, col, arabic);
-            pos.col += len as i32;
-            return if col + len < line.len() && line[col + len] != 0 {
-                0
-            } else {
-                2
-            };
-        }
-        if pos.line != line_count {
-            pos.col = 0;
-            pos.line += 1;
-            pos.extra = 0;
-            1
-        } else {
-            -1
-        }
-    })
+    crate::cursor::inc_pos(crate::cursor::curbuf(), pos)
 }
 
 fn ml_incl(pos: &mut Position) -> i32 {
@@ -165,27 +141,7 @@ fn ml_incl(pos: &mut Position) -> i32 {
 }
 
 fn ml_dec(pos: &mut Position) -> i32 {
-    pos.extra = 0;
-    let step = if pos.col == i32::MAX {
-        0
-    } else if pos.col > 0 {
-        pos.col -= 1;
-        0
-    } else if pos.line > 1 {
-        pos.line -= 1;
-        1
-    } else {
-        return -1;
-    };
-    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
-        if pos.col == i32::MAX || step == 1 {
-            pos.col = line.len() as i32;
-        }
-        if let Ok(col_idx) = usize::try_from(pos.col) {
-            pos.col -= crate::value::mbyte::utf_head_off_slice(line, col_idx) as i32;
-        }
-        step
-    })
+    crate::cursor::dec_pos(crate::cursor::curbuf(), pos)
 }
 
 fn ml_decl(pos: &mut Position) -> i32 {

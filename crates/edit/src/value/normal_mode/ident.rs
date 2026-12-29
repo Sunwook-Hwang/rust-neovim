@@ -141,7 +141,8 @@ pub fn find_ident_at_pos(
     start: i32,
     flags: i32,
 ) -> Option<(usize, usize)> {
-    let found = with_buf_line(window.buffer().expect("live w_buffer"), lnum, |line| {
+    let buffer = window.buffer().expect("live w_buffer");
+    let found = crate::storage::memline::with_stored_line(buffer, lnum, |line| {
         ident_in_line(line, start.max(0) as usize, flags)
     });
     if found.is_none() {
@@ -155,7 +156,8 @@ pub fn find_ident_at_pos(
 pub fn ident_under_cursor(flags: i32) -> Option<(Vec<u8>, usize)> {
     let current = cursor();
     let (col, len) = find_ident_at_pos(crate::cursor::curwin(), current.line, current.col, flags)?;
-    let text = with_buf_line(crate::cursor::curbuf(), current.line, |line| {
+    let buffer = crate::cursor::curbuf();
+    let text = crate::storage::memline::with_stored_line(buffer, current.line, |line| {
         line[col..col + len].to_vec()
     });
     (len != 0).then_some((text, col))
