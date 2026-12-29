@@ -111,12 +111,13 @@ fn reovim_tinput_flush(input: &TermInput) {
 
 fn reovim_tinput_enqueue(input: &TermInput, data: &[u8]) {
     let keys = &input.0.keys;
-    if keys.borrow().len() > KEY_BUFFER_SIZE.wrapping_sub(data.len()) {
-        reovim_tinput_flush(input);
+    // One read can give more than the buffer takes, for a paste.
+    for part in data.chunks(KEY_BUFFER_SIZE) {
+        if keys.borrow().len() + part.len() > KEY_BUFFER_SIZE {
+            reovim_tinput_flush(input);
+        }
+        keys.borrow_mut().extend_from_slice(part);
     }
-    let mut keys = keys.borrow_mut();
-    let count = data.len().min(KEY_BUFFER_SIZE - keys.len());
-    keys.extend_from_slice(&data[..count]);
 }
 
 fn detect_focus_event(data: &[u8]) -> Option<bool> {
