@@ -920,7 +920,7 @@ pub fn buf_set_changedtick(live_buf: Option<reovim_base::typed_refs::LiveBufferM
         return;
     };
     if let Some(shown) = dictionary.change().find_known_mut(b"changedtick") {
-        shown.set_number(tick);
+        shown.value.set_number(tick);
     }
     if dictionary.is_watched() {
         b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);

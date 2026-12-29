@@ -141,12 +141,17 @@ impl Variable {
     pub(super) fn state(&self) -> Option<ItemState> {
         match self.at {
             Some(at) => self.scope.0.state_at(at),
-            // Script code cannot change what `g:` and so on is itself.
-            None => Some(ItemState {
-                kind: DICT,
-                lock: 2,
-                flags: DictItem::READ_ONLY | DictItem::FIXED,
-            }),
+            // Script code cannot change what `g:` and so on is itself, but it can lock it.
+            None => {
+                let locked = self.scope.0.variable_locked.get();
+                Some(ItemState {
+                    kind: DICT,
+                    lock: 2,
+                    flags: DictItem::READ_ONLY
+                        | DictItem::FIXED
+                        | if locked { DictItem::LOCKED } else { 0 },
+                })
+            }
         }
     }
 
@@ -194,10 +199,11 @@ impl Variable {
         }
     }
 
-    /// Sets or takes away `flag`.
-    pub(super) fn set_flag(&self, flag: u8, on: bool) {
-        if let Some(at) = self.at {
-            self.scope.0.set_flag_at(at, flag, on);
+    /// Sets or takes away [`DictItem::LOCKED`].
+    pub(super) fn set_locked(&self, on: bool) {
+        match self.at {
+            Some(at) => self.scope.0.set_flag_at(at, DictItem::LOCKED, on),
+            None => self.scope.0.variable_locked.set(on),
         }
     }
 

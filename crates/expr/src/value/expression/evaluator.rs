@@ -3244,7 +3244,7 @@ fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                 return false;
             }
-            variable.set_flag(8, lock);
+            variable.set_locked(lock);
             item_lock(|lock| variable.relock(lock), deep, lock, false);
         }
         _ if deep == 0 && lv.is_place() => {}

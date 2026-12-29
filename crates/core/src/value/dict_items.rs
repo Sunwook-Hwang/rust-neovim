@@ -78,34 +78,18 @@ impl DictItems {
         self.0.find(name, hash).map(|item| &**item)
     }
 
-    #[inline(always)]
-    pub(crate) fn find_item_mut(&mut self, name: &[u8]) -> Option<&mut DictItem> {
-        self.find_hashed_mut(name, hash_bytes(name))
-    }
-
-    /// The item with this name, whose hash is `hash`.
-    #[inline(always)]
-    pub(crate) fn find_hashed_mut(&mut self, name: &[u8], hash: usize) -> Option<&mut DictItem> {
-        match self.0.place(name, hash) {
-            Place::Taken(at) => self.item_at_mut(at),
-            Place::Free(_) => None,
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn find_value_mut(&mut self, name: &[u8]) -> Option<&mut Value> {
-        self.find_item_mut(name).map(|item| &mut item.value)
-    }
-
-    /// [`Self::find_value_mut`] for a name that the program knows and looks up often. Such a variable is
+    /// The item with a name that the program knows and looks up often. Such a variable is
     /// there before those of the scripts, so it nearly always lies at its first place.
     #[inline]
-    pub(crate) fn find_known_mut<const N: usize>(&mut self, name: &[u8; N]) -> Option<&mut Value> {
-        let at = self.0.first_place(hash_bytes(name));
-        if self.item_at(at).is_some_and(|item| item.is_named(name)) {
-            return Some(&mut self.item_at_mut(at)?.value);
+    pub(crate) fn find_known_mut<const N: usize>(
+        &mut self,
+        name: &[u8; N],
+    ) -> Option<&mut DictItem> {
+        let mut at = self.0.first_place(hash_bytes(name));
+        if !self.item_at(at).is_some_and(|item| item.is_named(name)) {
+            at = self.place_of(name)?;
         }
-        self.find_value_mut(name)
+        self.item_at_mut(at)
     }
 
     /// The place of the item with this name, until the dictionary changes.
@@ -450,11 +434,13 @@ impl Dict {
         });
     }
 
-    /// Puts `value` in the place of the one under `name` and gives that one, if there is one.
+    /// Puts `value` in the place of the one under `name` and gives that one, if there is one. The variable is
+    /// not locked then.
     pub fn replace_known<const N: usize>(&self, name: &[u8; N], value: Value) -> Option<Value> {
         let mut items = self.change();
-        let own = items.find_known_mut(name)?;
-        Some(core::mem::replace(own, value))
+        let item = items.find_known_mut(name)?;
+        item.flags &= !DictItem::LOCKED;
+        Some(core::mem::replace(&mut item.value, value))
     }
 
     /// Takes the item in the slot at `at` out and gives its value.

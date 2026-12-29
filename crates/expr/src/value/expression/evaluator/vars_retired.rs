@@ -63,7 +63,7 @@ struct VimScope {
 /// No table of `v:` variables has so many slots.
 const NO_PLACE: u16 = u16::MAX;
 
-fn new_editor_scope(kind: i32) -> ManuallyDrop<OwnedDict> {
+fn new_editor_scope(kind: u8) -> ManuallyDrop<OwnedDict> {
     ManuallyDrop::new(Dict::permanent_scope(kind))
 }
 

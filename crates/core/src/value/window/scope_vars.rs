@@ -11,7 +11,7 @@ use reovim_base::typed_refs::{
 use std::rc::Rc;
 
 /// `VAR_SCOPE` of nvim: the dictionary belongs to a scope whose name must be written.
-const VAR_SCOPE: i32 = 1;
+const VAR_SCOPE: u8 = 1;
 
 /// The one owner of a scope.
 struct ScopeVars(OwnedDict);

@@ -1077,7 +1077,9 @@ pub struct Dict {
     items: Kept<DictItems>,
     pub lock: Cell<i32>,
     /// `VAR_NO_SCOPE`, `VAR_SCOPE` or `VAR_DEF_SCOPE` of nvim.
-    pub scope: Cell<i32>,
+    pub scope: Cell<u8>,
+    /// Whether `:lockvar` locked the variable that a scope is itself, as `g:`. Its value is fixed for good.
+    pub variable_locked: Cell<bool>,
     pub copy_id: Cell<i32>,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<u32>,
@@ -1228,7 +1230,7 @@ impl List {
 impl Dict {
     /// A dictionary for a scope of the kind `scope` that is there for good. The garbage collector does
     /// not visit it.
-    pub fn permanent_scope(scope: i32) -> OwnedDict {
+    pub fn permanent_scope(scope: u8) -> OwnedDict {
         let dict = <Self as Chained>::empty();
         dict.scope.set(scope);
         OwnedDict::of(dict)
@@ -1241,8 +1243,9 @@ impl Dict {
 
     /// Makes this the dictionary of a scope of the kind `scope`.
     #[inline]
-    pub fn begin_scope(&self, scope: i32) {
+    pub fn begin_scope(&self, scope: u8) {
         self.lock.set(0);
+        self.variable_locked.set(false);
         self.scope.set(scope);
         self.watchers.take();
     }
@@ -1516,6 +1519,7 @@ impl Chained for Dict {
             items: Kept::new(DictItems::EMPTY),
             lock: Cell::new(0),
             scope: Cell::new(0),
+            variable_locked: Cell::new(false),
             copy_id: Cell::new(0),
             copy_at: Cell::new(0),
             slot: chain::Slot::none(),
@@ -1967,6 +1971,31 @@ mod layout_tests {
             Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0).get_number(None),
             0
         );
+    }
+
+    #[test]
+    fn a_scope_that_begins_again_has_no_lock() {
+        let dict = Dict::permanent_scope(1);
+        dict.lock.set(1);
+        dict.variable_locked.set(true);
+        dict.begin_scope(2);
+        assert_eq!((dict.lock.get(), dict.scope.get()), (0, 2));
+        assert!(!dict.variable_locked.get());
+    }
+
+    #[test]
+    fn a_known_variable_with_a_new_value_is_not_locked() {
+        let dict = OwnedDict::new();
+        assert!(
+            dict.add_item(b"000", Value::number(1), DictItem::FIXED)
+                .is_ok()
+        );
+        let at = dict.place_of(b"000").expect("it was added");
+        dict.set_flag_at(at, DictItem::LOCKED, true);
+        let old = dict.replace_known(b"000", Value::number(2));
+        assert_eq!(old.and_then(|value| value.as_number()), Some(1));
+        let state = dict.state_at(at).unwrap_or_default();
+        assert_eq!(state.flags, DictItem::FIXED);
     }
 
     #[test]

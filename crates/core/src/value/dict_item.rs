@@ -72,6 +72,8 @@ impl DictItem {
     pub const READ_ONLY: u8 = 1;
     /// Script code cannot remove the item.
     pub const FIXED: u8 = 4;
+    /// `:lockvar` locked the variable.
+    pub const LOCKED: u8 = 8;
 
     /// The name of the item.
     #[inline]
