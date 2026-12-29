@@ -1739,9 +1739,6 @@ fn keep_original_functions(lua: LuaStack) {
         lua.get_field(original + 1, name);
         lua.set_field(original, path);
     }
-    lua.get_field(original - 2, c"json");
-    lua.get_field(-1, c"decode");
-    lua.set_field(original, c"vim.json.decode");
     lua.set_top(original);
     lua.set_field(-2, c"original");
 }
