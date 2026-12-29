@@ -6,11 +6,25 @@ local orig_get_autocmds = original['vim.api.nvim_get_autocmds']
 local orig_set_extmark = original['vim.api.nvim_buf_set_extmark']
 local orig_get_lines = original['vim.api.nvim_buf_get_lines']
 local orig_clear_namespace = original['vim.api.nvim_buf_clear_namespace']
---- Whether vim.hl.range() is nvim's own. Does not load vim.hl: that creates a namespace, and in nvim
---- the first diagnostic to be shown does it.
+--- Whether vim.hl.range() is nvim's own, and all that it calls: a user can see each of them. Does not load
+--- vim.hl: that creates a namespace, and in nvim the first diagnostic to be shown does it.
 local function is_orig_hl_range()
   local hl = rawget(vim, 'hl')
-  return hl == nil or hl.range == original['vim.hl.range']
+  if hl ~= nil and hl.range ~= original['vim.hl.range'] then
+    return false
+  end
+  for _, name in ipairs({ 'fn', 'call', '_with', '_resolve_bufnr' }) do
+    if vim[name] ~= original['vim.' .. name] then
+      return false
+    end
+  end
+  for _, name in ipairs({ 'col', 'getregionpos' }) do
+    local made = rawget(vim.fn, name)
+    if made ~= nil and made ~= original['vim.fn.' .. name] then
+      return false
+    end
+  end
+  return api.nvim_buf_line_count == original['vim.api.nvim_buf_line_count']
 end
 local rvim_diag = vim.rvim and vim.rvim.diag_set and vim.rvim or nil
 local ok_tnew, table_new = pcall(require, 'table.new')
@@ -2535,133 +2549,31 @@ M.handlers.underline = {
 
       local underline_ns = ns.user_data.underline_ns
       local get_priority = severity_to_extmark_priority(vim.hl.priorities.diagnostics, opts)
-      local can_fast_range = is_orig_hl_range()
-      local reuse_opts = api.nvim_buf_set_extmark == orig_set_extmark
-      local extmark_opts = reuse_opts
-          and { hl_group = '', end_row = 0, end_col = 0, priority = 0, strict = false }
-        or nil
 
-      local buf_line_count = api.nvim_buf_line_count(bufnr)
-      local batch_lines
-      local batch_min_lnum
-      local batch_max_lnum
-      if api.nvim_buf_get_lines == orig_get_lines and #diagnostics > 1 and buf_line_count > 0 then
-        local min_lnum = math.huge
-        local max_lnum = -1
-        for _, diagnostic in ipairs(diagnostics) do
-          local dlnum = type(diagnostic) == 'table' and diagnostic.lnum
-          -- What raises has to do so in its turn, after the diagnostics before it are drawn.
-          if type(dlnum) ~= 'number' or dlnum % 1 ~= 0 then
-            max_lnum = -1
-            break
+      for _, diagnostic in ipairs(diagnostics) do
+        local higroups = { underline_highlight_map[diagnostic.severity] }
+
+        if diagnostic._tags then
+          if diagnostic._tags.unnecessary then
+            table.insert(higroups, 'DiagnosticUnnecessary')
           end
-          if diagnostic.bufnr == bufnr and dlnum >= 0 and dlnum < buf_line_count then
-            min_lnum = math.min(min_lnum, dlnum)
-            max_lnum = math.max(max_lnum, dlnum)
+          if diagnostic._tags.deprecated then
+            table.insert(higroups, 'DiagnosticDeprecated')
           end
         end
-        if max_lnum >= min_lnum and (max_lnum - min_lnum) <= 20000 then
-          batch_lines = api.nvim_buf_get_lines(bufnr, min_lnum, max_lnum + 1, true)
-          batch_min_lnum = min_lnum
-          batch_max_lnum = max_lnum
-        end
-      end
 
-      local function apply_underline(
-        higroup,
-        lnum,
-        start_col,
-        end_lnum,
-        end_col,
-        priority,
-        use_fast
-      )
-        if use_fast then
-          if extmark_opts then
-            extmark_opts.hl_group = higroup
-            extmark_opts.end_row = lnum
-            extmark_opts.end_col = end_col
-            extmark_opts.priority = priority
-            api.nvim_buf_set_extmark(bufnr, underline_ns, lnum, start_col, extmark_opts)
-          else
-            api.nvim_buf_set_extmark(bufnr, underline_ns, lnum, start_col, {
-              hl_group = higroup,
-              end_row = lnum,
-              end_col = end_col,
-              priority = priority,
-              strict = false,
-            })
-          end
-        else
+        local lines =
+          api.nvim_buf_get_lines(diagnostic.bufnr, diagnostic.lnum, diagnostic.lnum + 1, true)
+
+        for _, higroup in ipairs(higroups) do
           vim.hl.range(
             bufnr,
             underline_ns,
             higroup,
-            { lnum, start_col },
-            { end_lnum, end_col },
-            { priority = priority }
+            { diagnostic.lnum, math.min(diagnostic.col, #lines[1] - 1) },
+            { diagnostic.end_lnum, diagnostic.end_col },
+            { priority = get_priority(diagnostic.severity) }
           )
-        end
-      end
-
-      for _, diagnostic in ipairs(diagnostics) do
-        local hl = underline_highlight_map[diagnostic.severity]
-        local unnecessary, deprecated
-        if diagnostic._tags then
-          unnecessary = diagnostic._tags.unnecessary
-          deprecated = diagnostic._tags.deprecated
-        end
-
-        local lnum = diagnostic.lnum
-        local lines, line_idx = batch_lines, 0
-        if
-          batch_lines
-          and diagnostic.bufnr == bufnr
-          and lnum >= batch_min_lnum
-          and lnum <= batch_max_lnum
-        then
-          line_idx = lnum - batch_min_lnum + 1
-        else
-          lines =
-            api.nvim_buf_get_lines(diagnostic.bufnr, diagnostic.lnum, diagnostic.lnum + 1, true)
-          line_idx = 1
-        end
-
-        -- Without a highlight group nvim looks at nothing below, so nothing below may raise.
-        if hl or unnecessary or deprecated then
-          -- Not the length of a local: the error for a missing line would name it, and nvim's does not.
-          local line_len = #lines[line_idx]
-          local line = lines[line_idx]
-          local start_col = math.min(diagnostic.col, line_len - 1)
-          local end_lnum = diagnostic.end_lnum
-          local end_col = diagnostic.end_col
-          local priority = get_priority(diagnostic.severity)
-          local use_fast = can_fast_range
-            and diagnostic.bufnr == bufnr
-            and lnum == end_lnum
-            and lnum >= 0
-            and lnum < buf_line_count
-            and line_len > 0
-            and start_col >= 0
-            and start_col % 1 == 0
-            and type(end_col) == 'number'
-            and end_col % 1 == 0
-            and end_col > start_col
-            and end_col <= line_len
-            and string.byte(line, start_col + 1) < 128
-            and (end_col == line_len or string.byte(line, end_col + 1) < 128)
-
-          if hl then
-            apply_underline(hl, lnum, start_col, end_lnum, end_col, priority, use_fast)
-          end
-          if unnecessary then
-            hl = 'DiagnosticUnnecessary'
-            apply_underline(hl, lnum, start_col, end_lnum, end_col, priority, use_fast)
-          end
-          if deprecated then
-            hl = 'DiagnosticDeprecated'
-            apply_underline(hl, lnum, start_col, end_lnum, end_col, priority, use_fast)
-          end
         end
       end
     end)

@@ -2302,6 +2302,10 @@ fn validate_underline_bounds(line_bytes: &[u8], col: i32, end_col: i32) -> bool 
     if start_col < 0 || end_col <= start_col || end_col > line_len {
         return false;
     }
+    // Behind a NUL are bytes that a conversion dropped: `getregionpos()` has a way of its own there.
+    if line_bytes[..end_col as usize].contains(&0) {
+        return false;
+    }
     line_bytes[start_col as usize] < 128
         && (end_col == line_len || line_bytes[end_col as usize] < 128)
 }
@@ -2662,6 +2666,9 @@ mod tests {
         assert!(!validate_underline_bounds(b"hello", 2, 2));
         assert!(!validate_underline_bounds(b"hello", 4, 2));
         assert!(!validate_underline_bounds(b"hello", 1, 6));
+        assert!(!validate_underline_bounds(b"alpha\0\xc3", 0, 7));
+        assert!(!validate_underline_bounds(b"alpha\0\xc3", 0, 6));
+        assert!(validate_underline_bounds(b"alpha\0\xc3", 0, 5));
         assert!(!validate_underline_bounds("aé".as_bytes(), 1, 3));
         assert!(validate_underline_bounds("aé".as_bytes(), 0, 3));
     }
