@@ -225,13 +225,13 @@ fn link_newest(steps: &mut Steps, buf: &mut LiveBufferMut<'_>, mut header: Heade
 /// Whether the line below `top` is one that the open step saved already and that no later entry
 /// moved. Its entry then goes on, as the last one.
 fn reuse_entry(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32, new_bottom: i32) -> bool {
-    if !has_open_entry(buf.as_ref()) {
-        return false;
-    }
     let newest = buf.read(buf::U_NEWHEAD);
     let line_count = buf.as_ref().line_count();
     let found = with_steps(|steps| {
-        let header = steps.get(newest)?;
+        let header = steps
+            .get(newest)
+            .filter(|header| !header.entries.is_empty())
+            .ok_or(())?;
         for (at, entry) in header.entries.iter().enumerate().rev().take(10) {
             match classify_coalesce_entry(
                 header.bottom_entry == Some(at),
@@ -242,15 +242,22 @@ fn reuse_entry(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32, new_bottom: i
                 line_count,
                 top,
             ) {
-                CoalesceAction::Break => return None,
-                CoalesceAction::Match => return Some((at, at + 1 == header.entries.len())),
+                CoalesceAction::Break => break,
+                CoalesceAction::Match => {
+                    return Ok(Some((at, at + 1 == header.entries.len())));
+                }
                 CoalesceAction::Continue => {}
             }
         }
-        None
+        Ok(None)
     });
-    let Some((at, is_last)) = found else {
-        return false;
+    let (at, is_last) = match found {
+        Err(()) => {
+            list_corrupt();
+            return false;
+        }
+        Ok(None) => return false,
+        Ok(Some(found)) => found,
     };
     if !is_last {
         // Lines that are added or deleted from now on belong to the entry that goes on.

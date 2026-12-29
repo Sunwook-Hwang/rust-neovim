@@ -7,10 +7,11 @@ pub extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, column: i32)
     let Some(mut buf_ref) = LiveBufferMut::find(buffer) else {
         return;
     };
+    // Whether the buffer is changed already takes the most work to find out, so it comes last.
     if !buf_ref.read(buf::WARNED)
-        && !crate::undo::reovim_undo_buffer_changed(reovim_base::live_state::current_buffer_ptr())
-        && reovim_base::editor_globals::autocmd_busy() == 0
         && buf_ref.read(buf::READONLY) != 0
+        && reovim_base::editor_globals::autocmd_busy() == 0
+        && !crate::undo::reovim_undo_buffer_changed(reovim_base::live_state::current_buffer_ptr())
     {
         let number = reovim_base::buffer_store::BufferNumber::of(buf_ref.as_ref());
         buf_ref.update(buf::READ_LOCK, |locks| *locks += 1);

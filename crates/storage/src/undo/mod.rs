@@ -326,35 +326,29 @@ pub extern "C-unwind" fn reovim_undo_save_range(line: i32, count: i32, kind: i32
     undo_save_common(&mut buf, top, bottom, new_bottom, false)
 }
 
-/// Whether the newest step has an entry, which has to be there while the step is open. Tells the user
-/// when it does not.
-pub(crate) fn has_open_entry(buf: LiveBuffer<'_>) -> bool {
-    let newest = buf.read(buf::U_NEWHEAD);
-    let has_entry = with_steps(|steps| {
-        steps
-            .get(newest)
-            .is_some_and(|header| !header.entries.is_empty())
-    });
-    if !has_entry {
-        reovim_base::upcalls::siemsg(b"E439: Undo list corrupt");
-    }
-    has_entry
+/// Tells the user that the open step has no entry, which has to be there.
+pub(crate) fn list_corrupt() {
+    reovim_base::upcalls::siemsg(b"E439: Undo list corrupt");
 }
 
 pub(crate) fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
-    if !has_open_entry(buf.as_ref()) {
-        return;
-    }
     let line_count = buf.as_ref().line_count();
-    let found = steps::with_step_mut(buf.read(buf::U_NEWHEAD), |header| {
-        let at = header.bottom_entry.take()?;
-        let entry = header.entries.get_mut(at)?;
+    let known = steps::with_step_mut(buf.read(buf::U_NEWHEAD), |header| {
+        if header.entries.is_empty() {
+            return None;
+        }
+        let open = header.bottom_entry.take();
+        let Some(entry) = open.and_then(|at| header.entries.get_mut(at)) else {
+            return Some(true);
+        };
         let bottom = compute_undo_bottom(entry.top, entry.size(), entry.line_count, line_count);
         entry.bottom = bottom.unwrap_or_else(|fallback| fallback);
         Some(bottom.is_ok())
     });
-    if found.flatten() == Some(false) {
-        reovim_base::upcalls::siemsg(b"E440: Undo line missing");
+    match known.flatten() {
+        None => return list_corrupt(),
+        Some(true) => {}
+        Some(false) => reovim_base::upcalls::siemsg(b"E440: Undo line missing"),
     }
     buf.write(buf::UNDO_SYNCED, true);
 }
