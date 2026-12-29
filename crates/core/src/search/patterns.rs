@@ -2298,6 +2298,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         };
         let mut allow_filter_parallel = true;
         for round in 0..=1 {
+            // The second round ends with the line where the search began, however a line is found to
+            // have no match.
+            let ends_round = |line: i32| round != 0 && line == start.line;
             'lines: while line_number > 0 && line_number <= lines() {
                 macro_rules! next_line {
                     () => {{
@@ -2355,6 +2358,13 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         let lo = if stop != 0 { stop.max(1) } else { 1 };
                         (lo, line_number)
                     };
+                    let (r_lo, r_hi) = if round == 0 || !(r_lo..=r_hi).contains(&start.line) {
+                        (r_lo, r_hi)
+                    } else if dir == 1 {
+                        (r_lo, start.line)
+                    } else {
+                        (start.line, r_hi)
+                    };
                     if r_hi.saturating_sub(r_lo) >= 1024 {
                         let deadline = if let Some(limit_ns) = deadline.filter(|&limit| limit != 0)
                         {
@@ -2406,6 +2416,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 if reovim_base::editor_globals::got_int() {
                                     break;
                                 }
+                            }
+                            if ends_round(line_number) {
+                                break;
                             }
                             next_line!();
                         }
@@ -2619,7 +2632,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                     break_loop = true;
                     break;
                 }
-                if round != 0 && line_number == start.line {
+                if ends_round(line_number) {
                     break;
                 }
                 line_number += dir;
