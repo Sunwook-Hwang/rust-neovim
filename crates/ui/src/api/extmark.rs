@@ -1718,18 +1718,17 @@ fn str_utfindex(line: &[u8], enc: OffsetEncoding) -> usize {
     }
 }
 
-/// `vim.str_byteindex(line, enc, target, false)`: past the end is the length of `line`.
-fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
-    let Ok(target) = usize::try_from(target) else {
-        return line.len();
-    };
-    let offset = match enc {
-        OffsetEncoding::Utf8 => Some(target),
-        OffsetEncoding::Utf16 | OffsetEncoding::Utf32 => {
-            utf_index_slice(line, target, enc == OffsetEncoding::Utf16)
-        }
-    };
-    offset.unwrap_or(line.len()).min(line.len())
+/// `vim.str_byteindex(line, enc, target, false)`: past the end is the length of `line`. So is a negative
+/// `target`, except in bytes: then it is the answer.
+fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> i32 {
+    let len = line.len() as i32;
+    if enc == OffsetEncoding::Utf8 {
+        return target.min(len);
+    }
+    let offset = usize::try_from(target)
+        .ok()
+        .and_then(|target| utf_index_slice(line, target, enc == OffsetEncoding::Utf16));
+    offset.map_or(len, |offset| (offset as i32).min(len))
 }
 
 /// Returns the line count of `buf` if it exists and is loaded, or `None` otherwise.
@@ -1769,16 +1768,16 @@ pub fn resolve_lsp_ranges(
         let cols = if end_line <= start_line {
             with_buf_line_bytes(b, count, start_line, |bytes| {
                 (
-                    str_byteindex(bytes, encoding, start_char) as i32,
-                    str_byteindex(bytes, encoding, end_char) as i32,
+                    str_byteindex(bytes, encoding, start_char),
+                    str_byteindex(bytes, encoding, end_char),
                 )
             })
         } else {
             let start_col = with_buf_line_bytes(b, count, start_line, |bytes| {
-                str_byteindex(bytes, encoding, start_char) as i32
+                str_byteindex(bytes, encoding, start_char)
             });
             let end_col = with_buf_line_bytes(b, count, end_line, |bytes| {
-                str_byteindex(bytes, encoding, end_char) as i32
+                str_byteindex(bytes, encoding, end_char)
             });
             (start_col, end_col)
         };
@@ -2043,7 +2042,7 @@ impl SemanticTokenList {
         let count = b.line_count();
         let byte_index = |line: i32, target: i32| {
             with_buf_line_bytes(b, count, line, |bytes| {
-                str_byteindex(bytes, encoding, target) as i32
+                str_byteindex(bytes, encoding, target)
             })
         };
         // The length of a line in bytes and in units of the encoding.
@@ -2626,7 +2625,8 @@ mod tests {
         assert_eq!(str_byteindex(line, OffsetEncoding::Utf16, 4), 7);
         assert_eq!(str_byteindex(line, OffsetEncoding::Utf16, 5), 8);
         assert_eq!(str_byteindex(line, OffsetEncoding::Utf32, 3), 7);
-        assert_eq!(str_byteindex(line, OffsetEncoding::Utf8, -1), 8);
+        assert_eq!(str_byteindex(line, OffsetEncoding::Utf8, -1), -1);
+        assert_eq!(str_byteindex(line, OffsetEncoding::Utf16, -1), 8);
     }
 
     #[test]

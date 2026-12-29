@@ -4,8 +4,8 @@ local Range = require('vim.treesitter._range')
 local cmp_lt = Range.cmp_pos.lt
 
 local ns = api.nvim_create_namespace('nvim.treesitter.highlighter')
-local orig_set_extmark = api.nvim_buf_set_extmark
 local rvim = vim.rvim
+local original = rvim and rvim.original or {}
 local rvim_compile_plan = rvim and rvim.ts_compile_highlight_plan
 local rvim_highlight_range = rvim and rvim.ts_highlight_range
 local rvim_cursor_close = rvim and rvim.ts_cursor_close
@@ -570,7 +570,7 @@ local function on_range_impl(
   local use_rust = rvim_highlight_range ~= nil
     and not on_conceal
     and not self._conceal_line
-    and api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_set_extmark == original['vim.api.nvim_buf_set_extmark']
     and not query._builtin_overridden
   local base_priority = vim.hl.priorities.treesitter
 

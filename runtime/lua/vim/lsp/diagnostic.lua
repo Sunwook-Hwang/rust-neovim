@@ -8,7 +8,12 @@ local protocol = lsp.protocol
 local util = lsp.util
 
 local api = vim.api
-local orig_diag_set = vim.diagnostic.set
+
+--- Whether no one has wrapped `vim.diagnostic.set()`, which nvim calls for each list of a server.
+local function is_orig_diag_set()
+  local original = vim.rvim and vim.rvim.original
+  return original ~= nil and vim.diagnostic.set == original['vim.diagnostic.set']
+end
 
 local M = {}
 
@@ -251,7 +256,7 @@ local function handle_diagnostics(uri, client_id, diagnostics, is_pull, pull_id)
 
   local namespace = M.get_namespace(client_id, is_pull, pull_id)
 
-  if vim.diagnostic.set == orig_diag_set and vim.diagnostic._set_lsp then
+  if is_orig_diag_set() and vim.diagnostic._set_lsp then
     local client = lsp.get_client_by_id(client_id)
     local position_encoding = client and client.offset_encoding or 'utf-16'
     if vim.diagnostic._set_lsp(namespace, bufnr, diagnostics, position_encoding) then
@@ -265,7 +270,7 @@ end
 --- Fast-path handler for background-parsed `textDocument/publishDiagnostics`.
 --- @package
 function M._on_parsed_publish_diagnostics(uri, client_id, job_id, count)
-  if vim.diagnostic.set ~= orig_diag_set or not vim.diagnostic._set_lsp_parsed then
+  if not is_orig_diag_set() or not vim.diagnostic._set_lsp_parsed then
     return false
   end
   local fname = vim.uri_to_fname(uri)

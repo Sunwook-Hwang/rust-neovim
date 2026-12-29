@@ -202,4 +202,8 @@ function M.on_yank(opts)
   })
 end
 
+if vim.rvim and vim.rvim.original then
+  vim.rvim.original['vim.hl.range'] = M.range
+end
+
 return M

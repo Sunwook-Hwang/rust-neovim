@@ -540,143 +540,136 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
     2
 }
 
-/// The stack slots of the names of the fields a language server sends.
-struct LspKeys {
-    range: i32,
-    start: i32,
-    end: i32,
-    line: i32,
-    character: i32,
-    message: i32,
-    severity: i32,
-    source: i32,
-    code: i32,
-    tags: i32,
-}
-
-impl LspKeys {
-    fn push(lua: LuaStack) -> Self {
-        let push = |name: &[u8]| {
-            lua.push_bytes(name);
-            lua.get_top()
-        };
-        Self {
-            range: push(b"range"),
-            start: push(b"start"),
-            end: push(b"end"),
-            line: push(b"line"),
-            character: push(b"character"),
-            message: push(b"message"),
-            severity: push(b"severity"),
-            source: push(b"source"),
-            code: push(b"code"),
-            tags: push(b"tags"),
-        }
-    }
-}
-
-/// Pushes the field `key` (a stack index) of the plain table at `table`. Returns its type.
-fn push_raw_field(lua: LuaStack, table: i32, key: i32) -> i32 {
-    lua.push_value(key);
-    lua.raw_get(table);
-    lua.type_at(-1)
-}
-
-/// The line and the character of the plain table `key` in `range`.
-fn lsp_position(
+/// Goes through the fields of the plain table on top of the stack: `known` gets each name with its value
+/// on top, and says if it is one that it takes. What it does not take has to be plain for `is_plain`,
+/// see `is_plain_value()`. Declines a table with a metatable.
+fn each_field(
     lua: LuaStack,
-    keys: &LspKeys,
-    range: i32,
-    key: i32,
-) -> Result<(i32, i32), Declined> {
-    push_raw_field(lua, range, key);
+    is_plain: &mut bool,
+    mut known: impl FnMut(&[u8], &mut bool) -> Result<bool, Declined>,
+) -> Result<(), Declined> {
     if !is_plain_table_lua(lua, -1) {
         return Err(Declined);
     }
-    let position = lua.get_top();
-    push_raw_field(lua, position, keys.line);
-    let line = lua
-        .exact_i32(-1)
-        .filter(|line| *line >= 0)
-        .ok_or(Declined)?;
-    push_raw_field(lua, position, keys.character);
-    let character = lua.exact_i32(-1).ok_or(Declined)?;
-    lua.set_top(range);
-    Ok((line, character))
+    let table = lua.get_top();
+    lua.push_nil();
+    while lua.next(table) {
+        let is_name = lua.type_at(table + 1) == LUA_TSTRING;
+        if !(is_name && known(lua.bytes_at(table + 1), is_plain)?) {
+            *is_plain = *is_plain
+                && is_name
+                && !lua.bytes_at(table + 1).contains(&0)
+                && is_plain_value(lua, table + 2, 0);
+        }
+        lua.set_top(table + 1);
+    }
+    Ok(())
 }
 
-/// Reads the `lsp.Diagnostic` at `item` as `diagnostic_lsp_to_vim()` does, and its range. The
+/// The integer on top of the stack. A -0 is one that the API gives back as 0.
+fn lsp_integer(lua: LuaStack, is_plain: &mut bool) -> Result<i32, Declined> {
+    let number = lua.exact_i32(-1).ok_or(Declined)?;
+    if number == 0 && lua.to_number(-1).is_sign_negative() {
+        *is_plain = false;
+    }
+    Ok(number)
+}
+
+/// The line and the character of the table on top of the stack.
+fn lsp_position(lua: LuaStack, is_plain: &mut bool) -> Result<(i32, i32), Declined> {
+    let (mut line, mut character) = (None, None);
+    each_field(lua, is_plain, |name, is_plain| {
+        match name {
+            b"line" => line = Some(lsp_integer(lua, is_plain)?),
+            b"character" => character = Some(lsp_integer(lua, is_plain)?),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    })?;
+    let line = line.filter(|line| *line >= 0).ok_or(Declined)?;
+    Ok((line, character.ok_or(Declined)?))
+}
+
+/// The tags of the plain list on top of the stack.
+fn lsp_tags(lua: LuaStack) -> Result<u8, Declined> {
+    if !is_plain_table_lua(lua, -1) {
+        return Err(Declined);
+    }
+    let table = lua.get_top();
+    let mut tags = 0;
+    for i in 1..=lua.obj_len(table) {
+        lua.raw_geti(table, i as i32);
+        tags |= match lua.exact_i32(-1) {
+            Some(1) => TAG_UNNECESSARY,
+            Some(2) => TAG_DEPRECATED,
+            _ => return Err(Declined),
+        };
+        lua.set_top(table);
+    }
+    Ok(tags)
+}
+
+/// Reads the `lsp.Diagnostic` on top of the stack as `diagnostic_lsp_to_vim()` does, and its range. The
 /// columns are not known yet.
 fn parse_lsp_diagnostic(
     lua: LuaStack,
-    keys: &LspKeys,
-    item: i32,
     strings: &mut Vec<u8>,
     last_source: &mut StrSpan,
+    is_plain: &mut bool,
 ) -> Result<(StoredDiagnostic, LspRange), Declined> {
-    if !is_plain_table_lua(lua, item) {
-        return Err(Declined);
-    }
-    push_raw_field(lua, item, keys.range);
-    if !is_plain_table_lua(lua, -1) {
-        return Err(Declined);
-    }
-    let range = lua.get_top();
-    let (lnum, start_char) = lsp_position(lua, keys, range, keys.start)?;
-    let (end_lnum, end_char) = lsp_position(lua, keys, range, keys.end)?;
-    lua.set_top(item);
-
-    if push_raw_field(lua, item, keys.message) != LUA_TSTRING {
-        return Err(Declined);
-    }
-    let message = arena_push(strings, lua.bytes_at(-1));
-
-    let severity = match push_raw_field(lua, item, keys.severity) {
-        LUA_TNIL => 1,
-        LUA_TNUMBER => lua.exact_i32(-1).ok_or(Declined)?,
-        LUA_TSTRING => match lua.bytes_at(-1) {
-            b"Error" => 1,
-            b"Warning" => 2,
-            b"Information" => 3,
-            b"Hint" => 4,
-            _ => return Err(Declined),
-        },
-        _ => return Err(Declined),
-    };
-    let source = match push_raw_field(lua, item, keys.source) {
-        LUA_TNIL => StrSpan::NONE,
-        LUA_TSTRING => arena_push_dedup(strings, lua.bytes_at(-1), last_source),
-        _ => return Err(Declined),
-    };
-    let code = match push_raw_field(lua, item, keys.code) {
-        LUA_TNIL => DiagCode::None,
-        LUA_TSTRING => DiagCode::Span(arena_push(strings, lua.bytes_at(-1))),
-        _ => DiagCode::Int(i64::from(lua.exact_i32(-1).ok_or(Declined)?)),
-    };
-    let mut tags = 0;
-    if push_raw_field(lua, item, keys.tags) != LUA_TNIL {
-        if !is_plain_table_lua(lua, -1) {
-            return Err(Declined);
+    let (mut start, mut end, mut message) = (None, None, None);
+    let (mut severity, mut source, mut code, mut tags) = (1, StrSpan::NONE, DiagCode::None, 0);
+    each_field(lua, is_plain, |name, is_plain| {
+        let kind = lua.type_at(-1);
+        match name {
+            b"range" => each_field(lua, is_plain, |name, is_plain| {
+                let position = match name {
+                    b"start" => &mut start,
+                    b"end" => &mut end,
+                    _ => return Ok(false),
+                };
+                *position = Some(lsp_position(lua, is_plain)?);
+                Ok(true)
+            })?,
+            b"message" if kind == LUA_TSTRING => {
+                message = Some(arena_push(strings, lua.bytes_at(-1)));
+            }
+            b"severity" if kind == LUA_TSTRING => {
+                severity = match lua.bytes_at(-1) {
+                    b"Error" => 1,
+                    b"Warning" => 2,
+                    b"Information" => 3,
+                    b"Hint" => 4,
+                    _ => return Err(Declined),
+                };
+            }
+            b"severity" => severity = lsp_integer(lua, is_plain)?,
+            b"source" if kind == LUA_TSTRING => {
+                source = arena_push_dedup(strings, lua.bytes_at(-1), last_source);
+            }
+            b"code" if kind == LUA_TSTRING => {
+                code = DiagCode::Span(arena_push(strings, lua.bytes_at(-1)));
+            }
+            b"code" => code = DiagCode::Int(i64::from(lsp_integer(lua, is_plain)?)),
+            b"tags" => {
+                tags = lsp_tags(lua)?;
+                // It can have more than the list that was read.
+                return Ok(false);
+            }
+            b"message" | b"source" => return Err(Declined),
+            _ => return Ok(false),
         }
-        let table = lua.get_top();
-        for i in 1..=lua.obj_len(table) {
-            lua.raw_geti(table, i as i32);
-            tags |= match lua.exact_i32(-1) {
-                Some(1) => TAG_UNNECESSARY,
-                Some(2) => TAG_DEPRECATED,
-                _ => return Err(Declined),
-            };
-            lua.set_top(table);
-        }
-    }
-    lua.set_top(item);
+        Ok(true)
+    })?;
+    let (lnum, start_char) = start.ok_or(Declined)?;
+    let (end_lnum, end_char) = end.ok_or(Declined)?;
     let d = StoredDiagnostic {
         lnum,
         col: 0,
         end_lnum,
         end_col: 0,
         severity,
-        message,
+        message: message.ok_or(Declined)?,
         source,
         code,
         tags,
@@ -740,18 +733,15 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
             return Err(Declined);
         }
         lua.check_stack(24);
-        let keys = LspKeys::push(lua);
         lua.create_table(count as i32, 0);
         let items = lua.get_top();
         for i in 1..=count {
             lua.raw_geti(4, i as i32);
-            let item = lua.get_top();
             let (d, range) =
-                parse_lsp_diagnostic(lua, &keys, item, &mut list.strings, &mut last_source)?;
+                parse_lsp_diagnostic(lua, &mut list.strings, &mut last_source, &mut is_plain)?;
             list.diags.push(d);
             ranges.push(range);
-            is_plain = is_plain && is_plain_value(lua, item, 0);
-            lua.set_top(item);
+            lua.set_top(items + 1);
             lua.raw_seti(items, i as i32);
         }
         if count > 0 {
@@ -1202,12 +1192,12 @@ extern "C-unwind" fn diag_list(lua: LuaStack) -> i32 {
     0
 }
 
-/// `vim.rvim.diag_count(bufnr, namespace, counts)`
+/// `vim.rvim.diag_count(bufnr, namespace) -> integer[]`
 ///
-/// Adds the diagnostics of each severity in the list to the table `counts`.
+/// Each severity in the list with the number of its diagnostics behind it, in the order of the
+/// diagnostics: nvim fills its table in it, which decides the order of `pairs()` over the counts, so of
+/// the default 'statusline'.
 extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
-    // In the order of the diagnostics: nvim fills its table in it, which decides the order of
-    // `pairs()` over the counts, so of the default 'statusline'.
     let mut counts: Vec<(i32, isize)> = Vec::new();
     if let Some(key) = list_key(lua, 1) {
         STORE.with_borrow(|store| {
@@ -1219,17 +1209,13 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
             }
         });
     }
-    for (severity, count) in counts {
-        lua.push_integer(severity as isize);
-        lua.push_value(-1);
-        lua.raw_get(3);
-        // 0 for the nil of a severity that is new.
-        let before = lua.to_integer(-1);
-        lua.set_top(-2);
-        lua.push_integer(before + count);
-        lua.raw_set(3);
+    lua.create_table(2 * counts.len() as i32, 0);
+    let numbers = counts.iter().flat_map(|&(d, n)| [d as isize, n]);
+    for (i, number) in numbers.enumerate() {
+        lua.push_integer(number);
+        lua.raw_seti(-2, i as i32 + 1);
     }
-    0
+    1
 }
 
 /// `vim.rvim.diag_clear(bufnr, namespace_or_nil)`

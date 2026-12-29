@@ -1702,6 +1702,34 @@ fn common_vim_init(lua: LuaStack, thread: bool, standalone: bool) {
     lua.set_field(-2, c"luv");
     lua.pop(3);
 }
+/// The functions of `vim` that a quick way does the work of. It asks for `vim.rvim.original[name]` whether
+/// `name` is still the function that the runtime made, before any code of the user ran. What is made in
+/// Lua adds itself where it is made.
+const ORIGINAL_API: [(&CStr, &CStr); 5] = [
+    (
+        c"nvim_buf_clear_namespace",
+        c"vim.api.nvim_buf_clear_namespace",
+    ),
+    (c"nvim_buf_get_lines", c"vim.api.nvim_buf_get_lines"),
+    (c"nvim_buf_set_extmark", c"vim.api.nvim_buf_set_extmark"),
+    (c"nvim_exec_autocmds", c"vim.api.nvim_exec_autocmds"),
+    (c"nvim_get_autocmds", c"vim.api.nvim_get_autocmds"),
+];
+/// Makes `vim.rvim.original`; `vim.rvim` is on top of the stack, and `vim` below it.
+fn keep_original_functions(lua: LuaStack) {
+    lua.create_table(0, 16);
+    let original = lua.get_top();
+    lua.get_field(original - 2, c"api");
+    for (name, path) in ORIGINAL_API {
+        lua.get_field(original + 1, name);
+        lua.set_field(original, path);
+    }
+    lua.get_field(original - 2, c"json");
+    lua.get_field(-1, c"decode");
+    lua.set_field(original, c"vim.json.decode");
+    lua.set_top(original);
+    lua.set_field(-2, c"original");
+}
 /// Fills the state of the editor; false after an error of a built-in module.
 fn state_init(lua: LuaStack) -> bool {
     lua.register_global(c"print", nlua_print);
@@ -1760,6 +1788,7 @@ fn state_init(lua: LuaStack) -> bool {
     if lua.type_at(-1) == TABLE {
         lua.push_cclosure(rvim_load_embedded_stdlib, 0);
         lua.set_field(-2, c"load_embedded_stdlib");
+        keep_original_functions(lua);
     }
     lua.pop(1);
     lua.set_field(GLOBALS, c"vim");
