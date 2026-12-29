@@ -70,7 +70,7 @@ check_upcall_ev!(reovim_upcall_ev_ac_is_aucmd_win, (*mut c_void) -> bool);
 r!(reovim_upcall_ev_ac_event_name2nr_str, (&[u8]) -> i32);
 r!(reovim_upcall_ev_ac_event_nr2name, (i32) -> &'static core::ffi::CStr);
 r!(reovim_upcall_ev_ac_event_ignored, (i32, &core::ffi::CStr) -> bool);
-r!(reovim_upcall_ev_ac_check_ei, (&core::ffi::CStr) -> bool);
+r!(reovim_upcall_ev_ac_check_ei, (&core::ffi::CStr, bool) -> bool);
 r!(reovim_upcall_ev_ac_au_event_disable, (&core::ffi::CStr) -> std::ffi::CString);
 r!(reovim_upcall_ev_ac_au_event_restore, (&core::ffi::CStr));
 r!(reovim_upcall_ev_ac_autocmd_register, (AutocmdRequest<'_>) -> bool);

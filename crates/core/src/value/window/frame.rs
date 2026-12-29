@@ -3798,7 +3798,7 @@ fn close_last_window_tabpage(
 fn current_local_dir() -> Option<CString> {
     let window = super::host::curwin_live()?;
     let window_dir = window.read_cstr_bytes(win::LOCALDIR);
-    if !window.text_ptr(win::LOCALDIR).is_null() {
+    if window.has_text(win::LOCALDIR) {
         return CString::new(window_dir).ok();
     }
     reovim_base::live_state::current_tab()?.local_dir()
@@ -3806,7 +3806,7 @@ fn current_local_dir() -> Option<CString> {
 
 /// `DirChanged` scope of the local directory. A `DirChangedPre` autocommand can change it.
 fn local_dir_scope() -> i32 {
-    i32::from(super::host::curwin_live().is_none_or(|w| w.text_ptr(win::LOCALDIR).is_null()))
+    i32::from(super::host::curwin_live().is_none_or(|w| !w.has_text(win::LOCALDIR)))
 }
 
 /// Changes to `dir`. The events are left out when it already is the working directory.

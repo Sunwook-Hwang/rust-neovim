@@ -119,7 +119,7 @@ pub(crate) fn reovim_cmd_autowrite(live_b: LiveBuffer<'_>, force: bool) -> i32 {
         || !reovim_base::option_values::WRITE.get()
         || super::ex_cmds_retired::bt_dontwrite(Some(live_b))
         || (!force && live_b.read(buf::READONLY) != 0)
-        || live_b.text_ptr(buf::FULL_NAME).is_null()
+        || !live_b.has_text(buf::FULL_NAME)
     {
         return 0;
     }
@@ -158,9 +158,7 @@ pub(crate) fn reovim_cmd_autowrite_all() {
 fn count_named_changed_buffers() -> usize {
     use crate::value::window::{WriteName, host};
     host::buffers_live_iter()
-        .filter(|live_p| {
-            host::is_buffer_changed(*live_p) && !live_p.text_ptr(buf::FULL_NAME).is_null()
-        })
+        .filter(|live_p| host::is_buffer_changed(*live_p) && live_p.has_text(buf::FULL_NAME))
         .count()
 }
 /// Whether the changes of a buffer forbid to leave it. `flags`: the `CCGD_` ones. The buffer may be
@@ -206,7 +204,9 @@ pub(crate) fn reovim_cmd_dialog_changed(live_b: LiveBuffer<'_>, all: bool) {
     let mut text = [0u8; 1000];
     // A "yes" to one overwrite question holds for the buffers after it.
     let mut force = false;
-    let name = (!live_b.text_ptr(buf::FNAME).is_null()).then(|| live_b.read_cstr_bytes(buf::FNAME));
+    let name = live_b
+        .has_text(buf::FNAME)
+        .then(|| live_b.read_cstr_bytes(buf::FNAME));
     format_dialog_message_slice(&mut text, b"Save changes to \"", name.as_deref(), b"\"?");
     let prompt = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
     let buffer = BufferNumber::of(live_b);
@@ -217,7 +217,7 @@ pub(crate) fn reovim_cmd_dialog_changed(live_b: LiveBuffer<'_>, all: bool) {
     };
     match answer {
         2 => {
-            let empty = live_b.text_ptr(buf::FNAME).is_null();
+            let empty = !live_b.has_text(buf::FNAME);
             if empty {
                 crate::value::window::buf_set_name_checked(live_b.number(), Some(c"Untitled"));
             }
@@ -236,11 +236,11 @@ pub(crate) fn reovim_cmd_dialog_changed(live_b: LiveBuffer<'_>, all: bool) {
             let mut cur = host::firstbuf_live();
             while let Some(live_p) = cur {
                 if host::is_buffer_changed(live_p)
-                    && !live_p.text_ptr(buf::FULL_NAME).is_null()
+                    && live_p.has_text(buf::FULL_NAME)
                     && live_p.read(buf::READONLY) == 0
                 {
                     let held = BufferNumber::of(live_p);
-                    if !live_p.text_ptr(buf::FNAME).is_null()
+                    if live_p.has_text(buf::FNAME)
                         && let Some(granted) = check_own_overwrite(force, held)
                     {
                         force = granted;
@@ -264,7 +264,7 @@ pub(crate) fn reovim_cmd_dialog_changed(live_b: LiveBuffer<'_>, all: bool) {
 }
 /// Asks whether the terminal may be closed.
 pub(crate) fn reovim_cmd_close_terminal(live_b: LiveBuffer<'_>) -> bool {
-    let label = if live_b.text_ptr(buf::FNAME).is_null() {
+    let label = if !live_b.has_text(buf::FNAME) {
         b"?".as_slice()
     } else {
         &live_b.read_cstr_bytes(buf::FNAME)
@@ -313,8 +313,8 @@ pub(crate) fn reovim_cmd_write_all(buffer: LiveBuffer<'_>, force: bool) -> i32 {
     result
 }
 pub fn reovim_cmd_check_filename() -> i32 {
-    let missing = crate::value::window::host::curbuf_live()
-        .is_some_and(|b| b.text_ptr(buf::FULL_NAME).is_null());
+    let missing =
+        crate::value::window::host::curbuf_live().is_some_and(|b| !b.has_text(buf::FULL_NAME));
     if missing {
         buffer_message(BufferMessage::NoFileName);
         0

@@ -469,7 +469,7 @@ pub fn reovim_undo_line() {
         return;
     };
     let line = buf.as_ref().read(buf::U_LINE_LNUM);
-    if buf.as_ref().text_ptr(buf::U_LINE_PTR).is_null() || line > buf.as_ref().line_count() {
+    if !buf.as_ref().has_text(buf::U_LINE_PTR) || line > buf.as_ref().line_count() {
         crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
         return;
     }

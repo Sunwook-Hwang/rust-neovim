@@ -686,7 +686,11 @@ entry_fn!(
     safe event_ignored(event: i32, ei: CStrArg<'_>) -> bool,
     super::event_ignored(event, ei.text())
 );
-entry_fn!(safe check_ei(ei: CStrArg<'_>) -> i32, super::check_ei(ei.text()).into());
+entry_fn!(
+    // Of 'eventignorewin': no caller from outside has the text of 'eventignore' itself.
+    safe check_ei(ei: CStrArg<'_>) -> i32,
+    super::check_eventignore(ei.text().to_bytes(), true).into()
+);
 entry_fn!(safe autocmd_supported(event: CStrArg<'_>) -> bool, super::supported(event.text()));
 entry_fn!(
     safe aupat_get_buflocal_nr(pat: Option<CStrArg<'_>>, patlen: i32) -> i32,

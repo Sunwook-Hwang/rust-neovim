@@ -62,7 +62,7 @@ pub(super) fn put_view(
         options.is_view()
             || options.bits() & 4096 == 0
             || tab.has_local_dir()
-            || !window.text_ptr(win::LOCALDIR).is_null(),
+            || window.has_text(win::LOCALDIR),
     ) {
         return false;
     }
@@ -93,7 +93,7 @@ pub(super) fn put_view(
             {
                 return false;
             }
-        } else if !win_buf.text_ptr(buf::FULL_NAME).is_null() && editable_buffer(win_buf) {
+        } else if win_buf.has_text(buf::FULL_NAME) && editable_buffer(win_buf) {
             let Some(escaped) = ses_escape_fname(
                 ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir).as_deref(),
             ) else {
@@ -116,7 +116,7 @@ pub(super) fn put_view(
             if !out.put_line("enew") {
                 return false;
             }
-            if !win_buf.text_ptr(buf::FULL_NAME).is_null() {
+            if win_buf.has_text(buf::FULL_NAME) {
                 let Some(escaped) = ses_escape_fname(
                     ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir)
                         .as_deref(),
@@ -180,7 +180,7 @@ pub(super) fn put_view(
     }
     if options.bits() & 8192 != 0
         && let Some(win_buf) = window.buffer()
-        && !win_buf.text_ptr(buf::FULL_NAME).is_null()
+        && win_buf.has_text(buf::FULL_NAME)
         && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
         && !crate::fold::finish::session_lines(window)
             .iter()

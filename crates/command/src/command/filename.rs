@@ -315,7 +315,7 @@ fn parse_hash_spec(src: &[u8]) -> (i32, usize, bool) {
 
 /// The name of `buffer`, whether that is "~", and whether it has one.
 fn buffer_name(buffer: LiveBuffer<'_>) -> (Vec<u8>, bool, bool) {
-    let named = !buffer.text_ptr(buf::FNAME).is_null();
+    let named = buffer.has_text(buf::FNAME);
     let name = buffer.read_cstr_bytes(buf::FNAME).to_vec();
     let tilde = name == b"~";
     (name, tilde, named)

@@ -66,7 +66,7 @@ impl<'a> OptionSlot<'a> {
         match self {
             Self::Boolean(option) => option.as_ptr().cast(),
             Self::Number(option) => option.as_ptr().cast(),
-            Self::Text(option) => option.as_ptr().cast(),
+            Self::Text(option) => core::ptr::from_ref(option).cast_mut().cast(),
         }
     }
 }

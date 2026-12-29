@@ -106,7 +106,7 @@ pub(super) fn ses_do_win(window: LiveWindow<'_>, ssop_flags: u32) -> bool {
     };
     ses_do_win_decision(
         false,
-        !buffer.text_ptr(buf::FNAME).is_null(),
+        buffer.has_text(buf::FNAME),
         buffer.read(buf::TERMINAL).is_some(),
         buffer.is_help(),
         &buffer.read_cstr_bytes(buf::BUFTYPE),

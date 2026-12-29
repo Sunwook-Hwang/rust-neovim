@@ -46,9 +46,8 @@ pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
         if message {
             if (reovim_base::option_values::CONFIRM.get()
                 || super::buffer_commands::modifier_flags() & id(0) != 0)
-                && !crate::command::ranges::live_buffer()
-                    .text_ptr(reovim_state::typed_refs::buf::FNAME)
-                    .is_null()
+                && crate::command::ranges::live_buffer()
+                    .has_text(reovim_state::typed_refs::buf::FNAME)
             {
                 return i32::from(super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2);
             }

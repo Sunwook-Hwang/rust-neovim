@@ -64,8 +64,8 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
         }
         let current = live_buffer();
         let (full, short) = (
-            current.read_cstr(buf::FULL_NAME),
-            current.read_cstr(buf::FNAME),
+            current.shared_text(buf::FULL_NAME),
+            current.shared_text(buf::FNAME),
         );
         crate::fileio::read::readfile(
             full.as_deref(),

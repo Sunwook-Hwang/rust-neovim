@@ -736,7 +736,7 @@ fn sync_buffer(
     if crate::value::window::host::is_buffer_changed(buf_ref)
         && check_file
         && (needs_translation(buf_mut) || reovim_storage::large_file::swap_needs_original(buf_ref))
-        && !buf_ref.text_ptr(buf::FULL_NAME).is_null()
+        && buf_ref.has_text(buf::FULL_NAME)
         && is_original_changed(buf_ref)
     {
         preserve(buf_mut, false, fsync, false);

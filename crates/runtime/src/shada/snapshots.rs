@@ -117,7 +117,7 @@ pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet
     let Some(buf) = buf else {
         return true;
     };
-    buf.text_ptr(buf::FULL_NAME).is_null()
+    !buf.has_text(buf::FULL_NAME)
         || (buf.read(buf::LISTED) == 0 && buf.read(buf::OPTIONS_INITIALIZED))
         || buf.has_type(BufferTypeKind::Quickfix)
         || buf.has_type(BufferTypeKind::Terminal)

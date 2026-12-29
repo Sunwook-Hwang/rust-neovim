@@ -34,7 +34,7 @@ pub fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>>
     }
     crate::value::window::host::buffers_live_iter().find(|&buf| {
         let s_bytes = buf.read_cstr_bytes(buf::SFNAME);
-        !buf.text_ptr(buf::SFNAME).is_null()
+        buf.has_text(buf::SFNAME)
             && s_bytes == target_bytes
             && (reovim_base::paths::with_url_bytes(&s_bytes) != 0
                 || retired::native_nofilename(buf))
@@ -118,7 +118,7 @@ pub fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     if let Some(buf) = live_buf {
         let bytes = buf.read_cstr_bytes(buf::FNAME);
-        if !buf.text_ptr(buf::FNAME).is_null() {
+        if buf.has_text(buf::FNAME) {
             ret.set_bytes(&bytes);
         }
     }

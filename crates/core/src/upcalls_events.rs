@@ -106,7 +106,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_ev_ac_event_ignored(event: i32, ei: &core::ffi::CStr) -> bool;
     /// Whether `ei` is a value for 'eventignore', or for 'eventignorewin' when it is not the text
     /// of the first one.
-    pub safe fn reovim_upcall_ev_ac_check_ei(ei: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_ev_ac_check_ei(ei: &core::ffi::CStr, is_local: bool) -> bool;
     pub safe fn reovim_upcall_ev_ac_autocmd_register(request: AutocmdRequest<'_>) -> bool;
     pub safe fn reovim_upcall_ev_ac_autocmd_delete_event(
         group: i32,
@@ -433,7 +433,7 @@ mod test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_ev_ac_check_ei(_: &core::ffi::CStr) -> bool {
+    pub fn reovim_upcall_ev_ac_check_ei(_: &core::ffi::CStr, _: bool) -> bool {
         false
     }
 

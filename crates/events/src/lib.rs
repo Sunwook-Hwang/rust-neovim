@@ -95,8 +95,8 @@ pub mod upcall_exports {
         crate::autocmd::event_ignored(event, ei)
     }
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_ev_ac_check_ei(ei: &core::ffi::CStr) -> bool {
-        crate::autocmd::check_ei(ei)
+    pub fn reovim_upcall_ev_ac_check_ei(ei: &core::ffi::CStr, is_local: bool) -> bool {
+        crate::autocmd::check_eventignore(ei.to_bytes(), is_local)
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_au_event_disable(events: &core::ffi::CStr) -> std::ffi::CString {

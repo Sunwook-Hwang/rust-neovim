@@ -178,7 +178,7 @@ pub fn select_swap(
         if is_swp_extension(name.to_bytes())
             && !reovim_base::editor_globals::recoverymode()
             && let Some(live) = buffer.get()
-            && !live.text_ptr(buf::FNAME).is_null()
+            && live.has_text(buf::FNAME)
             && !live.read(buf::HELP)
             && live.read(buf::FLAGS) & DUMMY_FLAG == 0
             && !is_of_another_file(live, &name)

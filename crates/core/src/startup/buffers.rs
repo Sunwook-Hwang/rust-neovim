@@ -65,7 +65,7 @@ pub(super) fn read_stdin() {
     let Some(curbuf) = crate::value::window::host::curbuf_live() else {
         return;
     };
-    if !curbuf.text_ptr(buf::FULL_NAME).is_null() {
+    if curbuf.has_text(buf::FULL_NAME) {
         let Some(stdin) = buflist_new(None, None, 0, 2) else {
             crate::message::semsg_bytes(b"Failed to create buffer for stdin");
             return;

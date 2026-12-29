@@ -139,7 +139,7 @@ pub extern "C" fn may_show_intro() -> bool {
         crate::value::window::host::firstwin_live() == Some(w)
             && w.next().is_none_or(LiveWindow::is_floating)
     });
-    let named = live_buf.is_some_and(|b| !b.text_ptr(buf::FNAME).is_null());
+    let named = live_buf.is_some_and(|b| b.has_text(buf::FNAME));
     let buf_handle = live_buf.map_or(0, LiveBuffer::number);
     let win_handle = live_win.map_or(0, LiveWindow::handle);
 

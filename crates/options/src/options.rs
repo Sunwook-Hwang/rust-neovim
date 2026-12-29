@@ -342,7 +342,10 @@ pub fn reovim_did_set_display(args: &mut OptionSet<'_>) -> Option<OptionError> {
     None
 }
 pub fn reovim_did_set_eventignore(args: &mut OptionSet<'_>) -> Option<OptionError> {
-    if crate::options::retired::check_ei(&args.text().read()) {
+    let text = args.text();
+    // 'eventignorewin' takes the events of windows only.
+    let is_local = !core::ptr::eq(text, &reovim_base::option_values::EVENTIGNORE);
+    if crate::options::retired::check_ei(&text.read(), is_local) {
         None
     } else {
         Some(crate::options::host::invalid_argument())

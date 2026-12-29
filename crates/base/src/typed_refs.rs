@@ -14,6 +14,7 @@ use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
 use crate::arena::{FrameId, WindowId};
 use crate::columns::Columns;
+use crate::heap_text::HeapText;
 use crate::option_text::{OptionBytes, OptionText, OptionTextRef, StringOption};
 
 /// Marker tag for Neovim `buf_T` pointers.
@@ -882,8 +883,15 @@ impl<'a, Tag> LiveRef<'a, Tag> {
             .map(StringOption::read)
     }
 
-    /// The address of the text, null when it is not set, for a caller that still works on raw text.
-    /// Nothing keeps the text behind it alive.
+    /// The text as one that has an address, `None` when it is not set. It is the same one, not only an
+    /// equal one, until the field gets another text.
+    #[inline]
+    pub fn shared_text(self, field: impl TextField<Tag>) -> Option<HeapText> {
+        self.text(field).and_then(StringOption::shared)
+    }
+
+    /// The address of the text, null when it is not set, for a function of C that lends it to its
+    /// caller. Nothing keeps the text behind it alive.
     #[inline(always)]
     pub fn text_ptr(self, field: impl TextField<Tag>) -> *mut u8 {
         self.text(field)

@@ -97,9 +97,9 @@ pub(crate) fn reload(live_buf: LiveBuffer<'_>, mode: i32, options: bool) {
             cur_b.write(bf::FLAGS, bf_flags | 2); // BF_CHECK_RO
             cur_b.write(bf::KEEP_FILETYPE, true);
         }
-        let old_name = live_buf.read_cstr(bf::FNAME);
+        let old_name = live_buf.shared_text(bf::FNAME);
         let status = super::read::readfile(
-            live_buf.read_cstr(bf::FULL_NAME).as_deref(),
+            live_buf.shared_text(bf::FULL_NAME).as_deref(),
             old_name.as_deref(),
             crate::value::abi_types::LinesToRead::all(0),
             Some(&ea),
@@ -110,7 +110,7 @@ pub(crate) fn reload(live_buf: LiveBuffer<'_>, mode: i32, options: bool) {
         if status != 1 {
             if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
                 let name = match target.get() {
-                    Some(live) => live.read_cstr(bf::FNAME),
+                    Some(live) => live.shared_text(bf::FNAME),
                     None => old_name,
                 };
                 retired::reload_error(retired::ReloadError::ReloadFailed, name.as_deref());

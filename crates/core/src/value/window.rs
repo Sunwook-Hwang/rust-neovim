@@ -1011,8 +1011,8 @@ pub fn win_execute_before(
     let cur_win = host::curwin_live().expect("live curwin");
     let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
     if cur_win != target_win
-        && (!cur_win.text_ptr(win::LOCALDIR).is_null()
-            || !target_win.text_ptr(win::LOCALDIR).is_null()
+        && (cur_win.has_text(win::LOCALDIR)
+            || target_win.has_text(win::LOCALDIR)
             || (Some(cur_tab) != target_tab
                 && (cur_tab.has_local_dir() || target_tab.is_some_and(TabpageId::has_local_dir)))
             || host::acd_val())
@@ -1022,8 +1022,9 @@ pub fn win_execute_before(
     }
     if ctx.status == 1 && host::acd_val() {
         let cur_buf = host::curbuf_live().expect("live curbuf");
-        let short = cur_buf.text_ptr(buf::SFNAME);
-        if !short.is_null() && cur_buf.text_ptr(buf::FNAME) == short {
+        if cur_buf.has_text(buf::SFNAME)
+            && cur_buf.shown_name() == reovim_base::typed_refs::WhichName::Short
+        {
             ctx.short_name = Some(reovim_base::option_text::OptionText::copy_of(
                 &cur_buf.read_cstr_bytes(buf::SFNAME),
             ));

@@ -20,6 +20,7 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::heap_text::HeapText;
 
 pub(super) use crate::upcalls_l8_l9::reovim_upcall_l8_shada_check_marks_read as check_marks_read;
 pub(super) struct Reader<'a> {
@@ -33,21 +34,23 @@ pub(super) struct Reader<'a> {
     pub(super) kind: FileInputKind,
     pub(super) was_empty: bool,
 }
-/// What the names of the current buffer were before the autocommands. The pointers are only compared.
+/// The names of the current buffer before the autocommands, as far as it is them that are read.
 struct Names {
     buffer: BufferNumber,
-    full: *mut u8,
-    short: *mut u8,
-    uses_full: bool,
-    uses_short: bool,
+    full: Option<HeapText>,
+    short: Option<HeapText>,
 }
 impl Names {
     fn changed(&self) -> bool {
         use reovim_base::typed_refs::buf;
         crate::value::window::host::curbuf_live().is_none_or(|lb| {
+            // A name that is set again is another one, even if it reads the same.
+            let other = |name: &Option<HeapText>, now: Option<HeapText>| {
+                (name.as_ref()).is_some_and(|name| !now.is_some_and(|now| now.same(name)))
+            };
             BufferNumber::of(lb) != self.buffer
-                || (self.uses_full && self.full != lb.text_ptr(buf::FULL_NAME))
-                || (self.uses_short && self.short != lb.text_ptr(buf::FNAME))
+                || other(&self.full, lb.shared_text(buf::FULL_NAME))
+                || other(&self.short, lb.shared_text(buf::FNAME))
         })
     }
 }
@@ -93,7 +96,7 @@ impl Reader<'_> {
         if let Some(mut lb) = LiveBufferMut::find(b) {
             lb.write(buf::AU_DID_FILETYPE, false);
             lb.write(buf::NOEOL_LINE, 0);
-            if lb.text_ptr(buf::FULL_NAME).is_null()
+            if !lb.has_text(buf::FULL_NAME)
                 && !self.i.filter()
                 && self.i.name.is_some()
                 && reovim_base::option_values::CPOPTIONS.has_flag(b'f')
@@ -105,15 +108,11 @@ impl Reader<'_> {
         }
         let b = reovim_base::live_state::current_buffer_ptr();
         let current = LiveBuffer::find(b);
-        let (full, short) = current.map_or((ptr::null_mut(), ptr::null_mut()), |lb| {
-            (lb.text_ptr(buf::FULL_NAME), lb.text_ptr(buf::FNAME))
-        });
+        let given = |name: &HeapText| self.given.contains(&name.as_ptr().cast());
         let names = Names {
             buffer: BufferNumber::of_opt(current),
-            full,
-            short,
-            uses_full: self.given.contains(&full.cast_const()),
-            uses_short: self.given.contains(&short.cast_const()),
+            full: (current.and_then(|lb| lb.shared_text(buf::FULL_NAME))).filter(given),
+            short: (current.and_then(|lb| lb.shared_text(buf::FNAME))).filter(given),
         };
         reovim_base::editor_globals::set_ex_no_reprint(true);
         reovim_base::editor_globals::set_need_fileinfo(false);
@@ -438,8 +437,8 @@ impl Reader<'_> {
     }
 }
 /// Reads `lines` of the file `name`, or of standard input or a buffer as `flags` say; 1 when that is
-/// done. `short` is the name to show. Lend the names of the buffer itself and no copies of them: an
-/// autocommand that changes them ends the read.
+/// done. `short` is the name to show. For the names of the buffer give what `shared_text` returns, no
+/// copies: an autocommand that changes them ends the read.
 pub fn readfile(
     name: Option<&CStr>,
     short: Option<&CStr>,

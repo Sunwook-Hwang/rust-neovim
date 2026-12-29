@@ -107,7 +107,7 @@ fn add_pack_start_dir(files: &[&CStr], all: bool) {
 }
 fn in_packages(name: Option<&CStr>, flags: i32, visit: &mut Visit<'_>) -> i32 {
     let packpath = reovim_base::option_values::PACKPATH.read();
-    i32::from(search_path(&packpath, c"", name, flags, visit))
+    i32::from(search_path(c"packpath", &packpath, c"", name, flags, visit))
 }
 pub(super) fn reovim_add_pack_start_dirs() {
     in_packages(None, ALL_DIRS, &mut add_pack_start_dir);

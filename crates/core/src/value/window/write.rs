@@ -1047,7 +1047,9 @@ impl WriteName<'_> {
     /// The name that `buffer` is shown with.
     pub fn shown(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> Self {
         use reovim_base::typed_refs::buf;
-        if buffer.text_ptr(buf::FNAME) == buffer.text_ptr(buf::FULL_NAME) {
+        if buffer.shown_name() == reovim_base::typed_refs::WhichName::Full
+            || !(buffer.has_text(buf::FNAME) || buffer.has_text(buf::FULL_NAME))
+        {
             Self::BufferFull
         } else {
             Self::BufferShort
@@ -1177,7 +1179,7 @@ pub fn buf_write(
         0 => reovim_base::editor_globals::BKC_FLAGS.get(),
         flags => flags,
     };
-    if live_buf_init.text_ptr(buf::FULL_NAME).is_null()
+    if !live_buf_init.has_text(buf::FULL_NAME)
         && reset_changed
         && whole
         && buffer.names(super::host::curbuf_live())

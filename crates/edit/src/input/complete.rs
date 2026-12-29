@@ -2331,10 +2331,6 @@ fn ins_compl_update_sequence_numbers() {
     }
 }
 
-pub(super) fn local_function(buffer: BufferRef, index: usize) -> *mut u8 {
-    host::live_buffer(buffer).text_ptr(host::buf_func_str(index))
-}
-
 fn local_function_bytes(buffer: BufferRef, index: usize) -> reovim_base::option_text::OptionBytes {
     host::live_buffer(buffer).read_cstr_bytes(host::buf_func_str(index))
 }
@@ -3541,7 +3537,7 @@ fn get_next_bufname_token() {
     let orig_bytes = compl_original();
     let add_flags = if g.ignore_case { 16 } else { 0 };
     for lb in host::all_buffers() {
-        if lb.read(buf::LISTED) != 0 && !lb.text_ptr(buf::SFNAME).is_null() {
+        if lb.read(buf::LISTED) != 0 && lb.has_text(buf::SFNAME) {
             let name_bytes = lb.read_cstr_bytes(buf::SFNAME);
             let tail =
                 crate::paths::tail_bytes(&name_bytes, crate::value::abi_types::PATH_FLAGS, |b| {
@@ -6862,7 +6858,7 @@ fn process_next_cpt_value(
                 mode = 0;
             } else {
                 state.update(|ns| ns.found_all = true);
-                if lb.text_ptr(buf::FNAME).is_null() {
+                if !lb.has_text(buf::FNAME) {
                     *kind = mode;
                     return 2;
                 }

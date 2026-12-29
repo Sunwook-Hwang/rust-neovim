@@ -391,9 +391,8 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
             } else {
                 (WriteName::File(&full), name.as_deref().map(WriteName::File))
             };
-            let missing = crate::command::ranges::live_buffer()
-                .text_ptr(reovim_state::typed_refs::buf::FULL_NAME)
-                .is_null();
+            let missing = !crate::command::ranges::live_buffer()
+                .has_text(reovim_state::typed_refs::buf::FULL_NAME);
             result = super::ex_cmds_retired::buf_write(
                 crate::command::ranges::live_buffer_mut(),
                 full,

@@ -81,7 +81,7 @@ fn set_arg_index(window: Option<WindowId>, index: i32) {
 
 /// Whether `:all` can leave `window` with `buffer` open.
 fn is_candidate(s: &State, window: LiveWindow<'_>, buffer: LiveBuffer<'_>) -> bool {
-    !buffer.text_ptr(buf::FULL_NAME).is_null()
+    buffer.has_text(buf::FULL_NAME)
         && (s.keep_tabs
             || (buffer.read(buf::WINDOWS) <= 1
                 && window.read(win::WIDTH) == host::columns_val()
@@ -242,7 +242,7 @@ fn open_windows(s: &mut State, count: i32) {
         && live_state::current_buffer().is_some_and(|buffer| {
             buffer_empty_live(buffer)
                 && buffer.read(buf::WINDOWS) == 1
-                && buffer.text_ptr(buf::FULL_NAME).is_null()
+                && !buffer.has_text(buf::FULL_NAME)
                 && buffer.read(buf::CHANGED) == 0
         });
     if tab_drop_empty {

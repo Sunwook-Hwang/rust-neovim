@@ -1,156 +1,326 @@
-//! Storage of the string options.
+//! Storage of the string options, and of the texts of buffers and windows.
 //!
-//! nvim keeps a string option in a `char *` slot that holds either heap text or the address of
-//! the shared `empty_string_option`, and `free_string_option()` frees the old text when the slot
-//! gets a new one. A C reader that keeps the pointer across a `:set` (a `did_set` callback, an
-//! `OptionSet` autocommand) reads freed memory. Here a reader holds an [`OptionTextRef`]: text
-//! that leaves a slot while any reader is alive is parked and freed when the last reader is gone.
+//! nvim keeps such a text in a `char *` that holds either heap text or the address of the shared
+//! `empty_string_option`, and frees the old text when the slot gets a new one: who keeps the pointer across
+//! a `:set` (a `did_set` callback, an `OptionSet` autocommand) reads freed memory. Here a reader holds a copy
+//! of a short text or one count of a long one, so it still sees the value that it started with.
 //!
-//! A counted read ([`StringOption::read`]) is valid on every thread: a reader counts itself before
-//! it takes the address of the text, a writer takes the text out of the slot before it looks at the
-//! count, and both are sequentially consistent, so one of the two sees the other. The editor sets
-//! and reads options on the main thread only, but the test harness runs its tests on several.
-//! A look at the text that ends before anything can set the option ([`StringOption::has_flag`],
-//! [`StringOption::is`], [`StringOption::first_byte`], [`StringOption::byte_at`],
-//! [`StringOption::copy`]) is not counted: that holds on the thread that sets the option, the main
-//! thread.
+//! A [`StringOption`] is one word, all zero when nothing is set:
+//! - up to 8 ASCII characters lie in the word itself, 7 bits each, with their number in the top byte;
+//! - a longer text, or one with other bytes, lies in a table of the thread that stored it. The word has its
+//!   first byte, its place in the table and the number of the store, so a look at the first byte needs no
+//!   table. [`StringOption::has_flag`] reads there one bit of a set of the ASCII characters of the text.
+//!
+//! The editor sets and reads options on the main thread only. Another thread finds no store with that number
+//! in its own table, and reads a longer value as empty.
 
 use core::ffi::CStr;
 use core::ops::Deref;
-use core::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::allocation::xfree;
-use crate::heap_text::SizedText;
+use crate::heap_text::{HeapText, SizedText};
 
-/// Number of live [`OptionTextRef`]s, over all options and threads.
-static READERS: AtomicUsize = AtomicUsize::new(0);
-/// Heap texts that left their slot while a reader was alive.
-static PARKED: Mutex<Vec<AtomicPtr<u8>>> = Mutex::new(Vec::new());
-/// Whether `PARKED` holds anything, so that ending a read does not take the lock.
-static ANY_PARKED: AtomicBool = AtomicBool::new(false);
+/// The words of a slot.
+///
+/// | top byte | the rest |
+/// | --- | --- |
+/// | 0 | nothing is set, or [`UNSET`](word::UNSET) |
+/// | 1..=9 | the length and one more, and 7 bits for each character |
+/// | 255 | the first byte, the place in the table, the number of the store |
+mod word {
+    use crate::text_scan::until_nul;
 
-/// Address of C's `empty_string_option`, which marks a value that is not on the heap.
-fn shared_empty() -> *mut u8 {
-    crate::globals_retired::empty_string_option.get().cast()
-}
+    /// C `NULL`.
+    pub const NULL: u64 = 0;
+    /// C `empty_string_option`, which is not the same as an empty text that was set.
+    pub const UNSET: u64 = 1 << 55;
+    /// An empty text. The two above are below it.
+    const EMPTY: u64 = 1 << 56;
+    const LONG: u64 = 0xff << 56;
+    /// A one in each of the 8 characters.
+    const ONES: u64 = 0x0002_0408_1020_4081;
+    const PAYLOAD: u64 = EMPTY - 1;
 
-/// Free the parked texts if no reader is left.
-fn free_parked() {
-    let mut parked = PARKED.lock().unwrap_or_else(PoisonError::into_inner);
-    // A reader that starts later cannot find a parked text: each one had left its slot before it
-    // was parked.
-    if READERS.load(Ordering::SeqCst) == 0 {
-        ANY_PARKED.store(false, Ordering::Relaxed);
-        parked.drain(..).for_each(free_text);
-    }
-}
+    /// How many characters fit.
+    pub const ROOM: usize = 8;
 
-/// Frees a text that left its slot, when no reader is left.
-fn free_text(text: AtomicPtr<u8>) {
-    // SAFETY: `OptionText::drop` gives up the one owner of the text, here or to `PARKED`.
-    unsafe { xfree(text.into_inner().cast()) };
-}
-
-/// An option value outside its slot: owned heap text, or the shared empty text.
-#[repr(transparent)]
-#[derive(Debug)]
-pub struct OptionText(AtomicPtr<u8>);
-
-impl OptionText {
-    /// A heap copy of `text`. C readers see it up to the first NUL.
-    pub fn copy_of(text: &[u8]) -> Self {
-        Self(AtomicPtr::new(crate::c_memory::text(text)))
+    #[inline(always)]
+    pub const fn is_long(word: u64) -> bool {
+        word >= LONG
     }
 
-    /// The shared empty text that C uses for "not set".
-    pub fn unset() -> Self {
-        Self(AtomicPtr::new(shared_empty()))
-    }
-
-    /// Take over a value that C code took out of a slot or allocated for one.
-    ///
-    /// # Safety
-    /// `text` is null, `empty_string_option`, or NUL-terminated `xmalloc` memory that nothing
-    /// else frees or writes.
-    pub unsafe fn from_raw(text: *mut u8) -> Self {
-        Self(AtomicPtr::new(text))
-    }
-
-    /// Give the text up, to an owner that takes it back with [`OptionText::from_raw`].
-    pub fn into_raw(mut self) -> *mut u8 {
-        core::mem::replace(self.0.get_mut(), ptr::null_mut())
-    }
-
-    #[inline]
-    fn text(&self, order: Ordering) -> &CStr {
-        let text = self.0.load(order);
-        if text.is_null() {
-            return c"";
+    /// The word of a text of up to 8 ASCII characters; `None` for any other one.
+    #[inline(always)]
+    pub fn pack(text: &[u8]) -> Option<u64> {
+        if text.len() > ROOM {
+            return None;
         }
-        // SAFETY: a non-null value is NUL-terminated and lives as long as `self` owns it. Only
-        // `StringOption` takes it out through a shared borrow; its `read` covers that case, and
-        // `has_flag` and `first_byte` are done with the text before anything can take it out.
-        unsafe { CStr::from_ptr(text.cast()) }
+        let (mut characters, mut all) = (0, 0);
+        for (at, &byte) in text.iter().enumerate() {
+            characters |= u64::from(byte) << (7 * at);
+            all |= byte;
+        }
+        // A byte of 128 and more would run into its neighbour.
+        (all < 128).then_some(characters | (EMPTY + ((text.len() as u64) << 56)))
     }
-}
 
-impl Clone for OptionText {
-    fn clone(&self) -> Self {
-        if self.is_empty() {
-            Self::unset()
+    /// The length and the bytes of a word that is not long.
+    #[inline(always)]
+    pub fn unpack(word: u64) -> (u8, [u8; ROOM]) {
+        let word = word.max(EMPTY);
+        let word_of = |x: u64| x & PAYLOAD;
+        let halves = (word_of(word) & 0x0fff_ffff) | ((word_of(word) >> 28) << 32);
+        let pairs = (halves & 0x0000_3fff_0000_3fff) | ((halves & 0x0fff_c000_0fff_c000) << 2);
+        let bytes = (pairs & 0x007f_007f_007f_007f) | ((pairs & 0x3f80_3f80_3f80_3f80) << 1);
+        ((word >> 56) as u8 - 1, bytes.to_le_bytes())
+    }
+
+    /// Whether one of the characters of a word that is not long is `flag`.
+    #[inline(always)]
+    pub fn has(word: u64, flag: u8) -> bool {
+        // The characters that are not there are 0, and so is no character of a text.
+        if flag == 0 || flag > 127 {
+            return false;
+        }
+        let zero_where_equal = (word.max(EMPTY) & PAYLOAD) ^ (ONES * u64::from(flag));
+        zero_where_equal.wrapping_sub(ONES) & !zero_where_equal & (ONES << 6) != 0
+    }
+
+    /// Whether the word, which is not long, is the text `text`.
+    #[inline(always)]
+    pub fn is(word: u64, text: &[u8]) -> bool {
+        pack(text) == Some(word.max(EMPTY))
+    }
+
+    #[inline(always)]
+    pub fn first_byte(word: u64) -> u8 {
+        if is_long(word) {
+            word as u8
         } else {
-            Self::copy_of(self.to_bytes())
+            word as u8 & 127
         }
     }
-}
 
-impl Deref for OptionText {
-    type Target = CStr;
-
-    fn deref(&self) -> &CStr {
-        self.text(Ordering::Relaxed)
+    /// The word of a text in the table.
+    pub fn long(first: u8, place: usize, store: u32) -> u64 {
+        assert!(place < 1 << 24, "too many texts of options");
+        LONG | (u64::from(store) & 0x00ff_ffff) << 32 | (place as u64) << 8 | u64::from(first)
     }
-}
 
-impl Drop for OptionText {
-    fn drop(&mut self) {
-        let text = *self.0.get_mut();
-        if text.is_null() || text == shared_empty() {
-            return;
-        }
-        // The same look at the readers as in `free_parked`: the text had left its slot before.
-        if READERS.load(Ordering::SeqCst) == 0 {
-            free_text(AtomicPtr::new(text));
-            return;
-        }
-        PARKED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(AtomicPtr::new(text));
-        ANY_PARKED.store(true, Ordering::Relaxed);
-        free_parked();
+    /// The place in the table and the number of the store.
+    #[inline(always)]
+    pub const fn place(word: u64) -> (usize, u32) {
+        (
+            (word >> 8) as usize & 0x00ff_ffff,
+            (word >> 32) as u32 & 0x00ff_ffff,
+        )
     }
-}
 
-/// A read of an option value. The text stays valid until this is dropped, also when the option
-/// gets a new value meanwhile; the reader then still sees the value it started with.
-#[derive(Debug)]
-pub struct OptionTextRef {
-    text: NonNull<CStr>,
-    _reader: Reader,
-}
-
-/// Counts as one of [`READERS`] while it is there.
-#[derive(Debug)]
-struct Reader;
-
-impl Reader {
+    /// The word of `text` up to its first NUL, when it is a short one.
     #[inline]
-    fn begin() -> Self {
-        READERS.fetch_add(1, Ordering::SeqCst);
-        Self
+    pub fn of(text: &[u8]) -> Option<u64> {
+        pack(until_nul(&text[..text.len().min(ROOM + 1)]))
+    }
+}
+use word::{NULL, UNSET};
+
+/// The longer texts.
+mod table {
+    use super::word;
+    use crate::heap_text::HeapText;
+    use core::{
+        cell::{Cell, RefCell},
+        mem::ManuallyDrop,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct Entry {
+        /// The ASCII characters in the text, 0 until somebody asks for one: names of files and lines
+        /// are here as well.
+        ascii: Cell<u128>,
+        text: Option<HeapText>,
+        store: u32,
+    }
+
+    impl Entry {
+        #[cold]
+        fn look_at_characters(&self) {
+            let text = self.text.as_ref().map_or(&[][..], HeapText::to_bytes);
+            let ascii = text.iter().filter(|byte| byte.is_ascii());
+            self.ascii.set(ascii.fold(0, |set, &byte| set | 1 << byte));
+        }
+    }
+
+    struct Table {
+        entries: Vec<Entry>,
+        free: Vec<u32>,
+    }
+
+    thread_local! {
+        // No destructor: the options live as long as the editor.
+        static TABLE: ManuallyDrop<RefCell<Table>> = const {
+            ManuallyDrop::new(RefCell::new(Table {
+                entries: Vec::new(),
+                free: Vec::new(),
+            }))
+        };
+    }
+
+    /// Of all threads, so that no thread takes the word of another one for its own.
+    static STORES: AtomicU32 = AtomicU32::new(1);
+
+    /// Puts `text` into the table and returns its word.
+    pub fn put(text: HeapText) -> u64 {
+        let store = STORES.fetch_add(1, Ordering::Relaxed) & 0x00ff_ffff;
+        let first = text.to_bytes().first().copied().unwrap_or(0);
+        let entry = Entry {
+            ascii: Cell::new(0),
+            text: Some(text),
+            store,
+        };
+        let place = TABLE.with(|table| {
+            let table = &mut *table.borrow_mut();
+            if let Some(place) = table.free.pop() {
+                table.entries[place as usize] = entry;
+                place as usize
+            } else {
+                table.entries.push(entry);
+                table.entries.len() - 1
+            }
+        });
+        word::long(first, place, store)
+    }
+
+    /// Lets `look` see the entry of a long word; `None` when it is not of this thread.
+    #[inline(always)]
+    fn entry<R>(word: u64, look: impl FnOnce(&Entry) -> R) -> Option<R> {
+        let (place, store) = word::place(word);
+        TABLE.with(|table| {
+            let table = table.borrow();
+            let entry = table.entries.get(place)?;
+            (entry.store == store).then(|| look(entry))
+        })
+    }
+
+    /// One more owner of the text.
+    #[inline]
+    pub fn get(word: u64) -> Option<HeapText> {
+        entry(word, |entry| entry.text.clone()).flatten()
+    }
+
+    #[inline]
+    pub fn read<R>(word: u64, read: impl FnOnce(&[u8]) -> R) -> R {
+        let mut read = Some(read);
+        let found = entry(word, |entry| {
+            let text = entry.text.as_ref().map_or(&[][..], HeapText::to_bytes);
+            read.take().map(|read| read(text))
+        });
+        match (found.flatten(), read) {
+            (Some(result), _) => result,
+            (None, Some(read)) => read(&[]),
+            (None, None) => unreachable!("it was called once"),
+        }
+    }
+
+    #[inline]
+    pub fn has(word: u64, flag: u8) -> bool {
+        if flag > 127 {
+            return read(word, |text| text.contains(&flag));
+        }
+        let ascii = entry(word, |entry| {
+            if entry.ascii.get() == 0 {
+                entry.look_at_characters();
+            }
+            entry.ascii.get()
+        });
+        ascii.is_some_and(|ascii| ascii >> flag & 1 != 0)
+    }
+
+    /// Takes the text out and frees its place.
+    pub fn take(word: u64) -> Option<HeapText> {
+        let (place, store) = word::place(word);
+        TABLE.with(|table| {
+            let table = &mut *table.borrow_mut();
+            let entry = table.entries.get_mut(place)?;
+            if entry.store != store {
+                return None;
+            }
+            let text = entry.text.take()?;
+            table.free.push(place as u32);
+            Some(text)
+        })
+    }
+}
+
+/// A read of an option value. It stays what it was when the option gets a new value meanwhile.
+#[derive(Debug)]
+pub enum OptionTextRef {
+    /// The text and a NUL behind it.
+    Short {
+        len: u8,
+        bytes: [u8; word::ROOM + 1],
+    },
+    Long(HeapText),
+}
+
+impl OptionTextRef {
+    fn copy_of(text: &[u8]) -> Self {
+        word::of(text).map_or_else(|| Self::Long(HeapText::copy_of(text)), Self::short)
+    }
+
+    #[inline(always)]
+    fn short(word: u64) -> Self {
+        let (len, characters) = word::unpack(word);
+        let mut bytes = [0; word::ROOM + 1];
+        bytes[..word::ROOM].copy_from_slice(&characters);
+        Self::Short { len, bytes }
+    }
+
+    /// What a slot with this word shows.
+    #[inline(always)]
+    fn of_word(word: u64) -> Self {
+        if word::is_long(word) {
+            table::get(word).map_or_else(Self::default, Self::Long)
+        } else {
+            Self::short(word)
+        }
+    }
+
+    /// The same text once more. No `Clone`: that would change what `to_owned` gives.
+    fn share(&self) -> Self {
+        match self {
+            Self::Short { len, bytes } => Self::Short {
+                len: *len,
+                bytes: *bytes,
+            },
+            Self::Long(text) => Self::Long(text.clone()),
+        }
+    }
+
+    /// The text without its NUL.
+    #[inline]
+    pub fn to_bytes(&self) -> &[u8] {
+        match self {
+            Self::Short { len, bytes } => &bytes[..usize::from(*len).min(word::ROOM)],
+            Self::Long(text) => text.to_bytes(),
+        }
+    }
+
+    #[inline]
+    pub fn count_bytes(&self) -> usize {
+        self.to_bytes().len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count_bytes() == 0
+    }
+}
+
+impl Default for OptionTextRef {
+    #[inline]
+    fn default() -> Self {
+        Self::short(NULL)
     }
 }
 
@@ -159,17 +329,9 @@ impl Deref for OptionTextRef {
 
     #[inline]
     fn deref(&self) -> &CStr {
-        // SAFETY: `StringOption::read` counted this reader before it loaded the text, so the
-        // text is not freed before `self` is dropped.
-        unsafe { self.text.as_ref() }
-    }
-}
-
-impl Default for OptionTextRef {
-    fn default() -> Self {
-        Self {
-            text: NonNull::from(c""),
-            _reader: Reader::begin(),
+        match self {
+            Self::Short { bytes, .. } => CStr::from_bytes_until_nul(bytes).unwrap_or_default(),
+            Self::Long(text) => text,
         }
     }
 }
@@ -184,16 +346,85 @@ impl AsRef<CStr> for OptionTextRef {
 impl<T: AsRef<CStr> + ?Sized> PartialEq<T> for OptionTextRef {
     #[inline]
     fn eq(&self, other: &T) -> bool {
-        **self == *other.as_ref()
+        self.to_bytes() == other.as_ref().to_bytes()
     }
 }
 
-impl Drop for Reader {
+/// An option value outside its slot.
+#[derive(Debug)]
+pub enum OptionText {
+    /// C `NULL`.
+    Null,
+    /// C `empty_string_option`, which stands for "not set".
+    Unset,
+    Text(OptionTextRef),
+}
+
+impl OptionText {
+    /// A copy of `text` up to its first NUL.
+    pub fn copy_of(text: &[u8]) -> Self {
+        Self::Text(OptionTextRef::copy_of(text))
+    }
+
+    /// The shared empty text that C uses for "not set".
+    pub const fn unset() -> Self {
+        Self::Unset
+    }
+
+    /// The word for a slot, which owns the text then.
+    fn into_word(self) -> u64 {
+        match self {
+            Self::Null => NULL,
+            Self::Unset => UNSET,
+            Self::Text(OptionTextRef::Long(text)) => table::put(text),
+            Self::Text(text) => word::pack(text.to_bytes()).unwrap_or(UNSET),
+        }
+    }
+
+    /// Takes over what a slot had with this word.
+    fn of_word(word: u64) -> Self {
+        match word {
+            NULL => Self::Null,
+            UNSET => Self::Unset,
+            word if word::is_long(word) => {
+                table::take(word).map_or(Self::Unset, |text| Self::Text(OptionTextRef::Long(text)))
+            }
+            word => Self::Text(OptionTextRef::short(word)),
+        }
+    }
+
+    /// The text without its NUL.
     #[inline]
-    fn drop(&mut self) {
-        let last = READERS.fetch_sub(1, Ordering::SeqCst) == 1;
-        if last && ANY_PARKED.load(Ordering::Relaxed) {
-            free_parked();
+    pub fn to_bytes(&self) -> &[u8] {
+        match self {
+            Self::Null | Self::Unset => &[],
+            Self::Text(text) => text.to_bytes(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.to_bytes().is_empty()
+    }
+}
+
+/// A copy of an empty text is one that is not set.
+impl Clone for OptionText {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Text(text) if !text.is_empty() => Self::Text(text.share()),
+            _ => Self::Unset,
+        }
+    }
+}
+
+impl Deref for OptionText {
+    type Target = CStr;
+
+    fn deref(&self) -> &CStr {
+        match self {
+            Self::Null | Self::Unset => c"",
+            Self::Text(text) => text,
         }
     }
 }
@@ -219,7 +450,7 @@ impl Deref for LentText<'_> {
 /// The bytes of a text, without its NUL. They stay valid and the same until this is dropped, as with
 /// [`OptionTextRef`].
 #[derive(Debug, Default)]
-pub struct OptionBytes(Option<OptionTextRef>);
+pub struct OptionBytes(OptionTextRef);
 
 impl From<OptionBytes> for Vec<u8> {
     fn from(text: OptionBytes) -> Self {
@@ -232,7 +463,7 @@ impl Deref for OptionBytes {
 
     #[inline]
     fn deref(&self) -> &[u8] {
-        self.0.as_ref().map_or(&[], |text| text.to_bytes())
+        self.0.to_bytes()
     }
 }
 
@@ -250,130 +481,149 @@ impl<T: AsRef<[u8]> + ?Sized> PartialEq<T> for OptionBytes {
     }
 }
 
-/// Global value of a string option: C `char *p_xx`.
-///
-/// `repr(transparent)` over a pointer-sized atomic because the option setters still write
-/// through the table's address with C's `char *` layout. They free the old text by dropping an
-/// [`OptionText`], which is what keeps a running read valid.
+/// The value of a string option, global (C `char *p_xx`) or in a field of a buffer or window. Memory of
+/// zeros is one that is not set.
 #[repr(transparent)]
 #[derive(Debug)]
-pub struct StringOption(OptionText);
+pub struct StringOption(AtomicU64);
 
 impl StringOption {
     /// An option that reads as empty until `set_init_1` applies the defaults.
     pub const fn new() -> Self {
-        Self(OptionText(AtomicPtr::new(ptr::null_mut())))
+        Self(AtomicU64::new(NULL))
+    }
+
+    #[inline(always)]
+    fn word(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
     }
 
     /// Whether `set_init_1` gave the option a value yet: C `p_xx != NULL`.
     #[inline]
     pub fn is_initialized(&self) -> bool {
-        !self.0.0.load(Ordering::Relaxed).is_null()
+        self.word() != NULL
     }
 
     /// The current value.
     #[inline]
     pub fn read(&self) -> OptionTextRef {
-        // Counted first, so the text loaded here outlives the reference this returns.
-        let reader = Reader::begin();
-        OptionTextRef {
-            text: NonNull::from(self.0.text(Ordering::SeqCst)),
-            _reader: reader,
-        }
+        OptionTextRef::of_word(self.word())
     }
 
     /// The bytes of the current value.
     #[inline]
     pub fn read_bytes(&self) -> OptionBytes {
-        // Most string options are empty: no length to look for then, and nothing to keep.
-        if self.first_byte() == 0 {
-            return OptionBytes::default();
-        }
-        OptionBytes(Some(self.read()))
+        OptionBytes(self.read())
     }
 
     /// Whether the value contains the flag character `flag`.
     #[inline]
     pub fn has_flag(&self, flag: u8) -> bool {
-        self.0.to_bytes().contains(&flag)
+        let word = self.word();
+        if word::is_long(word) {
+            table::has(word, flag)
+        } else {
+            word::has(word, flag)
+        }
     }
 
     /// The first character of the value that is not one of `allowed`.
     #[inline]
     pub fn first_outside(&self, allowed: &[u8]) -> Option<u8> {
-        let mut text = self.0.to_bytes().iter().copied();
+        let text = self.read();
+        let mut text = text.to_bytes().iter().copied();
         text.find(|flag| !allowed.contains(flag))
     }
 
     /// Whether the value is `text`.
-    #[inline]
+    #[inline(always)]
     pub fn is(&self, text: &[u8]) -> bool {
-        self.0.to_bytes() == text
+        let word = self.word();
+        if word::is_long(word) {
+            table::read(word, |value| value == text)
+        } else {
+            word::is(word, text)
+        }
     }
 
     /// Length of the value.
     #[inline]
     pub fn len(&self) -> usize {
-        self.0.count_bytes()
+        self.read().count_bytes()
     }
 
     /// A copy of the value.
     #[inline]
     pub fn copy(&self) -> SizedText {
-        SizedText::copy_cstr(&self.0)
+        SizedText::copy_of(self.read().to_bytes())
     }
 
-    /// The value for another option: no copy of an empty one.
+    /// The value for another option, which shares a long text.
     pub fn copy_text(&self) -> OptionText {
         if self.is_empty() {
-            OptionText::unset()
+            OptionText::Unset
         } else {
-            OptionText::copy_of(self.0.to_bytes())
+            OptionText::Text(self.read())
         }
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        // Most empty values are the shared text, which needs no look at the bytes.
-        self.address() == shared_empty() || self.first_byte() == 0
+        self.first_byte() == 0
     }
 
-    /// Address of the text, null before `set_init_1` gave the option a value.
-    #[inline]
+    /// The text of the option as one that has an address, so that it can be told from an equal one that is
+    /// set later; `None` before the option has a value.
+    pub fn shared(&self) -> Option<HeapText> {
+        let word = self.word();
+        if word == NULL {
+            return None;
+        }
+        if let OptionTextRef::Long(text) = OptionTextRef::of_word(word) {
+            return Some(text);
+        }
+        let text = HeapText::copy_of(self.read().to_bytes());
+        self.0.store(table::put(text.clone()), Ordering::Relaxed);
+        Some(text)
+    }
+
+    /// Where the text is, for a function of C that lends it to its caller: right until the option gets
+    /// another value. Null before it has one.
     pub(crate) fn address(&self) -> *mut u8 {
-        self.0.0.load(Ordering::Relaxed)
+        if self.word() == UNSET {
+            return c"".as_ptr().cast_mut().cast();
+        }
+        self.shared().map_or(core::ptr::null_mut(), |text| {
+            text.to_bytes_with_nul().as_ptr().cast_mut()
+        })
     }
 
     /// First byte of the value, NUL when it is empty: C `*p_xx`.
     #[inline]
     pub fn first_byte(&self) -> u8 {
-        // With the NUL there is always a first byte, so this does not measure the length.
-        self.0.to_bytes_with_nul()[0]
+        word::first_byte(self.word())
     }
 
     /// Byte `index` of the value, `None` behind its end.
     #[inline]
     pub fn byte_at(&self, index: usize) -> Option<u8> {
-        self.0.to_bytes().get(index).copied()
+        self.read().to_bytes().get(index).copied()
     }
 
     /// Store a copy of `text` without running the `did_set` callback.
     pub fn set(&self, text: &[u8]) {
-        self.replace(OptionText::copy_of(text));
+        drop(self.replace(OptionText::copy_of(text)));
     }
 
     /// Store `text` and return the value it replaces.
     pub fn replace(&self, text: OptionText) -> OptionText {
-        OptionText(AtomicPtr::new(
-            self.0.0.swap(text.into_raw(), Ordering::SeqCst),
-        ))
+        OptionText::of_word(self.0.swap(text.into_word(), Ordering::Relaxed))
     }
 
     /// Store `text`, `None` for a null slot, and return what was there, `None` for null.
     pub fn exchange(&self, text: Option<OptionText>) -> Option<OptionText> {
-        let new = text.map_or(ptr::null_mut(), OptionText::into_raw);
-        let old = self.0.0.swap(new, Ordering::SeqCst);
-        (!old.is_null()).then(|| OptionText(AtomicPtr::new(old)))
+        let old = self.replace(text.unwrap_or(OptionText::Null));
+        (!matches!(old, OptionText::Null)).then_some(old)
     }
 
     /// Make the option empty until the returned guard puts the value back:
@@ -391,17 +641,21 @@ impl StringOption {
             saved: Some(self.replace(text)),
         }
     }
-
-    /// Address of the value for the `options[]` table and the option copy tables.
-    #[inline]
-    pub const fn as_ptr(&self) -> *mut *mut u8 {
-        self.0.0.as_ptr()
-    }
 }
 
 impl Default for StringOption {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for StringOption {
+    #[inline]
+    fn drop(&mut self) {
+        let word = *self.0.get_mut();
+        if word::is_long(word) {
+            drop(table::take(word));
+        }
     }
 }
 
@@ -413,11 +667,11 @@ pub struct OverriddenOption {
 }
 
 impl OverriddenOption {
-    /// Restore the value a [`StringOption::blank`] took, unless the option was set meanwhile. If it was, the new value stays and
-    /// the saved one is returned.
+    /// Restore the value a [`StringOption::blank`] took, unless the option was set meanwhile. If it was,
+    /// the new value stays and the saved one is returned.
     pub fn restore_unless_set(mut self) -> Option<OptionText> {
         let saved = self.saved.take()?;
-        if self.option.0.0.load(Ordering::Relaxed) == shared_empty() {
+        if self.option.word() == UNSET {
             self.option.replace(saved);
             None
         } else {
@@ -438,15 +692,8 @@ impl Drop for OverriddenOption {
 mod tests {
     use super::*;
 
-    /// The tests stand in for the main thread, one at a time.
-    fn main_thread() -> std::sync::MutexGuard<'static, ()> {
-        static MAIN_THREAD: Mutex<()> = Mutex::new(());
-        MAIN_THREAD.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     #[test]
     fn the_first_character_outside_the_allowed_ones() {
-        let _main = main_thread();
         let option = StringOption::new();
         assert_eq!(option.first_outside(b"abc"), None);
         option.set(b"abc");
@@ -458,7 +705,6 @@ mod tests {
 
     #[test]
     fn a_new_option_reads_as_empty() {
-        let _main = main_thread();
         static OPTION: StringOption = StringOption::new();
         assert!(!OPTION.is_initialized());
         assert_eq!(&*OPTION.read(), c"");
@@ -468,7 +714,6 @@ mod tests {
 
     #[test]
     fn a_reader_keeps_its_text_when_the_option_is_set() {
-        let _main = main_thread();
         static OPTION: StringOption = StringOption::new();
         OPTION.set("a,한글\\|b".as_bytes());
         let before = OPTION.read();
@@ -482,29 +727,155 @@ mod tests {
         assert!(OPTION.has_flag(b'z'));
     }
 
+    /// Texts at the edge between the word and the table.
+    fn texts() -> Vec<Vec<u8>> {
+        let mut texts: Vec<Vec<u8>> = (0..=20)
+            .map(|length| (b'a'..=b'z').take(length).collect())
+            .collect();
+        for length in 1..=10 {
+            for at in 0..length {
+                for byte in [1, 127, 128, 200, 255] {
+                    let mut text = vec![b'x'; length];
+                    text[at] = byte;
+                    texts.push(text);
+                }
+            }
+        }
+        texts.push("a,한글\\|b".into());
+        texts
+    }
+
     #[test]
-    fn readers_on_several_threads_are_all_counted() {
-        let _main = main_thread();
-        static OPTION: StringOption = StringOption::new();
-        OPTION.set(b"aaaa");
+    fn every_look_at_a_value_gives_the_same_answer_whatever_holds_it() {
+        for text in texts() {
+            let option = StringOption::new();
+            option.set(&text);
+            let kept = option.read();
+            // Once as it is, and once in the table even if it is short.
+            for in_the_table in [false, true] {
+                if in_the_table {
+                    assert_eq!(option.shared().unwrap().to_bytes(), text);
+                    assert!(word::is_long(option.word()));
+                } else {
+                    assert_eq!(
+                        word::is_long(option.word()),
+                        text.len() > 8 || !text.is_ascii()
+                    );
+                }
+                assert!(option.is_initialized());
+                assert_eq!(option.read().to_bytes(), text);
+                assert_eq!(option.read_bytes(), text);
+                assert_eq!(option.read(), kept);
+                assert_eq!(
+                    option.read().to_bytes_with_nul(),
+                    [&text[..], b"\0"].concat()
+                );
+                assert_eq!(option.copy_text().to_bytes(), text);
+                assert_eq!(option.len(), text.len());
+                assert_eq!(option.is_empty(), text.is_empty());
+                assert_eq!(option.first_byte(), text.first().copied().unwrap_or(0));
+                for flag in 0..=u8::MAX {
+                    assert_eq!(
+                        option.has_flag(flag),
+                        text.contains(&flag),
+                        "{flag} {text:?}"
+                    );
+                }
+                for at in 0..=text.len() {
+                    assert_eq!(option.byte_at(at), text.get(at).copied());
+                    assert_eq!(option.is(&text[..at]), at == text.len());
+                }
+                assert!(!option.is(&[&text[..], b"x"].concat()));
+                assert!(!option.is(&[&text[..], b"\0"].concat()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_ends_at_its_first_nul() {
+        for (text, value) in [
+            (&b"\0"[..], &b""[..]),
+            (b"ab\0cd", b"ab"),
+            (b"abcdefg\0", b"abcdefg"),
+            (b"abcdefgh\0", b"abcdefgh"),
+            (b"abcdefgh\0i", b"abcdefgh"),
+            (b"abcdefghi\0j", b"abcdefghi"),
+            (b"ab\0\xff and more", b"ab"),
+        ] {
+            let option = StringOption::new();
+            option.set(text);
+            assert_eq!(option.read().to_bytes(), value);
+            assert!(option.is(value) && !option.has_flag(0));
+            assert_eq!(option.len(), value.len());
+        }
+    }
+
+    #[test]
+    fn not_set_and_unset_and_empty_are_three_things() {
+        let option = StringOption::new();
+        assert!(option.exchange(Some(OptionText::unset())).is_none());
+        assert!(option.is_initialized() && option.is_empty() && option.is(b""));
+        assert!(!option.has_flag(1) && option.first_byte() == 0);
+        let old = option.exchange(Some(OptionText::copy_of(b"")));
+        assert!(matches!(old, Some(OptionText::Unset)));
+        let old = option.exchange(None);
+        assert!(matches!(old, Some(OptionText::Text(text)) if text.is_empty()));
+        assert!(!option.is_initialized() && option.shared().is_none());
+        assert!(option.address().is_null());
+    }
+
+    #[test]
+    fn a_shared_text_is_the_same_until_the_option_is_set_again() {
+        for text in [&b"name"[..], b"a longer name"] {
+            let option = StringOption::new();
+            option.set(text);
+            let first = option.shared().unwrap();
+            assert!(option.shared().unwrap().same(&first));
+            assert_eq!(option.address().cast_const(), first.as_ptr().cast());
+            option.set(text);
+            let second = option.shared().unwrap();
+            assert!(first == second && !second.same(&first));
+        }
+    }
+
+    #[test]
+    fn a_place_in_the_table_is_used_again() {
+        let place = |option: &StringOption| word::place(option.word()).0;
+        let first = StringOption::new();
+        first.set(b"the first long text");
+        let (free, old) = (place(&first), first.word());
+        drop(first);
+        let second = StringOption::new();
+        second.set(b"the second long text");
+        assert_eq!(place(&second), free);
+        // The old word is not mistaken for the new text.
+        assert!(table::get(old).is_none() && table::take(old).is_none());
+        for _ in 0..100 {
+            second.set(b"yet another long text");
+            assert!(place(&second) <= free + 1);
+        }
+    }
+
+    #[test]
+    fn another_thread_reads_a_longer_value_as_empty() {
+        static SHORT: StringOption = StringOption::new();
+        static LONG: StringOption = StringOption::new();
+        SHORT.set(b"unix");
+        LONG.set(b"a text for the table");
         std::thread::scope(|scope| {
-            for _ in 0..3 {
-                scope.spawn(|| {
-                    for _ in 0..20_000 {
-                        let text = OPTION.read();
-                        assert!(matches!(text.to_bytes(), b"aaaa" | b"bbbb"));
-                    }
-                });
-            }
-            for round in 0..5_000 {
-                OPTION.set(if round % 2 == 0 { b"bbbb" } else { b"aaaa" });
-            }
+            scope.spawn(|| {
+                let own = StringOption::new();
+                own.set(b"another text for the table");
+                assert_eq!(SHORT.read(), c"unix");
+                assert_eq!(LONG.read(), c"");
+                assert!(!LONG.has_flag(b'a') && !LONG.is(b"another text for the table"));
+            });
         });
+        assert_eq!(LONG.read(), c"a text for the table");
     }
 
     #[test]
     fn replace_returns_the_previous_value() {
-        let _main = main_thread();
         static OPTION: StringOption = StringOption::new();
         OPTION.set(b"one");
         let old = OPTION.replace(OptionText::copy_of(b"two"));
@@ -514,7 +885,6 @@ mod tests {
 
     #[test]
     fn blank_restores_on_drop_and_also_when_nested() {
-        let _main = main_thread();
         static OPTION: StringOption = StringOption::new();
         OPTION.set(b"aABceFs");
         {
@@ -528,7 +898,6 @@ mod tests {
 
     #[test]
     fn a_value_set_while_blank_wins_over_the_saved_one() {
-        let _main = main_thread();
         static OPTION: StringOption = StringOption::new();
         OPTION.set(b"old");
         assert!(OPTION.blank().restore_unless_set().is_none());
@@ -543,7 +912,6 @@ mod tests {
     #[test]
     fn shortmess_a_stands_for_four_flags() {
         use crate::option_values::{SHORTMESS, shortmess};
-        let _main = main_thread();
         drop(SHORTMESS.replace(OptionText::copy_of(b"aF")));
         let on = (0..=u8::MAX).filter(|&flag| shortmess(flag));
         assert_eq!(on.collect::<Vec<_>>(), b"Falmrw");

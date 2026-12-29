@@ -321,7 +321,8 @@ fn with_buffer_display_name<R>(
     f: impl FnOnce(&core::ffi::CStr) -> R,
 ) -> R {
     let name = special_name(buf_ref).or_else(|| {
-        (!buf_ref.text_ptr(buf::FNAME).is_null())
+        buf_ref
+            .has_text(buf::FNAME)
             .then(|| CString::new(buf_ref.read_cstr_bytes(buf::FNAME)).unwrap_or_default())
     });
     f(name.as_deref().unwrap_or(c"[NULL]"))

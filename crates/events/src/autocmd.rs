@@ -204,18 +204,9 @@ pub(crate) fn event_name(event: i32) -> &'static CStr {
         c"Unknown"
     }
 }
-/// Whether `text` is the text that 'eventignore' has, not only one like it.
-fn is_of_eventignore(text: &CStr) -> bool {
-    core::ptr::eq(
-        text.as_ptr(),
-        reovim_base::option_values::EVENTIGNORE.read().as_ptr(),
-    )
-}
+/// Whether `ignored`, a value of 'eventignorewin', has the event.
 pub(crate) fn event_ignored(event: i32, ignored: &CStr) -> bool {
-    is_event_ignored(event, ignored.to_bytes(), is_of_eventignore(ignored))
-}
-pub(crate) fn check_ei(ignored: &CStr) -> bool {
-    check_eventignore(ignored.to_bytes(), !is_of_eventignore(ignored))
+    is_event_ignored(event, ignored.to_bytes(), false)
 }
 pub(crate) fn supported(event: &CStr) -> bool {
     parse_event(event.to_bytes()).0 != COUNT

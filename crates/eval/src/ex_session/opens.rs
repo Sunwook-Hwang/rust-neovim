@@ -21,9 +21,7 @@ fn edit_candidate(window: LiveWindow<'_>, flags: u32) -> bool {
     let Some(buffer) = window.buffer() else {
         return false;
     };
-    if buffer.text_ptr(buf::FULL_NAME).is_null()
-        || buffer.is_help()
-        || buffer.read(buf::TERMINAL).is_some()
+    if !buffer.has_text(buf::FULL_NAME) || buffer.is_help() || buffer.read(buf::TERMINAL).is_some()
     {
         return false;
     }
@@ -31,7 +29,7 @@ fn edit_candidate(window: LiveWindow<'_>, flags: u32) -> bool {
     if super::is_non_editable_buftype(&buftype) {
         return false;
     }
-    if buffer.text_ptr(buf::FNAME).is_null() {
+    if !buffer.has_text(buf::FNAME) {
         // ses_do_win gives the blank selection precedence over terminal type.
         flags & 128 != 0
     } else {
@@ -43,7 +41,7 @@ fn should_write_badd(buf: LiveBuffer<'_>, only_windows: bool, ssop_flags: u32) -
     !(only_windows && buf.read(buf::WINDOWS) == 0)
         && !(buf.is_help() && ssop_flags & 64 == 0)
         && !(buf.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't') && ssop_flags & 65536 == 0)
-        && !buf.text_ptr(buf::FNAME).is_null()
+        && buf.has_text(buf::FNAME)
         && buf.read(buf::LISTED) != 0
 }
 

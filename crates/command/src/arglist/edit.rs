@@ -145,7 +145,7 @@ pub(super) fn reovim_arglist_edit(
     }
     let names = if action == ArglistAction::Add && text.is_empty() {
         let Some(name) = host::curbuf_live()
-            .filter(|buffer| !buffer.text_ptr(buf::FULL_NAME).is_null())
+            .filter(|buffer| buffer.has_text(buf::FULL_NAME))
             .and_then(|buffer| buffer.read_cstr(buf::FNAME))
         else {
             return false;

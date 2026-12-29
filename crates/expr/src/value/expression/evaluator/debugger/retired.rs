@@ -303,10 +303,7 @@ pub extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
 /// Safe Rust query for `(curbuf->b_ffname, curwin->w_cursor.lnum)` used by `:breakadd here`.
 pub(super) fn curbuf_fullname_and_line() -> Option<(CString, i32)> {
     let buf = crate::value::window::host::curbuf_live()?;
-    if buf
-        .text_ptr(reovim_state::typed_refs::buf::FULL_NAME)
-        .is_null()
-    {
+    if !buf.has_text(reovim_state::typed_refs::buf::FULL_NAME) {
         return None;
     }
     let bytes = buf.read_cstr_bytes(reovim_state::typed_refs::buf::FULL_NAME);

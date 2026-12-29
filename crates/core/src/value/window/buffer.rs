@@ -112,7 +112,7 @@ pub fn curbuf_reusable() -> bool {
     let Some(buf) = super::host::curbuf_live() else {
         return false;
     };
-    let has_full_name = !buf.text_ptr(reovim_base::typed_refs::buf::FULL_NAME).is_null();
+    let has_full_name = buf.has_text(reovim_base::typed_refs::buf::FULL_NAME);
     let window_count = buf.read(reovim_base::typed_refs::buf::WINDOWS);
     let has_terminal = buf.read(reovim_base::typed_refs::buf::TERMINAL).is_some();
     if !should_reuse_buffer(
@@ -600,7 +600,7 @@ fn buf_set_file_id(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>)
     let Some(mut live_buf) = live_buf else {
         return;
     };
-    let file_id = (!live_buf.text_ptr(buf::FNAME).is_null())
+    let file_id = live_buf.has_text(buf::FNAME)
         .then(|| std::ffi::CString::new(live_buf.read_cstr_bytes(buf::FNAME)).ok())
         .flatten()
         .and_then(|cstr| stat_file_id(&cstr));
@@ -823,7 +823,7 @@ fn do_autochdir() {
     if super::host::auto_chdir_val()
         && reovim_base::editor_globals::starting() == 0
         && let Some(cur_buf) = super::host::curbuf_live()
-        && !cur_buf.text_ptr(buf::FULL_NAME).is_null()
+        && cur_buf.has_text(buf::FULL_NAME)
     {
         let chdir_ok = with_cstr_bytes(&cur_buf.read_cstr_bytes(buf::FULL_NAME), |name| {
             eval_retired::reovim_buffer_chdir_file(name) == 1
@@ -1171,8 +1171,8 @@ fn read_buffer(
         (None, None)
     } else {
         (
-            cur_buf.read_cstr(buf::FULL_NAME),
-            cur_buf.read_cstr(buf::FNAME),
+            cur_buf.shared_text(buf::FULL_NAME),
+            cur_buf.shared_text(buf::FNAME),
         )
     };
     let mut status = eval_retired::reovim_buffer_read_file(
@@ -2953,7 +2953,7 @@ pub fn close_buffer(
     if live_buf.read(buf::WINDOWS) > 0 || !unload {
         return true;
     }
-    if live_buf.text_ptr(buf::FULL_NAME).is_null() {
+    if !live_buf.has_text(buf::FULL_NAME) {
         delete = true;
     }
     let was_current_buffer =

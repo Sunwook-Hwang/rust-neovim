@@ -5,7 +5,7 @@ use super::{
     source::{AFTER, ALL},
 };
 use crate::paths::native::is_after_pathsep_slice;
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 use reovim_features::completion::expand_files;
 
@@ -134,8 +134,9 @@ fn end_with_separator(buf: &mut [u8], len: usize) -> usize {
 }
 
 /// Calls `visit` with the files `prefix` + `name` in the entries of `path`, or with the entries when
-/// there is no name. Returns whether there are any.
+/// there is no name. `option` is the option with that path, for the messages. Returns whether there are any.
 pub(super) fn search_path(
+    option: &CStr,
     path: &CStr,
     prefix: &CStr,
     name: Option<&CStr>,
@@ -176,15 +177,7 @@ pub(super) fn search_path(
             query.found = true;
         }
     }
-    let is_runtimepath = ptr::eq(
-        path.as_ptr(),
-        reovim_base::option_values::RUNTIMEPATH.read().as_ptr(),
-    );
-    query.missing(Some(if is_runtimepath {
-        c"runtimepath"
-    } else {
-        c"packpath"
-    }));
+    query.missing(Some(option));
     query.found
 }
 
@@ -192,11 +185,19 @@ pub(super) fn search_path(
 pub(crate) fn visit_directories(name: &CStr, visit: &mut dyn FnMut(&CStr)) {
     let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
     let flags = ALL | DIRECTORY;
-    search_path(&runtimepath, c"", Some(name), flags, &mut |found, _| {
+    let mut visit = |found: &[&CStr], _| {
         for &directory in found {
             visit(directory);
         }
-    });
+    };
+    search_path(
+        c"runtimepath",
+        &runtimepath,
+        c"",
+        Some(name),
+        flags,
+        &mut visit,
+    );
 }
 
 pub(super) fn reovim_do_in_cached_path(

@@ -188,7 +188,14 @@ pub(super) fn reovim_do_in_path_and_pp(
 ) -> i32 {
     let mut done = 0;
     if flags & NO_RTP == 0 {
-        done = i32::from(search_path(path, c"", non_empty_cstr(name), flags, visit));
+        done = i32::from(search_path(
+            c"packpath",
+            path,
+            c"",
+            non_empty_cstr(name),
+            flags,
+            visit,
+        ));
     }
     let (start, short_start) = if flags & AFTER != 0 {
         (c"pack/*/start/*/after/", c"start/*/after/")
@@ -205,7 +212,14 @@ pub(super) fn reovim_do_in_path_and_pp(
                 if done != 0 && flags & ALL == 0 {
                     break;
                 }
-                done |= i32::from(search_path(&packpath, part, name, search_flags, visit));
+                done |= i32::from(search_path(
+                    c"packpath",
+                    &packpath,
+                    part,
+                    name,
+                    search_flags,
+                    visit,
+                ));
             }
         }
     }
