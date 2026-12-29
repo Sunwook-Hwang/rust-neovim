@@ -16,26 +16,20 @@ macro_rules! check_upcall_l2s {
     };
 }
 
-check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_reset_title,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l2s!(reovim_upcall_l2s_buffer_reset_title, extern "C-unwind" fn());
 check_upcall_l2s!(
     reovim_upcall_l2s_buffer_empty,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
+    extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buffer_check_current,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buflist_findnr,
-    unsafe extern "C-unwind" fn(i32) -> *mut c_void
+    extern "C-unwind" fn(i32) -> *mut c_void
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_do_modelines,
-    unsafe extern "C-unwind" fn(i32)
-);
+check_upcall_l2s!(reovim_upcall_l2s_do_modelines, extern "C-unwind" fn(i32));
 check_upcall_l2s!(reovim_upcall_l2s_maketitle, extern "C-unwind" fn());
 check_upcall_l2s!(reovim_upcall_l2s_do_autochdir, extern "C-unwind" fn());
 
@@ -45,11 +39,11 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_change_line_marks,
-    unsafe extern "C-unwind" fn(i32, i32, bool)
+    extern "C-unwind" fn(i32, i32, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_change_modified,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    extern "C-unwind" fn(*mut c_void)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_changed_lines,
@@ -57,40 +51,40 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_appended_lines_mark,
-    unsafe extern "C-unwind" fn(i32, i32)
+    extern "C-unwind" fn(i32, i32)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_deleted_lines_mark,
-    unsafe extern "C-unwind" fn(i32, i32)
+    extern "C-unwind" fn(i32, i32)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_inserted_bytes,
-    unsafe extern "C-unwind" fn(i32, i32, i32, i32)
+    extern "C-unwind" fn(i32, i32, i32, i32)
 );
 
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_get,
-    unsafe extern "C-unwind" fn(i32) -> *mut u8
+    extern "C-unwind" fn(i32) -> *mut u8
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_get_buf,
-    unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8
+    extern "C-unwind" fn(*mut c_void, i32) -> *mut u8
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_get_buf_len,
-    unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32
+    extern "C-unwind" fn(*mut c_void, i32) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_delete_current,
-    unsafe extern "C-unwind" fn(i32, i32) -> i32
+    extern "C-unwind" fn(i32, i32) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_increment_skip,
-    unsafe extern "C-unwind" fn(&mut Position) -> i32
+    extern "C-unwind" fn(&mut Position) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_decrement_skip,
-    unsafe extern "C-unwind" fn(&mut Position) -> i32
+    extern "C-unwind" fn(&mut Position) -> i32
 );
 type ReadLine<'a> = &'a mut dyn FnMut(&[u8]);
 check_upcall_l2s!(
@@ -109,10 +103,7 @@ check_upcall_l2s!(
     reovim_upcall_l2s_ml_replace_buf,
     fn(&mut LiveBufferMut<'_>, i32, &core::ffi::CStr) -> bool
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_ml_recover,
-    unsafe extern "C-unwind" fn(bool)
-);
+check_upcall_l2s!(reovim_upcall_l2s_ml_recover, extern "C-unwind" fn(bool));
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_open,
     extern "C-unwind" fn(&mut LiveBufferMut<'_>) -> bool
@@ -140,7 +131,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_all,
-    unsafe extern "C-unwind" fn(i32, bool)
+    extern "C-unwind" fn(i32, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_set_flags,
@@ -158,17 +149,11 @@ check_upcall_l2s!(
     reovim_upcall_l2s_storage_update_header,
     extern "C-unwind" fn(&mut LiveBufferMut<'_>, i32)
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_ml_close_all,
-    unsafe extern "C-unwind" fn(bool)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_ml_close_notmod,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l2s!(reovim_upcall_l2s_ml_close_all, extern "C-unwind" fn(bool));
+check_upcall_l2s!(reovim_upcall_l2s_ml_close_notmod, extern "C-unwind" fn());
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_sync_all,
-    unsafe extern "C-unwind" fn(i32, i32, bool)
+    extern "C-unwind" fn(i32, i32, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_mf_close_file,
@@ -177,12 +162,9 @@ check_upcall_l2s!(
 
 check_upcall_l2s!(
     reovim_upcall_l2s_undo_current_changed,
-    unsafe extern "C-unwind" fn() -> bool
+    extern "C-unwind" fn() -> bool
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_undo_sync,
-    unsafe extern "C-unwind" fn(bool)
-);
+check_upcall_l2s!(reovim_upcall_l2s_undo_sync, extern "C-unwind" fn(bool));
 check_upcall_l2s!(
     reovim_upcall_l2s_undo_reread,
     extern "C-unwind" fn(LiveBuffer<'_>)
@@ -193,11 +175,11 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_u_save,
-    unsafe extern "C-unwind" fn(i32, i32) -> i32
+    extern "C-unwind" fn(i32, i32) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_u_savesub,
-    unsafe extern "C-unwind" fn(i32) -> i32
+    extern "C-unwind" fn(i32) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_update_unload,

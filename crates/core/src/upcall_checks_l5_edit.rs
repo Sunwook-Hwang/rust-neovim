@@ -12,10 +12,10 @@ type N = i32;
 type I = i64;
 macro_rules! c {
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
-        const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
+        const _: () = { let _: extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
     };
     ($n:ident, ($($a:ty),* $(,)?)) => {
-        const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) = defs::$n; };
+        const _: () = { let _: extern "C-unwind" fn($($a),*) = decls::$n; let _: extern "C-unwind" fn($($a),*) = defs::$n; };
     };
 }
 macro_rules! r {

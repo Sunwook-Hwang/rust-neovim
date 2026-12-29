@@ -7,14 +7,14 @@ use reovim_state::upcalls_features as decls;
 macro_rules! check_upcall_feat {
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
 }
@@ -124,10 +124,7 @@ check_upcall_l2_features!(
     reovim_upcall_l2_fold_update_all,
     extern "C-unwind" fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>)
 );
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_new_level,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l2_features!(reovim_upcall_l2_fold_new_level, extern "C-unwind" fn());
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_deepest_window,
     extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> i32
@@ -137,8 +134,8 @@ check_upcall_l2_features!(
 macro_rules! check_upcall_feat_root {
     ($name:ident, ($($arg:ty),* $(,)?) $(-> $ret:ty)?) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) $(-> $ret)? = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) $(-> $ret)? = reovim_features::$name;
+            let _: extern "C-unwind" fn($($arg),*) $(-> $ret)? = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) $(-> $ret)? = reovim_features::$name;
         };
     };
 }

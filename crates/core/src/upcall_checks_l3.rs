@@ -20,31 +20,31 @@ check_upcall_l3!(
 
 check_upcall_l3!(
     reovim_upcall_l3_save_search_patterns,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_l3!(
     reovim_upcall_l3_restore_search_patterns,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_l3!(
     reovim_upcall_l3_last_search_pattern,
-    unsafe extern "C-unwind" fn() -> *mut u8
+    extern "C-unwind" fn() -> *mut u8
 );
 check_upcall_l3!(
     reovim_upcall_l3_last_search_pattern_len,
-    unsafe extern "C-unwind" fn() -> usize
+    extern "C-unwind" fn() -> usize
 );
 check_upcall_l3!(
     reovim_upcall_l3_search_was_last_used,
-    unsafe extern "C-unwind" fn() -> bool
+    extern "C-unwind" fn() -> bool
 );
 check_upcall_l3!(
     reovim_upcall_l3_get_search_pattern_timestamp,
-    unsafe extern "C-unwind" fn(bool) -> u64
+    extern "C-unwind" fn(bool) -> u64
 );
 check_upcall_l3!(
     reovim_upcall_l3_search_pattern_cleared,
-    unsafe extern "C-unwind" fn(bool) -> bool
+    extern "C-unwind" fn(bool) -> bool
 );
 check_upcall_l3!(reovim_upcall_l3_check_linecomment, fn(&[u8]) -> i32);
 check_upcall_l3!(
@@ -53,9 +53,9 @@ check_upcall_l3!(
 );
 check_upcall_l3!(
     reovim_upcall_l3_linewhite,
-    unsafe extern "C-unwind" fn(i32) -> bool
+    extern "C-unwind" fn(i32) -> bool
 );
-check_upcall_l3!(reovim_upcall_l3_showmatch, unsafe extern "C-unwind" fn(i32));
+check_upcall_l3!(reovim_upcall_l3_showmatch, extern "C-unwind" fn(i32));
 check_upcall_l3!(
     reovim_upcall_l3_spell_option_language,
     fn(reovim_base::typed_refs::LiveWindow<'_>) -> Option<&'static core::ffi::CStr>
@@ -66,33 +66,27 @@ check_upcall_l3!(
     reovim_upcall_l3_spell_option,
     fn() -> Option<&'static core::ffi::CStr>
 );
-check_upcall_l3!(reovim_upcall_l3_spell_reload, unsafe extern "C-unwind" fn());
+check_upcall_l3!(reovim_upcall_l3_spell_reload, extern "C-unwind" fn());
 check_upcall_l3!(
     reovim_upcall_l3_spell_compile_cap,
     fn(reovim_base::typed_refs::LiveSynBlock<'_>) -> Option<&'static core::ffi::CStr>
 );
-check_upcall_l3!(
-    reovim_upcall_l3_spell_table_init,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l3!(reovim_upcall_l3_spell_table_init, extern "C-unwind" fn());
 check_upcall_l3!(
     reovim_upcall_l3_spell_check_msm,
-    unsafe extern "C-unwind" fn() -> i32
+    extern "C-unwind" fn() -> i32
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_check_sps,
-    unsafe extern "C-unwind" fn() -> i32
+    extern "C-unwind" fn() -> i32
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_check_window,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
+    extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_delete_wordlist,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 
-check_upcall_l3!(
-    reovim_upcall_l3_dump_exit_stats,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l3!(reovim_upcall_l3_dump_exit_stats, extern "C-unwind" fn());

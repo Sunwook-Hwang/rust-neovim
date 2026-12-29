@@ -11,12 +11,6 @@ use reovim_base::{
 use std::rc::Rc;
 type G<'a> = &'a ScreenGrid;
 macro_rules! check_upcall_l6g {
-    ($name:ident, unsafe rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
-        const _: () = {
-            let _: unsafe fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe fn($($arg),*) -> $ret = defs::$name;
-        };
-    };
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: fn($($arg),*) -> $ret = decls::$name;
@@ -25,14 +19,14 @@ macro_rules! check_upcall_l6g {
     };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
 }

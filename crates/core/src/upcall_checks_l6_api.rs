@@ -16,6 +16,12 @@ use core::ffi::c_void;
 use reovim_state::typed_refs::LiveBuffer;
 type V = *mut c_void;
 macro_rules! check_upcall_l6a {
+    ($name:ident, unsafe ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
+            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: fn($($arg),*) -> $ret = decls::$name;
@@ -24,14 +30,14 @@ macro_rules! check_upcall_l6a {
     };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
 }
@@ -69,7 +75,11 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, rust (&[u8], &mut Error) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
+// It reads the bytes of an `ApiString`.
+check_upcall_l6a!(
+    reovim_upcall_l6a_reovim_api_create_namespace_native,
+    unsafe (String) -> i64
+);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_describe_ns_native, rust(i32) -> Option<Vec<u8>>);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_parse_virt_text,

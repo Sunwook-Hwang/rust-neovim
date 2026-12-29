@@ -13,10 +13,10 @@ macro_rules! c {
         const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
     };
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
-        const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
+        const _: () = { let _: extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
     };
     ($n:ident, ($($a:ty),* $(,)?)) => {
-        const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) = defs::$n; };
+        const _: () = { let _: extern "C-unwind" fn($($a),*) = decls::$n; let _: extern "C-unwind" fn($($a),*) = defs::$n; };
     };
 }
 c!(reovim_upcall_l5i_nm_init_normal_cmds, ());

@@ -131,7 +131,7 @@ unsafe extern "Rust" {
 #[cfg(not(test))]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ac_autocmd_init();
-    pub fn reovim_upcall_ev_ac_autocmd_free_all_mem();
+    pub safe fn reovim_upcall_ev_ac_autocmd_free_all_mem();
     pub safe fn reovim_upcall_ev_ac_aucmd_del_for_event_and_group(event: i32, group: i32);
     pub safe fn reovim_upcall_ev_ac_aubuflocal_remove(buffer: BufferNumber);
     pub safe fn reovim_upcall_ev_ac_free_all_autocmds();

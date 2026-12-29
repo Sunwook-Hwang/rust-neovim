@@ -6,8 +6,8 @@ type Clock = extern "C" fn() -> u64;
 
 macro_rules! cf {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_features::upcall_exports::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_features::upcall_exports::$n;
     };
 }
 
@@ -38,8 +38,8 @@ rf!(
 );
 macro_rules! crt {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_runtime::upcall_exports::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_runtime::upcall_exports::$n;
     };
 }
 /// A downcall both sides declare as a safe Rust function.
@@ -70,8 +70,8 @@ crt!(reovim_upcall_l4e_load_plugins, ());
 /// Downcalls defined at the `reovim-features` crate root (ex_eval, profile).
 macro_rules! cfr {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_features::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_features::$n;
     };
 }
 /// The same for the ones with a Rust signature.
@@ -101,8 +101,8 @@ macro_rules! cev {
         const _: fn($($t),*) $(-> $r)? = reovim_eval::upcall_exports::$n;
     };
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_eval::upcall_exports::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_eval::upcall_exports::$n;
     };
 }
 cev!(reovim_upcall_l4e_list_version, ());

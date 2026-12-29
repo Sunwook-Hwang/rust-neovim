@@ -20,7 +20,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_coladvance(a: W<'_>, b: N) -> N;
     pub safe fn reovim_upcall_l5c_coladvance_force(a: N) -> N;
     pub safe fn reovim_upcall_l5c_get_cursor_line_ptr() -> *mut u8;
-    pub fn reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
+    pub safe fn reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
     pub safe fn reovim_upcall_l5c_getviscol() -> N;
     pub safe fn reovim_upcall_l5c_gchar_cursor() -> N;
     /// The first, the cursor and the last screen column of the character at `pos`.

@@ -48,6 +48,6 @@ static NAMES: [GenericCompletion; 15] = [
 
 /// Lets command-line completion find the names of every crate.
 #[unsafe(no_mangle)]
-extern "Rust" fn reovim_upcall_core_install_completion_names() {
+pub(crate) extern "Rust" fn reovim_upcall_core_install_completion_names() {
     set_outer_completions(&NAMES);
 }

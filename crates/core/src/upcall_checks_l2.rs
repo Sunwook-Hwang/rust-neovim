@@ -16,19 +16,16 @@ macro_rules! check_upcall_l2 {
 
 check_upcall_l2!(
     reovim_upcall_l2_check_timestamps,
-    unsafe extern "C-unwind" fn(i32) -> i32
+    extern "C-unwind" fn(i32) -> i32
 );
 check_upcall_l2!(
     reovim_upcall_l2_file_pat_to_reg_pat,
     fn(&[u8]) -> Option<(std::ffi::CString, bool)>
 );
-check_upcall_l2!(
-    reovim_upcall_l2_shorten_fnames,
-    unsafe extern "C-unwind" fn(i32)
-);
+check_upcall_l2!(reovim_upcall_l2_shorten_fnames, extern "C-unwind" fn(i32));
 check_upcall_l2!(
     reovim_upcall_l2_buf_check_timestamp,
-    unsafe extern "C-unwind" fn(*mut c_void) -> i32
+    extern "C-unwind" fn(*mut c_void) -> i32
 );
 check_upcall_l2!(
     reovim_upcall_l2_prep_exarg,
@@ -82,65 +79,96 @@ macro_rules! check_upcall_storage {
 check_upcall_storage!(
     reovim_upcall_l2_chg_buffer_increment_tick,
     change,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    extern "C-unwind" fn(*mut c_void)
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_mb_adjust_cursor,
     change,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_msg_clr_eos,
     change,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_msg_delay,
     change,
-    unsafe extern "C-unwind" fn(u64, bool)
+    extern "C-unwind" fn(u64, bool)
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_open_lisp_indent,
     change,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_readonly_warning,
     change,
-    unsafe extern "C-unwind" fn()
+    extern "C-unwind" fn()
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_update_changes,
     change,
-    unsafe extern "C-unwind" fn(*mut c_void, i32, i64, i64)
+    extern "C-unwind" fn(*mut c_void, i32, i64, i64)
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_wait_return,
     change,
-    unsafe extern "C-unwind" fn(i32)
+    extern "C-unwind" fn(i32)
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_window_redraw_line,
     change,
-    unsafe extern "C-unwind" fn(*mut c_void, i32)
+    extern "C-unwind" fn(*mut c_void, i32)
 );
 check_upcall_storage!(
     reovim_upcall_l2_undo_bt_dontwrite,
     undo,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
+    extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_storage!(
     reovim_upcall_l2_undo_messaging,
     undo,
-    unsafe extern "C-unwind" fn() -> bool
+    extern "C-unwind" fn() -> bool
 );
 check_upcall_storage!(
     reovim_upcall_l2_undo_native_list_message,
     undo,
-    unsafe extern "C-unwind" fn(bool)
+    extern "C-unwind" fn(bool)
 );
 check_upcall_storage!(
     reovim_upcall_l2_undo_update_tick,
     undo,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    extern "C-unwind" fn(*mut c_void)
+);
+
+macro_rules! check_storage {
+    ($defs:path; $($name:ident: $ty:ty;)*) => {
+        const _: () = {
+            use $defs as defs;
+            use reovim_storage::upcalls as decls;
+            $(
+                let _: $ty = decls::$name;
+                let _: $ty = defs::$name;
+            )*
+        };
+    };
+}
+
+check_storage!(crate::upcall_exports_l2;
+    reovim_upcall_l2_path_pattern:
+        fn(&CStr, i32) -> Option<Box<dyn reovim_storage::upcalls::PathPattern>>;
+);
+check_storage!(crate::storage::undo::retired::l2_upcall_exports;
+    reovim_upcall_l2_undo_native_make_directory: fn(&CStr) -> bool;
+    reovim_upcall_l2_undo_os_getperm: fn(&CStr) -> i32;
+    reovim_upcall_l2_undo_os_setperm: fn(&CStr, i32) -> bool;
+    reovim_upcall_l2_undo_native_calendar: fn(&mut [u8], i64, &CStr) -> usize;
+    reovim_upcall_l2_undo_native_summary: fn(i32, i64, bool, i32, &CStr);
+    reovim_upcall_l2_undo_native_resolve: fn(&CStr) -> Option<std::ffi::CString>;
+    reovim_upcall_l2_undo_native_file_group: fn(&CStr, &CStr, i32, i32);
+    reovim_upcall_l2_undo_native_file_acl: fn(&CStr, &CStr);
+    reovim_upcall_l2_undo_native_owner_matches: fn(&CStr, &CStr) -> bool;
+    reovim_upcall_l2_undo_native_file_message:
+        fn(reovim_storage::undo::file::UndoFileMessage<'_>);
 );

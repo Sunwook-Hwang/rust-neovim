@@ -16,8 +16,8 @@ macro_rules! c {
         c!("C-unwind" $n, ($($t),*) $(-> $r)?);
     };
     ($abi:tt $n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern $abi fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern $abi fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
+        const _: extern $abi fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: extern $abi fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
     };
 }
 

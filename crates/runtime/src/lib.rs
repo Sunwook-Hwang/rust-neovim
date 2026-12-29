@@ -36,11 +36,11 @@ pub mod runtime_rs {
 pub mod upcall_targets_l8 {
     use crate::runtime_rs::upcall_exports_l8 as l8;
 
-    pub const REOVIM_UPCALL_L2_GET_SHADA_PARAMETER: unsafe extern "C-unwind" fn(i32) -> i32 =
+    pub const REOVIM_UPCALL_L2_GET_SHADA_PARAMETER: extern "C-unwind" fn(i32) -> i32 =
         l8::reovim_upcall_l2_get_shada_parameter;
     pub const REOVIM_UPCALL_L2_SHADA_WRITE_FILE: fn(Option<&core::ffi::CStr>, bool) -> i32 =
         l8::reovim_upcall_l2_shada_write_file;
-    pub const REOVIM_UPCALL_L8_SHADA_CHECK_MARKS_READ: unsafe extern "C-unwind" fn() =
+    pub const REOVIM_UPCALL_L8_SHADA_CHECK_MARKS_READ: extern "C-unwind" fn() =
         l8::reovim_upcall_l8_shada_check_marks_read;
     pub const REOVIM_UPCALL_L8_SHADA_READ_EVERYTHING: fn(
         Option<&core::ffi::CStr>,

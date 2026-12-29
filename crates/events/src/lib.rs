@@ -7,7 +7,7 @@ pub(crate) use reovim_state::*;
 pub mod autocmd;
 pub mod event;
 
-mod upcall_exports {
+pub mod upcall_exports {
     use crate::autocmd::retired as ar;
     use crate::script::api_object::ApiObject;
     use crate::value::{

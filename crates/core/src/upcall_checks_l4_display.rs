@@ -20,14 +20,14 @@ macro_rules! c {
     };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
 }
@@ -35,14 +35,14 @@ macro_rules! c {
 macro_rules! c_l2 {
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = reovim_state::upcalls_l2::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = reovim_state::upcalls_l2::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = reovim_state::upcalls_l2::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = reovim_state::upcalls_l2::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
 }

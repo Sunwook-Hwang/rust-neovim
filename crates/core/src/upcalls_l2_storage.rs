@@ -15,7 +15,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_buffer_reset_title();
     pub safe fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2s_buffer_check_current();
-    pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
+    pub safe fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
     pub safe fn reovim_upcall_l2s_do_modelines(flags: i32);
     pub safe fn reovim_upcall_l2s_maketitle();
     pub safe fn reovim_upcall_l2s_do_autochdir();
@@ -34,7 +34,7 @@ unsafe extern "C-unwind" {
     );
 
     // --- memline & memfile ---
-    pub fn reovim_upcall_l2s_ml_get(n: i32) -> *mut u8;
+    pub safe fn reovim_upcall_l2s_ml_get(n: i32) -> *mut u8;
     pub safe fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub safe fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
     pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;

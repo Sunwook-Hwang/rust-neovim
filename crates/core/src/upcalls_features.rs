@@ -174,7 +174,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_freematch();
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_do_tags(eap: *mut c_void);
+    pub safe fn reovim_upcall_feat_tag_do_tags(eap: *mut c_void);
 
     // --- F2: quickfix ---
     #[cfg(not(test))]

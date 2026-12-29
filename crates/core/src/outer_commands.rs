@@ -56,7 +56,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
 
 /// Lets the dispatch run the Ex commands of every crate.
 #[unsafe(no_mangle)]
-extern "Rust" fn reovim_upcall_core_install_commands() {
+pub(crate) extern "Rust" fn reovim_upcall_core_install_commands() {
     set_outer_handlers(&HANDLERS);
     crate::builtin_functions::install();
 }

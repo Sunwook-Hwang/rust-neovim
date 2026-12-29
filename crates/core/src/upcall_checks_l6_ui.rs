@@ -14,14 +14,14 @@ macro_rules! c {
     };
     ($abi:tt $name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern $abi fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern $abi fn($($arg),*) -> $ret = defs::$name;
+            let _: extern $abi fn($($arg),*) -> $ret = decls::$name;
+            let _: extern $abi fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
 }
@@ -113,9 +113,8 @@ const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
 const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_match_clear_matches;
 
-const _: unsafe extern "C-unwind" fn() =
-    reovim_state::upcalls_l3::reovim_upcall_l3_reset_expand_highlight;
-const _: unsafe extern "C-unwind" fn() =
+const _: extern "C-unwind" fn() = reovim_state::upcalls_l3::reovim_upcall_l3_reset_expand_highlight;
+const _: extern "C-unwind" fn() =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_expand_highlight;
 const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_synblock;
