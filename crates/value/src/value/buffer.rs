@@ -197,8 +197,9 @@ fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
 fn get_buffer_info_windows_live(
     live_buf: LiveBuffer<'_>,
     snapshot: Option<&[(usize, usize, i32)]>,
-) -> Option<DictMut<'static>> {
-    let mut d = DictMut::alloc()?;
+) -> crate::value::owned::OwnedDict {
+    let mut owner = crate::value::owned::OwnedDict::new();
+    let mut d = DictMut::from(&mut *owner);
     let b = live_buf.as_ptr();
     d.add_number(b"bufnr", i64::from(live_buf.number()));
     d.add_string(b"name", &live_buf.read_cstr_bytes(buf::FULL_NAME));
@@ -239,13 +240,11 @@ fn get_buffer_info_windows_live(
             }
         }
     });
-    if retired::native_has_signs(live_buf)
-        && let Some(signs) = retired::native_signs(live_buf)
-    {
-        d.add_list(b"signs", signs);
+    if retired::native_has_signs(live_buf) {
+        d.add_list(b"signs", retired::native_signs(live_buf));
     }
     d.add_number(b"lastused", live_buf.read(buf::LAST_USED));
-    Some(d)
+    owner
 }
 
 pub fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
@@ -275,9 +274,7 @@ pub fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         }
     }
     if let Some(buf) = selected {
-        if let Some(d) = get_buffer_info_windows_live(buf, None) {
-            list.append_dict(d);
-        }
+        list.append_dict(get_buffer_info_windows_live(buf, None));
         return;
     }
     // Snapshot only handles and buffer identities within this non-callback query.
@@ -303,11 +300,9 @@ pub fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         let is_listed = buf.read(buf::LISTED) != 0;
         let is_loaded = buf.is_loaded();
         let is_changed = buf.read(buf::CHANGED) != 0;
-        if filter.matches(is_listed, is_loaded, is_changed)
-            && let Some(d) =
-                get_buffer_info_windows_live(buf, multiple.then_some(snapshot.as_slice()))
-        {
-            list.append_dict(d);
+        if filter.matches(is_listed, is_loaded, is_changed) {
+            let snapshot = multiple.then_some(snapshot.as_slice());
+            list.append_dict(get_buffer_info_windows_live(buf, snapshot));
         }
     }
 }

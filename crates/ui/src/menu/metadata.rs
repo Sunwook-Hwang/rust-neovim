@@ -2,6 +2,7 @@
 use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
 use super::tree::find_menu;
 use crate::allocation::HeapText;
+use crate::value::owned::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
 
@@ -13,33 +14,33 @@ fn first_mode(modes: i32) -> usize {
 }
 
 /// The description of `menu` and its submenus. `None` when it has none of the `modes`.
-fn describe(menu: &Menu, modes: i32) -> Option<&'static mut Dict> {
+fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
     if menu.modes.get() & modes == 0 {
         return None;
     }
-    let dict = Dict::alloc_new(0);
+    let mut dict = OwnedDict::new();
     let displayed = menu.displayed().to_bytes();
-    put_bytes(dict, b"name", displayed);
+    put_bytes(&mut dict, b"name", displayed);
     dict.add_number(b"priority", i64::from(menu.priority));
     dict.add_number(b"hidden", i64::from(super::menu_is_hidden_bytes(displayed)));
     if menu.mnemonic != 0 {
         let mut buffer = [0u8; 7];
         let len = crate::unicode::char2bytes_slice(menu.mnemonic, &mut buffer);
-        put_bytes(dict, b"shortcut", &buffer[..len]);
+        put_bytes(&mut dict, b"shortcut", &buffer[..len]);
     }
     if let Some(accel) = menu.accelerator_bytes() {
-        put_bytes(dict, b"actext", accel);
+        put_bytes(&mut dict, b"actext", accel);
     }
     if menu.modes.get() & 128 != 0
         && let Some(tip) = menu.mapping(7)
     {
-        put_bytes(dict, b"tooltip", &tip.keys);
+        put_bytes(&mut dict, b"tooltip", &tip.keys);
     }
     if !menu.has_children() {
-        let commands = Dict::alloc_new(0);
+        let mut commands = OwnedDict::new();
         for bit in 0..8 {
             if menu.modes.get() & modes & (1 << bit) != 0 {
-                let implementation = Dict::alloc_new(0);
+                let mut implementation = OwnedDict::new();
                 let mapping = menu.mapping(bit);
                 let mapping = mapping.as_ref();
                 let noremap = mapping.map_or(0, |mapping| mapping.noremap);
@@ -61,7 +62,7 @@ fn describe(menu: &Menu, modes: i32) -> Option<&'static mut Dict> {
         }
         dict.add_dict(b"mappings", commands);
     } else {
-        let children = List::alloc_new(-3);
+        let mut children = OwnedList::with_capacity(-3);
         for child in menu.children.menus() {
             if let Some(item) = describe(&child, modes)
                 && !item.is_empty()
@@ -130,11 +131,11 @@ fn put_info(menu: &Menu, modes: i32, dict: &mut Dict) {
             dict.add_bool(b"enabled", menu.enabled.get() & (1 << bit) != 0);
         }
     } else {
-        let list = List::alloc_new(-3);
-        dict.add_list(b"submenus", list);
+        let mut list = OwnedList::with_capacity(-3);
         for child in menu.children.menus() {
             list.append_bytes(child.displayed().to_bytes());
         }
+        dict.add_list(b"submenus", list);
     }
 }
 
@@ -183,14 +184,14 @@ pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
         put_info(&menu, modes, dict);
         return;
     }
-    let list = List::alloc_new(-3);
-    dict.add_list(b"submenus", list);
+    let mut list = OwnedList::with_capacity(-3);
     for top in with_root_menus(Level::menus) {
         let displayed = top.displayed().to_bytes();
         if !super::menu_is_hidden_bytes(displayed) {
             list.append_bytes(displayed);
         }
     }
+    dict.add_list(b"submenus", list);
 }
 
 #[cfg(test)]

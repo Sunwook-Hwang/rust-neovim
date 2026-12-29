@@ -11,7 +11,7 @@ type V = *mut c_void;
 /// What a register holds for `get_reg_contents`: owned text (null when absent) or a list.
 pub enum RegisterContents {
     Text(Option<crate::allocation::HeapText>),
-    List(Option<&'static mut crate::value::List>),
+    List(Option<crate::value::owned::OwnedList>),
 }
 #[allow(clashing_extern_declarations, dead_code)]
 /// Lends a line, and the first column in which an abbreviation can begin, to what it is called with.

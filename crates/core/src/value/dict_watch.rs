@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_watcher_leaves_at_once_or_after_the_callback_that_runs() {
-        let mut dict = Dict::empty();
+        let mut dict = crate::value::owned::OwnedDict::new();
         assert!(!dict.is_watched());
         for name in [&b"a"[..], b"b", b"c", b"b"] {
             dict.add_watcher(name, Callback::None);

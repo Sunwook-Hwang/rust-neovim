@@ -46,9 +46,7 @@ const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {
 }
 
 fn new_editor_scope(kind: i32) -> ManuallyDrop<OwnedDict> {
-    let dict = Box::leak(Box::new(Dict::empty()));
-    dict.start_scope(kind);
-    ManuallyDrop::new(OwnedDict::share(dict))
+    ManuallyDrop::new(Dict::permanent_scope(kind))
 }
 
 thread_local! {

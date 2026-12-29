@@ -998,9 +998,8 @@ fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Opt
     if p.line <= 0 {
         return 1;
     }
-    let Some(mut d) = DictMut::alloc() else {
-        return 0;
-    };
+    let mut owner = crate::value::owned::OwnedDict::new();
+    let mut d = DictMut::from(&mut *owner);
     let complete = d.add_new_list(b"pos", -3, |pos| {
         for n in [
             i64::from(num),
@@ -1012,7 +1011,7 @@ fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Opt
         }
     }) && d.add_text(b"mark", Some(name))
         && fname.is_none_or(|file| d.add_text(b"file", Some(file)));
-    l.append_dict(d);
+    l.append_dict(owner);
     i32::from(complete)
 }
 

@@ -104,7 +104,7 @@ impl FuncExec<'_> {
 /// A function with the arguments and the dictionary that a call of it gets.
 #[repr(C)]
 pub struct Partial {
-    pub refs: Cell<i32>,
+    pub(super) refs: Cell<i32>,
     pub copy_id: Cell<i32>,
     pub function: PartialFunction,
     /// The dictionary was bound when the function was read from it, not by the script.
@@ -116,15 +116,15 @@ pub struct Partial {
 
 impl Partial {
     /// A partial with one reference that binds nothing yet.
-    pub const fn new(function: PartialFunction) -> Self {
-        Self {
-            refs: Cell::new(1),
+    pub fn of(function: PartialFunction) -> owned::OwnedPartial {
+        owned::Owned::make(Self {
+            refs: Cell::new(0),
             copy_id: Cell::new(0),
             function,
             auto: false,
             args: Vec::new(),
             dict: None,
-        }
+        })
     }
 
     /// The name of the function that this calls.
@@ -143,9 +143,8 @@ impl owned::Counted for Partial {
     }
 
     #[inline]
-    fn dispose(&'static mut self) {
-        // SAFETY: every partial is made as a box, and nothing refers to this one any more.
-        drop(unsafe { Box::from_raw(self) });
+    fn dispose(last: owned::Last<Self>) {
+        last.free();
     }
 }
 
@@ -160,13 +159,6 @@ impl Drop for Partial {
     fn drop(&mut self) {
         self.args.iter_mut().for_each(Value::clear);
         self.dict = None;
-    }
-}
-
-impl From<Partial> for Value {
-    /// The value has the one reference to the partial.
-    fn from(partial: Partial) -> Self {
-        Self::new(TypedPayload::Partial(Box::into_raw(Box::new(partial))))
     }
 }
 

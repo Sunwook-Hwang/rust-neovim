@@ -935,7 +935,7 @@ mod tests {
     #[test]
     fn collect_list_strings_filters_non_strings_without_unsafe() {
         use crate::value::NUMBER;
-        let mut list = crate::value::List::default();
+        let mut list = crate::value::owned::OwnedList::new();
         for value in [
             Value::from(c"alpha.rs"),
             Value::from(99),

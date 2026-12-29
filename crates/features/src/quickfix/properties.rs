@@ -1,6 +1,7 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
 use super::{Entry, HeldValue, List, Stack, StackKind, control, input::Source, retired, stacks};
 use crate::safe_facade::{DictRef, TypvalRef};
+use crate::value::owned::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List as Values, window};
 use core::{
     ffi::{CStr, c_void},
@@ -74,7 +75,7 @@ fn entry(ent: &Entry, list: &mut Values) {
     } else {
         0
     };
-    let d = Dict::alloc_new(0);
+    let mut d = OwnedDict::new();
     let complete = d.add_number(b"bufnr", i64::from(buffer))
         && d.add_number(b"lnum", i64::from(ent.line))
         && d.add_number(b"end_lnum", i64::from(ent.end_line))
@@ -147,7 +148,7 @@ fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
         },
         None => None,
     };
-    let list = value::List::alloc_new(-3);
+    let mut list = OwnedList::with_capacity(-3);
     let s = Stack::new_scratch();
     if control::reovim_qf_initialize(
         &s,
@@ -161,7 +162,7 @@ fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
         },
     ) > 0
     {
-        reovim_qf_export_errors(&s, 0, 0, list);
+        reovim_qf_export_errors(&s, 0, 0, &mut list);
     }
     s.clear_lists();
     out.add_list(b"items", list);
@@ -261,7 +262,7 @@ fn write_defaults(
         if ok && (flags & bit) != 0 && (bit != 512 || local) {
             ok = match bit {
                 1 | 16 | 2048 => out.add_bytes(key, b""),
-                2 => out.add_list(key, Values::alloc_new(-3)),
+                2 => out.add_list(key, OwnedList::with_capacity(-3)),
                 8 => out.add_number(key, get_winid() as i64),
                 1024 => out.add_number(key, get_bufnr() as i64),
                 _ => out.add_number(key, 0),
@@ -340,8 +341,8 @@ pub(crate) fn reovim_qf_query_properties(
                 4 => i32::from(out.add_number(b"nr", selected.wrapping_add(1) as i64)),
                 8 => i32::from(out.add_number(b"winid", winid(Some(stack)) as i64)),
                 2 => {
-                    let list = value::List::alloc_new(-3);
-                    reovim_qf_export_errors(stack, selected, eidx, list);
+                    let mut list = OwnedList::with_capacity(-3);
+                    reovim_qf_export_errors(stack, selected, eidx, &mut list);
                     out.add_list(b"items", list);
                     1
                 }

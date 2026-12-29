@@ -1,6 +1,7 @@
 //! Clipboard provider conversion and deferred batch ownership compose Rust register/value kernels.
 use super::register::{self, YankRegister};
 use crate::value::expression::evaluator::provider;
+use crate::value::owned::OwnedList;
 use crate::{
     allocation::{self},
     decoration::ApiString,
@@ -47,14 +48,9 @@ fn clipboard_message(kind: ClipboardMessage) {
     }
 }
 
-fn clipboard_provider(setting: bool, args: &mut List) -> Value {
+fn clipboard_provider(setting: bool, args: &OwnedList) -> Value {
     let method = if setting { c"set" } else { c"get" };
-    provider::provider_call(
-        c"clipboard",
-        Some(method),
-        Some(&crate::value::owned::OwnedList::share(args)),
-        setting,
-    )
+    provider::provider_call(c"clipboard", Some(method), Some(args), setting)
 }
 
 #[allow(non_upper_case_globals)]
@@ -136,9 +132,9 @@ pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> 
 /// The answer of the provider for `name`. An empty register, whose type is `motion` unless the
 /// answer had one, and false when it is not valid.
 fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
-    let args = value::List::alloc_new(1);
+    let mut args = OwnedList::with_capacity(1);
     args.append_bytes(&[name]);
-    let mut result = clipboard_provider(false, args);
+    let mut result = clipboard_provider(false, &args);
     let mut show_error = true;
     let asked = motion;
     let register = 'convert: {
@@ -173,7 +169,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
         }
         // A list only this call holds (not the provider's cache) gives its
         // strings to the register instead of being copied line by line.
-        let held_alone = result.as_list().is_some_and(|list| list.refs.get() == 1);
+        let held_alone = result.as_list().is_some_and(|list| list.references() == 1);
         let lines = if pair.is_some() {
             let first = result.as_list_mut().and_then(|list| list.items.get_mut(0));
             first.and_then(Value::as_list_mut)
@@ -182,7 +178,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
         };
         let mut texts = Vec::new();
         if let Some(lines) = lines {
-            let owned = held_alone && lines.refs.get() == 1;
+            let owned = held_alone && lines.references() == 1;
             texts.reserve_exact(lines.items.len());
             for index in 0..lines.items.len() {
                 let Some(line) = lines.items.get_mut(index) else {
@@ -224,15 +220,15 @@ pub(crate) fn clipboard_set(mut name: i32, register: &YankRegister) {
         MOTION_BLOCK => b"b",
         _ => std::process::abort(),
     };
-    let lines = register::controller::list_of_lines(register);
+    let mut lines = register::controller::list_of_lines(register);
     if register.motion != MOTION_CHAR {
         lines.append_owned_text(None);
     }
-    let args = List::alloc_new(3);
+    let mut args = OwnedList::with_capacity(3);
     args.append_list(lines);
     args.append_bytes(kind);
     args.append_bytes(&[name as u8]);
-    clipboard_provider(true, args);
+    clipboard_provider(true, &args);
 }
 
 /// Nested batches defer provider writes until the outermost batch ends.

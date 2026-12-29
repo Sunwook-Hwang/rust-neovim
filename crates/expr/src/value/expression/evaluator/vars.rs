@@ -709,7 +709,7 @@ pub(super) fn init() {
     let echo_space = reovim_base::editor_globals::sc_col().wrapping_sub(1);
     set_vim_number(indices[11], i64::from(echo_space));
     // `v:lua` is a partial with an empty name.
-    let lua = Partial::new(PartialFunction::Named(FunctionName::new(c"")));
+    let lua = Partial::of(PartialFunction::Named(FunctionName::new(c"")));
     with_vim_value_mut(VV_LUA_INDEX, |value| *value = lua.into());
     parser::reovim_set_reg_var(0);
     init_start_reason(indices[6]);

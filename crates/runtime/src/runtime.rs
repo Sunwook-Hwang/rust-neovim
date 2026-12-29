@@ -104,12 +104,16 @@ fn reovim_stacktrace_push_item(
 /// The running scripts and functions.
 pub(crate) fn stacktrace() -> value::owned::OwnedList {
     let entries = execution_stack::frames();
-    let list = List::alloc_new(entries.len() as isize);
+    let mut list = value::owned::OwnedList::with_capacity(entries.len() as isize);
     for entry in &entries {
         match entry.kind {
-            Kind::Script => {
-                reovim_stacktrace_push_item(list, None, None, entry.line(), entry.name.as_deref())
-            }
+            Kind::Script => reovim_stacktrace_push_item(
+                &mut list,
+                None,
+                None,
+                entry.line(),
+                entry.name.as_deref(),
+            ),
             Kind::Function | Kind::Autocmd => {
                 let ctx = entry.definition();
                 let path = if ctx.id > 0 {
@@ -123,7 +127,7 @@ pub(crate) fn stacktrace() -> value::owned::OwnedList {
                     None => entry.name.as_deref(),
                 };
                 reovim_stacktrace_push_item(
-                    list,
+                    &mut list,
                     function,
                     event,
                     entry.line() + ctx.line,
@@ -133,7 +137,7 @@ pub(crate) fn stacktrace() -> value::owned::OwnedList {
             _ => {}
         }
     }
-    value::owned::OwnedList::share(list)
+    list
 }
 
 pub fn reovim_f_getstacktrace(result: &mut Value) {

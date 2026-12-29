@@ -52,8 +52,8 @@ pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
     }
 }
 
-fn reovim_get_script_local_funcs(id: i32) -> &'static mut List {
-    let list = List::alloc_new(functions::count() as isize);
+fn reovim_get_script_local_funcs(id: i32) -> value::owned::OwnedList {
+    let mut list = value::owned::OwnedList::with_capacity(functions::count() as isize);
     for function in functions::all().filter(|function| function.script.id == id) {
         list.append_text(Some(function.display_name()));
     }
@@ -103,7 +103,7 @@ pub(super) fn reovim_f_getscriptinfo(args: &[Value], ret: &mut Value) {
         if filter && !matches.is_match(path) {
             continue;
         }
-        let d = Dict::alloc_new(0);
+        let mut d = value::owned::OwnedDict::new();
         d.add_text(b"name", Some(path));
         d.add_number(b"sid", n.into());
         d.add_number(b"version", 1);
@@ -116,6 +116,6 @@ pub(super) fn reovim_f_getscriptinfo(args: &[Value], ret: &mut Value) {
             }
             d.add_list(b"functions", reovim_get_script_local_funcs(n));
         }
-        list.append_dict(d.into());
+        list.append_dict(d);
     }
 }

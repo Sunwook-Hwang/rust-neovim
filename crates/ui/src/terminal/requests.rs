@@ -272,16 +272,15 @@ fn set_clipboard(mask: i32, text: &[u8]) {
     } else {
         b'+'
     };
-    let lines = crate::value::List::alloc_new(-3);
+    let mut lines = crate::value::owned::OwnedList::with_capacity(-3);
     let bytes = text.split(|&b| b == 0).next().unwrap_or(&[]);
     for line in bytes.split(|&b| b == b'\n') {
         lines.append_bytes(line);
     }
-    let args = crate::value::List::alloc_new(3);
+    let mut args = crate::value::owned::OwnedList::with_capacity(3);
     args.append_list(lines);
     args.append_bytes(b"v");
     args.append_bytes(&[reg]);
-    let args = crate::value::owned::OwnedList::share(args);
     provider::provider_call(c"clipboard", Some(c"set"), Some(&args), true);
 }
 pub(super) fn reovim_term_selection_set(

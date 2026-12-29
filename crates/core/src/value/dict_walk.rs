@@ -287,12 +287,7 @@ pub fn extend_dict(to: &Value, from: &Value, action: ExtendAction) {
     let (Some(target), Some(source)) = (to.as_dict(), from.as_dict()) else {
         return;
     };
-    let freed_by_maker = target.refs.get() == 0;
-    let mut target = OwnedDict::share(target);
-    extend(&mut target, source, from, action);
-    if freed_by_maker {
-        target.uncount();
-    }
+    extend(&mut OwnedDict::share(target), source, from, action);
 }
 
 fn extend(target: &mut OwnedDict, source: &Dict, from: &Value, action: ExtendAction) {
@@ -348,8 +343,6 @@ pub struct DictWalk {
     left: usize,
     /// The address of the item that the walk stands on, to know the item again.
     item: usize,
-    /// The dictionary had no counted reference when the walk began: whoever made it frees it.
-    freed_by_maker: bool,
     /// The lock to give back at the end.
     lock: i32,
     /// The change counter of the table when the walk began.
@@ -361,14 +354,12 @@ impl DictWalk {
     #[inline]
     pub fn new(dict: &Value) -> Option<Self> {
         let dict = dict.as_dict().filter(|dict| !dict.is_empty())?;
-        let freed_by_maker = dict.refs.get() == 0;
         let mut dict = OwnedDict::share(dict);
         dict.table.lock();
         Some(Self {
             at: usize::MAX,
             left: dict.len(),
             item: 0,
-            freed_by_maker,
             lock: dict.lock,
             changed: dict.table.changes(),
             dict: Some(dict),
@@ -475,8 +466,5 @@ impl Drop for DictWalk {
             dict.table.unlock();
         }
         dict.lock = self.lock;
-        if self.freed_by_maker {
-            dict.uncount();
-        }
     }
 }

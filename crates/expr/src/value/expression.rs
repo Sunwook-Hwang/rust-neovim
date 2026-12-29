@@ -475,7 +475,7 @@ fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
 }
 /// The lines of `bytes`; `keep` also keeps the empty line after the last line feed.
 pub fn bytes_to_lines(bytes: &[u8], keep: bool) -> OwnedList {
-    let mut lines = OwnedList::share(List::alloc_new(-1));
+    let mut lines = OwnedList::with_capacity(-1);
     encode::append_lines(&mut lines, &bytes[..trim_trailing_newline_len(bytes, keep)]);
     lines
 }

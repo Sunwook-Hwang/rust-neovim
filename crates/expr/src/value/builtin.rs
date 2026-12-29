@@ -320,9 +320,8 @@ fn append_mark_dict(
     position: mbyte::Position,
     jump: Option<(i32, Option<&CStr>)>,
 ) {
-    let Some(mut dict) = DictMut::alloc() else {
-        return;
-    };
+    let mut owner = crate::value::owned::OwnedDict::new();
+    let mut dict = DictMut::from(&mut *owner);
     dict.add_number(b"lnum", position.line as i64);
     dict.add_number(b"col", position.col as i64);
     dict.add_number(b"coladd", position.extra as i64);
@@ -332,7 +331,7 @@ fn append_mark_dict(
             safe_tv::dict_add_cstr(&mut dict, b"filename", filename);
         }
     }
-    list.append_dict(dict);
+    list.append_dict(owner);
 }
 
 pub fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {

@@ -1,16 +1,15 @@
 //! A Blob, the bytes that a script value refers to, and what the builtins do with one.
 use super::arg_check::ArgType;
-use super::owned::{Container, Counted, OwnedBlob};
+use super::owned::{Container, Counted, Last, OwnedBlob};
 use super::{BLOB, EvalArgs, TypedPayload, Value, ValueMut, refusal};
 use crate::message::{FormatArg, emsg_cstr, semsg_fmt};
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::ptr;
 
-#[derive(Default)]
 pub struct Blob {
     pub bytes: Vec<u8>,
-    pub refs: Cell<i32>,
+    pub(super) refs: Cell<i32>,
     pub lock: i32,
 }
 
@@ -26,10 +25,9 @@ impl Blob {
         self.bytes.is_empty()
     }
 
-    /// Makes an empty Blob that nothing refers to yet.
-    #[inline]
-    fn alloc_new() -> &'static mut Self {
-        Box::leak(Box::default())
+    fn make(bytes: Vec<u8>) -> OwnedBlob {
+        let (refs, lock) = (Cell::new(0), 0);
+        OwnedBlob::make(Self { bytes, refs, lock })
     }
 
     /// Sets the byte at `at`, or adds it when `at` is the end.
@@ -48,9 +46,8 @@ impl Counted for Blob {
         &self.refs
     }
 
-    fn dispose(&'static mut self) {
-        // SAFETY: every Blob comes from the `Box` of `alloc_new`, and nothing refers to it any more.
-        drop(unsafe { Box::from_raw(self) });
+    fn dispose(last: Last<Self>) {
+        last.free();
     }
 }
 
@@ -89,15 +86,14 @@ impl Value {
     /// Makes this value refer to a new, empty Blob. The lock of the value stays.
     #[inline]
     pub fn alloc_blob(&mut self) -> &mut Blob {
-        let blob = Blob::alloc_new();
-        self.put(OwnedBlob::share(blob).into());
-        blob
+        self.put(Blob::make(Vec::new()).into());
+        self.as_blob_mut().expect("it is a Blob")
     }
 
     /// Makes this value refer to a new Blob with `bytes`. The lock of the value stays.
     #[inline]
     pub fn set_blob_bytes(&mut self, bytes: Vec<u8>) {
-        self.alloc_blob().bytes = bytes;
+        self.put(Blob::make(bytes).into());
     }
 
     /// Replaces the Blob by its byte at `at`. `false` with an error when there is none.

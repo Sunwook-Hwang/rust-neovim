@@ -121,7 +121,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l2_buf_has_signs(buffer: LiveBuffer<'_>) -> bool;
     pub safe fn reovim_upcall_l2_get_buffer_signs(
         buffer: LiveBuffer<'_>,
-    ) -> Option<crate::value::ListMut<'static>>;
+    ) -> crate::value::owned::OwnedList;
     /// Sets what the argument of `:sign` completes to.
     pub safe fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
         xp: &reovim_base::expand::Expand,

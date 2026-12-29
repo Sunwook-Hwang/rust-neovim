@@ -4663,7 +4663,7 @@ fn may_trigger_win_scrolled_resized() {
     if !resize && !scroll {
         return;
     }
-    let mut windows = resize.then(|| crate::value::List::alloc_new(count as isize));
+    let mut windows = resize.then(|| crate::value::owned::OwnedList::with_capacity(count as isize));
     if let Some(windows) = windows.as_deref_mut() {
         check_window_scroll_resize(None, None, None, Some(windows.into()), None);
     }

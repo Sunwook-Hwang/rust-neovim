@@ -1,13 +1,13 @@
 //! The chain of all lists and the chain of all dictionaries. A container is on its chain from the
 //! moment it is made until it is freed, so the garbage collector finds the ones that only refer to
 //! each other.
-use super::owned::Container;
+use super::owned::{Container, Last, Owned};
 use super::{Dict, List};
 use crate::value::typval_retired::clear_lua;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use core::mem::ManuallyDrop;
-use core::ptr::{self, NonNull};
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::thread::LocalKey;
 
@@ -40,11 +40,8 @@ impl<T> Links<T> {
 
 /// A container that is on a chain.
 pub trait Chained: Container {
-    /// Makes an empty container that nothing refers to yet.
-    fn unreferenced() -> &'static mut Self;
-    /// Whether these containers are on the C heap. mimalloc gives an empty page back to the system at
-    /// once, so thousands of big containers that come and go would fault their pages in each time.
-    const ON_C_HEAP: bool;
+    /// An empty container, for [`add`].
+    fn empty() -> Self;
     /// Releases what is in the container, which stays, empty.
     fn release_items(&mut self);
     /// The Lua table that stands for this container.
@@ -90,31 +87,23 @@ impl<T> SlotChain<T> {
     }
 }
 
-/// Allocates `container` and registers it in its thread-local GC slot chain.
+/// Allocates `container` and registers it in its thread-local GC slot chain. This is the only reference
+/// to it.
 #[inline]
-pub(super) fn add<T: Chained>(container: T) -> &'static mut T {
-    let container = if T::ON_C_HEAP {
-        let place = crate::allocation::xmalloc(size_of::<T>()).cast::<T>();
-        // SAFETY: the memory is new and big enough, and aligned for any type of C.
-        unsafe {
-            place.write(container);
-            &mut *place
-        }
-    } else {
-        Box::leak(Box::new(container))
-    };
+pub(super) fn add<T: Chained>(container: T) -> Owned<T> {
+    let container = super::owned::place(container);
     let ptr = NonNull::from(&*container);
     let slot = T::chain()
         .try_with(|chain| chain.borrow_mut().insert(ptr))
         .unwrap_or(usize::MAX);
     container.links().slot = slot;
-    container
+    Owned::share(container)
 }
 
 /// Visits every live container currently registered in `chain` from the last slot down, dropping
 /// the `RefCell` borrow before invoking `f`. Iterating downward means `swap_remove(idx)` inside
 /// `f` only swaps in an already-visited tail element, so every live container is visited once.
-fn for_each<T: Chained>(chain: &'static LocalKey<Registry<T>>, mut f: impl FnMut(&'static mut T)) {
+fn for_each<T: Chained>(chain: &'static LocalKey<Registry<T>>, mut f: impl FnMut(Last<T>)) {
     let mut idx = chain.try_with(|c| c.borrow().slots.len()).unwrap_or(0);
     while idx > 0 {
         idx -= 1;
@@ -124,15 +113,15 @@ fn for_each<T: Chained>(chain: &'static LocalKey<Registry<T>>, mut f: impl FnMut
             .flatten();
         if let Some(mut ptr) = ptr {
             // SAFETY: every slot in `SlotChain` points to a live container on this thread, and no
-            // `RefCell` borrow is held while `f` runs.
-            f(unsafe { ptr.as_mut() });
+            // `RefCell` borrow is held while `f` runs, which only frees what nothing can reach.
+            f(unsafe { Last::new(ptr.as_mut()) });
         }
     }
 }
 
 /// Takes an empty container from its chain and frees it. Only containers that go too may still have
 /// its address.
-fn free<T: Chained>(container: &'static mut T) {
+fn free<T: Chained>(mut container: Last<T>) {
     let slot = core::mem::replace(&mut container.links().slot, usize::MAX);
     let moved = T::chain()
         .try_with(|chain| chain.try_borrow_mut().ok().and_then(|mut c| c.remove(slot)))
@@ -144,20 +133,12 @@ fn free<T: Chained>(container: &'static mut T) {
         unsafe { moved.as_mut() }.links().slot = slot;
     }
     clear_lua(container.lua_ref());
-    // SAFETY: every container is made by `add`, which put it where it is now taken from.
-    unsafe {
-        if T::ON_C_HEAP {
-            ptr::drop_in_place(container);
-            crate::allocation::xfree(ptr::from_mut(container).cast());
-        } else {
-            drop(Box::from_raw(container));
-        }
-    }
+    container.free();
 }
 
 /// Empties and frees a container that nothing refers to, unless the collector will do that.
 #[inline]
-pub(super) fn release<T: Chained>(container: &'static mut T) {
+pub(super) fn release<T: Chained>(mut container: Last<T>) {
     if !COLLECTING.load(Ordering::Relaxed) {
         container.release_items();
         free(container);
@@ -171,25 +152,25 @@ pub fn free_unreachable(is_unreachable: impl Fn(i32) -> bool) -> bool {
     let list_is_gone = |list: &List| is_unreachable(list.copy_id.get()) && !list.items.is_watched();
     let mut any = false;
     COLLECTING.store(true, Ordering::Relaxed);
-    for_each(&DICTS, |dict| {
-        if dict_is_gone(dict) {
+    for_each(&DICTS, |mut dict| {
+        if dict_is_gone(&dict) {
             dict.release_items();
             any = true;
         }
     });
-    for_each(&LISTS, |list| {
-        if list_is_gone(list) {
+    for_each(&LISTS, |mut list| {
+        if list_is_gone(&list) {
             list.release_items();
             any = true;
         }
     });
     for_each(&DICTS, |dict| {
-        if dict_is_gone(dict) {
+        if dict_is_gone(&dict) {
             free(dict);
         }
     });
     for_each(&LISTS, |list| {
-        if list_is_gone(list) {
+        if list_is_gone(&list) {
             free(list);
         }
     });

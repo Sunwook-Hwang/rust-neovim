@@ -426,8 +426,9 @@ fn get_win_info_live(
     wp: reovim_base::typed_refs::LiveWindow<'_>,
     tab: i16,
     win: i16,
-) -> Option<DictMut<'static>> {
-    let mut d = DictMut::alloc()?;
+) -> Option<OwnedDict> {
+    let mut owner = OwnedDict::new();
+    let mut d = DictMut::from(&mut *owner);
     host::validate_botline_win_live(wp);
     let textoff = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp);
     d.add_number(b"tabnr", i64::from(tab));
@@ -460,12 +461,13 @@ fn get_win_info_live(
         i64::from(quick && wp.read(reovim_base::typed_refs::win::LLIST_REF) != 0),
     );
     d.add_vars(b"variables", wp);
-    Some(d)
+    Some(owner)
 }
 
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.
-fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<DictMut<'static>> {
-    let mut d = DictMut::alloc()?;
+fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<OwnedDict> {
+    let mut owner = OwnedDict::new();
+    let mut d = DictMut::from(&mut *owner);
     d.add_number(b"tabnr", i64::from(index));
     d.add_new_list(b"windows", -2, |list| {
         reovim_base::tabpage_store::visit_windows_of(tp, |win| {
@@ -473,7 +475,7 @@ fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<DictMut<'static>> 
         });
     });
     d.add_vars(b"variables", tp);
-    Some(d)
+    Some(owner)
 }
 
 pub fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {

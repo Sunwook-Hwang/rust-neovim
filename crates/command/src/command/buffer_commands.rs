@@ -518,12 +518,12 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
     if !matches!(op, ScriptHostOp::Execute) && e.skip != 0 {
         return;
     }
-    let method = match op {
+    let (method, args) = match op {
         ScriptHostOp::Execute => {
             let Some(script) = crate::completion::reovim_script_get(e) else {
                 return;
             };
-            let args = crate::value::List::alloc_new(3);
+            let mut args = crate::value::owned::OwnedList::with_capacity(3);
             args.append_bytes(&script);
             args.append_number(i64::from(e.line1));
             args.append_number(i64::from(e.line2));
@@ -532,22 +532,20 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
         ScriptHostOp::File => {
             let mut path = [0u8; 4096];
             crate::paths::native::write_full_name(e.arg_cstr(), &mut path[..id(15) as usize]);
-            let args = crate::value::List::alloc_new(3);
+            let mut args = crate::value::owned::OwnedList::with_capacity(3);
             args.append_text(CStr::from_bytes_until_nul(&path).ok());
             args.append_number(i64::from(e.line1));
             args.append_number(i64::from(e.line2));
             (c"execute_file", args)
         }
         ScriptHostOp::Range => {
-            let args = crate::value::List::alloc_new(3);
+            let mut args = crate::value::owned::OwnedList::with_capacity(3);
             args.append_number(i64::from(e.line1));
             args.append_number(i64::from(e.line2));
             args.append_text(e.has_argument().then(|| e.arg_cstr()));
             (c"do_range", args)
         }
     };
-    let args = crate::value::owned::OwnedList::share(method.1);
-    let method = method.0;
     crate::value::expression::evaluator::provider::provider_call(
         name,
         Some(method),

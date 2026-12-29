@@ -442,7 +442,7 @@ pub(super) fn set_location_list(tag: &CStr, matches: &TagMatches) {
         let full = super::files::full_filename(&entry, found.tags_file);
         let full = full.to_bytes();
         let command = entry.command().unwrap_or_else(|| entry.command_and_rest());
-        let d = value::Dict::alloc_new(0);
+        let mut d = value::owned::OwnedDict::new();
         d.add_bytes(b"text", &entry.name()[..entry.name().len().min(128)]);
         d.add_bytes(
             b"filename",

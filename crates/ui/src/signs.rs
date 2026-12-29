@@ -573,9 +573,10 @@ fn highlight_name(id: i32) -> Vec<u8> {
         .to_vec()
 }
 
-pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::DictMut<'static> {
+pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::owned::OwnedDict {
     let sp = &sign.def;
-    let mut dict = value::DictMut::alloc().expect("sign info dict alloc");
+    let mut owner = value::owned::OwnedDict::new();
+    let mut dict = value::DictMut::from(&mut *owner);
     if sp.priority > 0 {
         dict.add_number(b"priority", i64::from(sp.priority));
     }
@@ -598,7 +599,7 @@ pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::DictMut<'static> 
             dict.add_string(key, &highlight_name(id));
         }
     }
-    dict
+    owner
 }
 
 pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) -> i32 {
@@ -971,8 +972,9 @@ pub(crate) fn sign_unplace(
     result
 }
 
-fn sign_get_placed_info_dict_mut<'a>(mark: crate::marktree::Key) -> value::DictMut<'a> {
-    let mut dict = value::DictMut::alloc().expect("sign placed info dict alloc");
+fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> value::owned::OwnedDict {
+    let mut owner = value::owned::OwnedDict::new();
+    let mut dict = value::DictMut::from(&mut *owner);
     dict.add_number(b"id", mark.id as i32 as i64);
     dict.add_number(b"lnum", (mark.pos.row + 1) as i64);
     let sign = placed_sign(mark);
@@ -980,7 +982,7 @@ fn sign_get_placed_info_dict_mut<'a>(mark: crate::marktree::Key) -> value::DictM
     dict.add_string(b"name", sign_display_name(&sign).unwrap_or_default());
     let group = crate::api::extmark::namespace_name(mark.namespace as i32);
     dict.add_string(b"group", group.as_deref().unwrap_or_default());
-    dict
+    owner
 }
 
 const SIGN_META_FILTER: crate::marktree::KindFilter =
@@ -1035,12 +1037,12 @@ fn buffer_sign_marks(buffer: BufferRef, line: i32, id: i32, ns: i64) -> Vec<crat
     marks
 }
 
-pub(crate) fn get_buffer_signs(buffer: BufferRef) -> Option<value::ListMut<'static>> {
-    let mut list = value::ListMut::alloc(-3)?;
+pub(crate) fn get_buffer_signs(buffer: BufferRef) -> value::owned::OwnedList {
+    let mut list = value::owned::OwnedList::with_capacity(-3);
     for mark in buffer_sign_marks(buffer, 0, 0, u32::MAX as i64) {
-        list.append_dict(sign_get_placed_info_dict_mut(mark));
+        list.append_dict(sign_get_placed_info_dict(mark));
     }
-    Some(list)
+    list
 }
 
 /// # Safety
@@ -1053,7 +1055,8 @@ pub(crate) fn sign_get_placed_in_buf(
 ) {
     let ns = group_get_ns(group);
     let nr = buffer.live().map_or(0, LiveBuffer::number);
-    let mut dict = value::DictMut::alloc().expect("sign placed buf dict alloc");
+    let mut owner = value::owned::OwnedDict::new();
+    let mut dict = value::DictMut::from(&mut *owner);
     dict.add_number(b"bufnr", i64::from(nr));
     let mut signs = Vec::new();
     if buf_has_signs(buffer) && ns >= 0 {
@@ -1062,10 +1065,10 @@ pub(crate) fn sign_get_placed_in_buf(
     }
     dict.add_new_list(b"signs", -3, |list| {
         for &mark in &signs {
-            list.append_dict(sign_get_placed_info_dict_mut(mark));
+            list.append_dict(sign_get_placed_info_dict(mark));
         }
     });
-    out.append_dict(dict);
+    out.append_dict(owner);
 }
 
 pub(crate) fn sign_get_placed(

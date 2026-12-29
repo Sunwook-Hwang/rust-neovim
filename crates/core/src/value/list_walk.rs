@@ -11,8 +11,6 @@ pub struct ListWalk {
     /// The reference that is counted for this walk; there until the walk is dropped.
     list: Option<OwnedList>,
     watch: Watch,
-    /// The list had no counted reference when the walk began: whoever made it frees it.
-    freed_by_maker: bool,
 }
 
 impl ListWalk {
@@ -27,10 +25,8 @@ impl ListWalk {
     #[inline]
     pub fn starting_at(list: &Value, at: usize) -> Option<Self> {
         let list = list.as_list().filter(|list| at < list.items.len())?;
-        let freed_by_maker = list.refs.get() == 0;
         let mut list = OwnedList::share(list);
         Some(Self {
-            freed_by_maker,
             watch: list.items.watch_from(at),
             list: Some(list),
         })
@@ -123,9 +119,6 @@ impl Drop for ListWalk {
             return;
         };
         list.items.unwatch(&self.watch);
-        if self.freed_by_maker {
-            list.uncount();
-        }
     }
 }
 
@@ -139,14 +132,14 @@ mod tests {
     }
 
     /// A list that this test holds one reference to.
-    fn list_of(numbers: &[i64]) -> (&'static mut List, Value) {
-        let list = List::alloc_new(0);
+    fn list_of(numbers: &[i64]) -> (OwnedList, Value) {
+        let mut list = OwnedList::new();
         // Copy IDs are 0 in this test binary, and a list with the current ID counts as visited.
         list.copy_id.set(-1);
         for &n in numbers {
             list.append_number(n);
         }
-        let value = OwnedList::share(list).into();
+        let value = list.clone().into();
         (list, value)
     }
 
@@ -156,9 +149,9 @@ mod tests {
 
     #[test]
     fn a_walk_stays_on_its_value() {
-        let (list, value) = list_of(&[1, 2, 3]);
+        let (mut list, value) = list_of(&[1, 2, 3]);
         let mut walk = ListWalk::new(&value).expect("a list");
-        assert_eq!(list.refs.get(), 2);
+        assert_eq!(list.references(), 3);
         assert_eq!(walk.step(Value::as_number), Some(Some(1)));
         list.items.insert(0, number(0));
         assert_eq!(walk.position(), Some(1));
@@ -171,12 +164,12 @@ mod tests {
         assert_eq!(walk.step(Value::as_number), None);
         drop(walk);
         assert!(!list.items.is_watched());
-        assert_eq!(list.refs.get(), 1);
+        assert_eq!(list.references(), 2);
     }
 
     #[test]
     fn a_walk_can_go_to_added_values() {
-        let (list, value) = list_of(&[1]);
+        let (mut list, value) = list_of(&[1]);
         let mut walk = ListWalk::new(&value).expect("a list");
         assert_eq!(walk.step_to_new(Value::as_number), Some(Some(1)));
         list.append_number(2);
@@ -186,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_walk_takes_and_replaces_values() {
-        let (list, value) = list_of(&[1, 2, 3, 4]);
+        let (mut list, value) = list_of(&[1, 2, 3, 4]);
         let mut walk = ListWalk::new(&value).expect("a list");
         while let Some(n) = walk.step_to_new(Value::as_number) {
             if n == Some(3) {
@@ -202,18 +195,7 @@ mod tests {
             }
         }
         drop(walk);
-        assert_eq!(numbers(list), [Some(30), Some(5)]);
-    }
-
-    #[test]
-    fn a_walk_does_not_free_a_list_that_its_maker_frees() {
-        let (list, value) = list_of(&[1, 2]);
-        list.refs.set(0);
-        let mut walk = ListWalk::new(&value).expect("a list");
-        assert_eq!(walk.step(Value::as_number), Some(Some(1)));
-        drop(walk);
-        assert_eq!(list.refs.get(), 0);
-        assert_eq!(numbers(list), [Some(1), Some(2)]);
+        assert_eq!(numbers(&list), [Some(30), Some(5)]);
     }
 
     #[test]
@@ -225,13 +207,13 @@ mod tests {
 
     #[test]
     fn a_walk_without_a_value_is_none() {
-        let (list, value) = list_of(&[]);
+        let (mut list, value) = list_of(&[]);
         assert!(ListWalk::new(&value).is_none());
-        assert_eq!(list.refs.get(), 1);
+        assert_eq!(list.references(), 2);
         list.append_number(1);
         assert!(ListWalk::starting_at(&value, 1).is_none());
         assert!(ListWalk::standing_on(&value, 1).is_none());
-        assert_eq!(list.refs.get(), 1);
+        assert_eq!(list.references(), 2);
         assert!(!list.items.is_watched());
     }
 }

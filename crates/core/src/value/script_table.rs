@@ -57,12 +57,10 @@ thread_local! {
 /// Adds a script and gives its ID, the next one.
 pub fn add(name: Option<&CStr>, lua: bool) -> i32 {
     // The scope counts as shared for good, so it is never freed.
-    let variables = Box::leak(Box::new(Dict::empty()));
-    variables.start_scope(1);
     let script = Script {
         name: name.map(Rc::from),
         lua,
-        variables: OwnedDict::share(variables),
+        variables: Dict::permanent_scope(1),
         profile: RefCell::default(),
     };
     SCRIPTS.with(|scripts| {

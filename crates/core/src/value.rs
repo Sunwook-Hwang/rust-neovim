@@ -265,6 +265,24 @@ impl Value {
         (self.tag, self.data) = (value.tag, value.data);
     }
 
+    /// Gives back the reference to a List, Dictionary or Blob that others refer to as well. False, with
+    /// nothing done, for anything else.
+    #[inline]
+    pub fn leave_shared(&mut self) -> bool {
+        let count = match self.view() {
+            ValueView::List(Some(list)) => &list.refs,
+            ValueView::Dict(Some(dict)) => &dict.refs,
+            ValueView::Blob(Some(blob)) => &blob.refs,
+            _ => return false,
+        };
+        let shared = count.get() > 1;
+        if shared {
+            count.update(|refs| refs - 1);
+            self.forget_payload();
+        }
+        shared
+    }
+
     /// Leaves an empty value of the same kind behind, for a payload that has a new owner or is gone.
     #[inline]
     pub const fn forget_payload(&mut self) {
@@ -546,17 +564,15 @@ impl Value {
     /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
     #[inline]
     pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
-        let l = List::alloc_new(len);
-        *self = OwnedList::share(l).into();
-        Some(ListMut(l))
+        *self = OwnedList::with_capacity(len).into();
+        self.as_list_mut().map(ListMut)
     }
 
     /// Allocates a Vimscript `Dict` into this `Value` slot and returns a mutable handle.
     #[inline]
     pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
-        let d = Dict::alloc_new(0);
-        self.put(OwnedDict::share(d).into());
-        Some(DictMut(d))
+        self.put(OwnedDict::new().into());
+        self.as_dict_mut().map(DictMut)
     }
 
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk` semantics.
@@ -1021,12 +1037,6 @@ impl<'a> ListMut<'a> {
         Self(list)
     }
 
-    /// Allocates a new empty list with capacity hint `len` (`tv_list_alloc`).
-    #[inline]
-    pub fn alloc(len: isize) -> Option<ListMut<'static>> {
-        Some(ListMut(List::alloc_new(len)))
-    }
-
     /// Returns the raw `*mut List` pointer for interop.
     #[inline]
     pub fn as_ptr(&mut self) -> *mut List {
@@ -1043,12 +1053,6 @@ impl<'a> ListMut<'a> {
     #[inline]
     pub fn append_new_list(&mut self, len: isize) -> Option<ListMut<'_>> {
         Some(ListMut(self.0.append_new_list(len)))
-    }
-
-    /// Appends an existing dictionary to the list (incrementing its refcount).
-    #[inline]
-    pub fn append_dict(&mut self, dict: DictMut<'_>) {
-        self.0.append_dict(dict.0);
     }
 }
 
@@ -1137,13 +1141,6 @@ impl<'a> DictRef<'a> {
 pub struct DictMut<'a>(&'a mut Dict);
 
 impl<'a> DictMut<'a> {
-    /// Allocates a new empty Vimscript dictionary (`refs == 0`) on the editor main thread.
-    /// Intended for dicts immediately attached to a parent list/dict (which increments `refs`).
-    #[inline]
-    pub fn alloc() -> Option<DictMut<'static>> {
-        Some(DictMut(Dict::alloc_new(0)))
-    }
-
     /// Returns the raw `*mut Dict` pointer for interop.
     #[inline]
     pub fn as_ptr(&mut self) -> *mut Dict {
@@ -1160,12 +1157,6 @@ impl<'a> DictMut<'a> {
     #[inline(always)]
     pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> bool {
         self.0.add_owned_text(key, Some(HeapText::copy_of(value)))
-    }
-
-    /// Adds a list entry (`key -> list`) to the dictionary.
-    #[inline(always)]
-    pub fn add_list(&mut self, key: &[u8], list: ListMut<'_>) -> bool {
-        self.0.add_list(key, list.0)
     }
 
     /// Whether the dictionary has an item under `key`.
@@ -1197,9 +1188,9 @@ impl<'a> DictMut<'a> {
         len: isize,
         fill: impl FnOnce(&mut ListMut<'_>),
     ) -> bool {
-        let mut list = ListMut(List::alloc_new(len));
-        fill(&mut list);
-        self.add_list(key, list)
+        let mut list = OwnedList::with_capacity(len);
+        fill(&mut ListMut(&mut list));
+        self.0.add_list(key, list)
     }
 }
 
@@ -1282,48 +1273,31 @@ pub struct List {
     pub items: ListItems,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
-    pub links: chain::Links<List>,
-    pub refs: Cell<i32>,
+    links: chain::Links<List>,
+    refs: Cell<i32>,
     pub copy_id: Cell<i32>,
     pub lock: i32,
     pub lua_ref: i32,
 }
-impl Default for List {
-    fn default() -> Self {
-        Self {
-            items: ListItems::default(),
-            copy_at: Cell::new(0),
-            links: chain::Links::NONE,
-            refs: Cell::new(0),
-            copy_id: Cell::new(0),
-            lock: 0,
-            lua_ref: 0,
-        }
-    }
-}
 pub struct Dict {
     pub lock: i32,
     pub scope: i32,
-    pub refs: Cell<i32>,
+    refs: Cell<i32>,
     pub copy_id: Cell<i32>,
     pub table: Table<OwnedItem>,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
     /// The variable that a scope is itself, as `g:`, once someone asked for it.
     itself: Option<OwnedItem>,
-    pub links: chain::Links<Dict>,
+    links: chain::Links<Dict>,
     watchers: Option<Box<dict_watch::Watchers>>,
     pub lua_ref: i32,
 }
 impl List {
-    /// Allocates a new live Vimscript `List` on the editor main thread.
+    /// How many references there are to this.
     #[inline]
-    pub fn alloc_new(len: isize) -> &'static mut Self {
-        chain::add(Self {
-            items: ListItems::with_capacity(len),
-            lua_ref: crate::value::typval_retired::LUA_NOREF,
-            ..Self::default()
-        })
+    pub const fn references(&self) -> i32 {
+        self.refs.get()
     }
 
     /// The number of values.
@@ -1405,30 +1379,42 @@ impl List {
         self.append_owned_text(text.map(HeapText::from));
     }
 
-    /// Appends a child list to this list, incrementing its reference count.
+    /// Appends a list to this one.
     #[inline]
-    pub fn append_list(&mut self, inner: &mut List) {
-        self.append_owned(OwnedList::share(inner).into());
+    pub fn append_list(&mut self, inner: OwnedList) {
+        self.append_owned(inner.into());
     }
 
     /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns it.
     #[inline]
     pub fn append_new_list(&mut self, len: isize) -> &mut List {
-        let inner = List::alloc_new(len);
-        self.append_list(inner);
-        inner
+        let inner = self.append_owned(OwnedList::with_capacity(len).into());
+        inner.as_list_mut().expect("it is a list")
     }
 
-    /// Appends a dictionary to this list, incrementing its reference count.
+    /// Appends a dictionary to this list.
     #[inline]
-    pub fn append_dict(&mut self, dict: &mut Dict) {
-        self.append_owned(OwnedDict::share(dict).into());
+    pub fn append_dict(&mut self, dict: OwnedDict) {
+        self.append_owned(dict.into());
     }
 }
 
 impl Dict {
-    /// A dictionary that is on no chain.
-    pub const fn empty() -> Self {
+    /// How many references there are to this.
+    #[inline]
+    pub const fn references(&self) -> i32 {
+        self.refs.get()
+    }
+
+    /// A dictionary for a scope of the kind `scope` that is there for good. The garbage collector does
+    /// not visit it.
+    pub fn permanent_scope(scope: i32) -> OwnedDict {
+        let dict = Box::leak(Box::new(Self::empty()));
+        dict.start_scope(scope);
+        OwnedDict::share(dict)
+    }
+
+    const fn empty() -> Self {
         Self {
             lock: 0,
             scope: 0,
@@ -1511,24 +1497,6 @@ impl Dict {
     /// Whether something refers to this dictionary of a scope but its owner and the caller.
     pub(crate) fn is_scope_shared(&self) -> bool {
         self.refs.get() > i32::MAX / 2 + 1
-    }
-
-    /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
-    #[inline]
-    pub fn alloc_new(refs: i32) -> &'static mut Self {
-        chain::add(Self {
-            refs: Cell::new(refs),
-            lua_ref: crate::value::typval_retired::LUA_NOREF,
-            ..Self::empty()
-        })
-    }
-
-    /// Allocates a new `Dict` with `lock` set before it escapes.
-    #[inline]
-    pub fn alloc_with_lock(lock: i32) -> &'static mut Self {
-        let dict = Self::alloc_new(0);
-        dict.lock = lock;
-        dict
     }
 
     /// Looks up `key` in this dictionary and returns a borrowed `&Value` if present.
@@ -1628,14 +1596,14 @@ impl Dict {
 
     /// Adds a list entry (`key -> list`) to this dictionary, which counts a reference to it.
     #[inline(always)]
-    pub fn add_list(&mut self, key: &[u8], list: &mut List) -> bool {
-        self.insert(key, OwnedList::share(list).into())
+    pub fn add_list(&mut self, key: &[u8], list: OwnedList) -> bool {
+        self.insert(key, list.into())
     }
 
     /// Adds a dictionary entry (`key -> dict`) to this dictionary, which counts a reference to it.
     #[inline(always)]
-    pub fn add_dict(&mut self, key: &[u8], dict: &mut Dict) -> bool {
-        self.insert(key, OwnedDict::share(dict).into())
+    pub fn add_dict(&mut self, key: &[u8], dict: OwnedDict) -> bool {
+        self.insert(key, dict.into())
     }
 }
 
@@ -1675,8 +1643,8 @@ impl Counted for List {
     }
 
     #[inline]
-    fn dispose(&'static mut self) {
-        chain::release(self);
+    fn dispose(last: owned::Last<Self>) {
+        chain::release(last);
     }
 }
 
@@ -1688,11 +1656,17 @@ impl Container for List {
 }
 
 impl Chained for List {
-    const ON_C_HEAP: bool = false;
-
     #[inline]
-    fn unreferenced() -> &'static mut Self {
-        Self::alloc_new(0)
+    fn empty() -> Self {
+        Self {
+            items: ListItems::default(),
+            copy_at: Cell::new(0),
+            links: chain::Links::NONE,
+            refs: Cell::new(0),
+            copy_id: Cell::new(0),
+            lock: 0,
+            lua_ref: crate::value::typval_retired::LUA_NOREF,
+        }
     }
 
     fn release_items(&mut self) {
@@ -1800,14 +1774,15 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
 }
 
 impl Counted for Dict {
+    const ON_C_HEAP: bool = true;
     #[inline]
     fn count(&self) -> &Cell<i32> {
         &self.refs
     }
 
     #[inline]
-    fn dispose(&'static mut self) {
-        chain::release(self);
+    fn dispose(last: owned::Last<Self>) {
+        chain::release(last);
     }
 }
 
@@ -1819,11 +1794,12 @@ impl Container for Dict {
 }
 
 impl Chained for Dict {
-    const ON_C_HEAP: bool = true;
-
     #[inline]
-    fn unreferenced() -> &'static mut Self {
-        Self::alloc_new(0)
+    fn empty() -> Self {
+        Self {
+            lua_ref: crate::value::typval_retired::LUA_NOREF,
+            ..Self::empty()
+        }
     }
 
     fn release_items(&mut self) {
@@ -2055,7 +2031,7 @@ mod layout_tests {
 
     #[test]
     fn a_range_of_a_list_names_the_index_that_is_out_of_range() {
-        let mut list = List::default();
+        let mut list = OwnedList::new();
         assert_eq!(list.range_start(0), Err(0));
         assert_eq!(list.range_start(-1), Err(0));
         for n in 0..4 {

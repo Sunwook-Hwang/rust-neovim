@@ -699,7 +699,7 @@ pub(super) fn make_partial(selfdict: &mut Dict, result: &mut Value) {
     let Some(function) = function else {
         return;
     };
-    let mut partial = Partial::new(function);
+    let mut partial = Partial::of(function);
     partial.args = args.unwrap_or_default();
     partial.dict = Some(OwnedDict::share(selfdict));
     partial.auto = true;
@@ -2618,7 +2618,7 @@ pub(super) fn get_lambda_tv(
     }
     cursor.advance(1);
     if evaluate && let Some(function) = new_lambda(parsed.args, body, uses_locals) {
-        *result = Partial::new(function).into();
+        *result = Partial::of(function).into();
     }
     Some(true)
 }

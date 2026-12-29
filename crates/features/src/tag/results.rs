@@ -1,5 +1,6 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
 use super::{TagLine, search::Search};
+use crate::value::owned::OwnedDict;
 use crate::value::{Dict, List};
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
@@ -168,23 +169,23 @@ pub(crate) fn reovim_tag_get_results(list: &mut List, pattern: &CStr, filename: 
             continue;
         }
         let full = super::files::full_filename(&tag, found.tags_file);
-        let d = Dict::alloc_new(0);
-        field(d, b"name", tag.name());
-        field(d, b"filename", trim_trailing_crlf(full.to_bytes()));
+        let mut d = OwnedDict::new();
+        field(&mut d, b"name", tag.name());
+        field(&mut d, b"filename", trim_trailing_crlf(full.to_bytes()));
         field(
-            d,
+            &mut d,
             b"cmd",
             tag.command()
                 .unwrap_or_else(|| trim_trailing_crlf(tag.command_and_rest())),
         );
-        field(d, b"kind", tag.kind().unwrap_or_default());
+        field(&mut d, b"kind", tag.kind().unwrap_or_default());
         d.add_number(b"static", i64::from(tag.is_static()));
         if let Some(start) = tag.fields_start() {
             let kind = tag.kind.as_ref();
             let kind = kind.map(|kind| (kind.start - start, kind.end - start));
             let tail = &found.line.to_bytes()[start..];
             for extra in parse_extension_fields(tail, kind, reovim_base::utf8::byte_length_slice) {
-                field(d, extra.key, extra.value);
+                field(&mut d, extra.key, extra.value);
             }
         }
         list.append_dict(d);

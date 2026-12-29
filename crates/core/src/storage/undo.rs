@@ -4,21 +4,18 @@ pub mod retired;
 
 pub mod metadata {
     use super::{Steps, retired, with_steps};
-    use crate::value::{DictMut, ListMut, Value};
+    use crate::value::Value;
+    use crate::value::owned::{OwnedDict, OwnedList};
     use reovim_base::arena::UndoStepId;
     use reovim_base::typed_refs::{LiveBuffer, buf};
     pub use reovim_storage::undo::metadata::{file_name, has_undofile, text_hash};
 
     /// The steps from `at` on, each with the other steps from the same text.
-    fn eval_tree(
-        live_b: LiveBuffer<'_>,
-        steps: &Steps,
-        mut at: Option<UndoStepId>,
-    ) -> Option<ListMut<'static>> {
+    fn eval_tree(live_b: LiveBuffer<'_>, steps: &Steps, mut at: Option<UndoStepId>) -> OwnedList {
         let [newhead, curhead] = [buf::U_NEWHEAD, buf::U_CURHEAD].map(|head| live_b.read(head));
-        let mut list = ListMut::alloc(-3)?;
+        let mut list = OwnedList::with_capacity(-3);
         while let Some(h) = steps.get(at) {
-            let mut d = DictMut::alloc()?;
+            let mut d = OwnedDict::new();
             d.add_number(b"seq", i64::from(h.sequence));
             d.add_number(b"time", h.time);
             if at == newhead {
@@ -30,15 +27,13 @@ pub mod metadata {
             if h.save_number > 0 {
                 d.add_number(b"save", i64::from(h.save_number));
             }
-            if h.alternate.is_some()
-                && let Some(alternate) = eval_tree(live_b, steps, h.alternate)
-            {
-                d.add_list(b"alt", alternate);
+            if h.alternate.is_some() {
+                d.add_list(b"alt", eval_tree(live_b, steps, h.alternate));
             }
             list.append_dict(d);
             at = h.previous;
         }
-        Some(list)
+        list
     }
 
     /// `undofile({name})`
@@ -74,8 +69,7 @@ pub mod metadata {
         d.add_number(b"time_cur", live_b.read(buf::U_TIME_CUR));
         d.add_number(b"save_cur", i64::from(live_b.read(buf::U_SAVE_NR_CUR)));
         let oldest = live_b.read(buf::U_OLDHEAD);
-        if let Some(entries) = with_steps(|steps| eval_tree(live_b, steps, oldest)) {
-            d.add_list(b"entries", entries);
-        }
+        let entries = with_steps(|steps| eval_tree(live_b, steps, oldest));
+        d.add_list(b"entries", entries);
     }
 }

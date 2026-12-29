@@ -2793,7 +2793,7 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
         }
     }
 
-    let mut matched = crate::value::owned::OwnedList::share(List::alloc_new(10));
+    let mut matched = crate::value::owned::OwnedList::with_capacity(10);
     matched.lock = 2;
     let mut ret = Value::empty(crate::value::STRING);
     let mut args = Arguments::from([matched.into(), Value::unknown()]);
@@ -3813,7 +3813,7 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                 } else {
                     PartialFunction::Named(FunctionName::new(written))
                 };
-                let mut partial = Partial::new(function);
+                let mut partial = Partial::of(function);
                 let bound = arg_partial.map_or(&[][..], |old| &old.args);
                 partial
                     .args
@@ -3939,9 +3939,8 @@ fn get_matches_in_str(
         let Some((m_start, m_end)) = caps[0] else {
             break;
         };
-        let Some(mut dict) = DictMut::alloc() else {
-            break;
-        };
+        let mut owner = crate::value::owned::OwnedDict::new();
+        let mut dict = DictMut::from(&mut *owner);
         let key: &[u8] = if buffer { b"lnum" } else { b"idx" };
         dict.add_number(key, i64::from(index));
         dict.add_number(b"byteidx", m_start as i64);
@@ -3956,7 +3955,7 @@ fn get_matches_in_str(
                 }
             });
         }
-        output.append_dict(dict);
+        output.append_dict(owner);
         // `\zs` in a look-behind can put a match before `start`, where it comes back for ever.
         let place = m_start.max(start as usize);
         start = m_end as i32;

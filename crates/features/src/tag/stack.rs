@@ -51,9 +51,9 @@ pub(crate) fn reovim_tag_stack_get(w: LiveWindow<'_>, out: &mut Dict) {
         out.add_number(b"curidx", tags.index() as i64 + 1);
         value::DictMut::from(out).add_new_list(b"items", 2, |list| {
             for (tag, slot) in tags.iter() {
-                let mut item_dict = value::DictMut::alloc().expect("tv_dict_alloc non-null");
-                details(tag, slot, &mut item_dict);
-                list.append_dict(item_dict);
+                let mut item = value::owned::OwnedDict::new();
+                details(tag, slot, &mut value::DictMut::from(&mut *item));
+                list.append_dict(item);
             }
         });
     });

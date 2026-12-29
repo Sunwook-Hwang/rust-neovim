@@ -80,7 +80,7 @@ pub fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
     let flags = if expression != 0 { GREG_EXPR_SRC } else { 0 };
     match reg_contents(name, flags, as_list) {
         RegContents::List(Some(list)) => {
-            *ret = crate::value::owned::OwnedList::share(list).into();
+            *ret = list.into();
         }
         RegContents::List(None) => {
             let _ = ValueMut::from_value(ret).alloc_list(0);

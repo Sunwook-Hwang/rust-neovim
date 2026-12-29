@@ -248,12 +248,12 @@ pub(super) fn finish(mut call: CallRef) {
 #[inline]
 fn empty_scopes(frame: &mut Call) -> bool {
     let mut emptied = true;
-    if frame.locals.refs.get() == 1 {
+    if frame.locals.references() == 1 {
         frame.locals.clear_variables(true);
     } else {
         emptied = false;
     }
-    if frame.args.refs.get() == 1 {
+    if frame.args.references() == 1 {
         if let Some(list) = frame.args.find_known_mut(b"000") {
             drop(core::mem::replace(list, number_value(0)).take_owned());
         }
@@ -266,7 +266,7 @@ fn empty_scopes(frame: &mut Call) -> bool {
         own_arguments(&mut frame.args);
         emptied = false;
     }
-    if frame.varargs.refs.get() == 1 {
+    if frame.varargs.references() == 1 {
         // They belong to the caller of the function.
         frame.varargs.items = ListItems::default();
     } else {

@@ -25,8 +25,8 @@ pub(crate) fn decode_special_list_with(
     {
         dict.insert(b"_TYPE", type_list.into());
     }
-    let list = List::alloc_new(len);
-    fill(list);
+    let mut list = OwnedList::with_capacity(len);
+    fill(&mut list);
     dict.add_list(b"_VAL", list);
     *out = dict.into();
 }

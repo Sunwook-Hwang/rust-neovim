@@ -27,7 +27,7 @@ use crate::{
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
     },
     value::{
-        Callback, List, TypedPayload, Value,
+        Callback, TypedPayload, Value,
         abi_types::{
             CallbackReader, ChannelFacts, ChannelKind, JobRequest, TerminalJob, TerminalOptions,
         },
@@ -581,7 +581,7 @@ pub(crate) fn send(id: u64, bytes: &[u8]) -> Result<usize, &'static CStr> {
     }
 }
 fn buffer_list(bytes: &[u8]) -> OwnedList {
-    let mut list = OwnedList::share(List::alloc_new(LIST_LEN));
+    let mut list = OwnedList::with_capacity(LIST_LEN);
     list.append_bytes(b"");
     crate::upcalls_l4_eval::reovim_upcall_l4e_x_append_lines(&mut list, bytes);
     list
@@ -665,11 +665,11 @@ fn reader_callbacks(ch: &Channel, slot: ReaderSlot) {
 /// Gives the whole output to the dictionary, which has no such key yet.
 fn output_to_dict(ch: &Channel, reader: &Reader) {
     let name = reader.name.get();
-    let mut list = buffer_list(&reader.buffer.borrow());
+    let list = buffer_list(&reader.buffer.borrow());
     let added = reader.dict.borrow_mut().as_mut().is_none_or(|dict| {
         let free = dict.find_item(name.to_bytes()).is_none();
         if free {
-            dict.add_list(name.to_bytes(), &mut list);
+            dict.add_list(name.to_bytes(), list);
         }
         free
     });
@@ -851,9 +851,7 @@ fn info_event(ch: &Rc<Channel>, event: i32) {
     let mut tv = value();
     reovim_api_object_to_vim_native(dictionary(info), &mut tv);
     assert_eq!(tv.kind, 5);
-    if let Some(info) = tv.as_dict_mut() {
-        v_event.add_dict(b"info", info);
-    }
+    v_event.insert(b"info", tv);
     v_event.set_keys_readonly();
     crate::autocmd::dispatch::fire(reovim_base::autocmd_event::AutoEvent::current(event).forced());
     drop(v_event);

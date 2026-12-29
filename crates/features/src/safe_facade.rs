@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn list_ref_iterates_the_values() {
-        let mut list = List::default();
+        let mut list = crate::value::owned::OwnedList::new();
         list.append_number(10);
         list.append_number(20);
         let lref = ListRef::from_ref(&list);

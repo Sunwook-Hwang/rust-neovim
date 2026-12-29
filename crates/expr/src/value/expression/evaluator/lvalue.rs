@@ -246,17 +246,6 @@ fn runs_no_script(text: &[u8]) -> bool {
     rest.trim_ascii_start().first() == Some(&b']')
 }
 
-/// The reference count of the List, Dictionary or Blob in `value`.
-#[inline]
-fn reference_count(value: &Value) -> Option<&core::cell::Cell<i32>> {
-    match value.kind {
-        LIST => value.as_list().map(|list| &list.refs),
-        DICT => value.as_dict().map(|dict| &dict.refs),
-        BLOB => value.as_blob().map(|blob| &blob.refs),
-        _ => None,
-    }
-}
-
 /// RAII wrapper around an owned `Value` that clears its payload on drop.
 pub struct OwnedValue(Value);
 
@@ -327,10 +316,7 @@ impl Drop for OwnedValue {
         if matches!(self.0.kind, UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
             return;
         }
-        if let Some(count) = reference_count(&self.0)
-            && count.get() > 1
-        {
-            count.update(|refs| refs - 1);
+        if self.0.leave_shared() {
             return;
         }
         reovim_features::safe_facade::TypvalMut::from_mut(&mut self.0).clear();

@@ -1,7 +1,7 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
 use super::YankRegister;
-use crate::value::List;
 use crate::value::event::EventScope;
+use crate::value::owned::OwnedList;
 use crate::{
     input::buffer::OperatorArguments,
     storage::memline,
@@ -295,9 +295,9 @@ fn finish_yank(o: &OperatorArguments, message: bool, motion: i32, line_count: us
 }
 
 /// The lines of `register` as a new list.
-pub(crate) fn list_of_lines(register: &YankRegister) -> &'static mut List {
+pub(crate) fn list_of_lines(register: &YankRegister) -> OwnedList {
     let lines = register.lines();
-    let list = List::alloc_new(lines.len() as isize);
+    let mut list = OwnedList::with_capacity(lines.len() as isize);
     for line in lines {
         list.append_bytes(line.as_bytes());
     }
@@ -312,7 +312,7 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
     let Some(_yank_guard) = super::YankPostGuard::try_enter() else {
         return;
     };
-    let list = list_of_lines(register);
+    let mut list = list_of_lines(register);
     list.lock = 2;
     let mut kind = [0u8; 34];
     let _ = format_reg_type_into(register.motion, register.width, &mut kind);

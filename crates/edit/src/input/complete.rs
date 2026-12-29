@@ -3,7 +3,7 @@
 #![allow(clippy::while_immutable_condition)]
 use crate::value::TypedPayload;
 use crate::value::event::EventScope;
-use crate::value::owned::Arguments;
+use crate::value::owned::{Arguments, OwnedDict};
 use crate::{
     cursor::{
         buf_line_count, buf_line_len, check_cursor, curbuf, cursor_pos, curwin, win_flags_and_not,
@@ -1216,14 +1216,15 @@ pub(crate) mod host {
     pub(crate) use crate::value::mbyte::reovim_mb_isupper as is_upper;
 
     #[inline]
-    pub(crate) fn completed_item(dict: &mut Dict) {
-        let item = crate::value::owned::OwnedDict::share(dict);
+    pub(crate) fn completed_item(item: OwnedDict) {
         crate::value::expression::evaluator::set_vim_var(completed_item_index(), item.into());
     }
 
     #[inline]
     pub(super) fn clear_completed_item() {
-        completed_item(Dict::alloc_with_lock(2));
+        let mut item = OwnedDict::new();
+        item.lock = 2;
+        completed_item(item);
     }
 
     #[inline]
@@ -2180,9 +2181,10 @@ fn populate_match_dict(dict: &mut Dict, entry: MatchId, include_match: Option<bo
     });
 }
 
-fn ins_compl_dict_alloc(entry: MatchId) -> &'static mut Dict {
-    let dict = Dict::alloc_with_lock(2);
-    populate_match_dict(dict, entry, None);
+fn ins_compl_dict_alloc(entry: MatchId) -> OwnedDict {
+    let mut dict = OwnedDict::new();
+    dict.lock = 2;
+    populate_match_dict(&mut dict, entry, None);
     dict
 }
 
@@ -3478,7 +3480,7 @@ fn trigger_complete_changed_event(current: i32) {
     };
     let item = match curr_match().filter(|_| current >= 0) {
         Some(curr) => ins_compl_dict_alloc(curr),
-        None => Dict::alloc_new(0),
+        None => OwnedDict::new(),
     };
     let mut event = EventScope::enter();
     event.add_dict(b"completed_item", item);
@@ -4582,8 +4584,8 @@ fn collect_complete_info_items(
         if m.flags & 1 == 0 {
             if let Some(ref mut out) = list
                 && (items || (matches && m.in_array))
-                && let Some(mut d) = DictMut::alloc()
             {
+                let mut d = OwnedDict::new();
                 populate_match_dict(&mut d, node, (matches && items).then_some(m.in_array));
                 out.append_dict(d);
             }
@@ -4677,8 +4679,8 @@ fn get_complete_info(what: Option<ValueRef<'_>>, mut dict: DictMut<'_>) {
             && completed
             && let Some(curr) = curr_match()
         {
-            let item = Dict::alloc_new(0);
-            populate_match_dict(item, curr, None);
+            let mut item = OwnedDict::new();
+            populate_match_dict(&mut item, curr, None);
             dict.add_dict(b"completed", item);
         }
     }

@@ -458,7 +458,7 @@ pub fn reovim_upcall_l2_buf_has_signs(buffer: reovim_base::typed_refs::LiveBuffe
 #[unsafe(export_name = "reovim_upcall_l2_get_buffer_signs")]
 pub fn reovim_upcall_l2_get_buffer_signs(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-) -> Option<crate::value::ListMut<'static>> {
+) -> crate::value::owned::OwnedList {
     crate::signs::get_buffer_signs(buffer.raw())
 }
 

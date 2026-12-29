@@ -97,7 +97,7 @@ pub(super) fn native_has_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bo
 }
 pub(super) fn native_signs(
     b: reovim_base::typed_refs::LiveBuffer<'_>,
-) -> Option<super::ListMut<'static>> {
+) -> crate::value::owned::OwnedList {
     get_buffer_signs(b)
 }
 pub(super) fn native_lnum_buf(

@@ -126,8 +126,9 @@ pub fn f_getmatches(args: &mut [Value], ret: &mut Value) {
 }
 
 /// The `getmatches()` dictionary describing `item`.
-fn match_info_dict(item: &Match) -> value::DictMut<'static> {
-    let mut dict = value::DictMut::alloc().expect("getmatches dict alloc");
+fn match_info_dict(item: &Match) -> value::owned::OwnedDict {
+    let mut owner = value::owned::OwnedDict::new();
+    let mut dict = value::DictMut::from(&mut *owner);
     match &item.matched {
         Matched::Pattern { text, program } => {
             if program.is_ready() {
@@ -156,7 +157,7 @@ fn match_info_dict(item: &Match) -> value::DictMut<'static> {
         let len = reovim_base::unicode::char2bytes_slice(item.conceal, &mut buf);
         dict.add_string(b"conceal", &buf[..len]);
     }
-    dict
+    owner
 }
 
 /// One `setmatches()` entry whose required keys were checked.

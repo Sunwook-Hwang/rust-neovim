@@ -2,19 +2,81 @@
 //! an owned reference, whatever it refers to.
 use super::chain::Chained;
 use super::expr_types::Partial;
+use super::list_items::ListItems;
 use super::{Blob, Dict, List, TypedPayload, Value};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
 
 /// Something that counts the references to it and goes with the last one.
 pub trait Counted: Sized + 'static {
+    /// Whether these are on the C heap. mimalloc gives an empty page back to the system at once, so
+    /// thousands of big containers that come and go would fault their pages in each time.
+    const ON_C_HEAP: bool = false;
     /// The number of references to this.
     fn count(&self) -> &Cell<i32>;
     /// Frees this, whose last reference is gone.
-    fn dispose(&'static mut self);
+    fn dispose(last: Last<Self>);
+}
+
+/// Puts `container` where [`Last::free`] takes it from.
+#[inline]
+pub(super) fn place<T: Counted>(container: T) -> &'static mut T {
+    if !T::ON_C_HEAP {
+        return Box::leak(Box::new(container));
+    }
+    let place = crate::allocation::xmalloc(size_of::<T>()).cast::<T>();
+    // SAFETY: the memory is new and big enough, and aligned for any type of C.
+    unsafe {
+        place.write(container);
+        &mut *place
+    }
+}
+
+/// What the last reference referred to: nobody else uses it any more.
+pub struct Last<T: Counted>(&'static mut T);
+
+impl<T: Counted> Last<T> {
+    /// # Safety
+    /// `container` is live and from [`place`], as every container is, and nobody uses it while this is
+    /// there, nor afterwards if this frees it.
+    #[inline]
+    pub(super) const unsafe fn new(container: &'static mut T) -> Self {
+        Self(container)
+    }
+
+    /// Frees the container.
+    #[inline]
+    pub(super) fn free(self) {
+        let container = ptr::from_mut(self.0);
+        // SAFETY: see `new`; this is how `place` got the memory.
+        unsafe {
+            if T::ON_C_HEAP {
+                ptr::drop_in_place(container);
+                crate::allocation::xfree(container.cast());
+            } else {
+                drop(Box::from_raw(container));
+            }
+        }
+    }
+}
+
+impl<T: Counted> Deref for Last<T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        self.0
+    }
+}
+
+impl<T: Counted> DerefMut for Last<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        self.0
+    }
 }
 
 /// What a value refers to.
@@ -88,7 +150,14 @@ pub type OwnedList = Owned<List>;
 pub type OwnedPartial = Owned<Partial>;
 
 impl<T: Counted> Owned<T> {
-    /// Counts one more reference to `container`.
+    /// Puts `container`, whose count is 0, in a box. This is the only reference to it.
+    #[inline]
+    pub(super) fn make(container: T) -> Self {
+        Self::share(place(container))
+    }
+
+    /// Counts one more reference to `container`, which has one: outside this module there is none
+    /// without.
     #[inline]
     pub fn share(container: &T) -> Self {
         container.count().update(|refs| refs + 1);
@@ -110,11 +179,12 @@ impl<T: Counted> Owned<T> {
         core::mem::ManuallyDrop::new(self).as_ptr()
     }
 
-    /// Takes the count back, but leaves a container that nothing refers to any more to its maker.
+    /// Hands the container to C code, as nvim does: it does not count as a reference until someone
+    /// makes one.
     #[inline]
-    pub fn uncount(self) {
+    pub fn into_uncounted(self) -> *mut T {
         self.reference_count().update(|refs| refs - 1);
-        self.into_raw();
+        self.into_raw()
     }
 
     #[inline]
@@ -133,7 +203,7 @@ impl<T: Chained> Owned<T> {
     /// Makes an empty container that only this handle refers to.
     #[inline]
     pub fn new() -> Self {
-        Self::share(T::unreferenced())
+        super::chain::add(T::empty())
     }
 }
 
@@ -149,7 +219,9 @@ impl OwnedList {
     /// Makes an empty list with room for `len` values.
     #[inline]
     pub fn with_capacity(len: isize) -> Self {
-        Self::share(List::alloc_new(len))
+        let mut list = List::empty();
+        list.items = ListItems::with_capacity(len);
+        super::chain::add(list)
     }
 }
 
@@ -209,7 +281,7 @@ impl<T: Counted> Drop for Owned<T> {
         refs.set(refs.get() - 1);
         if refs.get() <= 0 {
             // SAFETY: this was the last reference, and it is gone after this.
-            unsafe { &mut *self.as_ptr() }.dispose();
+            T::dispose(unsafe { Last::new(&mut *self.as_ptr()) });
         }
     }
 }
