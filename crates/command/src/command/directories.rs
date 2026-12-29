@@ -1,7 +1,6 @@
 //! Current/previous directory ownership and scoped change notifications.
 use super::ex_docmd_retired::directory_native as native;
 use crate::{
-    allocation::reovim_xfree,
     environment::expand::expand_env_owned,
     message::{emsg_cstr, smsg_bytes},
     runtime_rs::uv,

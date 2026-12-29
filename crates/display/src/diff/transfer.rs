@@ -4,7 +4,6 @@ use super::{
     status::reovim_diff_fold_update, update_current_diff,
 };
 use crate::{
-    allocation::{xfree, xstrdup},
     extmark,
     storage::{buffer, change::views, memline, undo},
 };

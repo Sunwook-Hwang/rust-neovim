@@ -1,5 +1,4 @@
 //! Ex address domains and count parsing borrow live Native state.
-use crate::allocation::{reovim_xcalloc, reovim_xfree};
 pub use crate::value::abi_types::Exarg;
 use core::{
     ffi::{CStr, c_void},

@@ -156,7 +156,6 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
     pub use crate::upcalls_options::reovim_upcall_opt_ret_get_fileformat_name as get_fileformat_name;
-    pub use crate::xmalloc_u8 as xmalloc;
     pub use reovim_base::upcalls::emsg_cstr as error_message;
     pub extern "C" fn translate(text: *const u8) -> *const u8 {
         text

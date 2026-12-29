@@ -46,8 +46,6 @@ use crate::fold::retired::entry_deleteFold as deleteFold;
 use crate::fold::retired::entry_foldCreate as foldCreate;
 pub(crate) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 use crate::fold::retired::entry_opFoldRange as opFoldRange;
-pub(crate) use crate::foundations::memory_retired::xfree;
-use crate::foundations::memory_retired::xmalloc;
 use crate::input::buffer::retired::CancelRedo;
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) use crate::input::buffer::retired::stuffcharReadbuff;

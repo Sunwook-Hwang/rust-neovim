@@ -9,7 +9,6 @@ use super::{
     *,
 };
 use crate::{
-    allocation::xstrdup,
     autocmd::dispatch::direct::has_event,
     cursor::{shape::parse_shape_opt, viewport::validate_cursor_win},
     input::{

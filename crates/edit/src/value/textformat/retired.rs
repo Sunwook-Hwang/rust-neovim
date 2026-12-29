@@ -12,7 +12,6 @@ use super::{
 use crate::value::mbyte::Position;
 use core::ffi::{c_long, c_void};
 
-pub(super) use crate::allocation::{xfree, xstrdup};
 pub(super) use crate::cursor::retired::{
     entry_check_cursor as check_cursor, entry_check_cursor_col as check_cursor_col,
     entry_coladvance as coladvance, entry_dec_cursor as dec_cursor,

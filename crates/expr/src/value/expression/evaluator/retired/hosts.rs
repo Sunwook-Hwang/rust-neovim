@@ -13,12 +13,9 @@ use core::ffi::c_void;
 use core::ptr;
 use reovim_base::typed_refs::win;
 
-pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::ffi::libc_ext::abort;
 use crate::message::emsg_cstr;
 pub(crate) use crate::text::case_compare::strncasecmp;
-
-pub(crate) use reovim_state::xmalloc_u8 as xmalloc;
 
 pub use crate::message::{
     reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_append as msg_ext_set_append,

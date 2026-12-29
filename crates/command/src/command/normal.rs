@@ -7,7 +7,6 @@ use crate::ex_eval::lifecycle::{CaughtExceptions, Exception, ExceptionKind};
 use crate::value::abi_types::OperatorArguments;
 use crate::value::execution_stack::{self, Kind, Name};
 use crate::{
-    allocation::reovim_xfree,
     message::{FormatArg, emsg_cstr, smsg_fmt},
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
 };

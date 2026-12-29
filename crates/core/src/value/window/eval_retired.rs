@@ -337,7 +337,6 @@ pub extern "C" fn find_tabwin(w: Option<&Value>, t: Option<&Value>) -> *mut c_vo
     .map_or(core::ptr::null_mut(), |win| win.as_ptr())
 }
 
-pub use crate::allocation::{xfree, xrealloc};
 pub use crate::autocmd::retired::{
     aubuflocal_remove, block_autocmds, event_ignored, unblock_autocmds,
 };

@@ -1,6 +1,5 @@
 //! Changed-buffer ownership, autowrite and command-list iteration.
 use super::{services::run_command, write_controller::check_own_overwrite};
-use crate::allocation::reovim_xfree;
 use core::{ffi::CStr, mem, ptr};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;

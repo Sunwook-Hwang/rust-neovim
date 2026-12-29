@@ -22,11 +22,6 @@ pub(crate) use super::option_retired::table::{
 };
 use crate::startup::globals_retired::empty_string_option;
 
-pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
-pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
-    crate::allocation::xmalloc(a0).cast()
-}
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
@@ -39,6 +34,7 @@ pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_sh
 pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
 pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
@@ -51,6 +47,7 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;

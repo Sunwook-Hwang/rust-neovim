@@ -1,7 +1,6 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
 use super::line_pattern::LastPattern;
-use crate::allocation::reovim_xfree;
 use crate::value::ex_command::VimgrepPattern;
 use core::{
     cell::RefCell,

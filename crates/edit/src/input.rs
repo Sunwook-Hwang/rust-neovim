@@ -111,9 +111,6 @@ fn history_title(name: &CStr) {
     }
 }
 
-pub(crate) use crate::allocation::reovim_xfree as free;
-pub(crate) use crate::allocation::reovim_xmalloc as allocate;
-
 pub mod register;
 
 pub mod complete;

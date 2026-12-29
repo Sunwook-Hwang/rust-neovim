@@ -14,7 +14,6 @@ use core::{
 use reovim_base::SyncCell;
 
 // C functions and globals the profile owners and entry points call directly.
-pub(crate) use crate::allocation::xfree;
 pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
 pub(crate) use crate::text::strings_retired::reovim_text_gettext;

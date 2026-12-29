@@ -1,5 +1,4 @@
 //! Binary codecs retain native allocation ownership and exact byte contracts.
-pub use crate::allocation::{xfree as free, xmalloc as allocate};
 pub use crate::sha256;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const fn decode_table() -> [u8; 256] {

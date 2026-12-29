@@ -26,7 +26,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, Ordering},
 };
 use reovim_base::{
-    allocation::{self, int_length},
+    allocation::int_length,
     c_memory::ValueText,
     grapheme,
     text::stored_text,
@@ -102,8 +102,6 @@ pub(crate) fn regparse_getdigits(strict: bool, def: i32) -> i32 {
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_is_ident as is_ident;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as poll_breakcheck;
-pub use allocation::reovim_xfree as free;
-pub use allocation::reovim_xmalloc as alloc;
 pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
 pub(crate) use boundaries::reovim_regex_word as is_word;
 pub(crate) use reovim_base::grapheme::utf_iscomposing_legacy as iscomposing;

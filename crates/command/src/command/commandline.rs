@@ -9,21 +9,18 @@ use super::{
     services::{reovim_do_cmdline_end, reovim_do_cmdline_start},
 };
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
+use crate::ex_eval::{
+    RewindTarget,
+    cleanup::{cleanup_conditionals, reovim_do_throw},
+    conditionals::{Conditional, ConditionalStack, flag, loop_flag},
+    current_exception, has_loop_cmd,
+    lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
+    messages::Collecting,
+    pending::{Held, reovim_report_make_pending},
+    reovim_aborting, rewind_conditionals,
+};
 use crate::value::execution_stack;
 use crate::value::expr_types::Function;
-use crate::{
-    allocation::reovim_xfree,
-    ex_eval::{
-        RewindTarget,
-        cleanup::{cleanup_conditionals, reovim_do_throw},
-        conditionals::{Conditional, ConditionalStack, flag, loop_flag},
-        current_exception, has_loop_cmd,
-        lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
-        messages::Collecting,
-        pending::{Held, reovim_report_make_pending},
-        reovim_aborting, rewind_conditionals,
-    },
-};
 use core::{
     ffi::{CStr, c_void},
     ptr,

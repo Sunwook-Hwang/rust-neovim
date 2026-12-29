@@ -15,7 +15,6 @@ use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var as find_cmdline_var;
-use crate::value::expression::evaluator::retired::hosts::xmalloc;
 pub(super) use crate::value::mbyte::retired::mb_islower;
 pub(super) use crate::value::mbyte::retired::mb_isupper;
 pub(super) use crate::value::mbyte::retired::mb_tolower;

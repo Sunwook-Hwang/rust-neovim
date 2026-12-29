@@ -3,7 +3,6 @@ use super::{
     buffer_commands::{reovim_cmd_autowrite, reovim_cmd_dialog_changed},
     ranges::lines,
 };
-use crate::allocation::reovim_xfree;
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::option_text::OptionText;

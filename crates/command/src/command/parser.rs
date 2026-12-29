@@ -19,7 +19,6 @@ use super::{
 use crate::ex_eval::is_no_modifier;
 pub(super) use crate::value::expression::evaluator::expression_length;
 use crate::{
-    allocation::reovim_xmemdupz,
     regex::{Match, Program},
     value::{ex_command::AddressRequest, mbyte::Position, window::host},
 };

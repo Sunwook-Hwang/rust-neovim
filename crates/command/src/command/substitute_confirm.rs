@@ -13,7 +13,6 @@ use super::{
     substitution::Flags,
 };
 use crate::{
-    allocation::reovim_xfree,
     regex::Pos,
     storage::memline::{replace_current_line, with_buf_line},
 };

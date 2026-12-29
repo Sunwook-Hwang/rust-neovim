@@ -6,7 +6,6 @@ use super::{
     process::{OutputMode, run_system},
 };
 use crate::{
-    allocation::xfree,
     message,
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
     upcalls_l4_eval::reovim_upcall_l4e_filter_command as reovim_filter_command,

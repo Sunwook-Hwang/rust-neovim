@@ -23,7 +23,6 @@ use super::{
 use crate::fileio::names::NameDirectory;
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
-    allocation::xfree,
     decoration::ApiString,
     message::{self},
     value::{Dict, List, mbyte::Position},
