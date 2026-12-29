@@ -16,6 +16,7 @@ use super::thread_arg::{
 };
 use super::work::dump_lua_function;
 use super::{Ctx, LuaRef, LuvStack, NOREF, REGISTRY, SafeMethod};
+use crate::lua::stack::print_error;
 
 const THREAD_MT: &core::ffi::CStr = c"uv_thread";
 const SEM_MT: &core::ffi::CStr = c"uv_sem";
@@ -404,8 +405,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
                 super::clear_thread_ended(s.inner());
                 clear_pushed_userdata(s, &cloned);
             } else {
-                let message = String::from_utf8_lossy(s.bytes_at(-1));
-                eprintln!("Uncaught Error in thread: {message}");
+                print_error(&[b"Uncaught Error in thread: ", s.bytes_at(-1)]);
             }
         }
         drop(vm);

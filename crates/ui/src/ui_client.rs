@@ -239,9 +239,8 @@ fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
     let mut attrs =
         crate::highlight::core::dictionary::dict2hlattrs(&key, rgb, None, None, &mut err);
     if url {
-        attrs.url = crate::script::api_value::text_or_null(&key.url).map_or(-1, |url| {
-            crate::tui::add_url(&std::string::String::from_utf8_lossy(url))
-        });
+        attrs.url =
+            crate::script::api_value::text_or_null(&key.url).map_or(-1, crate::tui::add_url);
     }
     attrs
 }

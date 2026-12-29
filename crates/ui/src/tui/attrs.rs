@@ -10,12 +10,12 @@ use std::collections::HashMap;
 /// Safe Rust OSC 8 URL intern table, replacing the C `maps::Set` + `xstrdup`/`xfree` table.
 #[derive(Default)]
 struct UrlTable {
-    entries: Vec<String>,
-    index: HashMap<String, i32>,
+    entries: Vec<Vec<u8>>,
+    index: HashMap<Vec<u8>, i32>,
 }
 
 impl UrlTable {
-    fn intern(&mut self, url: &str) -> i32 {
+    fn intern(&mut self, url: &[u8]) -> i32 {
         if let Some(&id) = self.index.get(url) {
             return id;
         }
@@ -26,11 +26,11 @@ impl UrlTable {
         id
     }
 
-    fn get(&self, id: i32) -> Option<&str> {
+    fn get(&self, id: i32) -> Option<&[u8]> {
         usize::try_from(id)
             .ok()
             .and_then(|i| self.entries.get(i))
-            .map(String::as_str)
+            .map(Vec::as_slice)
     }
 
     fn clear(&mut self) {
@@ -48,7 +48,7 @@ pub(super) fn clear_urls() {
 }
 
 /// The attribute id for hyperlink `url`.
-pub(crate) fn add_url(url: &str) -> i32 {
+pub(crate) fn add_url(url: &[u8]) -> i32 {
     URL_TABLE.with(|t| t.borrow_mut().intern(url))
 }
 impl Tui {
@@ -227,7 +227,9 @@ impl Tui {
                 URL_TABLE.with(|t| {
                     if let Some(url) = t.borrow().get(a.url) {
                         let id = 0xe1ea0000u32.wrapping_add(a.url as u32);
-                        buf.extend_from_slice(format!("\x1b]8;id={id};{url}\x1b\\").as_bytes());
+                        buf.extend_from_slice(format!("\x1b]8;id={id};").as_bytes());
+                        buf.extend_from_slice(url);
+                        buf.extend_from_slice(b"\x1b\\");
                     }
                 });
                 self.out(&buf);
@@ -254,18 +256,18 @@ mod tests {
         assert_eq!(table.get(-1), None);
         assert_eq!(table.get(0), None);
 
-        let a = table.intern("https://example.com");
-        let b = table.intern("https://neovim.io");
-        let a2 = table.intern("https://example.com");
+        let a = table.intern(b"https://example.com");
+        let b = table.intern(b"https://neovim.io");
+        let a2 = table.intern(b"https://example.com");
         assert_eq!(a, 0);
         assert_eq!(b, 1);
         assert_eq!(a2, 0);
-        assert_eq!(table.get(a), Some("https://example.com"));
-        assert_eq!(table.get(b), Some("https://neovim.io"));
+        assert_eq!(table.get(a), Some(&b"https://example.com"[..]));
+        assert_eq!(table.get(b), Some(&b"https://neovim.io"[..]));
         assert_eq!(table.get(2), None);
 
         table.clear();
         assert_eq!(table.get(0), None);
-        assert_eq!(table.intern("https://neovim.io"), 0);
+        assert_eq!(table.intern(b"https://neovim.io"), 0);
     }
 }

@@ -1,7 +1,7 @@
 //! Protected Lua calls and worker VM hooks for the native binding.
 
 use super::{CfCpcall, CfPcall, FUNCTION, LuvStack, NIL, STRING, with_ctx_mut};
-use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
+use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn, print_error};
 use core::ffi::c_void;
 use std::sync::Mutex;
 
@@ -141,18 +141,18 @@ fn push_error_string(lua: LuaStack) {
         kind => {
             let name = if lua.get_metafield(index, c"__name") {
                 let n = if lua.type_at(-1) == STRING {
-                    String::from_utf8_lossy(lua.bytes_at(-1)).into_owned()
+                    lua.bytes_at(-1).to_vec()
                 } else {
-                    super::lua_type_name(kind).to_owned()
+                    super::lua_type_name(kind).as_bytes().to_vec()
                 };
                 lua.pop(1);
                 n
             } else {
-                super::lua_type_name(kind).to_owned()
+                super::lua_type_name(kind).as_bytes().to_vec()
             };
             let ptr = lua.to_pointer(index);
-            let formatted = format!("{name}: {ptr:p}");
-            lua.push_str(&formatted);
+            let formatted = [name.as_slice(), format!(": {ptr:p}").as_bytes()].concat();
+            lua.push_bytes(&formatted);
         }
     }
 }
@@ -179,13 +179,12 @@ pub(super) extern "C-unwind" fn protected_call(
     if status != 0 {
         if flags & NO_MESSAGE == 0 {
             push_error_string(lua);
-            let text = String::from_utf8_lossy(lua.bytes_at(-1)).into_owned();
-            let prefix = if status == MEMORY_ERROR {
-                "System Error"
+            let prefix: &[u8] = if status == MEMORY_ERROR {
+                b"System Error: "
             } else {
-                "Uncaught Error"
+                b"Uncaught Error: "
             };
-            eprintln!("{prefix}: {text}");
+            print_error(&[prefix, lua.bytes_at(-1)]);
             lua.pop(1);
         }
         if flags & NO_EXIT == 0 {

@@ -51,9 +51,22 @@ impl Drop for SetUpScope {
 /// Ends the editor as LuaJIT does for an error with no `pcall` around it. The error itself must
 /// not be raised there: it would unwind into the `extern "C"` frames below, which abort.
 #[cold]
-pub(super) fn unprotected_error(message: &str) -> ! {
-    eprintln!("PANIC: unprotected error in call to Lua API ({message})");
+pub(super) fn unprotected_error(message: &[u8]) -> ! {
+    print_error(&[
+        b"PANIC: unprotected error in call to Lua API (",
+        message,
+        b")",
+    ]);
     std::process::exit(1);
+}
+
+/// Writes `parts` as one line to stderr. The text of an error in Lua may be no UTF-8.
+pub(super) fn print_error(parts: &[&[u8]]) {
+    use std::io::Write as _;
+    let mut line = parts.concat();
+    line.push(b'\n');
+    // Without a stderr there is nobody to tell.
+    let _ = std::io::stderr().write_all(&line);
 }
 
 /// Whether an error waits for the function of the editor that Lua called last to return. Each one that
@@ -410,7 +423,7 @@ impl<'l> LuaStack<'l> {
     #[inline(never)]
     fn refuse_long_string(self) {
         if SETTING_UP.load(Ordering::Relaxed) == self.as_ptr() {
-            unprotected_error("string length overflow");
+            unprotected_error(b"string length overflow");
         }
     }
 
@@ -1014,8 +1027,9 @@ impl<'l> LuaStack<'l> {
     /// Formats and raises Neovim's `E5560` fast-event context error via `lua_error`.
     #[cold]
     #[inline(never)]
-    pub(crate) fn raise_fast_api_disabled(self, name: &str) -> ! {
-        let msg = format_fast_api_disabled(name);
+    pub(crate) fn raise_fast_api_disabled(self, name: impl AsRef<[u8]>) -> ! {
+        let msg = format_fast_api_disabled(name.as_ref());
+        drop(name);
         self.raise_error(msg);
     }
 
@@ -1195,8 +1209,13 @@ impl Drop for OwnedLuaState {
 }
 
 /// Pure Safe Rust formatter for Neovim's `E5560` fast-event error message.
-pub(crate) fn format_fast_api_disabled(name: &str) -> String {
-    format!("E5560: {name} must not be called in a fast event context")
+pub(crate) fn format_fast_api_disabled(name: &[u8]) -> Vec<u8> {
+    [
+        b"E5560: ",
+        name,
+        b" must not be called in a fast event context",
+    ]
+    .concat()
 }
 
 #[cfg(test)]
@@ -1207,12 +1226,12 @@ mod tests {
     #[test]
     fn format_fast_api_disabled_matches_upstream_message() {
         assert_eq!(
-            format_fast_api_disabled("vim.wait"),
-            "E5560: vim.wait must not be called in a fast event context"
+            format_fast_api_disabled(b"vim.wait"),
+            b"E5560: vim.wait must not be called in a fast event context"
         );
         assert_eq!(
-            format_fast_api_disabled("rpcrequest"),
-            "E5560: rpcrequest must not be called in a fast event context"
+            format_fast_api_disabled(b"rpc\xffrequest"),
+            b"E5560: rpc\xffrequest must not be called in a fast event context"
         );
     }
 

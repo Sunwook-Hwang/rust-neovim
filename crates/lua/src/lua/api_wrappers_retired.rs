@@ -125,8 +125,7 @@ fn nlua_api_prologue_flags_slow(
     err: &mut ApiError,
 ) -> bool {
     if (flags & 1) != 0 && !nlua_is_deferred_safe() {
-        let name = api_name.to_string_lossy();
-        lua.raise_fast_api_disabled(&name);
+        lua.raise_fast_api_disabled(api_name.to_bytes());
     }
     if flags & 6 != 0
         && let Some(message) = change_refusal(flags & 2 == 0)

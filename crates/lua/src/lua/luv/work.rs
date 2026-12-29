@@ -15,7 +15,7 @@ use super::{
     FUNCTION, LuaRef, LuvStack, NOREF, REGISTRY, ReqKind, SafeMethod, context,
     hooks::{NO_EXIT, WorkerVm},
 };
-use crate::lua::stack::LuaStack;
+use crate::lua::stack::{LuaStack, print_error};
 
 static WORK_POOL_KEY: u8 = 0;
 
@@ -201,8 +201,7 @@ extern "C-unwind" fn work_call(lua: LuaStack) -> i32 {
     if s.type_at(-1) != FUNCTION {
         s.pop(1);
         if s.inner().load_buffer(&code, c"=pool") != 0 {
-            let message = String::from_utf8_lossy(s.bytes_at(-1));
-            eprintln!("Uncaught Error in work callback: {message}");
+            print_error(&[b"Uncaught Error in work callback: ", s.bytes_at(-1)]);
             s.inner().rethrow_error();
         }
         s.push_bytes(&code);

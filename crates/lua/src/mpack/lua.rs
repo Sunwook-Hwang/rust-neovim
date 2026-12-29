@@ -992,7 +992,7 @@ extern "C-unwind" fn lmpack_unpacker_unpack(lua: LuaStack) -> i32 {
     with_unpacker(lua, 1, |u| {
         let input = lua.check_lstring(2);
         let startpos = if argc == 3 { lua.check_number(3) } else { 1.0 };
-        if startpos <= 0.0 {
+        if startpos.is_nan() || startpos <= 0.0 {
             return lua.arg_error(3, c"start position must be greater than zero");
         }
         if (startpos as usize) as f64 != startpos {
@@ -1145,7 +1145,7 @@ extern "C-unwind" fn lmpack_session_receive(lua: LuaStack) -> i32 {
     with_session(lua, 1, |s| {
         let full = lua.check_lstring(2);
         let startpos = if argc == 3 { lua.check_number(3) } else { 1.0 };
-        if startpos <= 0.0 {
+        if startpos.is_nan() || startpos <= 0.0 {
             return lua.arg_error(3, c"start position must be greater than zero");
         }
         if (startpos as usize) as f64 != startpos {

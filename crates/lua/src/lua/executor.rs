@@ -88,14 +88,13 @@ fn get_error_bytes<'a>(lua: &'a LuaStack<'_>) -> Option<&'a [u8]> {
         if lua.type_at(-1) == 6 {
             lua.push_value(-2);
             if lua.pcall(1, 1, 0) != 0 {
-                let msg = if lua.is_string(-1) {
-                    String::from_utf8_lossy(lua.bytes_at(-1)).into_owned()
-                } else {
-                    String::from("error object is not a string")
-                };
                 lua.push_value(-1);
                 if !lua.raise_late() {
-                    crate::lua::stack::unprotected_error(&msg);
+                    crate::lua::stack::unprotected_error(if lua.is_string(-1) {
+                        lua.bytes_at(-1)
+                    } else {
+                        b"error object is not a string"
+                    });
                 }
             }
             lua.replace(-2);
@@ -794,7 +793,7 @@ impl Wake {
 /// `vim.wait()`.
 extern "C-unwind" fn nlua_wait(lua: LuaStack) -> i32 {
     if !reovim_lua_deferred_safe() {
-        lua.raise_fast_api_disabled("vim.wait");
+        lua.raise_fast_api_disabled(b"vim.wait");
     }
     let number = lua.check_number(1);
     if number < 0.0 {
@@ -1349,7 +1348,7 @@ extern "C-unwind" fn nlua_rpcnotify(lua: LuaStack) -> i32 {
 /// `vim.rpcrequest()`.
 extern "C-unwind" fn nlua_rpcrequest(lua: LuaStack) -> i32 {
     if !reovim_lua_deferred_safe() {
-        lua.raise_fast_api_disabled("rpcrequest");
+        lua.raise_fast_api_disabled(b"rpcrequest");
     }
     rpc(lua, true)
 }
@@ -1517,12 +1516,11 @@ pub(crate) extern "C-unwind" fn nlua_call(lua: LuaStack) -> i32 {
     if !reovim_lua_deferred_safe()
         && !find(truncate_at_nul(name_slice)).is_some_and(|place| DEFINITIONS[place].fast)
     {
-        let truncated = &name_slice[..name_slice.len().min(100)];
-        let label = format!(
-            "Vimscript function \"{}\"",
-            String::from_utf8_lossy(truncated)
-        );
-        lua.raise_fast_api_disabled(&label);
+        // nvim cuts the text, not the name: a name of more than 100 bytes loses the last quote.
+        let name = truncate_at_nul(name_slice);
+        let mut label = [b"Vimscript function \"", name, b"\""].concat();
+        label.truncate(name.len().min(100) + b"Vimscript function \"\"".len());
+        lua.raise_fast_api_disabled(label);
     }
     let count = lua.get_top() - 1;
     if count == 0 && length == 6 && name_slice == b"getcwd" {

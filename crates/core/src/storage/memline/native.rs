@@ -188,8 +188,9 @@ fn format_ml_error_message(kind: i32, number: i64) -> Option<String> {
     }
 }
 
-fn format_ml_missing_line_message(number: i64, fnum: i32, name: &str) -> String {
-    format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}")
+fn format_ml_missing_line_message(number: i64, fnum: i32, name: &[u8]) -> Vec<u8> {
+    let start = format!("E316: ml_get: Cannot find line {number}in buffer {fnum} ");
+    [start.as_bytes(), name].concat()
 }
 
 fn emit_iemsg_bytes(bytes: &[u8]) {
@@ -208,9 +209,8 @@ pub(crate) fn ml_error(kind: i32, buffer: LiveBuffer<'_>, number: i64) {
             let mut name = [0; 4096];
             crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer, &mut name);
             let length = crate::paths::native::shorten_dir_name(&mut name, 0);
-            let name = String::from_utf8_lossy(&name[..length]);
-            let text = format_ml_missing_line_message(number, buffer.number(), &name);
-            emit_iemsg_bytes(text.as_bytes());
+            let text = format_ml_missing_line_message(number, buffer.number(), &name[..length]);
+            emit_iemsg_bytes(&text);
         }
         9 => message::set_keep_msg_cstr(reovim_base::errors::NO_LINES_MSG, 0),
         _ => {}
@@ -992,8 +992,8 @@ mod memline_tests {
         use super::format_ml_missing_line_message;
 
         assert_eq!(
-            format_ml_missing_line_message(42, 3, "src/main.rs"),
-            "E316: ml_get: Cannot find line 42in buffer 3 src/main.rs"
+            format_ml_missing_line_message(42, 3, b"src/\xe9.rs"),
+            b"E316: ml_get: Cannot find line 42in buffer 3 src/\xe9.rs"
         );
     }
 

@@ -90,14 +90,11 @@ fn format_undo_summary(
     undo: bool,
     sequence: i32,
     stamp: &CStr,
-) -> Option<String> {
+) -> Option<Vec<u8>> {
     let label = undo_summary_label(kind)?;
     let dir = if undo { "before" } else { "after" };
-    let stamp_str = stamp.to_string_lossy();
-    Some(format!(
-        "{count} {label}; {dir} #{}  {stamp_str}",
-        i64::from(sequence),
-    ))
+    let start = format!("{count} {label}; {dir} #{sequence}  ");
+    Some([start.as_bytes(), stamp.to_bytes()].concat())
 }
 
 fn format_cstr_parts<'a>(buf: &'a mut [u8; IOSIZE], parts: &[&[u8]]) -> &'a CStr {
@@ -346,7 +343,7 @@ pub(crate) mod l2_upcall_exports {
         stamp: &CStr,
     ) {
         if let Some(text) = format_undo_summary(kind, count, undo, sequence, stamp) {
-            crate::message::smsg_keep_bytes(0, text.as_bytes());
+            crate::message::smsg_keep_bytes(0, &text);
         }
     }
 
@@ -448,12 +445,12 @@ mod tests {
     #[test]
     fn undo_summary_and_cstr_message_formatters() {
         assert_eq!(
-            format_undo_summary(0, 3, true, 7, c"12:34:56").as_deref(),
-            Some("3 more line; before #7  12:34:56")
+            format_undo_summary(0, 3, true, 7, c"12:34:\xe9").as_deref(),
+            Some(&b"3 more line; before #7  12:34:\xe9"[..])
         );
         assert_eq!(
             format_undo_summary(5, 2, false, 4, c"").as_deref(),
-            Some("2 changes; after #4  ")
+            Some(&b"2 changes; after #4  "[..])
         );
         assert_eq!(format_undo_summary(99, 1, true, 1, c""), None);
 
