@@ -108,10 +108,6 @@ pub mod host_retired {
         512
     }
     #[inline(always)]
-    pub fn invalid_argument() -> *const u8 {
-        s(c"E474: Invalid argument")
-    }
-    #[inline(always)]
     pub fn backspace() -> i32 {
         -25195
     }

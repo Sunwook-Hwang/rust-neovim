@@ -58,18 +58,18 @@ check_upcall_l3!(
 check_upcall_l3!(reovim_upcall_l3_showmatch, unsafe extern "C-unwind" fn(i32));
 check_upcall_l3!(
     reovim_upcall_l3_spell_option_language,
-    unsafe extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>) -> *const u8
+    fn(reovim_base::typed_refs::LiveWindow<'_>) -> Option<&'static core::ffi::CStr>
 );
 check_upcall_l3!(reovim_upcall_l3_spell_valid_file, fn(&[u8]) -> bool);
 check_upcall_l3!(reovim_upcall_l3_spell_valid_language, fn(&[u8]) -> bool);
 check_upcall_l3!(
     reovim_upcall_l3_spell_option,
-    unsafe extern "C-unwind" fn() -> *const u8
+    fn() -> Option<&'static core::ffi::CStr>
 );
 check_upcall_l3!(reovim_upcall_l3_spell_reload, unsafe extern "C-unwind" fn());
 check_upcall_l3!(
     reovim_upcall_l3_spell_compile_cap,
-    fn(reovim_base::typed_refs::LiveSynBlock<'_>) -> *const u8
+    fn(reovim_base::typed_refs::LiveSynBlock<'_>) -> Option<&'static core::ffi::CStr>
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_table_init,
@@ -90,10 +90,6 @@ check_upcall_l3!(
 check_upcall_l3!(
     reovim_upcall_l3_spell_delete_wordlist,
     unsafe extern "C-unwind" fn()
-);
-check_upcall_l3!(
-    reovim_upcall_l3_parse_spelllang,
-    unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8
 );
 
 check_upcall_l3!(

@@ -9,7 +9,7 @@
 
 use crate::cursor::mouse::control::Command;
 use crate::input::buffer::OperatorArguments;
-use crate::options::OptionSet;
+use crate::options::{OptionError, OptionSet};
 use crate::value::{Callback, mbyte::Position};
 use core::{
     cell::UnsafeCell,
@@ -761,7 +761,7 @@ pub(crate) mod ops_hf {
 }
 
 /// The option table's callback for 'operatorfunc'; the only name of `ops.c` that the editor exports.
-pub extern "C" fn did_set_operatorfunc(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn did_set_operatorfunc(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     super::did_set_operatorfunc()
 }
 

@@ -17,20 +17,30 @@ pub(crate) mod table {
     // Link stubs for `cargo test -p reovim-state`: these table entries now live in upper crates.
     #[cfg(test)]
     mod link_test_stubs {
-        #[allow(unused_imports)]
         use super::*;
-        crate::upcall_link_test_stubs! {
-            did_set_completefunc(&mut OptionSet<'_>) -> *const u8;
-            did_set_findfunc(&mut OptionSet<'_>) -> *const u8;
-            did_set_langmap(&mut OptionSet<'_>) -> *const u8;
-            did_set_omnifunc(&mut OptionSet<'_>) -> *const u8;
-            did_set_operatorfunc(&mut OptionSet<'_>) -> *const u8;
-            did_set_quickfixtextfunc(&mut OptionSet<'_>) -> *const u8;
-            did_set_runtimepackpath(&mut OptionSet<'_>) -> *const u8;
-            did_set_tagfunc(&mut OptionSet<'_>) -> *const u8;
-            did_set_thesaurusfunc(&mut OptionSet<'_>) -> *const u8;
+        macro_rules! callbacks {
+            ($($name:ident)*) => {$(
+                #[unsafe(no_mangle)]
+                fn $name(_: &mut OptionSet<'_>) -> Option<OptionError> {
+                    None
+                }
+            )*};
+        }
+        callbacks! {
+            did_set_completefunc did_set_findfunc did_set_langmap did_set_omnifunc
+            did_set_operatorfunc did_set_quickfixtextfunc did_set_runtimepackpath did_set_tagfunc
+            did_set_thesaurusfunc
         }
     }
+}
+
+/// What the table declares of the crates above, for the check against the definitions.
+pub mod table_callbacks {
+    pub use super::table::{
+        did_set_completefunc, did_set_findfunc, did_set_langmap, did_set_omnifunc,
+        did_set_operatorfunc, did_set_quickfixtextfunc, did_set_runtimepackpath, did_set_tagfunc,
+        did_set_thesaurusfunc,
+    };
 }
 
 use crate::startup::globals_retired::empty_string_option;

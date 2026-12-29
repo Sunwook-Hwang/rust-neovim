@@ -16,6 +16,7 @@ use core::{
     sync::atomic::{AtomicI32, Ordering},
 };
 use reovim_base::found_names::FoundNames;
+use reovim_base::options_consts::{OptionError, OptionSet};
 
 pub(super) use reovim_base::paths::MAXPATHL;
 
@@ -243,8 +244,9 @@ pub(super) fn source_time_message(name: Option<&CStr>, start: u64) {
 }
 
 #[unsafe(export_name = "did_set_runtimepackpath")]
-pub extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
-    cache::reovim_did_set_runtimepackpath()
+pub fn did_set_runtimepackpath(_args: &mut OptionSet<'_>) -> Option<OptionError> {
+    cache::invalidate();
+    None
 }
 
 pub(crate) fn expand_runtime_cmd(pattern: &CStr) -> Option<FoundNames> {

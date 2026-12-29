@@ -7,7 +7,6 @@ type N = i32;
 type I = i64;
 type V = *mut c_void;
 type W<'a> = reovim_base::typed_refs::LiveWindow<'a>;
-type U = *const u8;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_check_cursor(a: W<'_>);
@@ -81,10 +80,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_reset_dragwin();
     pub safe fn reovim_upcall_l5c_mouse_find_win_inner(a: &mut N, b: &mut N, c: &mut N) -> V;
     pub safe fn reovim_upcall_l5c_cursor_mode_uses_syn_id(a: N) -> B;
-    pub safe fn reovim_upcall_l5c_parse_shape_opt(a: N) -> U;
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "Rust" {
+    /// Reads 'guicursor'; the text of an error.
+    pub safe fn reovim_upcall_l5c_parse_shape_opt(what: N) -> Option<&'static core::ffi::CStr>;
     /// The cells that `text` takes when it begins at column `col`.
     pub safe fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N;
     /// Screen cells of the character at the start of `text` at column `column`.
@@ -107,6 +107,10 @@ unsafe extern "Rust" {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5c_parse_shape_opt(_: N) -> Option<&'static core::ffi::CStr> {
+        None
+    }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5c_vvcols(_: W<'_>, _: &mut Position) -> (N, N) {
         (0, 0)
@@ -152,7 +156,6 @@ mod link_test_stubs {
         reovim_upcall_l5c_linetabsize_col(N, *mut u8) -> N;
         reovim_upcall_l5c_linetabsize_eol(W<'_>, N) -> N;
         reovim_upcall_l5c_mouse_find_win_inner(&mut N, &mut N, &mut N) -> V;
-        reovim_upcall_l5c_parse_shape_opt(N) -> U;
         reovim_upcall_l5c_plines_m_win_fill(W<'_>, N, N) -> N;
         reovim_upcall_l5c_plines_win(W<'_>, N, B) -> N;
         reovim_upcall_l5c_plines_win_col(W<'_>, N, isize) -> N;

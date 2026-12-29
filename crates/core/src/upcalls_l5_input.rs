@@ -91,7 +91,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> B;
     pub safe fn reovim_upcall_l5i_compl_ctrl_x_not_default() -> B;
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: N, b: B);
-    pub safe fn reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
     pub safe fn reovim_upcall_l5i_dig_list(a: B);
     pub safe fn reovim_upcall_l5i_dig_do(a: N) -> N;
     pub safe fn reovim_upcall_l5i_dig_get(a: B) -> N;
@@ -129,6 +128,8 @@ unsafe extern "C-unwind" {
 // The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Reads 'keymap' of the current buffer; the text of an error.
+    pub safe fn reovim_upcall_l5i_dig_keymap_init() -> Option<&'static core::ffi::CStr>;
     pub safe fn reovim_upcall_l5i_dig_get_for_char(character: N) -> Option<[u8; 2]>;
     pub safe fn reovim_upcall_l5i_reg_do_put(name: N, direction: N, count: N, flags: N);
     pub safe fn reovim_upcall_l5i_reg_set_expr_line(line: Option<&[u8]>);
@@ -328,6 +329,10 @@ mod link_test_stubs {
     use super::B;
 
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_dig_keymap_init() -> Option<&'static core::ffi::CStr> {
+        None
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)> {
         None
     }
@@ -480,7 +485,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_compl_status_sol() -> B;
         reovim_upcall_l5i_dig_do(N) -> N;
         reovim_upcall_l5i_dig_get(B) -> N;
-        reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
         reovim_upcall_l5i_dig_list(B);
         reovim_upcall_l5i_edit_beginline(N);
         reovim_upcall_l5i_edit_cursor_down_inner(&mut LiveWindowMut<'_>, N, B);

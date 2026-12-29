@@ -36,6 +36,7 @@ use core::{
 };
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::{self, BufferNumber};
+use reovim_base::options_consts::{OptionError, OptionSet};
 use reovim_state::typed_refs::{
     BufferTypeKind, FieldOffset, LiveBuffer, LiveWindow, WindowTag, win,
 };
@@ -340,8 +341,8 @@ pub(super) fn make_exists(name: &core::ffi::CStr) -> bool {
 
 /// `const char *did_set_quickfixtextfunc(optset_T *args)`
 #[unsafe(export_name = "did_set_quickfixtextfunc")]
-pub extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u8 {
-    command::reovim_qf_command_option(args)
+pub fn did_set_quickfixtextfunc(_args: &mut OptionSet<'_>) -> Option<OptionError> {
+    command::reovim_qf_command_option()
 }
 
 /// `void qf_init_stack(void)` — initializes the global quickfix stack during editor startup.

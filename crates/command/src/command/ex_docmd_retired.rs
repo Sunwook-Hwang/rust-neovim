@@ -1039,9 +1039,9 @@ pub use crate::command::settings::{
 };
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_findfunc(
+pub fn did_set_findfunc(
     args: &mut reovim_base::options_consts::OptionSet<'_>,
-) -> *const u8 {
+) -> Option<reovim_base::options_consts::OptionError> {
     reovim_set_findfunc(args)
 }
 

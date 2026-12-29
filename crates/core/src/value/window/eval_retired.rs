@@ -273,7 +273,6 @@ pub(crate) fn reovim_buffer_fix_filename_case(name: std::ffi::CString) -> std::f
 }
 pub(crate) use buf_check_timestamp as reovim_buffer_check_timestamp;
 pub(crate) use keymap_init as reovim_buffer_keymap_init;
-pub(crate) use parse_spelllang as reovim_buffer_parse_spell_language;
 pub extern "C" fn reovim_buffer_current_time() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -361,7 +360,6 @@ pub(crate) use crate::upcalls_l2::{
     reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff,
 };
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover;
-pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_autowrite as autowrite, reovim_upcall_l4e_check_arg_idx as check_arg_idx,
 };

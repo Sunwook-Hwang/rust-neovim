@@ -14,6 +14,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_base::options_consts::OptionError;
 use std::ffi::CString;
 
 // File-scope statics previously owned by `tag.c`.
@@ -168,7 +169,7 @@ impl Drop for TagFuncInUseGuard {
 
 /// `const char *did_set_tagfunc(optset_T *args)`
 #[unsafe(export_name = "did_set_tagfunc")]
-pub extern "C-unwind" fn did_set_tagfunc(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn did_set_tagfunc(args: &mut OptionSet<'_>) -> Option<OptionError> {
     reovim_tag_option_set(args)
 }
 

@@ -604,34 +604,28 @@ pub(super) mod host_fns {
         empty_string_option.get().cast()
     }
     #[inline(always)]
-    pub fn invalid_argument() -> *const u8 {
-        c"E474: Invalid argument".as_ptr().cast()
+    pub fn invalid_argument() -> OptionError {
+        Cow::Borrowed(c"E474: Invalid argument")
     }
     /// The characters that may follow `%` in the format of a status line.
     pub(crate) const STATUS_KEYS: &[u8] = b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@";
     /// The one value that 'highlight' takes.
     pub(crate) const HIGHLIGHT_INITIAL: &[u8] = b"8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert";
     #[inline(always)]
-    pub(crate) fn unsupported_option() -> *const u8 {
-        c"E519: Option not supported".as_ptr().cast()
+    pub(crate) fn unsupported_option() -> OptionError {
+        Cow::Borrowed(c"E519: Option not supported")
     }
     #[inline(always)]
-    pub(crate) fn percent_error() -> *const u8 {
-        c"E1577: Invalid format string, only one \"%s\" is allowed"
-            .as_ptr()
-            .cast()
+    pub(crate) fn percent_error() -> OptionError {
+        Cow::Borrowed(c"E1577: Invalid format string, only one \"%s\" is allowed")
     }
     #[inline(always)]
-    pub(crate) fn modifiable_error() -> *const u8 {
-        c"E21: Cannot make changes, 'modifiable' is off"
-            .as_ptr()
-            .cast()
+    pub(crate) fn modifiable_error() -> OptionError {
+        Cow::Borrowed(c"E21: Cannot make changes, 'modifiable' is off")
     }
     #[inline(always)]
-    pub(crate) fn leadtab_error() -> *const u8 {
-        c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified"
-            .as_ptr()
-            .cast()
+    pub(crate) fn leadtab_error() -> OptionError {
+        Cow::Borrowed(c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified")
     }
     #[inline(always)]
     pub(crate) fn sandbox_error() -> &'static CStr {

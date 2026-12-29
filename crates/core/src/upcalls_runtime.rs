@@ -49,7 +49,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_rt_free_autoload_scriptnames();
     pub safe fn reovim_upcall_rt_search_path_validate();
     pub safe fn reovim_upcall_rt_rtp_generation() -> u64;
-    pub safe fn reovim_upcall_rt_did_set_runtimepackpath() -> *const u8;
 }
 // A `List` or `Arena` is a Rust type without a fixed layout, so the Rust ABI is used.
 #[cfg(not(test))]
@@ -70,11 +69,6 @@ unsafe extern "Rust" {
     /// `estack_sfile()`: a text for what runs, none where nothing has a name.
     pub safe fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString>;
     pub safe fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList;
-}
-
-// Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs:
-pub extern "C" fn did_set_runtimepackpath(_: &mut crate::options::OptionSet<'_>) -> *const u8 {
-    reovim_upcall_rt_did_set_runtimepackpath()
 }
 
 #[cfg(test)]
@@ -116,11 +110,6 @@ mod test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_rt_autoload_name(_: &CStr) -> std::ffi::CString {
         std::ffi::CString::default()
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C-unwind" fn reovim_upcall_rt_did_set_runtimepackpath() -> *const u8 {
-        core::ptr::null()
     }
 
     #[unsafe(no_mangle)]

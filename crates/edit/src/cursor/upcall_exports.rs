@@ -18,7 +18,6 @@ type I = i64;
 type V = *mut c_void;
 type W<'a> = reovim_state::typed_refs::LiveWindow<'a>;
 type CV = *const c_void;
-type U = *const u8;
 macro_rules! e {
     // For a definition that is itself a safe `fn` over scalars: a caller has nothing to uphold.
     (safe $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
@@ -145,4 +144,7 @@ pub fn reovim_upcall_l5c_jump_to_mouse(flags: N, inclusive: Option<&mut B>, butt
     ms::jump::reovim_jump_to_mouse(flags, inclusive, button)
 }
 e!(safe reovim_upcall_l5c_cursor_mode_uses_syn_id, (a: N) -> B, sh::reovim_cursor_mode_uses_syn_id(a));
-e!(safe reovim_upcall_l5c_parse_shape_opt, (a: N) -> U, shr::entry_parse_shape_opt(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5c_parse_shape_opt(what: N) -> Option<&'static core::ffi::CStr> {
+    sh::parse_shape_opt(what).err()
+}

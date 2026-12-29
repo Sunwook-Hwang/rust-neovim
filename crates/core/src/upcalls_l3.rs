@@ -33,17 +33,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     // --- spell ---
-    pub safe fn reovim_upcall_l3_spell_option_language(
-        w: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> *const u8;
-    pub safe fn reovim_upcall_l3_spell_option() -> *const u8;
     pub safe fn reovim_upcall_l3_spell_reload();
     pub safe fn reovim_upcall_l3_spell_table_init();
     pub safe fn reovim_upcall_l3_spell_check_msm() -> i32;
     pub safe fn reovim_upcall_l3_spell_check_sps() -> i32;
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l3_spell_delete_wordlist();
-    pub safe fn reovim_upcall_l3_parse_spelllang(wp: *mut c_void) -> *mut u8;
 
     // --- syntax ---
     pub safe fn reovim_upcall_l3_reset_expand_highlight();
@@ -68,8 +63,14 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_spell_valid_file(value: &[u8]) -> bool;
     /// Whether 'spelllang' can have this value.
     pub safe fn reovim_upcall_l3_spell_valid_language(value: &[u8]) -> bool;
-    /// Compiles 'spellcapcheck' of `block`; the text of an error, or null.
+    /// Compiles 'spellcapcheck' of `block`; the text of an error.
     pub safe fn reovim_upcall_l3_spell_compile_cap(
         block: reovim_base::typed_refs::LiveSynBlock<'_>,
-    ) -> *const u8;
+    ) -> Option<&'static core::ffi::CStr>;
+    /// Reads 'spelllang' of `window`; the text of an error.
+    pub safe fn reovim_upcall_l3_spell_option_language(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> Option<&'static core::ffi::CStr>;
+    /// The same for a window that shows the current buffer with 'spell'.
+    pub safe fn reovim_upcall_l3_spell_option() -> Option<&'static core::ffi::CStr>;
 }

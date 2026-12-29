@@ -22,12 +22,15 @@ use reovim_base::editor_globals::SharedCStr;
 use reovim_base::ex_scan::SpecialName;
 use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::{
-    expand::Expand, option_slot::OptionSlot, option_values::OptionText, options_consts::OptionSet,
+    expand::Expand,
+    option_slot::OptionSlot,
+    option_values::OptionText,
+    options_consts::{OptionError, OptionSet},
 };
 use reovim_features::ex_command::ExCommand;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
-use std::ffi::CString;
+use std::{borrow::Cow, ffi::CString};
 pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
     match kind {
         0 => c"E194: No alternate file name to substitute for '#'",
@@ -48,9 +51,6 @@ pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
         16 => c"E25: Nvim does not have a built-in GUI",
         _ => c"E474: Invalid argument",
     }
-}
-pub(super) fn filename_error_text(kind: i32) -> *const u8 {
-    filename_error_cstr(kind).as_ptr().cast()
 }
 /// Format `value` (or `<SNR>{value}_` when `script` is true) into `out`, NUL-terminating
 /// when `out` is non-empty. Returns the number of bytes written excluding the trailing NUL.
@@ -792,7 +792,7 @@ pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> Option<CString> {
         .and_then(|found| TypvalRef::from_ref(found).as_str_bytes())?;
     CString::new(text).ok()
 }
-pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *const u8 {
+pub(crate) fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> Option<OptionError> {
     let buffer = CallbackOwner::Buffer(BufferNumber::of(optset.buffer.as_ref()));
     let set = if optset.flags & id(36) != 0 {
         option_callbacks::set_named(buffer, CallbackUse::Find, &optset.text().read())
@@ -805,14 +805,14 @@ pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *con
         set
     };
     if !set {
-        return filename_error_text(13);
+        return Some(Cow::Borrowed(filename_error_cstr(13)));
     }
     let option = optset.text();
     let name = super::ex_docmd_retired::scriptlocal_function_name(option.read().as_ref());
     if let Some(name) = name {
         drop(option.replace(OptionText::copy_of(name.to_bytes())));
     }
-    ptr::null()
+    None
 }
 
 #[cfg(test)]

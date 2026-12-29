@@ -66,20 +66,20 @@ e!(
 );
 
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`).
-// The generator cannot see this crate, so it declares them `extern "C"` by their C names.
-use crate::options::OptionSet;
+// The generator cannot see this crate, so it declares them by their C names.
+use crate::options::{OptionError, OptionSet};
 macro_rules! table_callback {
     ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
         #[unsafe(export_name = stringify!($n))]
-        pub extern "C" fn $n($($a: $t),*) $(-> $r)? {
+        pub fn $n($($a: $t),*) $(-> $r)? {
             $target($($a),*)
         }
     };
 }
-table_callback!(did_set_completefunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_completefunc);
-table_callback!(did_set_omnifunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
-table_callback!(did_set_thesaurusfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
-table_callback!(did_set_operatorfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
+table_callback!(did_set_completefunc, (args: &mut OptionSet<'_>) -> Option<OptionError>, crate::input::complete::retired::did_set_completefunc);
+table_callback!(did_set_omnifunc, (args: &mut OptionSet<'_>) -> Option<OptionError>, crate::input::complete::retired::did_set_omnifunc);
+table_callback!(did_set_thesaurusfunc, (args: &mut OptionSet<'_>) -> Option<OptionError>, crate::input::complete::retired::did_set_thesaurusfunc);
+table_callback!(did_set_operatorfunc, (args: &mut OptionSet<'_>) -> Option<OptionError>, crate::value::operators::retired::did_set_operatorfunc);
 
 /// `reovim-command` declares these services as safe. A definition that is an `unsafe fn`, or that
 /// has another signature, is not one of these function pointers.

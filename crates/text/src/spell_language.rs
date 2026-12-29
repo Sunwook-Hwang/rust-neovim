@@ -18,8 +18,7 @@ use crate::{
     },
 };
 use core::{
-    ffi::{CStr, c_void},
-    ptr,
+    ffi::CStr,
     sync::atomic::{AtomicBool, Ordering},
 };
 use reovim_base::{
@@ -578,11 +577,8 @@ pub fn parse(window: LiveWindow<'_>) -> Option<&'static CStr> {
     error
 }
 
-fn message_ptr(message: Option<&'static CStr>) -> *mut u8 {
-    message.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
-}
-
-fn option() -> Option<&'static CStr> {
+/// Reads 'spelllang' again for a window that shows the current buffer with 'spell'.
+pub fn reovim_spell_language_option() -> Option<&'static CStr> {
     let curbuf = live_state::current_buffer();
     live_state::windows()
         .find(|w| w.buffer() == curbuf && w.read(win::SPELL) != 0)
@@ -590,7 +586,8 @@ fn option() -> Option<&'static CStr> {
 }
 
 /// Compiles `'spellcapcheck'` of `block`; keeps the old program when the pattern is not valid.
-fn compile(mut block: SpellBlock<'_>) -> Option<&'static CStr> {
+pub fn reovim_spell_language_compile(block: LiveSynBlock<'_>) -> Option<&'static CStr> {
+    let mut block = SpellBlock::from(block);
     let mut program = None;
     if !block.cap_pattern().is_empty() {
         let pattern = CString::new([b"^", &*block.cap_pattern()].concat()).ok();
@@ -603,19 +600,6 @@ fn compile(mut block: SpellBlock<'_>) -> Option<&'static CStr> {
     None
 }
 
-/// Reads `'spelllang'` of a window: an error text, or null when it is right.
-pub extern "C-unwind" fn reovim_spell_language_parse(w: *mut c_void) -> *mut u8 {
-    message_ptr(LiveWindow::find(w).and_then(parse))
-}
-pub use reovim_spell_language_parse as reovim_spell_language_parse_direct;
-
-pub extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
-    message_ptr(option())
-}
-/// Compiles 'spellcapcheck' of `block`; the text of an error, or null.
-pub fn reovim_spell_language_compile(block: LiveSynBlock<'_>) -> *const u8 {
-    message_ptr(compile(block.into()))
-}
 /// Pure Safe Rust extractor for a 2-letter `_XX` region suffix inside a `.spl` filename tail.
 /// Returns `(underscore_index, [reg0, reg1])` when the first `_` is followed by exactly two ASCII
 /// letters not followed by a third ASCII letter.

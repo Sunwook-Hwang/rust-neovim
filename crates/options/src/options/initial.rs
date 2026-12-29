@@ -32,7 +32,7 @@ pub extern "C" fn reovim_csh_like_shell() -> i32 {
 pub extern "C" fn reovim_fish_like_shell() -> bool {
     shell_contains(b"fish")
 }
-pub extern "C" fn reovim_did_set_shellslash() -> *const u8 {
+pub fn reovim_did_set_shellslash() -> Option<OptionError> {
     // buf_adjust / alist_adjust / scripts_adjust (BACKSLASH_IN_FILENAME) were `NULL` host
     // entries: Windows is not built, so this is never reached (as before).
     unreachable!("shellslash is only active on BACKSLASH_IN_FILENAME targets")

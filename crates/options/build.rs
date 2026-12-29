@@ -5,6 +5,20 @@ mod build_codegen;
 use std::path::PathBuf;
 use std::{env, fs};
 
+/// The callbacks that the crates above this one define. `upcall_checks_options.rs` compares the
+/// declaration of each with its definition.
+const CALLBACKS_ABOVE: [&str; 9] = [
+    "did_set_completefunc",
+    "did_set_findfunc",
+    "did_set_langmap",
+    "did_set_omnifunc",
+    "did_set_operatorfunc",
+    "did_set_quickfixtextfunc",
+    "did_set_runtimepackpath",
+    "did_set_tagfunc",
+    "did_set_thesaurusfunc",
+];
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
@@ -28,6 +42,14 @@ fn main() {
         build_codegen::options::generate_options_from_lua_with_resolver(
             &src, &native, plat, &resolver,
         );
+    let declared = code
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub safe fn ")?.split('(').next());
+    // Any other callback is in this crate or below, where the generator did not find its type.
+    assert!(
+        declared.eq(CALLBACKS_ABOVE),
+        "a callback has not the type of `DidSetOption`"
+    );
     for file in watched {
         println!("cargo:rerun-if-changed={}", file.display());
     }

@@ -8,7 +8,6 @@ type N = i32;
 type I = i64;
 type V = *mut c_void;
 type W<'a> = reovim_base::typed_refs::LiveWindow<'a>;
-type U = *const u8;
 macro_rules! c {
     ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
         const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
@@ -101,4 +100,7 @@ c!(
     rust(N, Option<&mut B>, N) -> N
 );
 c!(reovim_upcall_l5c_cursor_mode_uses_syn_id, (N) -> B);
-c!(reovim_upcall_l5c_parse_shape_opt, (N) -> U);
+c!(
+    reovim_upcall_l5c_parse_shape_opt,
+    rust(N) -> Option<&'static core::ffi::CStr>
+);

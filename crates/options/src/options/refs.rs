@@ -11,17 +11,13 @@ pub(crate) const STRING_OPTION_INDICES: *const i32 =
     crate::options::retired::STRING_OPTION_INDICES.as_ptr();
 
 /// `e_backupext_and_patchmode_are_equal`
-pub(crate) const BACKUP_EQUAL_ERROR: *const u8 =
-    crate::options::retired::E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL
-        .as_ptr()
-        .cast();
+pub(crate) const BACKUP_EQUAL_ERROR: &CStr =
+    crate::options::retired::E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL;
 /// `e_showbreak_contains_unprintable_or_wide_character`
-pub(crate) const SHOWBREAK_ERROR: *const u8 =
-    crate::options::retired::E_SHOWBREAK_CONTAINS_UNPRINTABLE_OR_WIDE_CHARACTER
-        .as_ptr()
-        .cast();
+pub(crate) const SHOWBREAK_ERROR: &CStr =
+    crate::options::retired::E_SHOWBREAK_CONTAINS_UNPRINTABLE_OR_WIDE_CHARACTER;
 /// `e_comma_required`
-pub(crate) const COMMA_ERROR: *const u8 = crate::options::retired::E_COMMA_REQUIRED.as_ptr().cast();
+pub(crate) const COMMA_ERROR: &CStr = crate::options::retired::E_COMMA_REQUIRED;
 /// `opt_cot_values`
 pub(crate) const COMPLETE_VALUES: &[&CStr] = crate::options::retired::OPT_COT_VALUES;
 

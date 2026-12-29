@@ -101,7 +101,10 @@ c!(
 );
 c!(reovim_upcall_l5i_compl_check_keys, (N, B));
 c!(reovim_upcall_l5i_dig_get_for_char, rust (N) -> Option<[u8; 2]>);
-c!(reovim_upcall_l5i_dig_keymap_init, () -> *mut u8);
+c!(
+    reovim_upcall_l5i_dig_keymap_init,
+    rust() -> Option<&'static core::ffi::CStr>
+);
 c!(reovim_upcall_l5i_dig_list, (B));
 c!(reovim_upcall_l5i_dig_put, rust (&[u8]) -> ());
 c!(reovim_upcall_l5i_dig_do, (N) -> N);

@@ -845,10 +845,16 @@ pub fn render_options_rs_with_resolver(
             extern_vars.push(name.as_str());
         }
     }
-    let mut extern_fns = Vec::new();
+    let mut extern_callbacks = Vec::new();
+    let mut extern_expands = Vec::new();
     for (name, did_set) in functions {
         let matched = if *did_set {
-            resolver.resolve_fn_with_sig(name, "C", &["&mut OptionSet<'_>"], "*const u8")
+            resolver.resolve_fn_with_sig(
+                name,
+                "Rust",
+                &["&mut OptionSet<'_>"],
+                "Option<OptionError>",
+            )
         } else {
             resolver.resolve_fn_with_sig(
                 name,
@@ -860,30 +866,38 @@ pub fn render_options_rs_with_resolver(
         if let Some(sym) = matched {
             direct_uses.insert(sym.use_stmt(name));
         } else {
-            extern_fns.push((name.as_str(), *did_set));
+            let missing = if *did_set {
+                &mut extern_callbacks
+            } else {
+                &mut extern_expands
+            };
+            missing.push(name.as_str());
         }
     }
 
     let mut code = super::symbol_resolver::render_sorted_uses(&direct_uses);
-    if !extern_vars.is_empty() || !extern_fns.is_empty() {
+    if !extern_vars.is_empty() || !extern_expands.is_empty() {
         code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
         for name in &extern_vars {
             writeln!(code, "    static mut {name}: u8;").unwrap();
         }
-        for (name, did_set) in &extern_fns {
-            if *did_set {
-                writeln!(
-                    code,
-                    "    fn {name}(args: &mut OptionSet<'_>) -> *const u8;"
-                )
-                .unwrap();
-            } else {
-                writeln!(
-                    code,
-                    "    fn {name}(args: *mut c_void, count: *mut i32, matches: *mut *mut *mut u8) -> i32;"
-                )
-                .unwrap();
-            }
+        for name in &extern_expands {
+            writeln!(
+                code,
+                "    fn {name}(args: *mut c_void, count: *mut i32, matches: *mut *mut *mut u8) -> i32;"
+            )
+            .unwrap();
+        }
+        code.push_str("}\n");
+    }
+    if !extern_callbacks.is_empty() {
+        code.push_str("unsafe extern \"Rust\" {\n");
+        for name in &extern_callbacks {
+            writeln!(
+                code,
+                "    pub safe fn {name}(args: &mut OptionSet<'_>) -> Option<OptionError>;"
+            )
+            .unwrap();
         }
         code.push_str("}\n");
     }

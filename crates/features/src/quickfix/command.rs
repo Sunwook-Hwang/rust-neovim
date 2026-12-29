@@ -236,14 +236,11 @@ pub extern "C" fn reovim_qf_command_busy() {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub(crate) fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
+pub(crate) fn reovim_qf_command_option() -> Option<reovim_base::options_consts::OptionError> {
     use crate::option_callbacks::{CallbackOwner, CallbackUse, set_named};
     let text = reovim_base::option_values::QUICKFIXTEXTFUNC.read();
-    if set_named(CallbackOwner::Global, CallbackUse::QuickfixText, &text) {
-        ptr::null()
-    } else {
-        c"E474: Invalid argument".as_ptr().cast()
-    }
+    let set = set_named(CallbackOwner::Global, CallbackUse::QuickfixText, &text);
+    (!set).then(crate::options::host::invalid_argument)
 }
 
 /// Reads the file `file` into the stack of the window `w`, or into the global one.

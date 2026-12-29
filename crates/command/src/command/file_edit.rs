@@ -474,7 +474,7 @@ pub fn do_ecmd(
                 .read_linked::<SynBlockTag>(win::SYNTAX)
                 .is_some_and(|syntax| syntax.first_byte(synblock::SPELL_LANGUAGE) != 0)
         {
-            super::ex_cmds_retired::parse_spelllang(super::ranges::cur_window());
+            crate::spell::language::parse(live_window());
         }
         if command.is_none() {
             if new_column >= 0 {

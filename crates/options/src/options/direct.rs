@@ -15,8 +15,8 @@ pub(super) mod host_fns {
 
     // ── Formatting & error string helpers ───────────────────────────────────
     #[inline]
-    pub fn preview_window_error() -> *const u8 {
-        c"E590: A preview window already exists".as_ptr().cast()
+    pub fn preview_window_error() -> OptionError {
+        Cow::Borrowed(c"E590: A preview window already exists")
     }
     #[inline]
     pub fn modeline_error() -> &'static CStr {
@@ -27,16 +27,12 @@ pub(super) mod host_fns {
         c"E992: Not allowed in a modeline when 'modelineexpr' is off"
     }
     #[inline]
-    pub fn quickfix_min_error() -> *const u8 {
-        c"E1542: Cannot have a negative or zero number of quickfix/location lists"
-            .as_ptr()
-            .cast()
+    pub fn quickfix_min_error() -> OptionError {
+        Cow::Borrowed(c"E1542: Cannot have a negative or zero number of quickfix/location lists")
     }
     #[inline]
-    pub fn quickfix_max_error() -> *const u8 {
-        c"E1543: Cannot have more than a hundred quickfix/location lists"
-            .as_ptr()
-            .cast()
+    pub fn quickfix_max_error() -> OptionError {
+        Cow::Borrowed(c"E1543: Cannot have more than a hundred quickfix/location lists")
     }
     #[inline]
     pub fn number_required_error() -> &'static CStr {

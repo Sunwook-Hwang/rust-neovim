@@ -433,7 +433,7 @@ static SWITCHED_OFF: [(&BoolOption, BoolOption); 4] = [
 /// The value of 'paste' at the last call of [`reovim_did_set_paste`].
 static WAS_PASTE: AtomicBool = AtomicBool::new(false);
 
-pub extern "C" fn reovim_did_set_paste(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_paste(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     let paste = global::PASTE.get();
     let was_paste = WAS_PASTE.load(Relaxed);
     let ruler = global::RULER.tri_state();
@@ -485,7 +485,7 @@ pub extern "C" fn reovim_did_set_paste(_args: &mut OptionSet<'_>) -> *const u8 {
     }
     WAS_PASTE.store(paste, Relaxed);
     set_option_contexts(3, &SET_WITH_PASTE);
-    ptr::null()
+    None
 }
 
 /// Keeps the values that 'paste' changes.

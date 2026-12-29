@@ -89,7 +89,6 @@ pub(super) use crate::arglist::retired::do_argfile;
 pub(super) use crate::arglist::retired::set_arglist;
 pub(super) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
-pub(super) use crate::spell::retired::entry_parse_spelllang as parse_spelllang;
 pub(super) use crate::storage::buffer_retired::buf_ensure_loaded;
 pub(super) use crate::storage::buffer_retired::buf_freeall;
 pub(super) use crate::storage::buffer_retired::buf_name_changed;

@@ -4,73 +4,74 @@ use crate::typed_refs::{BufferRef, WindowRef, buf, win};
 // Batch 24 z2: former `StringHost` scalar fields, initialized in `options/retired.rs`.
 /// `offsetof(win_T,w_p_cc)`
 pub(crate) const COLORCOLUMN_OFFSET: usize = win::COLORCOLUMN.offset();
-pub extern "C" fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> Option<OptionError> {
     let value = args.buffer.read_cstr_bytes(buf::HIDDEN);
     if string_flags(&value, super::option_retired::table::OPT_BH_VALUES, false).is_some() {
-        ptr::null()
+        None
     } else {
-        crate::options::host::invalid_argument()
+        Some(crate::options::host::invalid_argument())
     }
 }
-pub extern "C" fn reovim_did_set_cinoptions(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_cinoptions(args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(&mut args.buffer);
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_colorcolumn(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_colorcolumn(args: &mut OptionSet<'_>) -> Option<OptionError> {
     let local = sets_local_value(args);
     crate::value::window::check_colorcolumn(
         Some(args.text().read().to_bytes()),
         local.then_some(&mut args.window),
     )
+    .map(Cow::Borrowed)
 }
-pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> Option<OptionError> {
     let _ = args;
     if crate::upcalls_l2::reovim_upcall_l2_diffopt_changed() == 0 {
-        crate::options::host::invalid_argument()
+        Some(crate::options::host::invalid_argument())
     } else {
-        ptr::null()
+        None
     }
 }
-pub extern "C" fn reovim_did_set_spellcapcheck(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_spellcapcheck(args: &mut OptionSet<'_>) -> Option<OptionError> {
     super::compile_spell_cap(args.window.as_ref())
 }
 
-pub extern "C" fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> Option<OptionError> {
     check_flags(args, b"nvic")
 }
 pub(crate) fn reovim_expand_set_concealcursor(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
     reovim_expand_set_opt_listflag(args, b"nvic")
 }
 
-pub extern "C" fn reovim_did_set_cpoptions(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_cpoptions(args: &mut OptionSet<'_>) -> Option<OptionError> {
     check_flags(args, b"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_")
 }
 pub(crate) fn reovim_expand_set_cpoptions(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
     reovim_expand_set_opt_listflag(args, b"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_")
 }
 
-pub extern "C" fn reovim_did_set_formatoptions(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_formatoptions(args: &mut OptionSet<'_>) -> Option<OptionError> {
     check_flags(args, b"tcro/q2vlb1mMBn,aw]jp")
 }
 pub(crate) fn reovim_expand_set_formatoptions(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
     reovim_expand_set_opt_listflag(args, b"tcro/q2vlb1mMBn,aw]jp")
 }
 
-pub extern "C" fn reovim_did_set_mouse(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_mouse(args: &mut OptionSet<'_>) -> Option<OptionError> {
     check_flags(args, b"anvichr")
 }
 pub(crate) fn reovim_expand_set_mouse(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
     reovim_expand_set_opt_listflag(args, b"anvichr")
 }
 
-pub extern "C" fn reovim_did_set_shortmess(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_shortmess(args: &mut OptionSet<'_>) -> Option<OptionError> {
     check_flags(args, super::retired::SHM_ALL)
 }
 pub(crate) fn reovim_expand_set_shortmess(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
     reovim_expand_set_opt_listflag(args, super::retired::SHM_ALL)
 }
 
-pub extern "C" fn reovim_did_set_whichwrap(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_whichwrap(args: &mut OptionSet<'_>) -> Option<OptionError> {
     check_flags(args, b"bshl<>[]~,")
 }
 // `whichwrap` has `P_COMMA`, so `,` is valid in values (`WW_ALL`) but omitted from flag completion.

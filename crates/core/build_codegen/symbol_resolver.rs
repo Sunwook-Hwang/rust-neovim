@@ -309,6 +309,7 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                         .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
                 }
             } else if strip_extern_fn(trimmed).is_some()
+                || trimmed.starts_with("pub fn did_set_")
                 || (is_api_mod
                     && (trimmed.starts_with("pub fn nvim_")
                         || trimmed.starts_with("pub unsafe fn nvim_")))
@@ -506,13 +507,15 @@ fn try_parse_option_cb_reexport(trimmed: &str, mod_path: &str) -> Option<(String
     {
         return None;
     }
-    let (params, ret) = if alias.starts_with("did_set_") {
+    let (abi, params, ret) = if alias.starts_with("did_set_") {
         (
+            "Rust",
             vec!["&mut OptionSet<'_>".to_owned()],
-            "*const u8".to_owned(),
+            "Option<OptionError>".to_owned(),
         )
     } else if alias.starts_with("expand_set_") {
         (
+            "C",
             vec![
                 "*mut c_void".to_owned(),
                 "*mut i32".to_owned(),
@@ -528,7 +531,7 @@ fn try_parse_option_cb_reexport(trimmed: &str, mod_path: &str) -> Option<(String
         FnSymbol {
             mod_path: mod_path.to_owned(),
             rust_name: alias.to_owned(),
-            abi: "C".to_owned(),
+            abi: abi.to_owned(),
             params,
             ret,
         },

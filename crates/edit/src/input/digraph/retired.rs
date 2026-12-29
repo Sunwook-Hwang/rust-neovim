@@ -143,7 +143,14 @@ entry! {
     check_digraph_chars_valid => reovim_check_digraph_chars_valid(char1: i32, char2: i32)
         -> bool;
     listdigraphs => reovim_listdigraphs(use_headers: bool) -> ();
-    keymap_init => reovim_keymap_init() -> *mut u8;
+}
+
+/// The text of an error, or null.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn keymap_init() -> *mut u8 {
+    super::reovim_keymap_init().map_or(core::ptr::null_mut(), |error| {
+        error.as_ptr().cast_mut().cast()
+    })
 }
 
 #[unsafe(no_mangle)]

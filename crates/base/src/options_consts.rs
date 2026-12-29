@@ -3,7 +3,8 @@
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
 use core::cell::Cell;
 use core::ffi::CStr;
-use core::marker::PhantomData;
+use std::borrow::Cow;
+use std::ffi::CString;
 use std::rc::Rc;
 
 use crate::typed_refs::{LiveBufferMut, LiveWindowMut};
@@ -14,7 +15,6 @@ use crate::option_table::OptionKind;
 use crate::option_values::{BoolOption, NumberOption, StringOption};
 
 /// What the callback of an option gets when the option is set.
-#[repr(C)]
 pub struct OptionSet<'a> {
     /// The value that was set; it holds the new value already.
     pub variable: OptionSlot<'a>,
@@ -25,7 +25,7 @@ pub struct OptionSet<'a> {
     pub value_changed: bool,
     pub restore_chartab: bool,
     /// For the message of a callback that builds one.
-    pub error: ErrorRoom<'a>,
+    pub error: ErrorRoom,
     pub window: LiveWindowMut<'a>,
     pub buffer: LiveBufferMut<'a>,
 }
@@ -55,14 +55,13 @@ impl<'a> OptionSet<'a> {
     }
 }
 /// The value that an option had before it was set.
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub enum OldValue<'a> {
     /// No value, or a text without an allocation.
     Unset,
     Boolean(i32),
     Number(i64),
-    Text(OldText<'a>),
+    Text(&'a [u8]),
 }
 impl<'a> OldValue<'a> {
     /// The value of a boolean option: -1 when a local value was not set.
@@ -82,102 +81,44 @@ impl<'a> OldValue<'a> {
 
     pub fn text(self) -> &'a [u8] {
         match self {
-            Self::Text(text) => text.0.get(),
+            Self::Text(text) => text,
             Self::Unset => b"",
             _ => unreachable!("the option is not a text"),
         }
     }
 }
-/// `&'a [T]` in the form that `OptionSet` can pass between the crates.
-#[repr(C)]
-pub struct SharedSlice<'a, T> {
-    start: *const T,
-    size: usize,
-    items: PhantomData<&'a [T]>,
-}
-impl<T> Clone for SharedSlice<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T> Copy for SharedSlice<'_, T> {}
-impl<'a, T> SharedSlice<'a, T> {
-    pub const fn new(items: &'a [T]) -> Self {
-        Self {
-            start: items.as_ptr(),
-            size: items.len(),
-            items: PhantomData,
-        }
-    }
-
-    pub const fn get(self) -> &'a [T] {
-        // SAFETY: `new` took the two from a slice that is borrowed for `'a`.
-        unsafe { core::slice::from_raw_parts(self.start, self.size) }
-    }
-}
-/// The text that an option had before it was set.
-#[repr(transparent)]
+/// Why a value was refused: a fixed text, or one that the callback made for its room.
+pub type OptionError = Cow<'static, CStr>;
+/// How long a message that a callback makes may be, with its NUL: 0 when nobody reads the message.
 #[derive(Clone, Copy)]
-pub struct OldText<'a>(SharedSlice<'a, u8>);
-impl<'a> OldText<'a> {
-    pub const fn new(text: &'a [u8]) -> Self {
-        Self(SharedSlice::new(text))
-    }
-}
-/// Room for an error message, without any when nobody reads the message. It is made of cells because
-/// a callback that sets another option may write to the same static buffer.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-pub struct ErrorRoom<'a>(SharedSlice<'a, Cell<u8>>);
-impl<'a> ErrorRoom<'a> {
-    pub const fn new(cells: &'a [Cell<u8>]) -> Self {
-        Self(SharedSlice::new(cells))
+pub struct ErrorRoom(usize);
+impl ErrorRoom {
+    pub const fn new(size: usize) -> Self {
+        Self(size)
     }
 
     pub const fn is_empty(self) -> bool {
-        self.0.size == 0
+        self.0 == 0
     }
 
-    /// Writes `format` with `argument` in the place of its `%s` or `%c`, cut to the room, and
-    /// returns the message: the empty text when there is no room.
-    pub fn write(self, format: &CStr, argument: &[u8]) -> *const u8 {
-        let cells = self.0.get();
-        let Some((end, room)) = cells.split_last() else {
-            return c"".as_ptr().cast();
-        };
+    /// `format` with `argument` in the place of its `%s` or `%c`, cut to the room.
+    pub fn write(self, format: &CStr, argument: &[u8]) -> OptionError {
         let format = format.to_bytes();
-        let hole = format.iter().position(|&byte| byte == b'%');
-        let (before, argument, after) = match hole {
-            Some(at) => (
-                &format[..at],
-                argument,
-                format.get(at + 2..).unwrap_or_default(),
-            ),
-            None => (format, &[][..], &[][..]),
+        let text = match format.iter().position(|&byte| byte == b'%') {
+            Some(at) => {
+                let after = format.get(at + 2..).unwrap_or_default();
+                [&format[..at], argument, after].concat()
+            }
+            None => format.to_vec(),
         };
-        let mut free = room.iter();
-        let message = before.iter().chain(argument).chain(after);
-        // The text comes first, so that `zip` does not take a cell for the end of it.
-        for (&byte, cell) in message.zip(&mut free) {
-            cell.set(byte);
-        }
-        free.next().unwrap_or(end).set(0);
-        cells.as_ptr().cast()
+        self.cut(text)
     }
 
-    /// Writes `text` into the room, cut to fit with a trailing NUL, and returns the message
-    /// (the empty text when there is no room).
-    pub fn write_bytes(self, text: &[u8]) -> *const u8 {
-        let cells = self.0.get();
-        let Some((end, room)) = cells.split_last() else {
-            return c"".as_ptr().cast();
-        };
-        let mut free = room.iter();
-        for (&byte, cell) in text.iter().zip(&mut free) {
-            cell.set(byte);
-        }
-        free.next().unwrap_or(end).set(0);
-        cells.as_ptr().cast()
+    /// `text` cut to the room, and at its first NUL.
+    pub fn cut(self, mut text: Vec<u8>) -> OptionError {
+        let end = text.iter().position(|&byte| byte == 0);
+        text.truncate(end.unwrap_or(text.len()).min(self.0.saturating_sub(1)));
+        Cow::Owned(CString::new(text).expect("the text ends before its first NUL"))
     }
 }
 /// A value that is given to an option. The text is lent: the option keeps a copy of it.

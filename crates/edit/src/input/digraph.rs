@@ -768,7 +768,7 @@ pub fn reovim_keymap_unload() {
     curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !2);
     redraw();
 }
-pub fn reovim_keymap_init() -> *mut u8 {
+pub fn reovim_keymap_init() -> Option<&'static CStr> {
     let mut curbuf = curbuf_live_mut();
     curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !1);
     let name_bytes = curbuf.read_cstr_bytes(buf::KEYMAP).to_vec();
@@ -776,7 +776,7 @@ pub fn reovim_keymap_init() -> *mut u8 {
         let _ = curbuf;
         reovim_keymap_unload();
         command(c"unlet! b:keymap_name");
-        return ptr::null_mut();
+        return None;
     }
     let found = |file: Vec<u8>| {
         retired::source_runtime(CStr::from_bytes_until_nul(&file).unwrap_or_default(), 0) != 0
@@ -787,10 +787,10 @@ pub fn reovim_keymap_init() -> *mut u8 {
     if !found(file) {
         let fallback_name = curbuf_live().read_cstr_bytes(buf::KEYMAP);
         if !found(build_keymap_runtime_path(&fallback_name, None)) {
-            return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
+            return Some(c"E544: Keymap file not found");
         }
     }
-    ptr::null_mut()
+    None
 }
 /// `:loadkeymap`: the lines after it, up to the end of the script, are the keymap of the buffer.
 pub fn reovim_ex_loadkeymap(command: &crate::value::ex_command::ExCommand<'_>) {

@@ -5,7 +5,7 @@ use core::sync::atomic::AtomicU32;
 use reovim_base::option_slot::OptionSlot;
 use reovim_base::option_table::OptionKind;
 use reovim_base::option_values::{BoolOption, NumberOption, OptionText, StringOption};
-use reovim_base::options_consts::{HeldValue, OldText, OldValue, WINDOW_OPTIONS_SIZE};
+use reovim_base::options_consts::{HeldValue, OldValue, WINDOW_OPTIONS_SIZE};
 use reovim_base::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveRef, LiveWindow, SynBlockTag, WindowTag, win,
 };
@@ -209,7 +209,7 @@ impl OldSlotValue {
         match self {
             Self::Boolean(value) => OldValue::Boolean(*value),
             Self::Number(value) => OldValue::Number(*value),
-            Self::Text(text) => OldValue::Text(OldText::new(text.to_bytes())),
+            Self::Text(text) => OldValue::Text(text.to_bytes()),
         }
     }
 

@@ -1991,7 +1991,8 @@ fn win_fix_scroll(resize: bool) {
 }
 export!(safe reovim_win_fix_scroll,win_fix_scroll,(resize:bool)->());
 
-fn did_set_winminheight(_args: *mut c_void) -> *const u8 {
+/// Lowers 'winminheight' until every window has room again.
+pub(super) fn did_set_winminheight() {
     let mut first = true;
     while super::host::min_height_val() > 0 {
         let room = super::host::rows_val() - super::host::command_height_val() as i32;
@@ -2004,9 +2005,9 @@ fn did_set_winminheight(_args: *mut c_void) -> *const u8 {
             first = false;
         }
     }
-    ptr::null()
 }
-fn did_set_winminwidth(_args: *mut c_void) -> *const u8 {
+/// Lowers 'winminwidth' until every window has room again.
+pub(super) fn did_set_winminwidth() {
     let mut first = true;
     while super::host::min_width_val() > 0 {
         if super::host::columns_val()
@@ -2022,15 +2023,6 @@ fn did_set_winminwidth(_args: *mut c_void) -> *const u8 {
             first = false;
         }
     }
-    ptr::null()
-}
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_did_set_winminheight(args: *mut c_void) -> *const u8 {
-    did_set_winminheight(args)
-}
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_did_set_winminwidth(args: *mut c_void) -> *const u8 {
-    did_set_winminwidth(args)
 }
 
 /// Pure Safe Rust tabpage navigation target selection for `goto_tabpage`.
@@ -2645,14 +2637,17 @@ fn parse_colorcolumns(input: &[u8], textwidth: i64, out: &mut [i32; 256]) -> Res
 
 /// Reads `text`, or the 'colorcolumn' of `window`, into the columns of `window`. Returns the error
 /// when it is not valid.
-pub fn check_colorcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>) -> *const u8 {
+pub fn check_colorcolumn(
+    text: Option<&[u8]>,
+    window: Option<&mut LiveWindowMut<'_>>,
+) -> Option<&'static CStr> {
     use reovim_base::columns::Columns;
     use reovim_base::typed_refs::{buf, win};
     let live_win = window.as_deref().map(LiveWindowMut::as_ref);
     if let Some(lw) = live_win
         && lw.buffer().is_none()
     {
-        return ptr::null();
+        return None;
     }
     let textwidth = live_win
         .and_then(|lw| lw.buffer())
@@ -2661,13 +2656,13 @@ pub fn check_colorcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<
     let input = text.or(own.as_deref()).unwrap_or_default();
     let mut columns = [0i32; 256];
     let Ok(used) = parse_colorcolumns(input, textwidth, &mut columns) else {
-        return reovim_base::errors::E_INVARG.as_ptr().cast();
+        return Some(reovim_base::errors::E_INVARG);
     };
     let Some(window) = window else {
-        return ptr::null();
+        return None;
     };
     drop(window.replace(win::COLORCOLUMNS, Columns::new(&columns[..used])));
-    ptr::null()
+    None
 }
 
 fn win_new_screensize() {

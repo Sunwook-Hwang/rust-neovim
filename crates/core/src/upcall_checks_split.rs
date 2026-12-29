@@ -588,11 +588,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_autoload_name
 );
 check_upcall_same!(
-    reovim_upcall_rt_did_set_runtimepackpath,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_did_set_runtimepackpath,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_did_set_runtimepackpath
-);
-check_upcall_same!(
     reovim_upcall_rt_visit_directories,
     reovim_state::upcalls_runtime::reovim_upcall_rt_visit_directories,
     reovim_runtime::upcall_exports::reovim_upcall_rt_visit_directories

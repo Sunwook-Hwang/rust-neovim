@@ -151,7 +151,6 @@ pub mod native {
     };
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
     pub(crate) use crate::profile_retired::profile_msg;
-    pub(crate) use crate::spell::language::reovim_spell_language_parse_direct;
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::storage::buffer_retired::buf_close_terminal;

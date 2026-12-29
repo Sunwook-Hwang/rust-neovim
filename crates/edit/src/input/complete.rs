@@ -2336,7 +2336,10 @@ fn local_function_bytes(buffer: BufferRef, index: usize) -> reovim_base::option_
     host::live_buffer(buffer).read_cstr_bytes(host::buf_func_str(index))
 }
 
-fn set_option_callback(args: &mut crate::options::OptionSet<'_>, which: CallbackUse) -> *const u8 {
+fn set_option_callback(
+    args: &mut crate::options::OptionSet<'_>,
+    which: CallbackUse,
+) -> Option<crate::options::OptionError> {
     let buffer = BufferNumber::of(args.buffer.as_ref());
     let local = args.flags & 2 != 0;
     let owner = if local {
@@ -2345,23 +2348,29 @@ fn set_option_callback(args: &mut crate::options::OptionSet<'_>, which: Callback
         CallbackOwner::Global
     };
     if !option_callbacks::set_named(owner, which, &args.text().read()) {
-        return host::invalid_argument();
+        return Some(reovim_base::errors::E_INVARG.into());
     }
     if !local && args.flags & 1 == 0 {
         option_callbacks::use_global(buffer, which);
     }
-    ptr::null()
+    None
 }
 
-pub fn reovim_did_set_completefunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_completefunc(
+    args: &mut crate::options::OptionSet<'_>,
+) -> Option<crate::options::OptionError> {
     set_option_callback(args, CallbackUse::Complete)
 }
 
-pub fn reovim_did_set_omnifunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_omnifunc(
+    args: &mut crate::options::OptionSet<'_>,
+) -> Option<crate::options::OptionError> {
     set_option_callback(args, CallbackUse::Omni)
 }
 
-pub fn reovim_did_set_thesaurusfunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_thesaurusfunc(
+    args: &mut crate::options::OptionSet<'_>,
+) -> Option<crate::options::OptionError> {
     let buffer = CallbackOwner::Buffer(BufferNumber::of(args.buffer.as_ref()));
     let set = if args.flags & 2 != 0 {
         option_callbacks::set_named(buffer, CallbackUse::Thesaurus, &args.text().read())
@@ -2374,9 +2383,9 @@ pub fn reovim_did_set_thesaurusfunc(args: &mut crate::options::OptionSet<'_>) ->
         set
     };
     if set {
-        ptr::null()
+        None
     } else {
-        host::invalid_argument()
+        Some(reovim_base::errors::E_INVARG.into())
     }
 }
 

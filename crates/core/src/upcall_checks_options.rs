@@ -149,3 +149,32 @@ check_rust_upcall_opt!(
 check_rust_upcall_opt!(reovim_upcall_opt_reovim_makefoldset, fn() -> Vec<u8>);
 check_rust_upcall_opt!(reovim_upcall_opt_reovim_makeset, fn(i32, i32) -> Vec<u8>);
 check_rust_upcall_opt!(reovim_upcall_opt_set_direct_to_default, fn(i32, i32, i32));
+
+/// The callbacks that the generated option table declares by their names.
+const _: [reovim_base::option_table::DidSetOption; 18] = {
+    use reovim_command::command::ex_docmd_retired as command;
+    use reovim_edit::{input::mapping, upcall_exports as edit};
+    use reovim_features::{quickfix::retired as quickfix, tag::retired as tag};
+    use reovim_options::options::option_retired::table_callbacks as declared;
+    use reovim_runtime::runtime::retired as runtime;
+    [
+        declared::did_set_completefunc,
+        edit::did_set_completefunc,
+        declared::did_set_findfunc,
+        command::did_set_findfunc,
+        declared::did_set_langmap,
+        mapping::did_set_langmap,
+        declared::did_set_omnifunc,
+        edit::did_set_omnifunc,
+        declared::did_set_operatorfunc,
+        edit::did_set_operatorfunc,
+        declared::did_set_quickfixtextfunc,
+        quickfix::did_set_quickfixtextfunc,
+        declared::did_set_runtimepackpath,
+        runtime::did_set_runtimepackpath,
+        declared::did_set_tagfunc,
+        tag::did_set_tagfunc,
+        declared::did_set_thesaurusfunc,
+        edit::did_set_thesaurusfunc,
+    ]
+};

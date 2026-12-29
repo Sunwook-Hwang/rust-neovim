@@ -69,51 +69,51 @@ pub fn did_set_title() {
         crate::upcalls_l2_storage::reovim_upcall_l2s_maketitle();
     }
 }
-pub extern "C" fn reovim_did_set_title_icon(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_title_icon(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     did_set_title();
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_modifiable(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_modifiable(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     reovim_redraw_titles();
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_eof_eol_fixeol_bomb(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     reovim_redraw_titles();
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_autochdir(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_autochdir(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_hlsearch(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_hlsearch(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
-    ptr::null()
+    None
 }
 /// `'langremap'` and `'langnoremap'` are each other's negation.
-pub extern "C" fn reovim_did_set_langremap(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_langremap(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     reovim_base::option_values::LANGNOREMAP.set(!reovim_base::option_values::LANGREMAP.get());
-    ptr::null()
+    None
 }
 /// `'langnoremap'` and `'langremap'` are each other's negation.
-pub extern "C" fn reovim_did_set_langnoremap(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_langnoremap(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     reovim_base::option_values::LANGREMAP.set(!reovim_base::option_values::LANGNOREMAP.get());
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_foldlevel(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_foldlevel(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::upcalls_l2::reovim_upcall_l2_fold_new_level();
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_foldminlines(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_foldminlines(args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut args.window);
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_lisp(args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_lisp(args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(&mut args.buffer, false);
-    ptr::null()
+    None
 }
-pub extern "C" fn reovim_did_set_showtabline(_args: &mut OptionSet<'_>) -> *const u8 {
+pub fn reovim_did_set_showtabline(_args: &mut OptionSet<'_>) -> Option<OptionError> {
     crate::value::window::reovim_win_new_screen_rows();
-    ptr::null()
+    None
 }
 /// Gives every hidden option a default text of its own.
 pub fn own_hidden_defaults() {

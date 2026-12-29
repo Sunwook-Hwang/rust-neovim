@@ -2064,7 +2064,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
                         .is_empty()
                 })
         {
-            eval_retired::reovim_buffer_parse_spell_language(cur_win.as_ptr());
+            crate::upcalls_l3::reovim_upcall_l3_spell_option_language(cur_win);
         }
         if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
             cur_buf.write(

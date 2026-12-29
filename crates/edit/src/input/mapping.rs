@@ -1337,7 +1337,9 @@ fn parse_langmap_bytes<'a>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn did_set_langmap(arguments: &mut crate::options::OptionSet<'_>) -> *const u8 {
+pub fn did_set_langmap(
+    arguments: &mut crate::options::OptionSet<'_>,
+) -> Option<crate::options::OptionError> {
     reovim_langmap_init();
     let langmap = reovim_base::option_values::LANGMAP.read();
     let parsed = parse_langmap_bytes(langmap.to_bytes(), character_len, first_character, |pair| {
@@ -1355,20 +1357,20 @@ pub extern "C" fn did_set_langmap(arguments: &mut crate::options::OptionSet<'_>)
         }
     });
     match parsed {
-        Ok(()) => ptr::null(),
+        Ok(()) => None,
         Err(LangmapError::MissingCharacter(from)) => {
             let format =
                 reovim_base::typed_refs::buffer_file_format(Some(arguments.buffer.as_ref()));
             let shown = crate::value::expression::text::transchar(from, format);
-            arguments.error.write(
+            Some(arguments.error.write(
                 c"E357: 'langmap': Matching character missing for %s",
                 cstr_prefix(&shown).0,
-            )
+            ))
         }
-        Err(LangmapError::ExtraCharacters(tail)) => arguments.error.write(
+        Err(LangmapError::ExtraCharacters(tail)) => Some(arguments.error.write(
             c"E358: 'langmap': Extra characters after semicolon: %s",
             tail,
-        ),
+        )),
     }
 }
 /// Maps a `:makemap` mode bitmask and abbreviation flag to its mode prefix bytes (empty slice

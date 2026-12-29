@@ -167,7 +167,10 @@ e!(safe reovim_upcall_l5i_compl_check_keys, (a: N, b: B), icr::ins_compl_check_k
 pub fn reovim_upcall_l5i_dig_get_for_char(character: N) -> Option<[u8; 2]> {
     super::digraph::digraph_of(character)
 }
-e!(safe reovim_upcall_l5i_dig_keymap_init, () -> *mut u8, idr::keymap_init());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_dig_keymap_init() -> Option<&'static core::ffi::CStr> {
+    super::digraph::reovim_keymap_init()
+}
 e!(safe reovim_upcall_l5i_dig_list, (a: B), idr::listdigraphs(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_dig_put(definitions: &[u8]) {

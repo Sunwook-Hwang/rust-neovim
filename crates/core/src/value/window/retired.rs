@@ -8,7 +8,7 @@
     clippy::missing_safety_doc
 )]
 
-use crate::options::OptionSet;
+use crate::options::{OptionError, OptionSet};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
 
 /// Opaque by-value ABI shell matching C `WinConfig` (verified via cc probe: size 480, align 8).
@@ -74,13 +74,15 @@ pub fn reovim_window_last_win_id() -> &'static AtomicI32 {
 pub fn reovim_window_initial_snapshot() -> &'static AtomicBool {
     &did_initial_scroll_size_snapshot
 }
-/// Option callback ABI symbol for `'winminheight'`; ignores `args`.
-pub extern "C" fn did_set_winminheight(args: &mut OptionSet<'_>) -> *const u8 {
-    super::frame::reovim_did_set_winminheight(core::ptr::from_mut(args).cast())
+/// The callback of 'winminheight'.
+pub fn did_set_winminheight(_args: &mut OptionSet<'_>) -> Option<OptionError> {
+    super::frame::did_set_winminheight();
+    None
 }
-/// Option callback ABI symbol for `'winminwidth'`; ignores `args`.
-pub extern "C" fn did_set_winminwidth(args: &mut OptionSet<'_>) -> *const u8 {
-    super::frame::reovim_did_set_winminwidth(core::ptr::from_mut(args).cast())
+/// The callback of 'winminwidth'.
+pub fn did_set_winminwidth(_args: &mut OptionSet<'_>) -> Option<OptionError> {
+    super::frame::did_set_winminwidth();
+    None
 }
 
 pub use super::control::{

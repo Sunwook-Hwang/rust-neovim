@@ -1536,14 +1536,11 @@ fn is_ex_cmdchar(character: i32) -> bool {
 }
 
 /// Process the 'operatorfunc' option value.
-fn did_set_operatorfunc() -> *const u8 {
+fn did_set_operatorfunc() -> Option<crate::options::OptionError> {
     use reovim_state::option_callbacks::{CallbackOwner, CallbackUse, set_named};
     let text = reovim_base::option_values::OPERATORFUNC.read();
-    if set_named(CallbackOwner::Global, CallbackUse::Operator, &text) {
-        ptr::null()
-    } else {
-        reovim_base::errors::E_INVARG.as_ptr().cast()
-    }
+    let set = set_named(CallbackOwner::Global, CallbackUse::Operator, &text);
+    (!set).then_some(reovim_base::errors::E_INVARG.into())
 }
 
 /// Compute the byte count of the region from (start_lnum, start_col) to

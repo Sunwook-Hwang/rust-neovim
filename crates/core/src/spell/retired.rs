@@ -3,7 +3,7 @@
 //! tables (`NavigationHost`, `WordListHost`), and their static callbacks now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{characters, commands, dictionary, language, suggest_command, suggest_drive};
+use super::{characters, commands, dictionary, suggest_command, suggest_drive};
 use crate::{
     fileio::retired::c_buf_reload as buf_reload,
     message::{reovim_msg_clr_eos, reovim_msg_start},
@@ -141,7 +141,6 @@ pub use dictionary::{
     reovim_spell_dictionary_free_all as entry_spell_free_all,
     reovim_spell_dictionary_wordlist_delete as entry_spell_delete_wordlist,
 };
-pub use language::reovim_spell_language_parse as entry_parse_spelllang;
 pub use suggest_command::reovim_spell_sugcommand as entry_spell_suggest;
 pub use suggest_drive::reovim_spell_sugdrive_check_sps as entry_spell_check_sps;
 

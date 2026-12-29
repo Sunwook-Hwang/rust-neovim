@@ -9,12 +9,12 @@ use crate::heap_text::SizedText;
 use crate::option_slot::OptionSlot;
 use crate::option_text::{OptionText, StringOption};
 use crate::option_values::{BoolOption, NumberOption};
-use crate::options_consts::{HeldValue, OptionContext, OptionSet};
+use crate::options_consts::{HeldValue, OptionContext, OptionError, OptionSet};
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-/// Called after the option was set; returns an error message or null.
-pub type DidSetOption = unsafe extern "C" fn(&mut OptionSet<'_>) -> *const u8;
+/// Called after the option was set; `None` when the value may stay.
+pub type DidSetOption = fn(&mut OptionSet<'_>) -> Option<OptionError>;
 /// Lists the values that complete the option; `None` when nothing can be completed.
 pub type ExpandOption = fn(&mut OptionExpand<'_>) -> Option<FoundNames>;
 
