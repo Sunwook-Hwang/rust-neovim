@@ -271,6 +271,16 @@ pub extern "C" fn CancelRedo() {
     reovim_cancel_redo()
 }
 
+// Exported for plugin `ffi.cdef` callers (smart-pairs).
+#[unsafe(export_name = "AppendToRedobuff")]
+pub extern "C" fn c_append_to_redobuff(text: reovim_base::cstr_arg::CStrArg<'_>) {
+    crate::input::buffer::append_to_redobuff(text.text().to_bytes());
+}
+#[unsafe(export_name = "AppendCharToRedobuff")]
+pub extern "C" fn c_append_char_to_redobuff(character: i32) {
+    crate::input::buffer::reovim_append_char_to_redobuff(character);
+}
+
 #[cfg(test)]
 mod on_key_buffer_tests {
     use super::{ON_KEY_INIT_CAP, OnKeyBuffer};

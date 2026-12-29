@@ -100,14 +100,18 @@ impl<'a> Marking<'a> {
         }
     }
 
+    fn watchers(&mut self, dict: &'a Dict) {
+        for watcher in dict.watchers() {
+            self.callback(&watcher.callback);
+        }
+    }
+
     /// Looks at the values of what was marked, until nothing new turns up.
     fn finish(mut self) {
         loop {
             if let Some(dict) = self.dicts.pop() {
                 self.items(dict);
-                for watcher in dict.watchers() {
-                    self.callback(&watcher.callback);
-                }
+                self.watchers(dict);
             } else if let Some(list) = self.lists.pop() {
                 for value in list.iter() {
                     self.value(value);
@@ -126,10 +130,12 @@ pub(crate) fn mark(value: &Value, id: i32) {
     marking.finish();
 }
 
-/// Marks what the items of `dict` lead to, but not `dict`, which is the one of a scope.
-fn mark_items(dict: &Dict, id: i32) {
+/// Marks what the items and the watchers of `dict` lead to, but not `dict`, which is the one of a scope.
+/// nvim forgets the watchers: what only they led to is gone at the next change of the scope.
+fn mark_scope_items(dict: &Dict, id: i32) {
     let mut marking = Marking::new(id);
     marking.items(dict);
+    marking.watchers(dict);
     marking.finish();
 }
 
@@ -170,7 +176,7 @@ fn gc_collect_inner(testing: bool) -> bool {
     userfunc::mark_kept_calls(id);
     for script in 1..=crate::value::script_table::count() {
         if let Some(variables) = crate::value::script_table::variables(script) {
-            mark_items(&variables, id);
+            mark_scope_items(&variables, id);
         }
     }
     for live_buf in crate::value::window::host::buffers_live_iter() {
@@ -190,7 +196,7 @@ fn gc_collect_inner(testing: bool) -> bool {
         mark_scope(scope_vars::of_tab(live_tab), id);
     }
     if let Some(globals) = VarScope::Global.dict() {
-        globals.with(|globals| mark_items(globals, id));
+        globals.with(|globals| mark_scope_items(globals, id));
     }
     userfunc::mark_running_calls(id);
     userfunc::mark_functions(id);
@@ -203,7 +209,7 @@ fn gc_collect_inner(testing: bool) -> bool {
     super::timer::for_each_timer_callback(|callback| mark_callback(callback, id));
     userfunc::mark_exposed_arguments(id);
     if let Some(vim) = VarScope::Vim.dict() {
-        vim.with(|vim| mark_items(vim, id));
+        vim.with(|vim| mark_scope_items(vim, id));
     }
     crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
     let freed =
@@ -225,7 +231,9 @@ pub fn contains_itself(value: &Value) -> bool {
     let id = next_copy_id();
     match value.kind {
         DICT => value.as_dict().is_some_and(|dict| {
-            mark_items(dict, id);
+            let mut marking = Marking::new(id);
+            marking.items(dict);
+            marking.finish();
             dict.copy_id.get() == id
         }),
         LIST => value.as_list().is_some_and(|list| {

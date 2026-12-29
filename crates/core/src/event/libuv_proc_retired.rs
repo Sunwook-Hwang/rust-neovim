@@ -130,12 +130,16 @@ pub(crate) fn log_server_event(event: ServerLogEvent<'_>) {
     );
 }
 
-/// The entries of a dictionary as `NAME=value`, the environment of a new process.
-pub fn environment_texts(dict: &crate::value::Dict) -> Vec<CString> {
+/// The entries of a dictionary as `NAME=value`, the environment of a new process. A value that has no
+/// text is empty there, after an error message unless `quiet`.
+pub fn environment_texts(dict: &crate::value::Dict, quiet: bool) -> Vec<CString> {
     dict.items()
         .map(|(item, _)| {
             let mut number = [0; 65];
-            let value = item.value.text(&mut number).unwrap_or_default();
+            let value = (!quiet || item.value.has_text())
+                .then(|| item.value.text(&mut number))
+                .flatten()
+                .unwrap_or_default();
             [item.name().to_bytes(), b"=", value.to_bytes()].concat()
         })
         .map(|entry| CString::new(entry).unwrap_or_default())

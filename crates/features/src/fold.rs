@@ -575,6 +575,18 @@ pub fn deepest(window: LiveWindow<'_>) -> i32 {
     check_update(window);
     window.read_folds(|folds| deepest_safe(folds))
 }
+// Exported for plugin `ffi.cdef` callers (nvim-ufo, bartender.nvim).
+#[unsafe(export_name = "clearFolding")]
+pub extern "C" fn c_clear_folding(window: *const core::ffi::c_void) {
+    if let Some(window) = LiveWindow::find(window) {
+        clear(window);
+    }
+}
+#[unsafe(export_name = "getDeepestNesting")]
+pub extern "C" fn c_deepest_nesting(window: *const core::ffi::c_void) -> i32 {
+    LiveWindow::find(window).map_or(0, deepest)
+}
+
 /// `'foldclose'`: closes the folds the cursor is not in.
 pub fn reovim_fold_check_close() {
     if reovim_base::option_values::FOLDCLOSE.first_byte() == 0 {

@@ -85,6 +85,14 @@ pub fn skip_escaped_offset(bytes: &[u8]) -> usize {
     i
 }
 
+/// `skipwhite()`: the first character of `text` that is no blank.
+#[unsafe(export_name = "skipwhite")]
+pub extern "C" fn c_skipwhite(text: CStrArg<'_>) -> *mut u8 {
+    let bytes = text.text().to_bytes_with_nul();
+    let blanks = bytes.iter().take_while(|byte| matches!(byte, b' ' | b'\t'));
+    bytes[blanks.count()..].as_ptr().cast_mut()
+}
+
 /// `skiptowhite_esc()`: the end of the word at `text`, where a blank may be escaped.
 #[unsafe(export_name = "skiptowhite_esc")]
 pub extern "C" fn reovim_text_skip_escaped(text: CStrArg<'_>) -> *mut u8 {

@@ -66,4 +66,10 @@ pub fn reovim_group_syn_name2id(name: &core::ffi::CStr) -> i32 {
     id_of_name(name.to_bytes())
 }
 
+/// `syn_id2attr()`, exported for plugin `ffi.cdef` callers (input-tools.nvim).
+#[unsafe(export_name = "syn_id2attr")]
+pub extern "C" fn c_syn_id2attr(id: i32) -> i32 {
+    reovim_group_syn_id2attr(id)
+}
+
 pub use self::{reovim_group_syn_id2attr as syn_id2attr, reovim_group_syn_name2id as syn_name2id};

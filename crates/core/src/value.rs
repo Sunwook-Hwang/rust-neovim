@@ -634,6 +634,11 @@ impl Value {
         0.0
     }
 
+    /// Whether [`Self::text`] gives a text, without an error message.
+    pub fn has_text(&self) -> bool {
+        string_conversion_error(self.kind).is_none()
+    }
+
     /// The text of this value, a number or a name like `v:true` written into `buffer`. `None` after the
     /// error message for a value that has no text.
     ///

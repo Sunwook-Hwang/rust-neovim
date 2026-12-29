@@ -307,6 +307,12 @@ pub fn win_setheight_win(height: i32, live_win: Option<LiveWindowMut<'_>>) {
         win_setheight_win_live(height, &mut live_win);
     }
 }
+/// `win_setheight_win()`, exported for plugin `ffi.cdef` callers (edgy.nvim).
+#[unsafe(export_name = "win_setheight_win")]
+pub extern "C" fn c_win_setheight_win(height: i32, window: *const core::ffi::c_void) {
+    win_setheight_win(height, LiveWindowMut::find(window));
+}
+
 fn win_setwidth_win_live(width: i32, live_win: &mut LiveWindowMut<'_>) {
     let is_current = super::host::curwin_live().is_some_and(|cw| cw.raw() == live_win.raw());
     let width = clamp_win_width(width, is_current, super::host::min_width_val());

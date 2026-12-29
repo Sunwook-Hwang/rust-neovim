@@ -1415,6 +1415,16 @@ pub fn reovim_ui_busy_stop() {
         retired::ui_call_busy_stop();
     }
 }
+// Exported for `ffi.cdef` callers in user configurations.
+#[unsafe(export_name = "ui_busy_start")]
+pub extern "C" fn c_ui_busy_start() {
+    reovim_ui_busy_start();
+}
+#[unsafe(export_name = "ui_busy_stop")]
+pub extern "C" fn c_ui_busy_stop() {
+    reovim_ui_busy_stop();
+}
+
 pub fn reovim_ui_default_colors_set() {
     default_colors();
 }

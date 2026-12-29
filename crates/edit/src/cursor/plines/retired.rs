@@ -38,6 +38,7 @@ fn window<'a>(w: Window) -> LiveWindow<'a> {
 }
 entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:CStrArg<'_>,col:i32)->i32,chartabsize(window(w),p.text().to_bytes(),col));
 entry!("linetabsize",entry_linetabsize,(w:Window,n:i32)->i32,linetabsize(window(w),n));
+entry!("linetabsize_col",entry_linetabsize_col,(col:i32,text:CStrArg<'_>)->i32,linetabsize_col(col,text.text()));
 entry!("linetabsize_eol",entry_linetabsize_eol,(w:Window,n:i32)->i32,linetabsize_eol(window(w),n));
 entry!("charsize_nowrap",entry_charsize_nowrap,(b:*mut c_void,cur:CStrArg<'_>,use_tab:bool,col:i32,ch:i32)->i32,
     charsize_nowrap(LiveBuffer::from_raw(b).expect("live buffer pointer"),cur.text().to_bytes(),use_tab,col,ch));

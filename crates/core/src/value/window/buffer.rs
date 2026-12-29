@@ -154,7 +154,9 @@ pub fn find_buffer<'a>(number: i32) -> Option<reovim_base::typed_refs::LiveBuffe
 fn buflist_findnr_live_mut<'a>(number: i32) -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
     BufferNumber::of_opt(find_buffer(number)).get_mut()
 }
-pub fn reovim_buflist_findnr(number: i32) -> *mut c_void {
+/// `buflist_findnr()`, exported for plugin `ffi.cdef` callers (csvview.nvim).
+#[unsafe(export_name = "buflist_findnr")]
+pub extern "C" fn reovim_buflist_findnr(number: i32) -> *mut c_void {
     find_buffer(number).map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr)
 }
 /// The name of the buffer `number`, the full one or the one that is shown, with `~` for the home

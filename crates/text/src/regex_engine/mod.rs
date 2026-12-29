@@ -13,6 +13,7 @@ use reovim_base::globals_retired::{
 };
 mod bt;
 mod compiled;
+pub mod exported;
 pub use compiled::SharedRegex;
 mod nfa;
 pub(crate) mod program;

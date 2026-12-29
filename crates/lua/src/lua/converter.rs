@@ -414,7 +414,7 @@ pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
         lua.pop(1);
         return Ok(value);
     }
-    let res = check_table_type(lua, lua.top_slot(), FLOAT_OBJECT).map(|props| props.value);
+    let res = read_float_at(lua, lua.top_slot());
     lua.pop(1);
     res
 }
@@ -446,7 +446,7 @@ pub(super) fn read_integer_at(lua: LuaStack, idx: impl At) -> Result<i64, ConvEr
 #[inline(always)]
 pub(super) fn read_float_at(lua: LuaStack, idx: impl At) -> Result<f64, ConvError> {
     if lua.type_at(idx) != NUMBER {
-        return Err(ConvError::ExpectedNumber);
+        return check_table_type(lua, idx.slot(lua), FLOAT_OBJECT).map(|props| props.value);
     }
     Ok(lua.to_number(idx))
 }
@@ -1476,7 +1476,13 @@ mod tests {
         assert_eq!(read_integer_at(lua, 3), Err(ConvError::ExpectedNumber));
 
         assert_eq!(read_float_at(lua, 2), Ok(3.5));
-        assert_eq!(read_float_at(lua, 3), Err(ConvError::ExpectedNumber));
+        assert!(matches!(
+            read_float_at(lua, 3),
+            Err(ConvError::TypeMismatch {
+                expected_kind: FLOAT_OBJECT,
+                is_table: false
+            })
+        ));
 
         let s = read_string_at(lua, 3).expect("valid string");
         assert_eq!(s.size, 5);

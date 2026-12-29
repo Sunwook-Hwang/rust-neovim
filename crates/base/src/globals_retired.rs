@@ -73,6 +73,13 @@ pub static starting: AtomicI32 = AtomicI32::new(2);
 pub static test_disable_char_avail: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]
 pub static textlock: AtomicI32 = AtomicI32::new(0);
+// Exported for `ffi.cdef` readers: the locks for diffview-plus.nvim, the column for user configurations.
+#[unsafe(no_mangle)]
+pub static allbuf_lock: AtomicI32 = AtomicI32::new(0);
+#[unsafe(no_mangle)]
+pub static expr_map_lock: AtomicI32 = AtomicI32::new(0);
+#[unsafe(no_mangle)]
+pub static sc_col: AtomicI32 = AtomicI32::new(0);
 pub static windowsVersion: Align8<22> = Align8([0; 22]);
 
 #[cfg(windows)]

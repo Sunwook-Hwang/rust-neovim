@@ -48,6 +48,13 @@ pub fn cluster_len(text: &[u8]) -> usize {
     }
 }
 
+// Exported for `ffi.cdef` callers in user configurations.
+/// `utfc_ptr2len()`: the bytes of the first character of `text` with its composing characters.
+#[unsafe(export_name = "utfc_ptr2len")]
+pub extern "C" fn c_utfc_ptr2len(text: crate::cstr_arg::CStrArg<'_>) -> i32 {
+    cluster_len(text.text().to_bytes()) as i32
+}
+
 fn long_cluster_len(text: &[u8]) -> usize {
     cluster_len_slice::<false>(text, arabic_shaping(), stateful_break)
 }

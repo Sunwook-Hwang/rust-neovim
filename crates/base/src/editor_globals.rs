@@ -714,7 +714,6 @@ static AUTOCMD_NO_ENTER: AtomicI32 = AtomicI32::new(0);
 static AUTOCMD_NO_LEAVE: AtomicI32 = AtomicI32::new(0);
 static DEBUG_MODE: AtomicBool = AtomicBool::new(false);
 static DID_ENDIF: AtomicBool = AtomicBool::new(false);
-static EXPR_MAP_LOCK: AtomicI32 = AtomicI32::new(0);
 static G_DO_TAGPREVIEW: AtomicI32 = AtomicI32::new(0);
 static IGNORE_SCRIPT: AtomicBool = AtomicBool::new(false);
 static LISTCMD_BUSY: AtomicBool = AtomicBool::new(false);
@@ -734,7 +733,6 @@ static NEED_FILEINFO: AtomicBool = AtomicBool::new(false);
 static NO_ABBR: AtomicBool = AtomicBool::new(true);
 static NO_ZERO_MAPPING: AtomicI32 = AtomicI32::new(0);
 static READONLYMODE: AtomicBool = AtomicBool::new(false);
-static SC_COL: AtomicI32 = AtomicI32::new(0);
 static STDOUT_ISATTY: AtomicBool = AtomicBool::new(true);
 static SWAP_EXISTS_DID_QUIT: AtomicBool = AtomicBool::new(false);
 static USED_STDIN: AtomicBool = AtomicBool::new(false);
@@ -826,7 +824,6 @@ static MUST_REDRAW: AtomicI32 = AtomicI32::new(0);
 static TSLUA_QUERY_PARSE_COUNT: AtomicU64 = AtomicU64::new(0);
 static VISUAL_MODE: AtomicI32 = AtomicI32::new(b'v' as i32);
 static AI_COL: AtomicI32 = AtomicI32::new(0);
-static ALLBUF_LOCK: AtomicI32 = AtomicI32::new(0);
 static CMDLINE_STAR: AtomicI32 = AtomicI32::new(0);
 static CMDMSG_RL: AtomicBool = AtomicBool::new(false);
 static CURBUF_SPLICE_PENDING: AtomicI32 = AtomicI32::new(0);
@@ -1572,19 +1569,19 @@ pub fn set_did_endif(value: bool) {
 /// Nesting lock during `<expr>` mapping evaluation (`expr_map_lock`).
 #[inline]
 pub fn expr_map_lock() -> i32 {
-    EXPR_MAP_LOCK.load(Ordering::Relaxed)
+    crate::globals_retired::expr_map_lock.load(Ordering::Relaxed)
 }
 
 /// Set nesting lock during `<expr>` mapping evaluation (`expr_map_lock`).
 #[inline]
 pub fn set_expr_map_lock(value: i32) {
-    EXPR_MAP_LOCK.store(value, Ordering::Relaxed);
+    crate::globals_retired::expr_map_lock.store(value, Ordering::Relaxed);
 }
 
 /// Increment/decrement `expr_map_lock` by `delta`.
 #[inline]
 pub fn add_expr_map_lock(delta: i32) {
-    EXPR_MAP_LOCK.fetch_add(delta, Ordering::Relaxed);
+    crate::globals_retired::expr_map_lock.fetch_add(delta, Ordering::Relaxed);
 }
 
 /// Preview-window height for `:ptag` (`g_do_tagpreview`).
@@ -1854,13 +1851,13 @@ pub fn set_readonlymode(value: bool) {
 /// Screen column where `'showcmd'` starts (`sc_col`).
 #[inline]
 pub fn sc_col() -> i32 {
-    SC_COL.load(Ordering::Relaxed)
+    crate::globals_retired::sc_col.load(Ordering::Relaxed)
 }
 
 /// Set screen column where `'showcmd'` starts (`sc_col`).
 #[inline]
 pub fn set_sc_col(value: i32) {
-    SC_COL.store(value, Ordering::Relaxed);
+    crate::globals_retired::sc_col.store(value, Ordering::Relaxed);
 }
 
 /// Whether stdout is a TTY (`stdout_isatty`, default `true`).
@@ -2986,13 +2983,13 @@ pub fn set_ai_col(value: i32) {
 /// All-buffers lock nesting count (`allbuf_lock`).
 #[inline]
 pub fn allbuf_lock() -> i32 {
-    ALLBUF_LOCK.load(Ordering::Relaxed)
+    crate::globals_retired::allbuf_lock.load(Ordering::Relaxed)
 }
 
 /// Set `allbuf_lock`.
 #[inline]
 pub fn set_allbuf_lock(value: i32) {
-    ALLBUF_LOCK.store(value, Ordering::Relaxed);
+    crate::globals_retired::allbuf_lock.store(value, Ordering::Relaxed);
 }
 
 /// Whether `inputsecret()` masks command-line characters with `*` (`cmdline_star`).

@@ -55,6 +55,8 @@ pub fn reovim_ask_yesno(question: &CStr) -> i32 {
     answer
 }
 /// `get_keystroke()`: the next key of the user, without mappings, or that of an event in `events`.
+/// Exported for plugin `ffi.cdef` callers (nvim-fFHighlight).
+#[unsafe(export_name = "get_keystroke")]
 pub extern "C" fn reovim_get_keystroke(events: Option<crate::event::multiqueue::Queue>) -> i32 {
     let saved = reovim_base::editor_globals::mapped_ctrl_c();
     reovim_base::editor_globals::set_mod_mask(0);

@@ -110,3 +110,12 @@ pub(crate) fn reovim_runtimepath_default(clean: bool) -> Option<Vec<u8>> {
     out.home(&config_home, false, &[b"after"]);
     out.bytes.pop().map(|_| out.bytes)
 }
+
+/// `runtimepath_default()`: a text that the caller frees, null without an entry. Exported for
+/// `ffi.cdef` callers in user configurations.
+#[unsafe(export_name = "runtimepath_default")]
+pub extern "C" fn c_runtimepath_default(clean: bool) -> *mut u8 {
+    reovim_runtimepath_default(clean).map_or(core::ptr::null_mut(), |path| {
+        reovim_base::heap_text::HeapText::copy_of(&path).into_raw()
+    })
+}

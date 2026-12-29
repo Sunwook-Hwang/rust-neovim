@@ -186,16 +186,16 @@ fn apply_attrs(
             ap = &ap[5..];
         } else {
             let end = ap.iter().position(|&b| b == b'-').unwrap_or(ap.len());
-            let token = &ap[..end];
+            let mut token = &ap[..end];
+            // The group before a slash is made, and refused, in the first round already.
+            let mut first = None;
+            if let Some(slash) = token.iter().position(|&b| b == b'/') {
+                first = Some(lookup_hl(&token[..slash]));
+                token = &token[slash + 1..];
+            }
             if round == 2 {
-                if let Some(slash) = token.iter().position(|&b| b == b'/') {
-                    entry.id = lookup_hl(&token[..slash]);
-                    entry.language_id = lookup_hl(&token[slash + 1..]);
-                } else {
-                    let id = lookup_hl(token);
-                    entry.id = id;
-                    entry.language_id = id;
-                }
+                entry.language_id = lookup_hl(token);
+                entry.id = first.unwrap_or(entry.language_id);
             }
             ap = &ap[end..];
         }

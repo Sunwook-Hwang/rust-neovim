@@ -338,6 +338,10 @@ pub(crate) fn syn_ns_id2attr_ref(mut namespace: i32, mut id: i32, optional: &mut
     if final_id(&mut namespace, &mut id) {
         *optional = false;
     }
+    if id == 0 {
+        // No group has this number.
+        return 0;
+    }
     let g = host::get_group(id - 1);
     let attr = crate::highlight::core::namespace::ns_get_hl(&mut namespace, id, false, g.set != 0);
     if attr >= 0 || (*optional && namespace > 0) {

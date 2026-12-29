@@ -977,7 +977,11 @@ pub(crate) fn job_start(job: JobRequest) -> Result<u64, i64> {
         argv: job.argv,
         exepath: job.exepath,
         cwd: job.cwd,
-        env: job.env.as_ref().map(|env| environment_texts(env)),
+        // nvim makes the environment of a job in a pty after the fork: its errors stay in the child.
+        env: job
+            .env
+            .as_ref()
+            .map(|env| environment_texts(env, job.pty && cfg!(unix))),
         events: ch.events,
         pty: job.pty.then_some(size),
         input: has_in,

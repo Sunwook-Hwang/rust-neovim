@@ -293,6 +293,25 @@ pub fn os_can_exe(name: &CStr, use_path: bool) -> bool {
     find_executable(name, use_path, |_| ()).is_some()
 }
 
+/// `os_can_exe()`: `path` gets the absolute name in memory of the caller. Exported for plugin
+/// `ffi.cdef` callers (guard.nvim).
+#[unsafe(export_name = "os_can_exe")]
+pub extern "C" fn c_os_can_exe(
+    name: reovim_base::cstr_arg::CStrArg<'_>,
+    path: Option<&mut *mut u8>,
+    use_path: bool,
+) -> bool {
+    let Some(path) = path else {
+        return os_can_exe(name.text(), use_path);
+    };
+    let found = find_executable(name.text(), use_path, absolute_name);
+    let is_found = found.is_some();
+    if let Some(found) = found {
+        *path = crate::value::duplicate_bytes(found.to_bytes());
+    }
+    is_found
+}
+
 /// The absolute name of the program `name`, `None` when there is none that can be run.
 pub fn executable_path(name: &CStr) -> Option<CString> {
     find_executable(name, true, absolute_name)

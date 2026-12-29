@@ -92,6 +92,16 @@ pub(crate) fn get_indent_buf(buffer: LiveBuffer<'_>, line: i32) -> i32 {
     with_buf_line(buffer, line, |text| buffer.indent_cells(text))
 }
 
+// Exported for plugin `ffi.cdef` callers (indentmini.nvim, hlchunk.nvim).
+#[unsafe(export_name = "get_sw_value")]
+pub extern "C" fn c_get_sw_value(buffer: *const core::ffi::c_void) -> i32 {
+    LiveBuffer::find(buffer).map_or(0, get_sw_value)
+}
+#[unsafe(export_name = "get_indent_buf")]
+pub extern "C" fn c_get_indent_buf(buffer: *const core::ffi::c_void, line: i32) -> i32 {
+    LiveBuffer::find(buffer).map_or(0, |buffer| get_indent_buf(buffer, line))
+}
+
 /// Whether a '#' line start keeps preprocessor lines at the left margin.
 pub(crate) fn preprocs_left() -> bool {
     let b = crate::value::window::host::curbuf_live().expect("live curbuf");
