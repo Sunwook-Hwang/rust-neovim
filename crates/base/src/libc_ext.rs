@@ -695,6 +695,10 @@ impl Default for SockAddrLen {
     }
 }
 
+// A call that opens a descriptor writes it over the -1 that `None` is.
+#[cfg(unix)]
+const _: () = assert!(size_of::<Option<std::os::fd::OwnedFd>>() == size_of::<c_int>());
+
 /// The three descriptors that every process has and nobody owns: they may be made to name something else at any time.
 #[cfg(unix)]
 #[repr(i32)]
@@ -768,6 +772,43 @@ pub fn request_terminal(fd: i32, request: TerminalRequest) -> i32 {
     // SAFETY: the first request reads the eight bytes of a `struct winsize`, which live until the end of this
     // function; the second takes the number zero in the place of an address.
     unsafe { ioctl(fd, number, argument) }
+}
+
+/// What a process that `posix_spawn` starts does with its descriptors and its directory before the program runs.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct SpawnActions(Option<core::ptr::NonNull<c_void>>);
+
+#[cfg(target_os = "macos")]
+impl SpawnActions {
+    /// None when there is no memory.
+    pub fn new() -> Option<Self> {
+        let mut actions = Self(None);
+        (posix_spawn_file_actions_init(&mut actions) == 0).then_some(actions)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for SpawnActions {
+    fn drop(&mut self) {
+        // SAFETY: nothing uses the actions after their owner, and C does nothing for one that it never filled.
+        unsafe { posix_spawn_file_actions_destroy(self) };
+    }
+}
+
+/// The signals and the session of a process that `posix_spawn` starts. C has them on its heap; the program has the
+/// one record that every terminal is started with, and keeps it.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct SpawnAttributes(Option<core::ptr::NonNull<c_void>>);
+
+#[cfg(target_os = "macos")]
+impl SpawnAttributes {
+    /// None when there is no memory.
+    pub fn new() -> Option<Self> {
+        let mut attributes = Self(None);
+        (posix_spawnattr_init(&mut attributes) == 0).then_some(attributes)
+    }
 }
 
 /// `st_mode` of what is open as `fd`: its kind and its permissions. `None` when the descriptor cannot be asked.
@@ -1109,7 +1150,10 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn fork() -> i32;
     #[cfg(unix)]
-    pub fn execvp(path: *const u8, argv: *mut *mut u8) -> i32;
+    pub safe fn execvp(
+        file: crate::cstr_arg::CStrArg<'_>,
+        argv: crate::cstr_arg::CStrArrayArg<'_>,
+    ) -> i32;
     #[cfg(unix)]
     pub safe fn _exit(code: i32) -> !;
     #[cfg(unix)]
@@ -1126,59 +1170,60 @@ unsafe extern "C" {
     pub safe fn cfsetospeed(termios: &mut TermiosBuf, speed: u32) -> i32;
     #[cfg(unix)]
     pub fn forkpty(
-        amaster: *mut i32,
-        name: *mut u8,
-        termp: *const c_void,
-        winp: *const c_void,
+        master: &mut Option<std::os::fd::OwnedFd>,
+        name: NullPtr,
+        attributes: &TermiosBuf,
+        size: &[u16; 4],
     ) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn openpty(
-        amaster: *mut i32,
-        aslave: *mut i32,
-        name: *mut u8,
-        termp: *const c_void,
-        winp: *const c_void,
+    pub safe fn openpty(
+        master: &mut Option<std::os::fd::OwnedFd>,
+        slave: &mut Option<std::os::fd::OwnedFd>,
+        name: &mut PtsNameBuf,
+        attributes: &TermiosBuf,
+        size: &[u16; 4],
     ) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawn(
-        pid: *mut i32,
-        path: *const u8,
-        file_actions: *const *mut c_void,
-        attrp: *const *mut c_void,
-        argv: *const *mut u8,
-        envp: *const *mut u8,
+    pub safe fn posix_spawn(
+        pid: &mut i32,
+        path: crate::cstr_arg::CStrArg<'_>,
+        actions: &SpawnActions,
+        attributes: &SpawnAttributes,
+        argv: crate::cstr_arg::CStrArrayArg<'_>,
+        envp: crate::cstr_arg::CStrArrayArg<'_>,
     ) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawn_file_actions_init(file_actions: *mut *mut c_void) -> i32;
+    safe fn posix_spawn_file_actions_init(actions: &mut SpawnActions) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawn_file_actions_destroy(file_actions: *mut *mut c_void) -> i32;
+    fn posix_spawn_file_actions_destroy(actions: &mut SpawnActions) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawn_file_actions_addopen(
-        file_actions: *mut *mut c_void,
+    pub safe fn posix_spawn_file_actions_addopen(
+        actions: &mut SpawnActions,
         fd: i32,
-        path: *const u8,
-        oflag: i32,
+        path: crate::cstr_arg::CStrArg<'_>,
+        flags: i32,
         mode: u16,
     ) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawn_file_actions_adddup2(
-        file_actions: *mut *mut c_void,
+    pub safe fn posix_spawn_file_actions_adddup2(
+        actions: &mut SpawnActions,
         fd: i32,
         newfd: i32,
     ) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawn_file_actions_addchdir_np(
-        file_actions: *mut *mut c_void,
-        path: *const u8,
+    pub safe fn posix_spawn_file_actions_addchdir_np(
+        actions: &mut SpawnActions,
+        path: crate::cstr_arg::CStrArg<'_>,
     ) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawnattr_init(attr: *mut *mut c_void) -> i32;
+    safe fn posix_spawnattr_init(attributes: &mut SpawnAttributes) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawnattr_destroy(attr: *mut *mut c_void) -> i32;
+    pub safe fn posix_spawnattr_setflags(attributes: &mut SpawnAttributes, flags: i16) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn posix_spawnattr_setflags(attr: *mut *mut c_void, flags: i16) -> i32;
-    #[cfg(target_os = "macos")]
-    pub fn posix_spawnattr_setsigdefault(attr: *mut *mut c_void, sigdefault: *const u32) -> i32;
+    pub safe fn posix_spawnattr_setsigdefault(
+        attributes: &mut SpawnAttributes,
+        signals: &u32,
+    ) -> i32;
     #[cfg(all(unix, not(target_os = "macos")))]
     pub static mut environ: *mut c_void;
     #[cfg(unix)]

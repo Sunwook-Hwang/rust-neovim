@@ -1,4 +1,4 @@
-//! A NUL-terminated text as an argument or a result of a C function.
+//! A NUL-terminated text, or an array of them, as an argument or a result of a C function.
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
@@ -46,9 +46,49 @@ impl<'a> From<&'a CStr> for CStrArg<'a> {
     }
 }
 
+/// Texts as C has them in `argv` and `environ`: their addresses, and a null at the end.
+pub struct CStrArray<'a>(Vec<Option<CStrArg<'a>>>);
+
+impl<'a> CStrArray<'a> {
+    #[must_use]
+    pub fn new(texts: impl IntoIterator<Item = &'a CStr>) -> Self {
+        let texts = texts.into_iter().map(|text| Some(CStrArg::new(text)));
+        Self(texts.chain([None]).collect())
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn as_arg(&self) -> CStrArrayArg<'_> {
+        CStrArrayArg(NonNull::from(self.0.as_slice()).cast(), PhantomData)
+    }
+}
+
+/// `char *const argv[]`: texts with a null at the end that stay valid for `'a`.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CStrArrayArg<'a>(NonNull<Option<CStrArg<'a>>>, PhantomData<&'a CStr>);
+
+impl CStrArrayArg<'_> {
+    #[inline]
+    #[must_use]
+    pub const fn as_ptr(self) -> *const *const c_char {
+        self.0.as_ptr().cast_const().cast()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::CStrArg;
+    use super::{CStrArg, CStrArray};
+
+    #[test]
+    fn an_array_ends_with_a_null() {
+        let texts = CStrArray::new([c"a", c""]);
+        assert_eq!(texts.0.len(), 3);
+        assert_eq!(texts.0[0].map(CStrArg::text), Some(c"a"));
+        assert!(texts.0[2].is_none());
+        assert_eq!(texts.as_arg().as_ptr(), texts.0.as_ptr().cast());
+        assert!(CStrArray::new([]).0[0].is_none());
+    }
 
     #[test]
     fn an_argument_is_one_pointer() {

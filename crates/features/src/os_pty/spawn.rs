@@ -7,19 +7,16 @@ use crate::ffi::libc_ext::_NSGetEnviron;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{
-    _exit, SignalAction, TermiosBuf, cfsetispeed, cfsetospeed, execvp, forkpty, kill, setsid,
-    signal, waitpid,
+    _exit, NULL_PTR, SignalAction, TermiosBuf, cfsetispeed, cfsetospeed, execvp, forkpty, kill,
+    setsid, signal, waitpid,
 };
-use crate::runtime_rs::uv::{
-    error::UvError,
-    legacy::{self, text_addresses},
-    os,
-};
+use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{event::stream::StreamId, filesystem::descriptors::os_set_cloexec};
-use core::{ffi::c_void, ptr};
+use reovim_base::cstr_arg::{CStrArg, CStrArray};
 use std::{
+    ffi::CString,
     io::Error,
-    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, IntoRawFd, OwnedFd},
     sync::OnceLock,
 };
 
@@ -191,12 +188,16 @@ fn init_termios(buf: &mut TermiosBuf) {
 }
 
 /// What the child runs, made before the fork: their addresses are all that the child still needs.
-struct Program {
-    args: Vec<*const core::ffi::c_char>,
-    env: Vec<*const core::ffi::c_char>,
+struct Program<'a> {
+    args: CStrArray<'a>,
+    env: CStrArray<'a>,
 }
 
-fn init_child(start: &PtyStart<'_>, mut program: Program) -> ! {
+fn text_array(texts: &[CString]) -> CStrArray<'_> {
+    CStrArray::new(texts.iter().map(CString::as_c_str))
+}
+
+fn init_child(start: &PtyStart<'_>, program: &Program<'_>) -> ! {
     let h = &reovim_unix_pty_spawn;
     reovim_base::main_stack::restore_limit();
     // Only touch process-local state in the child of forkpty.
@@ -221,9 +222,8 @@ fn init_child(start: &PtyStart<'_>, mut program: Program) -> ! {
     else {
         _exit(122)
     };
-    let env = program.env.as_mut_ptr();
-    // SAFETY: This is the only thread of the child. The texts and both arrays, each with a null at the end, live
-    // until the new program replaces this one.
+    let env = program.env.as_arg().as_ptr().cast_mut();
+    // SAFETY: This is the only thread of the child. The environment lives until the new program replaces this one.
     unsafe {
         #[cfg(target_os = "macos")]
         {
@@ -233,8 +233,8 @@ fn init_child(start: &PtyStart<'_>, mut program: Program) -> ! {
         {
             environ = env.cast();
         }
-        execvp(file.as_ptr().cast(), program.args.as_mut_ptr().cast());
     }
+    execvp(CStrArg::new(file), program.args.as_arg());
     error!(
         c"init_child",
         "execvp({}) failed: {}",
@@ -300,39 +300,36 @@ fn attach_master(start: &PtyStart<'_>, master: BorrowedFd<'_>) -> Result<(), i32
 
 /// Lazily initialized default `struct termios` buffer (72 bytes, 8-byte aligned;
 /// `sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
-pub(super) fn default_termios() -> *mut c_void {
+pub(super) fn default_termios() -> &'static TermiosBuf {
     static DEFAULT_TERMIOS: OnceLock<TermiosBuf> = OnceLock::new();
-    let slot = DEFAULT_TERMIOS.get_or_init(|| {
+    DEFAULT_TERMIOS.get_or_init(|| {
         let mut buf = TermiosBuf::zeroed();
         init_termios(&mut buf);
         buf
-    });
-    slot.bytes.as_ptr().cast_mut().cast()
+    })
 }
 
 /// Starts the child on the other side of a new pseudoterminal. A failed `forkpty` is an error of the system.
 fn fork(start: &PtyStart<'_>) -> Result<(OwnedFd, i32), i32> {
     let size = window_size(start.width, start.height);
     let program = Program {
-        args: text_addresses(start.argv),
-        env: text_addresses(start.env.unwrap_or_default()),
+        args: text_array(start.argv),
+        env: text_array(start.env.unwrap_or_default()),
     };
-    let mut fd = -1;
-    // SAFETY: The descriptor is written, the attributes and the size are read, all for the call only.
-    let pid = unsafe {
-        let size = (&raw const size).cast();
-        forkpty(&mut fd, ptr::null_mut(), default_termios(), size)
-    };
+    let mut master = None;
+    // SAFETY: the child goes on with this thread alone. It has all it needs from before the fork, and `init_child`
+    // replaces or ends it; only to report a failure does it allocate.
+    let pid = unsafe { forkpty(&mut master, NULL_PTR, default_termios(), &size) };
     if pid < 0 {
         let err = last_errno();
         error!(c"pty_proc_spawn", "forkpty failed: {}", text_of(err));
         return Err(-err);
     }
     if pid == 0 {
-        init_child(start, program);
+        init_child(start, &program);
     }
-    // SAFETY: `forkpty` opened the descriptor for its caller.
-    Ok((unsafe { OwnedFd::from_raw_fd(fd) }, pid))
+    let master = master.expect("forkpty gives its caller the terminal of a child");
+    Ok((master, pid))
 }
 
 pub(super) fn spawn(start: &PtyStart<'_>) -> Result<(OwnedFd, ChildPid), i32> {
@@ -358,18 +355,17 @@ pub(super) fn spawn(start: &PtyStart<'_>) -> Result<(OwnedFd, ChildPid), i32> {
 mod macos_fast_spawn {
     use super::super::retired::reovim_unix_pty_spawn;
     use super::super::window_size;
+    use super::text_array;
     use crate::event::proc::PtyStart;
     use crate::ffi::libc_ext::{
-        openpty, posix_spawn, posix_spawn_file_actions_addchdir_np,
-        posix_spawn_file_actions_adddup2, posix_spawn_file_actions_addopen,
-        posix_spawn_file_actions_destroy, posix_spawn_file_actions_init, posix_spawnattr_destroy,
-        posix_spawnattr_init, posix_spawnattr_setflags, posix_spawnattr_setsigdefault,
+        PtsNameBuf, SpawnActions, SpawnAttributes, openpty, posix_spawn,
+        posix_spawn_file_actions_addchdir_np, posix_spawn_file_actions_adddup2,
+        posix_spawn_file_actions_addopen, posix_spawnattr_setflags, posix_spawnattr_setsigdefault,
     };
-    use crate::runtime_rs::uv::legacy::text_addresses;
-    use core::ffi::{CStr, c_void};
-    use core::ptr;
+    use core::ffi::CStr;
+    use reovim_base::cstr_arg::{CStrArg, CStrArray};
     use std::ffi::CString;
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -443,15 +439,18 @@ mod macos_fast_spawn {
         Some(out)
     }
 
-    /// Builds the NUL-terminated `rvim-pty-helper` argv pointer vector from safe `CStr` slices.
-    fn build_helper_argv(helper: &CStr, program: &CStr, argv: &[&CStr]) -> Option<Vec<*mut u8>> {
-        let built = build_helper_argv_slices(helper, program, argv)?;
-        let mut out: Vec<*mut u8> = built
-            .into_iter()
-            .map(|s| s.as_ptr().cast_mut().cast())
-            .collect();
-        out.push(ptr::null_mut());
-        Some(out)
+    thread_local! {
+        /// A session of its own, where the signals do what they do by default and that gets no descriptor of the
+        /// editor: the same for every terminal.
+        static ATTRIBUTES: Option<SpawnAttributes> = {
+            let flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
+            let signals = sigdef_mask(&reovim_unix_pty_spawn.reset_signals);
+            SpawnAttributes::new().and_then(|mut attributes| {
+                (posix_spawnattr_setflags(&mut attributes, flags) == 0
+                    && posix_spawnattr_setsigdefault(&mut attributes, &signals) == 0)
+                    .then_some(attributes)
+            })
+        };
     }
 
     /// Fast macOS PTY spawn via `openpty` + `posix_spawn` + native `rvim-pty-helper` (avoiding
@@ -461,83 +460,50 @@ mod macos_fast_spawn {
     /// any spawn error.
     pub(super) fn try_posix_spawn_pty(start: &PtyStart<'_>) -> Option<(OwnedFd, i32)> {
         let helper = find_pty_helper()?;
-        let h = &reovim_unix_pty_spawn;
         let args: Vec<&CStr> = start.argv.iter().map(CString::as_c_str).collect();
         let program = start.exepath.or(args.first().copied())?;
         if program.is_empty() {
             return None;
         }
-        let helper_argv = build_helper_argv(helper, program, &args)?;
-        let env = text_addresses(start.env.unwrap_or_default());
-        let sigdef = sigdef_mask(&h.reset_signals);
+        let helper_argv = CStrArray::new(build_helper_argv_slices(helper, program, &args)?);
+        let env = text_array(start.env.unwrap_or_default());
         let size = window_size(start.width, start.height);
 
-        // SAFETY: Every text and array that is named here lives until the end of this function, the arrays have a
-        // null at their end, and `openpty` opens two descriptors that this function owns.
-        unsafe {
-            let mut master = -1;
-            let mut slave = -1;
-            let mut slave_name = [0u8; 128];
-            if openpty(
-                &mut master,
-                &mut slave,
-                slave_name.as_mut_ptr(),
-                super::default_termios(),
-                (&raw const size).cast(),
-            ) != 0
-            {
-                return None;
-            }
-            let master = OwnedFd::from_raw_fd(master);
-            let slave = OwnedFd::from_raw_fd(slave);
-
-            let mut fa: *mut c_void = ptr::null_mut();
-            let mut attr: *mut c_void = ptr::null_mut();
-            let mut ok = posix_spawn_file_actions_init(&mut fa) == 0;
-            let fa_inited = ok;
-            let mut attr_inited = false;
-            if ok {
-                ok = posix_spawnattr_init(&mut attr) == 0;
-                attr_inited = ok;
-            }
-            if ok {
-                ok = posix_spawn_file_actions_addopen(&mut fa, 0, slave_name.as_ptr(), O_RDWR, 0)
-                    == 0
-                    && posix_spawn_file_actions_adddup2(&mut fa, 0, 1) == 0
-                    && posix_spawn_file_actions_adddup2(&mut fa, 0, 2) == 0;
-            }
-            if ok && let Some(cwd) = start.cwd {
-                ok = posix_spawn_file_actions_addchdir_np(&mut fa, cwd.as_ptr().cast()) == 0;
-            }
-            if ok {
-                let flags =
-                    POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
-                ok = posix_spawnattr_setflags(&mut attr, flags) == 0
-                    && posix_spawnattr_setsigdefault(&mut attr, &sigdef) == 0;
-            }
-
-            let mut pid = 0;
-            let spawned = if ok {
-                posix_spawn(
-                    &mut pid,
-                    helper.as_ptr().cast(),
-                    &fa,
-                    &attr,
-                    helper_argv.as_ptr(),
-                    env.as_ptr().cast(),
-                ) == 0
-            } else {
-                false
-            };
-            if fa_inited {
-                let _ = posix_spawn_file_actions_destroy(&mut fa);
-            }
-            if attr_inited {
-                let _ = posix_spawnattr_destroy(&mut attr);
-            }
-            drop(slave);
-            spawned.then_some((master, pid))
+        let (mut master, mut slave) = (None, None);
+        let mut slave_name = PtsNameBuf([0u8; 128]);
+        let terminal = super::default_termios();
+        if openpty(&mut master, &mut slave, &mut slave_name, terminal, &size) != 0 {
+            return None;
         }
+        // The editor keeps the slave open until the child has it.
+        let (master, _slave) = (master?, slave?);
+
+        let mut actions = SpawnActions::new()?;
+        let name = CStrArg::new(CStr::from_bytes_until_nul(&slave_name.0).ok()?);
+        if posix_spawn_file_actions_addopen(&mut actions, 0, name, O_RDWR, 0) != 0
+            || posix_spawn_file_actions_adddup2(&mut actions, 0, 1) != 0
+            || posix_spawn_file_actions_adddup2(&mut actions, 0, 2) != 0
+        {
+            return None;
+        }
+        if let Some(cwd) = start.cwd
+            && posix_spawn_file_actions_addchdir_np(&mut actions, CStrArg::new(cwd)) != 0
+        {
+            return None;
+        }
+
+        let mut pid = 0;
+        let code = ATTRIBUTES.with(|attributes| {
+            Some(posix_spawn(
+                &mut pid,
+                CStrArg::new(helper),
+                &actions,
+                attributes.as_ref()?,
+                helper_argv.as_arg(),
+                env.as_arg(),
+            ))
+        })?;
+        (code == 0).then_some((master, pid))
     }
 
     #[cfg(test)]
@@ -565,11 +531,6 @@ mod macos_fast_spawn {
                 build_helper_argv_slices(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &[])
                     .is_none()
             );
-
-            let ptrs =
-                build_helper_argv(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &argv).unwrap();
-            assert_eq!(ptrs.len(), 6);
-            assert_eq!(ptrs.last().copied(), Some(ptr::null_mut()));
         }
 
         #[test]
