@@ -8,30 +8,7 @@ use super::api_value::{ApiValue, array_items, dict_pairs, string_bytes};
 use super::{Object, ScriptEngine, ScriptFn};
 use crate::allocation::Arena;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiArray {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut ApiObject,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union ApiData {
-    pub floating: f64,
-    pub lua_ref: i32,
-    pub boolean: bool,
-    pub integer: i64,
-    pub array: ApiArray,
-    pub string: ApiString,
-    pub dict: ApiDict,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiObject {
-    pub kind: i32,
-    pub data: ApiData,
-}
+pub use reovim_base::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair};
 #[repr(C)]
 pub struct ApiError {
     pub kind: i32,
@@ -46,51 +23,7 @@ impl ApiError {
 }
 
 const _: () = assert!(core::mem::size_of::<ApiError>() == core::mem::size_of::<(i32, *mut u8)>());
-impl Default for ApiArray {
-    fn default() -> Self {
-        super::api_build::empty_array()
-    }
-}
-impl Default for ApiDict {
-    fn default() -> Self {
-        empty_dict()
-    }
-}
-/// The nil value.
-impl Default for ApiObject {
-    fn default() -> Self {
-        super::api_build::nil()
-    }
-}
-impl From<ApiArray> for ApiObject {
-    fn from(array: ApiArray) -> Self {
-        super::api_build::array(array)
-    }
-}
-impl From<ApiDict> for ApiObject {
-    fn from(dict: ApiDict) -> Self {
-        dictionary(dict)
-    }
-}
-impl From<ApiString> for ApiObject {
-    fn from(text: ApiString) -> Self {
-        string(text)
-    }
-}
 pub use reovim_base::api_string::ApiString;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiDict {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut ApiPair,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiPair {
-    pub key: ApiString,
-    pub value: ApiObject,
-}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HlAttrs {
@@ -327,11 +260,7 @@ pub fn empty_string() -> ApiString {
     }
 }
 pub fn empty_dict() -> ApiDict {
-    ApiDict {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
+    ApiDict::EMPTY
 }
 /// `text` for a call that only reads it.
 pub const fn lent(text: &[u8]) -> ApiString {

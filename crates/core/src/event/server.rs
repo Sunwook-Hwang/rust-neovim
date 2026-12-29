@@ -13,6 +13,7 @@ use core::{
     cell::{Cell, RefCell},
     ptr,
 };
+use reovim_base::c_memory::{self, CArray};
 use std::ffi::{CStr, CString};
 pub(crate) const WINDOWS: bool = cfg!(windows);
 
@@ -326,11 +327,13 @@ pub extern "C" fn entry_server_address_list(size: &mut usize) -> *mut *mut u8 {
     if list.is_empty() {
         return ptr::null_mut();
     }
-    let slots = crate::allocation::arena_slots(None, list.len());
-    for (slot, address) in slots.iter_mut().zip(&list) {
-        slot.write(crate::value::duplicate_bytes(address.to_bytes()));
-    }
-    slots.as_mut_ptr().cast()
+    let mut texts = CArray::<*mut u8>::NONE;
+    texts.append(list.len(), |spare| {
+        for address in &list {
+            spare.push(c_memory::text(address.to_bytes()));
+        }
+    });
+    texts.into_raw()
 }
 
 #[unsafe(export_name = "server_teardown")]

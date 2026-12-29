@@ -13,7 +13,7 @@ use core::{
     ptr, slice,
 };
 use reovim_base::{
-    c_memory::CText,
+    c_memory::{CArray, CText},
     registers::{self, Slot},
     yank_register::{LentRegister, RegisterLine},
 };
@@ -153,7 +153,9 @@ entry!(safe "yank_register_mline",entry_yank_register_mline,(regname:i32,reg:&mu
 entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
     let copy=YankRegister::clone(&registers::get(super::yank_register(name,0)));
     // C frees the block with `free_register` and `xfree`.
-    ptr::from_mut(crate::allocation::arena_slots(None,1)[0].write(copy))
+    let mut block=CArray::<YankRegister>::NONE;
+    block.append(1,|spare| spare.push(copy));
+    block.into_raw()
 });
 entry!(safe "do_record",entry_do_record,(c:i32)->i32,i32::from(super::do_record(c)));
 entry!(safe "do_execreg",entry_do_execreg,(regname:i32,colon:i32,addcr:i32,silent:i32)->i32,

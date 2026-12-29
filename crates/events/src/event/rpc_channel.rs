@@ -668,7 +668,7 @@ fn close_error(ch: &Rc<Channel>, message: Option<&CStr>, level: i32) {
     for frame in frames.iter().filter(|frame| !frame.returned.get()) {
         let mut arena = Arena::new();
         let result = String {
-            data: arena.copy_text(text).as_mut_ptr(),
+            data: arena.text(text),
             size: text.len(),
         };
         frame.complete(true, obj_string(result), arena);

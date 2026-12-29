@@ -18,6 +18,8 @@ pub(crate) mod startup {
 }
 
 pub mod allocation;
+mod api_arena;
+pub mod api_object;
 pub mod api_string;
 pub mod arena;
 pub mod arglist;

@@ -3,25 +3,29 @@ use super::api_object::{
     ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString, empty_string, string,
 };
 use super::api_value::string_bytes;
-use crate::allocation::{Arena, arena_slots};
-use core::{ffi::CStr, mem, ptr};
+use crate::allocation::Arena;
+use core::{ffi::CStr, ptr};
+use reovim_base::c_memory::{self, CArray};
 
 pub const fn nil() -> ApiObject {
-    ApiObject {
-        kind: 0,
-        data: ApiData { integer: 0 },
-    }
+    ApiObject::NIL
 }
 pub fn empty_array() -> ApiArray {
-    ApiArray {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
+    ApiArray::EMPTY
+}
+/// The address of a copy of `items` with `blank` empty ones behind it on the editor heap, for `xfree`: values
+/// without an arena belong to who gets them, `crates/lua` and C callers among them.
+fn on_heap<T: Copy + Default>(items: &[T], blank: usize) -> *mut T {
+    let mut copy = CArray::<T>::NONE;
+    copy.append(items.len().saturating_add(blank), |spare| {
+        spare.extend_from_slice(items);
+        spare.fill_with(T::default());
+    });
+    copy.into_raw()
 }
 /// Allocates a NUL-terminated heap copy of `bytes` using the editor's canonical allocator.
 pub fn alloc_nul_bytes(bytes: &[u8]) -> *mut u8 {
-    text_slots(None, bytes)
+    c_memory::text(bytes)
 }
 /// Neovim's `arena_array` entry point: a null `arena` is `None`, the editor heap.
 pub extern "C" fn arena_array(arena: Option<&mut Arena>, n: usize) -> ApiArray {
@@ -31,20 +35,22 @@ pub extern "C" fn arena_array(arena: Option<&mut Arena>, n: usize) -> ApiArray {
         items: arena_zeroed_objects(arena, n),
     }
 }
-/// Allocates `capacity` zero-initialized `Object` slots in `arena` (the editor heap when `None`).
+/// Allocates `capacity` nil objects in `arena` (the editor heap when `None`).
 pub fn arena_zeroed_objects(arena: Option<&mut Arena>, capacity: usize) -> *mut ApiObject {
-    let slots = arena_slots::<ApiObject>(arena, capacity);
-    slots.fill(mem::MaybeUninit::zeroed());
-    slots.as_mut_ptr().cast::<ApiObject>()
+    objects_in(arena, &[], capacity)
+}
+fn objects_in(arena: Option<&mut Arena>, items: &[ApiObject], nils: usize) -> *mut ApiObject {
+    match arena {
+        Some(arena) => arena.objects(items, nils),
+        None => on_heap(items, nils),
+    }
 }
 /// Allocates an `Array` in `arena` (the editor heap when `None`) holding a copy of `items`.
 pub fn arena_array_of(arena: Option<&mut Arena>, items: &[ApiObject]) -> ApiArray {
-    let slots = arena_slots::<ApiObject>(arena, items.len());
-    slots.write_copy_of_slice(items);
     ApiArray {
         size: items.len(),
         capacity: items.len(),
-        items: slots.as_mut_ptr().cast::<ApiObject>(),
+        items: objects_in(arena, items, 0),
     }
 }
 /// Runs `f` with a fresh arena, then frees everything allocated in it: objects built in the
@@ -66,14 +72,16 @@ pub const fn pair(key: &CStr, value: ApiObject) -> ApiPair {
 /// Allocates a `Dict` in `arena` (the editor heap when `None`) with room for `capacity` pairs,
 /// holding a copy of `pairs`.
 pub fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[ApiPair]) -> ApiDict {
-    assert!(pairs.len() <= capacity);
-    let slots = arena_slots::<ApiPair>(arena, capacity);
-    slots[..pairs.len()].write_copy_of_slice(pairs);
-    slots[pairs.len()..].fill(mem::MaybeUninit::zeroed());
+    let blank = capacity
+        .checked_sub(pairs.len())
+        .expect("room for all pairs");
     ApiDict {
         size: pairs.len(),
         capacity,
-        items: slots.as_mut_ptr().cast::<ApiPair>(),
+        items: match arena {
+            Some(arena) => arena.pairs(pairs, blank),
+            None => on_heap(pairs, blank),
+        },
     }
 }
 /// Copies `bytes` into `arena` (the editor heap when `None`) as a NUL-terminated `String`.
@@ -89,16 +97,12 @@ pub fn arena_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> ApiString {
         };
     }
     ApiString {
-        data: text_slots(arena, bytes),
+        data: match arena {
+            Some(arena) => arena.text(bytes),
+            None => alloc_nul_bytes(bytes),
+        },
         size: bytes.len(),
     }
-}
-/// The address of a copy of `bytes` and a NUL in `arena` (the editor heap when `None`).
-fn text_slots(arena: Option<&mut Arena>, bytes: &[u8]) -> *mut u8 {
-    let slots = arena_slots::<u8>(arena, bytes.len() + 1);
-    slots[..bytes.len()].write_copy_of_slice(bytes);
-    slots[bytes.len()].write(0);
-    slots.as_mut_ptr().cast()
 }
 pub fn copy_string_in(s: &ApiString, arena: Option<&mut Arena>) -> ApiString {
     if s.data.is_null() {
@@ -300,31 +304,6 @@ impl Slots<ApiPair> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn arena_slots_stay_apart_over_blocks_and_oversize() {
-        let mut arena = Arena::new();
-        assert!(arena.is_empty());
-        let mut kept = Vec::new();
-        for n in 0..600usize {
-            let len = if n % 97 == 0 { 3000 + n } else { n % 23 };
-            let text = vec![n as u8; len];
-            kept.push((arena.copy_text(&text).as_ptr().addr(), len));
-            let number = arena.slots::<u64>(1);
-            assert_eq!(number.as_ptr().addr() % 8, 0);
-            assert_eq!(*number[0].write(n as u64), n as u64);
-        }
-        kept.sort_unstable();
-        assert!(kept.windows(2).all(|w| w[0].0 + w[0].1 < w[1].0));
-        assert!(!arena.is_empty());
-        assert_eq!(arena_slots::<u64>(Some(&mut arena), 0).len(), 0);
-    }
-
-    #[test]
-    #[should_panic(expected = "arena allocation byte length overflow")]
-    fn arena_refuses_a_length_that_wraps() {
-        Arena::new().slots::<u8>(usize::MAX);
-    }
 
     #[test]
     fn split_line_spans_handles_lf_crlf_and_trailing_newline() {

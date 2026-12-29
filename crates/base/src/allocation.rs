@@ -1,208 +1,9 @@
-//! Allocation recovery and arena ownership on native memory.
+//! Allocation recovery on native memory, and the C names of memory.c.
 use crate::cstr_arg::CStrArg;
-use core::{
-    cell::{Cell, RefCell, UnsafeCell},
-    ffi::c_void,
-    mem::MaybeUninit,
-};
-use std::rc::Rc;
+use core::{cell::Cell, ffi::c_void};
 
-/// A single 8-byte-aligned arena slab. `Rc` avoids `Box`/`Vec` `noalias` so raw pointers handed
-/// out from earlier allocations stay valid while the arena allocates more slices or retires full
-/// slabs into `rest`.
-type ArenaBlock = Rc<[UnsafeCell<MaybeUninit<u64>>]>;
+pub use crate::api_arena::Arena;
 
-/// Heap-owned block chain kept behind `Arena`'s single pointer word so `Arena` keeps C's
-/// 3-word (`cur_blk`, `pos`, `size`) layout and zero-initialized representation.
-struct Chain {
-    head: ArenaBlock,
-    rest: Vec<ArenaBlock>,
-}
-
-const ARENA_BLOCK_SIZE: usize = 4096;
-const ARENA_BLOCK_WORDS: usize = ARENA_BLOCK_SIZE / core::mem::size_of::<u64>();
-const ARENA_OVERSIZE_THRESHOLD: usize = ARENA_BLOCK_SIZE >> 1;
-const REUSE_MAX: usize = 4;
-
-std::thread_local! {
-    /// The chains kept for the next arena on this thread (Neovim's `REUSE_MAX = 4`), each with its
-    /// 4 KiB `head` slab and an empty `rest`. A thread that ends can drop an arena behind the pool:
-    /// whoever asks for the pool has to do without it then.
-    static REUSE_POOL: RefCell<[Option<Box<Chain>>; REUSE_MAX]> =
-        const { RefCell::new([const { None }; REUSE_MAX]) };
-}
-
-fn alloc_arena_words(words: usize) -> ArenaBlock {
-    let words = words.max(1);
-    check_size(words.saturating_mul(core::mem::size_of::<u64>()));
-    Rc::from_iter((0..words).map(|_| UnsafeCell::new(MaybeUninit::uninit())))
-}
-
-#[inline]
-fn block_base_ptr(block: &ArenaBlock) -> *mut u8 {
-    UnsafeCell::raw_get(block.as_ptr()).cast::<u8>()
-}
-
-fn pop_reuse_chain() -> Option<Box<Chain>> {
-    let kept = |pool: &RefCell<[_; REUSE_MAX]>| pool.borrow_mut().iter_mut().find_map(Option::take);
-    REUSE_POOL.try_with(kept).ok().flatten()
-}
-
-/// Keeps `chain` for the next arena, or frees it when there are enough.
-fn push_reuse_chain(chain: Box<Chain>) {
-    let mut chain = Some(chain);
-    let _ = REUSE_POOL.try_with(|pool| {
-        if let Some(slot) = pool.borrow_mut().iter_mut().find(|slot| slot.is_none()) {
-            *slot = chain.take();
-        }
-    });
-}
-
-#[cfg(test)]
-fn reuse_pool_count() -> usize {
-    REUSE_POOL.with(|pool| pool.borrow().iter().flatten().count())
-}
-
-/// Memory for values that go together: owned 8-byte-aligned slabs, of which `head` is being
-/// bump-filled. The blocks go when the arena does; the borrow checker keeps every slice of
-/// [`Arena::slots`] inside of that time. A raw pointer made from one is dead then, as with any owner.
-#[repr(C)]
-pub struct Arena {
-    chain: Option<Box<Chain>>,
-    position: usize,
-    size: usize,
-}
-const _: () = assert!(core::mem::size_of::<Arena>() == 3 * core::mem::size_of::<usize>());
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<Arena>() == 24);
-impl Default for Arena {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-impl Drop for Arena {
-    #[inline]
-    fn drop(&mut self) {
-        if self.chain.is_some() {
-            self.release_blocks();
-        }
-    }
-}
-impl Arena {
-    /// An arena without memory: the first [`Self::slots`] takes a block.
-    #[inline]
-    pub const fn new() -> Self {
-        Self {
-            chain: None,
-            position: 0,
-            size: 0,
-        }
-    }
-
-    /// Whether no block belongs to the arena.
-    pub const fn is_empty(&self) -> bool {
-        self.chain.is_none()
-    }
-
-    /// `count` slots for a `T`, not initialized.
-    #[inline]
-    pub fn slots<T>(&mut self, count: usize) -> &mut [MaybeUninit<T>] {
-        arena_slots(Some(self), count)
-    }
-
-    /// `bytes` and a NUL after them; the slice is without the NUL.
-    #[inline]
-    pub fn copy_text(&mut self, bytes: &[u8]) -> &mut [u8] {
-        let (text, end) = self.slots::<u8>(bytes.len() + 1).split_at_mut(bytes.len());
-        end[0].write(0);
-        text.write_copy_of_slice(bytes)
-    }
-
-    /// The address of `size` new bytes in the arena.
-    #[inline]
-    fn place(&mut self, size: usize, align: bool) -> *mut u8 {
-        if let Some(chain) = &self.chain
-            && let Some(placement) = try_bump_place(self.position, self.size, size, align)
-        {
-            self.position = placement.next_position;
-            return block_base_ptr(&chain.head).wrapping_add(placement.offset);
-        }
-        self.place_slow(size, align)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn place_slow(&mut self, size: usize, align: bool) -> *mut u8 {
-        if self.chain.is_none() {
-            let chain = pop_reuse_chain().unwrap_or_else(|| {
-                ops::inc_allocated();
-                Box::new(Chain {
-                    head: alloc_arena_words(ARENA_BLOCK_WORDS),
-                    rest: Vec::new(),
-                })
-            });
-            self.chain = Some(chain);
-            self.position = 0;
-            self.size = ARENA_BLOCK_SIZE;
-        }
-        let chain = self.chain.as_mut().expect("chain initialized above");
-        if size > ARENA_OVERSIZE_THRESHOLD {
-            ops::inc_allocated();
-            let block = alloc_arena_words(size.div_ceil(core::mem::size_of::<u64>()));
-            let ptr = block_base_ptr(&block);
-            chain.rest.push(block);
-            return ptr;
-        }
-        if let Some(placement) = try_bump_place(self.position, self.size, size, align) {
-            self.position = placement.next_position;
-            return block_base_ptr(&chain.head).wrapping_add(placement.offset);
-        }
-        let fresh = pop_reuse_chain()
-            .map(|reused| reused.head)
-            .unwrap_or_else(|| {
-                ops::inc_allocated();
-                alloc_arena_words(ARENA_BLOCK_WORDS)
-            });
-        let previous = core::mem::replace(&mut chain.head, fresh);
-        chain.rest.push(previous);
-        let ptr = block_base_ptr(&chain.head);
-        self.position = size;
-        self.size = ARENA_BLOCK_SIZE;
-        ptr
-    }
-
-    #[inline(never)]
-    fn release_blocks(&mut self) {
-        if let Some(mut chain) = self.chain.take() {
-            chain.rest.clear();
-            push_reuse_chain(chain);
-        }
-        self.position = 0;
-        self.size = 0;
-    }
-}
-/// `count` slots for a `T`, not initialized, in `arena`, or on the editor heap when there is none:
-/// then [`reovim_xfree`] releases them.
-#[inline]
-pub fn arena_slots<T>(arena: Option<&mut Arena>, count: usize) -> &mut [MaybeUninit<T>] {
-    const { assert!(align_of::<T>() <= align_of::<u64>()) };
-    let size = count
-        .checked_mul(size_of::<T>())
-        .filter(|&size| size <= isize::MAX as usize)
-        .expect("arena allocation byte length overflow");
-    let place = match arena {
-        Some(arena) => arena.place(size, align_of::<T>() > 1),
-        None => arena_malloc(size).cast(),
-    };
-    // SAFETY: `place` is new memory of `size` bytes with the alignment of `T`, which nobody else
-    // refers to; the blocks stay as long as the arena is borrowed.
-    unsafe { core::slice::from_raw_parts_mut(place.cast(), count) }
-}
-// Keep malloc recovery code out of the small normal arena path.
-#[inline(never)]
-fn arena_malloc(size: usize) -> *mut c_void {
-    alloc_or_exit(size)
-}
 #[cfg(test)]
 static TEST_FREE_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
@@ -469,45 +270,6 @@ const fn checked_nul_alloc_size(size: usize) -> Option<usize> {
     size.checked_add(1)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BumpPlacement {
-    offset: usize,
-    next_position: usize,
-}
-
-#[inline]
-fn aligned_position(position: usize, align: bool) -> usize {
-    if align {
-        reovim_arena_align_offset(position as u64)
-    } else {
-        position
-    }
-}
-
-#[inline]
-fn try_bump_place(
-    position: usize,
-    capacity: usize,
-    size: usize,
-    align: bool,
-) -> Option<BumpPlacement> {
-    let offset = aligned_position(position, align);
-    let next_position = offset.wrapping_add(size);
-    if next_position <= capacity {
-        Some(BumpPlacement {
-            offset,
-            next_position,
-        })
-    } else {
-        None
-    }
-}
-
-/// Frees all cached reusable arena blocks on the current thread.
-pub fn reovim_arena_free_reuse_blks() {
-    let chains = REUSE_POOL.with(|pool| core::mem::take(&mut *pool.borrow_mut()));
-    drop(chains);
-}
 /// Releases scrollback, memfiles, and arena reuse blocks under re-entrancy guard.
 #[cold]
 #[inline(never)]
@@ -517,7 +279,7 @@ pub fn reovim_try_to_free_memory() {
     }
     ops::release_scrollback(true);
     ops::release_memfiles();
-    reovim_arena_free_reuse_blks();
+    crate::api_arena::free_reused();
     ops::leave_free();
 }
 /// Reports an out-of-memory condition at most once.
@@ -663,18 +425,14 @@ pub unsafe extern "C" fn reovim_xmemdup(source: *const c_void, length: usize) ->
     copy.append(length, |spare| spare.extend_from_slice(bytes));
     copy.into_raw().cast()
 }
-/// Allocates one `ARENA_BLOCK_SIZE` block for C callers (`alloc_block`).
+/// nvim's `ARENA_BLOCK_SIZE`.
+const BLOCK_SIZE: usize = 4096;
+/// Allocates one block of that size for C callers (`alloc_block`).
 #[unsafe(export_name = "alloc_block")]
 pub extern "C" fn reovim_alloc_block() -> *mut c_void {
     ops::inc_allocated();
-    alloc_or_exit(ARENA_BLOCK_SIZE)
+    alloc_or_exit(BLOCK_SIZE)
 }
-/// Pure alignment calculation.
-pub fn reovim_arena_align_offset(offset: u64) -> usize {
-    let alignment = core::mem::size_of::<*mut c_void>().max(core::mem::size_of::<f64>()) as u64;
-    offset.wrapping_add(alignment - 1) as usize & !(alignment as usize - 1)
-}
-
 /// Takes over a block of [`reovim_alloc_block`] and frees it (`free_block`).
 #[unsafe(export_name = "free_block")]
 pub extern "C" fn reovim_free_block(block: Option<CMemory>) {
@@ -684,6 +442,7 @@ pub extern "C" fn reovim_free_block(block: Option<CMemory>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_arena;
     use core::sync::atomic::Ordering;
     use std::sync::Mutex;
 
@@ -715,16 +474,16 @@ mod tests {
         assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 2);
 
         OOM_EVENTS.lock().unwrap().clear();
-        reovim_arena_free_reuse_blks();
+        api_arena::free_reused();
         {
             let mut a1 = Arena::new();
             let mut a2 = Arena::new();
             assert!(a1.is_empty());
-            assert_eq!(a1.copy_text(b"one"), b"one");
-            assert_eq!(a2.copy_text(b"two"), b"two");
+            assert!(!a1.text(b"one").is_null());
+            assert!(!a2.text(b"two").is_null());
             assert!(!a1.is_empty());
         }
-        assert_eq!(reuse_pool_count(), 2);
+        assert_eq!(api_arena::reused_count(), 2);
 
         ops::MOCK_STATE.trying.store(true, Ordering::SeqCst);
         ops::MOCK_STATE.reported.store(false, Ordering::SeqCst);
@@ -734,30 +493,17 @@ mod tests {
         reovim_try_to_free_memory();
         assert!(OOM_EVENTS.lock().unwrap().is_empty());
         assert!(ops::MOCK_STATE.trying.load(Ordering::SeqCst));
-        assert_eq!(reuse_pool_count(), 2);
+        assert_eq!(api_arena::reused_count(), 2);
 
         ops::MOCK_STATE.trying.store(false, Ordering::SeqCst);
         reovim_try_to_free_memory();
         assert_eq!(*OOM_EVENTS.lock().unwrap(), vec!["scrollback", "memfiles"]);
         assert!(!ops::MOCK_STATE.trying.load(Ordering::SeqCst));
-        assert_eq!(reuse_pool_count(), 0);
+        assert_eq!(api_arena::reused_count(), 0);
     }
 
     #[test]
-    fn an_arena_outlives_the_pool_at_the_end_of_its_thread() {
-        std::thread_local! {
-            static LATE: RefCell<Arena> = const { RefCell::new(Arena::new()) };
-        }
-        // The first use of a thread-local value decides when it is dropped: LATE goes after the pool.
-        let ended = std::thread::spawn(|| {
-            LATE.with(|late| late.borrow_mut().copy_text(b"kept").len());
-            Arena::new().copy_text(b"goes to the pool");
-        });
-        assert!(ended.join().is_ok());
-    }
-
-    #[test]
-    fn safe_sizing_copy_and_arena_planning_helpers() {
+    fn sizes_are_never_zero() {
         assert_eq!(normalize_alloc_size(0), 1);
         assert_eq!(normalize_alloc_size(64), 64);
         assert_eq!(normalize_calloc_args(0, 8), (1, 1));
@@ -765,38 +511,6 @@ mod tests {
         assert_eq!(normalize_calloc_args(4, 16), (4, 16));
         assert_eq!(checked_nul_alloc_size(0), Some(1));
         assert_eq!(checked_nul_alloc_size(usize::MAX), None);
-
-        assert_eq!(reovim_arena_align_offset(0), 0);
-        assert_eq!(reovim_arena_align_offset(1), 8);
-        assert_eq!(reovim_arena_align_offset(8), 8);
-        assert_eq!(reovim_arena_align_offset(9), 16);
-
-        assert_eq!(
-            try_bump_place(9, ARENA_BLOCK_SIZE, 10, true),
-            Some(BumpPlacement {
-                offset: 16,
-                next_position: 26,
-            })
-        );
-        assert_eq!(
-            try_bump_place(9, ARENA_BLOCK_SIZE, 10, false),
-            Some(BumpPlacement {
-                offset: 9,
-                next_position: 19,
-            })
-        );
-        assert_eq!(
-            try_bump_place(ARENA_BLOCK_SIZE - 4, ARENA_BLOCK_SIZE, 8, false),
-            None
-        );
-
-        let mut arena = Arena::new();
-        let small = arena.copy_text(b"hello").to_vec();
-        assert_eq!(small, b"hello");
-        let big = vec![b'x'; ARENA_OVERSIZE_THRESHOLD + 17];
-        assert_eq!(arena.copy_text(&big), big.as_slice());
-        let aligned = arena.slots::<u64>(4);
-        assert_eq!(aligned.as_ptr().addr() % core::mem::align_of::<u64>(), 0);
     }
 }
 

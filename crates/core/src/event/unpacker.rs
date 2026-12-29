@@ -16,7 +16,7 @@ use crate::{
         ApiString as String,
     },
     script::{
-        api_build::{arena_array_of, arena_dict_of},
+        api_build::{Slots, arena_array_of, arena_dict_of},
         api_own::{OwnedError, set_error},
         api_value::ApiValue,
     },
@@ -144,40 +144,15 @@ pub struct Unpacker {
     ui: Option<UiHandler>,
     line: GridEvent,
 }
-trait ArenaExt {
-    fn alloc_cstr(&mut self, bytes: &[u8]) -> String;
-    fn alloc_array(&mut self, count: usize) -> (Array, &mut [mem::MaybeUninit<Object>]);
-}
-
-impl ArenaExt for Arena {
-    #[inline]
-    fn alloc_cstr(&mut self, bytes: &[u8]) -> String {
-        let slots = self.slots::<u8>(bytes.len() + 1);
-        slots[..bytes.len()].write_copy_of_slice(bytes);
-        slots[bytes.len()].write(0);
-        String {
-            data: slots.as_mut_ptr().cast(),
-            size: bytes.len(),
-        }
-    }
-
-    #[inline]
-    fn alloc_array(&mut self, count: usize) -> (Array, &mut [mem::MaybeUninit<Object>]) {
-        let items = self.slots::<Object>(count);
-        let array = Array {
-            size: count,
-            capacity: count,
-            items: items.as_mut_ptr().cast::<Object>(),
-        };
-        (array, items)
+fn text_in(arena: &mut Arena, bytes: &[u8]) -> String {
+    String {
+        data: arena.text(bytes),
+        size: bytes.len(),
     }
 }
 
 fn nil() -> Object {
-    Object {
-        kind: 0,
-        data: ApiData { integer: 0 },
-    }
+    Object::NIL
 }
 fn decode_unsigned(v: Value) -> u64 {
     ((v.hi as u64) << 32) | v.lo as u64
@@ -458,7 +433,7 @@ impl ObjectReader {
             let empty = match kind {
                 OpenKind::Array(_) => arena_array_of(Some(arena), &[]).into(),
                 OpenKind::Map(..) => arena_dict_of(Some(arena), 0, &[]).into(),
-                OpenKind::Text => text_object(arena.alloc_cstr(&[])),
+                OpenKind::Text => text_object(text_in(arena, &[])),
                 OpenKind::Extension(..) => nil(),
             };
             if let Some(done) = self.deliver(empty, arena) {
@@ -492,7 +467,7 @@ impl ObjectReader {
         self.open.pop();
         let bytes = if whole { chunk } else { &self.bytes[..] };
         let value = match extension {
-            None => text_object(arena.alloc_cstr(bytes)),
+            None => text_object(text_in(arena, bytes)),
             Some((kind, _)) if kept => decode_ext_object(kind, bytes),
             Some(_) => nil(),
         };
@@ -643,18 +618,15 @@ fn compact_object(bytes: &[u8], arena: &mut Arena) -> Option<Object> {
         CompactPlan::Str(src) => Some(Object {
             kind: 4,
             data: ApiData {
-                string: arena.alloc_cstr(src),
+                string: text_in(arena, src),
             },
         }),
         CompactPlan::ScalarArray(tags) => {
-            let (array, items) = arena.alloc_array(tags.len());
-            for (slot, &b) in items.iter_mut().zip(tags) {
-                slot.write(compact_scalar(b).unwrap());
+            let mut items = Slots::objects(Some(arena), tags.len());
+            for &tag in tags {
+                items.push(compact_scalar(tag)?);
             }
-            Some(Object {
-                kind: 5,
-                data: ApiData { array },
-            })
+            Some(items.into_array().into())
         }
     }
 }
