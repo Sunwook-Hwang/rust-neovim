@@ -675,6 +675,11 @@ impl<'l> LuaStack<'l> {
         lua_tocfunction(self, at.slot(self)).is_some_and(|native| native as usize == f as usize)
     }
 
+    /// Whether the value at `at` is a function that is not written in Lua.
+    pub(crate) fn is_c_function(self, at: impl At) -> bool {
+        lua_tocfunction(self, at.slot(self)).is_some()
+    }
+
     /// The String at `at` up to its first NUL.
     pub(crate) fn cstr_at(&self, at: impl At) -> &CStr {
         let at = at.slot(*self);

@@ -1,4 +1,4 @@
-local pathtrails = {} --- @type table<string,true> ta
+local pathtrails, rawloadfile = {}, loadfile --- @type table<string,true> ta (rvim)
 vim._so_trails = {} --- @type string[]
 for s in (package.cpath .. ';'):gmatch('[^;]*;') do
   s = s:sub(1, -2) -- Strip trailing semicolon
@@ -18,14 +18,7 @@ function vim._load_package(name)
   local paths = { 'lua/' .. basename .. '.lua', 'lua/' .. basename .. '/init.lua' }
   local found = vim.api.nvim__get_runtime(paths, false, { is_lua = true })
   if #found > 0 then
-    local rvim_load = vim.rvim and vim.rvim.load_embedded_stdlib
-    if rvim_load then
-      local ef = rvim_load(found[1])
-      if ef then
-        return ef
-      end
-    end
-    local f, err = loadfile(found[1])
+    local f, err = loadfile == rawloadfile and vim.rvim and vim.rvim.load_embedded_stdlib and vim.rvim.load_embedded_stdlib(found[1]) if not f then f, err = loadfile(found[1]) end -- rvim: a file of the runtime is in the program
     return f or error(err)
   end
 

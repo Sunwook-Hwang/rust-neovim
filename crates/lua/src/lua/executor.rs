@@ -1111,13 +1111,22 @@ fn read_stdin() -> Option<Vec<u8>> {
     whole.then_some(data)
 }
 
+/// Whether `loadfile` is LuaJIT's. A wrapper of the user gets every file, and so does the one of
+/// `vim.loader`, which asks for the embedded files itself.
+fn has_own_loadfile(lua: LuaStack) -> bool {
+    lua.get_field(GLOBALS, c"loadfile");
+    let own = lua.is_c_function(-1);
+    lua.pop(1);
+    own
+}
+
 /// Runs a file, `-` for stdin; false after an error, which is shown.
 #[unsafe(no_mangle)]
 pub extern "Rust" fn reovim_lua_exec_file(path_cstr: &CStr) -> bool {
     entry_trace::record_cstr("nlua_exec_file", Some(path_cstr));
     let lua = running_lua();
     let path_bytes = path_cstr.to_bytes();
-    if path_bytes != b"-" && try_load_embedded_stdlib(lua, path_bytes) {
+    if path_bytes != b"-" && has_own_loadfile(lua) && try_load_embedded_stdlib(lua, path_bytes) {
         if pcall_lua(lua, 0, 0) != 0 {
             report(lua, c"E5113: Lua chunk: %.*s");
             return false;
