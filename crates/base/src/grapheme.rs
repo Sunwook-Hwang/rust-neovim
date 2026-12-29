@@ -96,6 +96,24 @@ pub fn continue_cluster<const BOUNDED: bool>(
     }
     len
 }
+/// Whether `character` is one with some character before it: a mark behind any, the later letters of a
+/// Hangul syllable, the second half of a flag, a pictogram behind a joiner.
+pub fn joins_previous(character: char) -> bool {
+    !character.is_ascii()
+        && [
+            "a",
+            "\u{1100}",
+            "\u{ac00}",
+            "\u{1f1e6}",
+            "\u{1f468}\u{200d}",
+        ]
+        .iter()
+        .any(|before| {
+            let both = format!("{before}{character}");
+            cluster_len_slice::<false>(both.as_bytes(), true, stateful_break) == both.len()
+        })
+}
+
 /// Where the character that the byte at `at` of `text` belongs to starts, with all that is combined
 /// with it. `text` begins with a whole one. Who steps through a text sees no character in between: a
 /// joiner, the second letter of a Hangul syllable, the second half of a flag.

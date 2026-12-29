@@ -774,10 +774,24 @@ fn scanned_before(hit: &QueryHit, from: (i32, i32), q: &ScanQuery<'_>) -> bool {
 
 /// Whether the keyword search for `pattern` finds the words that start with its very bytes. The lines of
 /// the index have no broken sequence.
+///
+/// A pattern that starts with a character that joins the one before it is left to the search: it is found
+/// inside of a word too. So is any that is not ASCII with engine 1, which ends no match before a character
+/// that would join the first one of the match.
 fn matches_bytewise(pattern: &[u8]) -> bool {
+    if pattern.is_ascii() {
+        return true;
+    }
+    if reovim_base::live_state::regexpengine() == 1 {
+        return false;
+    }
     core::str::from_utf8(pattern).is_ok_and(|text| {
         let arabic = reovim_base::live_state::arabic_shaping();
-        reovim_base::text_scan::is_compared_bytewise(text, arabic)
+        !text
+            .chars()
+            .next()
+            .is_some_and(reovim_base::grapheme::joins_previous)
+            && reovim_base::text_scan::is_compared_bytewise(text, arabic)
     })
 }
 
