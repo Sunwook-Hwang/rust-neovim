@@ -767,7 +767,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                     Found::Nothing | Found::Modified { .. } => {}
                 }
                 character = 0;
-                let mut shown_at = screen_position();
+                let mut shown_at = None;
                 if advance
                     && key_input::with(|keys| keys.typeahead.text() == [27])
                     && !MappingOff::is_active()
@@ -777,6 +777,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                     && (reovim_base::option_values::TIMEOUT.get()
                         || (incomplete_key && reovim_base::option_values::TTIMEOUT.get()))
                 {
+                    shown_at = Some(screen_position());
                     let mut typed = [0; 4];
                     character = buffer::inchar_slice(&mut typed, 25, None);
                     append_typed(&typed, character);
@@ -785,7 +786,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                             hide_mode(true);
                             mode_deleted = true;
                         }
-                        shown_at = escape_position();
+                        shown_at = Some(escape_position());
                     }
                 }
                 if character < 0 {
@@ -821,6 +822,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                     key_input::with(|keys| keys.typeahead.set_no_abbreviation(0));
                     break;
                 }
+                let shown_at = shown_at.unwrap_or_else(screen_position);
                 if (mode_state() & 16 != 0 || reovim_base::option_values::LAZYREDRAW.get())
                     && mode_state() & 8 == 0
                     && advance

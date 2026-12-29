@@ -298,7 +298,14 @@ pub(in crate::value::normal_mode) fn help() {
     crate::command::help::open_help(b"", None, false);
 }
 pub(in crate::value::normal_mode) fn prompt_not_editable() -> bool {
-    curbuf_is_prompt() && !crate::input::edit::reovim_prompt_curpos_editable()
+    prompt_not_editable_in(crate::cursor::curbuf())
+}
+/// [`prompt_not_editable`] for the current buffer, which the caller has.
+pub(in crate::value::normal_mode) fn prompt_not_editable_in(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+) -> bool {
+    buffer.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
+        && !crate::input::edit::reovim_prompt_curpos_editable()
 }
 pub(in crate::value::normal_mode) fn page_scroll(dir: i32, count: i32) {
     scroll_pages(dir, count, false);

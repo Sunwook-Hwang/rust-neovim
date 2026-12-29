@@ -234,7 +234,8 @@ pub(super) fn nv_object(cap: &mut Command) {
 
 pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
     {
-        let saved_fold = crate::cursor::curwin().read(win::FOLDENABLE);
+        let view = cap.view();
+        let saved_fold = view.window.read(win::FOLDENABLE);
         if cap.operator.operation != OP_NOP {
             if cap.operator.operation == OP_DELETE && cap.character == i32::from(b'p') {
                 clearop(&mut cap.operator);
@@ -247,7 +248,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             }
             return;
         }
-        if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
+        if crate::value::normal_mode::retired::callbacks::prompt_not_editable_in(view.buffer) {
             let start = crate::value::normal_mode::retired::callbacks::with_curbuf(|b| {
                 b.mark_position(reovim_base::buffer_marks::BufferMark::PROMPT)
             });

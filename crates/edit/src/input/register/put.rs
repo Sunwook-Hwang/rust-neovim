@@ -75,6 +75,14 @@ fn set_op_end(pos: Position) {
     curbuf_live_mut().write(buf::OP_END, pos);
 }
 
+/// Lets the marks '[ and '] of the current buffer begin at `pos`.
+#[inline]
+fn set_op_area(view: CurrentView<'_>, pos: Position) {
+    let mut buffer = view.buffer.to_mut();
+    buffer.write(buf::OP_START, pos);
+    buffer.write(buf::OP_END, pos);
+}
+
 #[inline]
 fn line_count() -> i32 {
     curbuf_live().line_count()
@@ -1078,15 +1086,16 @@ pub fn put_texts(lines: &[&[u8]], motion: i32, width: i32, direction: i32, flags
 }
 
 fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, flags: i32) {
-    let original_start = op_start();
-    let original_end = op_end();
-    let ve = virtual_flags();
-    if crate::input::complete::tail::reovim_ins_compl_preinsert_effect() {
+    // Everything below that can run a script is followed by `again()`.
+    let mut view = CurrentView::get();
+    let original_start = view.buffer.read(buf::OP_START);
+    let original_end = view.buffer.read(buf::OP_END);
+    let ve = view.window.virtual_edit_flags();
+    if crate::input::complete::preinsert_effect_in(view.window) {
         crate::input::complete::reovim_ins_compl_delete(false);
+        view = view.again();
     }
-    let cur = cursor();
-    set_op_start(cur);
-    set_op_end(cur);
+    set_op_area(view, view.window.cursor());
     if name == 46 && text.is_none() {
         put_dot_register(direction, count, flags, ve);
         return;
@@ -1101,10 +1110,14 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
     } else {
         None
     };
+    view = view.again();
 
-    let cur_line = cursor().line;
-    if !is_terminal() && !save(curbuf_live(), cur_line, cur_line + 1) {
-        return;
+    let cur_line = view.window.cursor().line;
+    if view.buffer.read(buf::TERMINAL).is_none() {
+        if !save(view.buffer, cur_line, cur_line + 1) {
+            return;
+        }
+        view = view.again();
     }
 
     // What runs during the put may write the register: its text is held until the end. Saving for
@@ -1122,7 +1135,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
     let mut added = 0;
     let mut split = 0;
     'body: {
-        if is_terminal() {
+        if view.buffer.read(buf::TERMINAL).is_some() {
             match entries {
                 PutLines::Register(lines) => terminal_paste(count, lines),
                 PutLines::Texts(texts) => {
@@ -1134,12 +1147,13 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
         }
         if motion == 1 {
             if flags & 16 != 0 {
-                if !save_cursor(CurrentView::get()) {
+                if !save_cursor(view) {
                     break 'body;
                 }
-                let pos = cursor();
+                view = view.again();
+                let pos = view.window.cursor();
                 let (split_idx, tail_buf) =
-                    crate::cursor::with_buf_line(curbuf_ref(), pos.line, |cur_slice| {
+                    crate::cursor::with_buf_line(view.buffer, pos.line, |cur_slice| {
                         let orig_col = (pos.col.max(0) as usize).min(cur_slice.len());
                         let mut split_idx = orig_col;
                         if direction == 1 && split_idx < cur_slice.len() {
@@ -1157,14 +1171,14 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                 added += 1;
                 direction = 1;
                 update_changes(pos.line, 1, 1);
+                view = view.again();
             }
             if flags & 32 != 0 {
-                set_cursor(curbuf_live().read(buf::VISUAL_END));
+                let end = view.buffer.read(buf::VISUAL_END);
+                view.window.to_mut().set_cursor(end);
                 direction = 1;
             }
-            let cur = cursor();
-            set_op_start(cur);
-            set_op_end(cur);
+            set_op_area(view, view.window.cursor());
         }
         if flags & 8 != 0 {
             motion = 1;
@@ -1175,7 +1189,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
         }
         // The cursor is in line 0 only until the first window shows its buffer. nvim ends there when it puts
         // a block, or lines in front of the cursor.
-        if cursor().line == 0 && (motion == 2 || motion == 1 && direction == -1) {
+        if view.window.cursor().line == 0 && (motion == 2 || motion == 1 && direction == -1) {
             set_cursor_line(1);
         }
         if motion == 2 {
@@ -1203,12 +1217,13 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             let target_line = if direction == 1 { number - 1 } else { number };
             set_cursor_line(target_line);
             set_op_start(cursor());
-        } else if !save_cursor(CurrentView::get()) {
+        } else if !save_cursor(view) {
             break 'body;
         }
+        view = view.again();
 
         if ve == 4 && motion == 0 {
-            if character() == 9 {
+            if crate::cursor::gchar_cursor_in(view) == 9 {
                 let virtual_col = crate::cursor::retired::entry_getviscol();
                 let should_advance = if direction == 1 {
                     curbuf_live().tab_cells(virtual_col) != 1
@@ -1225,43 +1240,48 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                     crate::cursor::retired::entry_getviscol() + i32::from(direction == 1),
                 );
             }
+            view = view.again();
         }
 
         if motion == 2 {
             added = put_blockwise(entries, width, direction, count, flags, ve, added);
         } else {
-            let mut number = cursor().line;
-            let mut col = cursor().col;
+            let Position {
+                line: mut number,
+                mut col,
+                ..
+            } = view.window.cursor();
             let yank_length = entries.bytes(0).len() as i32;
             if motion == 0 {
                 if direction == 1 {
-                    let pos = cursor();
+                    let pos = view.window.cursor();
                     let (ascii, mut bytes) =
-                        crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
+                        crate::cursor::with_buf_line(view.buffer, pos.line, |line_bytes| {
                             let c = (pos.col.max(0) as usize).min(line_bytes.len());
                             let here = &line_bytes[c..];
                             let ascii = here.first().is_none_or(u8::is_ascii);
                             (ascii, cluster_len(here) as i32)
                         });
                     // The bytes C0 80 are a NUL too, and the text goes in front of it.
-                    if !ascii && character() == 0 {
+                    if !ascii && crate::cursor::gchar_cursor_in(view) == 0 {
                         bytes = 0;
                     }
                     col += bytes;
                     if yank_length != 0 && bytes != 0 {
-                        update_cursor(|c| c.col += bytes);
-                        let mut e = op_end();
-                        e.col += bytes;
-                        set_op_end(e);
+                        with_cursor_mut(view.window, |c| c.col += bytes);
+                        let mut end = view.buffer.read(buf::OP_END);
+                        end.col += bytes;
+                        view.buffer.to_mut().write(buf::OP_END, end);
                     }
                 }
-                set_op_start(cursor());
+                let start = view.window.cursor();
+                view.buffer.to_mut().write(buf::OP_START, start);
             } else if direction == -1 {
                 number -= 1;
             }
-            let new_cursor = cursor();
+            let new_cursor = view.window.cursor();
             if motion == 0 && entries.len() == 1 {
-                put_charwise_single(CurrentView::get(), entries, number, col, count, flags);
+                put_charwise_single(view, entries, number, col, count, flags);
             } else {
                 added = put_multiline_or_linewise(
                     entries,
@@ -1281,12 +1301,13 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
         }
 
         msgmore(added);
-        curwin_live_mut().write(win::SET_CURSWANT, 1);
-        let cur_pos = cursor();
-        let len = line_len(cur_pos.line);
+        view = view.again();
+        view.window.to_mut().write(win::SET_CURSWANT, 1);
+        let cur_pos = view.window.cursor();
+        let len = crate::cursor::buf_line_len(view.buffer, cur_pos.line);
         if cur_pos.col > len {
             let (clamped_col, extra) = clamp_put_cursor_col(cur_pos.col, len, ve);
-            update_cursor(|c| {
+            with_cursor_mut(view.window, |c| {
                 if ve == 4 {
                     c.extra = extra;
                 }
@@ -1295,14 +1316,16 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
         }
     }
 
+    let view = view.again();
     if cmdmod_lockmarks() {
-        set_op_start(original_start);
-        set_op_end(original_end);
+        let mut buffer = view.buffer.to_mut();
+        buffer.write(buf::OP_START, original_start);
+        buffer.write(buf::OP_END, original_end);
     }
-    if !is_terminal() {
+    if view.buffer.read(buf::TERMINAL).is_none() {
         reovim_base::editor_globals::set_visual_active(false);
     }
-    adjust_eol(CurrentView::get());
+    adjust_eol(view);
 }
 
 #[cfg(test)]

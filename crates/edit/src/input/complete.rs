@@ -3371,8 +3371,12 @@ fn preinsert_longest() -> bool {
 }
 
 fn preinsert_effect() -> bool {
+    preinsert_effect_in(curwin())
+}
+
+pub(super) fn preinsert_effect_in(window: LiveWindow<'_>) -> bool {
     // The column first: outside of a completion no text is inserted, and :put asks each time.
-    cursor_pos(curwin()).col < compl_state(|s| s.insertion_end.get())
+    cursor_pos(window).col < compl_state(|s| s.insertion_end.get())
         && (reovim_ins_compl_has_preinsert() || preinsert_longest())
 }
 
