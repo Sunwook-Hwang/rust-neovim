@@ -47,6 +47,9 @@ fn emit_rvi_version() {
     };
     if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
         println!("cargo:rerun-if-changed={dir}/HEAD");
+    }
+    // The tags of a linked worktree are in the common directory; a missing path reruns every build.
+    if let Some(dir) = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]) {
         println!("cargo:rerun-if-changed={dir}/refs/tags");
     }
     let version = env::var("RELEASE_TAG")
