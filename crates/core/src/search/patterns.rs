@@ -1562,17 +1562,16 @@ enum IndexLookup {
 }
 
 /// Finds what the scan of `searchit()` would find from `start_pos`. As there, a match is behind a
-/// position when it starts behind the whole character there, whose length `char_len` tells, and a
-/// virtual column does not count.
+/// position when it starts behind the whole character there, and a virtual column does not count.
+/// `skipped` tells how many bytes behind a position the border between "before" and "behind" is.
 fn lookup_match_index(
     key: IndexKey,
     pat_bytes: &[u8],
     start_pos: crate::value::mbyte::Position,
     dir: i32,
     count: i32,
-    include_start: bool,
     wrap: bool,
-    char_len: impl Fn(crate::value::mbyte::Position) -> i32,
+    skipped: impl Fn(crate::value::mbyte::Position) -> i32,
 ) -> IndexLookup {
     MATCH_INDEX.with_borrow(|slot| {
         let Some(idx) = slot.as_ref() else {
@@ -1589,12 +1588,7 @@ fn lookup_match_index(
         let mut wrapped = false;
         let mut found_idx: usize = 0;
         for _ in 0..count.max(1) {
-            let extra_col = if include_start == (dir == 1) {
-                0
-            } else {
-                char_len(cur)
-            };
-            let border = (cur.line, cur.col.saturating_add(extra_col));
+            let border = (cur.line, cur.col.saturating_add(skipped(cur)));
             let i = idx
                 .positions
                 .partition_point(|&(s, _)| (s.line, s.col) < border);
@@ -2207,19 +2201,13 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         let pat_bytes = last.as_ref().map_or(pat, Pattern::bytes);
         let magic = last.as_ref().map_or_else(|| magic_set(), |last| last.magic);
         let wrap = reovim_base::option_values::WRAPSCAN.get();
-        let include_start = (options & 0x100) != 0;
+        // With SEARCH_START a match at the position itself counts, so the border is before it for a search
+        // forwards and behind it for one backwards. Without, it is the other way round.
+        let before_match = ((options & 0x100) != 0) == (dir == 1);
+        let skipped = |pos| if before_match { 0 } else { char_len_at(pos) };
         let key = index_key(BufferText::current(), matched.ic, magic);
 
-        match lookup_match_index(
-            key,
-            pat_bytes,
-            *pos,
-            dir,
-            count,
-            include_start,
-            wrap,
-            char_len_at,
-        ) {
+        match lookup_match_index(key, pat_bytes, *pos, dir, count, wrap, skipped) {
             IndexLookup::Miss => {}
             IndexLookup::NotFound => {
                 if options & 0x0c == 0x0c {
