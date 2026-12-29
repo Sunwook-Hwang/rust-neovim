@@ -229,7 +229,8 @@ pub(super) fn luv_os_getenv(s: LuvStack) -> i32 {
     let name_bytes = s.check_c_bytes(1);
     if s.type_at(2) > 0 {
         let requested = s.check_integer(2);
-        if requested < 0 {
+        // No address space holds a buffer of 2^47 bytes. A negative size is a larger one.
+        if !(0..1 << 47).contains(&requested) {
             s.raise_error("Failed to allocate env buffer");
         }
         if requested == 0 {
