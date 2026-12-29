@@ -382,12 +382,14 @@ fn fill_column_with_tail(line: &mut LineVars, cell: u32, width: i32, attr: i32, 
     let start = line.offset as usize;
     let len = width as usize;
     crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
-        let end = start + len;
+        // 'statuscolumn' can be wider than the screen, and with it the row that is drawn.
+        let start = start.min(chars.len());
+        let end = (start + len).min(chars.len());
         let char_slice = &mut chars[start..end];
         char_slice.fill(cell);
-        if !tail.is_empty() && len >= tail.len() {
-            let tail_start = len - tail.len();
-            char_slice[tail_start..].copy_from_slice(tail);
+        if let Some(tail_start) = len.checked_sub(tail.len()) {
+            let shown = char_slice.iter_mut().skip(tail_start);
+            shown.zip(tail).for_each(|(shown, &cell)| *shown = cell);
         }
         attrs[start..end].fill(attr);
     });
