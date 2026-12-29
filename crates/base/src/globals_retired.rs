@@ -22,10 +22,10 @@ pub static Rows: AtomicI32 = AtomicI32::new(24);
 pub static State: AtomicI32 = AtomicI32::new(1);
 #[unsafe(no_mangle)]
 pub static cmdpreview: AtomicBool = AtomicBool::new(false);
-/// The address of the current buffer for C readers: see [`crate::live_state`].
+/// The address of the current buffer, read and written by C: see [`crate::live_state`].
 #[unsafe(no_mangle)]
 pub static curbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-/// The address of the current window for C readers: see [`crate::live_state`].
+/// The address of the current window, read and written by C: see [`crate::live_state`].
 #[unsafe(no_mangle)]
 pub static curwin: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).

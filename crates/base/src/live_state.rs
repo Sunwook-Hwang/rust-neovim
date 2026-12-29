@@ -5,8 +5,9 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
-use core::sync::atomic::AtomicI32;
+use core::ptr;
 use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicI32, AtomicPtr};
 
 use crate::arena::{TabpageId, WindowId};
 use crate::buffer_store::BufferNumber;
@@ -15,12 +16,15 @@ use crate::globals_retired as globals;
 use crate::option_values;
 use crate::tabpage_store::first_windows;
 use crate::typed_refs::{
-    BufferRef, Link, LiveBuffer, LiveBufferMut, LiveRef, LiveWindow, LiveWindowMut, TypedRef,
-    WindowRef,
+    AddressedRecord, BufferRef, Link, LiveBuffer, LiveBufferMut, LiveRef, LiveWindow,
+    LiveWindowMut, TypedRef, WindowRef,
 };
 
-/// Which window and buffers are the current, first and last ones. C reads the exported addresses
-/// `curwin` and `curbuf`, which are written with these.
+/// Which window and buffers are the current, first and last ones.
+///
+/// For the current ones the exported addresses `curwin` and `curbuf` decide: a plugin reads and
+/// writes them by `ffi.C`. Here is the record at that address, so that nobody has to look it up. Who
+/// asks compares the two: see [`at_exported`].
 ///
 /// The records belong to the main thread: on any other one there is no current window.
 struct Current {
@@ -41,36 +45,69 @@ std::thread_local! {
     };
 }
 
+/// The record that `exported` names. `known` is the one it named the last time.
+#[inline(always)]
+fn at_exported<Tag: AddressedRecord>(
+    known: &Cell<Option<TypedRef<Tag>>>,
+    exported: &AtomicPtr<c_void>,
+) -> Option<TypedRef<Tag>> {
+    let record = known.get();
+    let address = exported.load(Relaxed);
+    if record.map_or(ptr::null_mut(), TypedRef::as_ptr) == address {
+        record
+    } else {
+        written_by_c(known, address)
+    }
+}
+
+/// C code went to another window or buffer by writing `address` into the exported variable. The one
+/// before stays current when no live record begins there.
+#[cold]
+#[inline(never)]
+fn written_by_c<Tag: AddressedRecord>(
+    known: &Cell<Option<TypedRef<Tag>>>,
+    address: *mut c_void,
+) -> Option<TypedRef<Tag>> {
+    if let Some(record) = LiveRef::from_raw(address) {
+        known.set(Some(record.raw()));
+    }
+    known.get()
+}
+
+impl Current {
+    #[inline(always)]
+    fn window(&self) -> Option<WindowRef> {
+        at_exported(&self.window, &globals::curwin)
+    }
+
+    #[inline(always)]
+    fn buffer(&self) -> Option<BufferRef> {
+        at_exported(&self.buffer, &globals::curbuf)
+    }
+}
+
 /// The window `curwin` points at, or `None` before the first window exists.
 #[inline]
 pub fn current_window<'a>() -> Option<LiveWindow<'a>> {
-    CURRENT
-        .with(|current| current.window.get())
-        .map(TypedRef::as_live)
+    CURRENT.with(Current::window).map(TypedRef::as_live)
 }
 
 /// The buffer `curbuf` points at, or `None` before the first buffer exists.
 #[inline]
 pub fn current_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    CURRENT
-        .with(|current| current.buffer.get())
-        .map(TypedRef::as_live)
+    CURRENT.with(Current::buffer).map(TypedRef::as_live)
 }
 
 /// [`current_window`] with field write access.
 #[inline]
 pub fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
-    CURRENT
-        .with(|current| current.window.get())
-        .map(TypedRef::as_live_mut)
+    CURRENT.with(Current::window).map(TypedRef::as_live_mut)
 }
 
 /// [`current_buffer`] with field write access.
 #[inline]
 pub fn current_buffer_mut<'a>() -> Option<LiveBufferMut<'a>> {
-    CURRENT
-        .with(|current| current.buffer.get())
-        .map(TypedRef::as_live_mut)
+    CURRENT.with(Current::buffer).map(TypedRef::as_live_mut)
 }
 
 /// The first buffer, or `None` before there is one.
@@ -115,13 +152,11 @@ impl CurrentView<'_> {
     pub fn get() -> Self {
         CURRENT.with(|current| Self {
             window: current
-                .window
-                .get()
+                .window()
                 .expect("the editor has a current window")
                 .as_live(),
             buffer: current
-                .buffer
-                .get()
+                .buffer()
                 .expect("the editor has a current buffer")
                 .as_live(),
         })
@@ -750,6 +785,7 @@ fn add(counter: &AtomicI32, by: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::typed_refs::BufferTag;
 
     #[test]
     fn the_current_buffer_is_that_of_the_main_thread_only() {
@@ -763,6 +799,32 @@ mod tests {
         assert!(!elsewhere.join().expect("the thread ends"));
         super::set_current_buffer(before);
         id.free();
+    }
+
+    #[test]
+    fn an_address_written_by_c_is_followed_to_a_live_record_only() {
+        let known = Cell::new(None);
+        let exported = AtomicPtr::new(ptr::null_mut());
+        assert_eq!(at_exported::<BufferTag>(&known, &exported), None);
+        let ids = [(); 2].map(|()| crate::arena::BufferId::alloc());
+        for id in ids {
+            exported.store(id.as_ptr(), Relaxed);
+            let found = at_exported::<BufferTag>(&known, &exported);
+            assert_eq!(found.map(TypedRef::as_ptr), Some(id.as_ptr()));
+            assert_eq!(known.get(), found);
+        }
+        let second = known.get();
+        // Null, the inside of a record, and a buffer that was freed.
+        ids[0].free();
+        for address in [
+            ptr::null_mut(),
+            ids[1].as_ptr().wrapping_byte_add(8),
+            ids[0].as_ptr(),
+        ] {
+            exported.store(address, Relaxed);
+            assert_eq!(at_exported(&known, &exported), second);
+        }
+        ids[1].free();
     }
 
     #[test]
