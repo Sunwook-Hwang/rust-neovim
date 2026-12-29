@@ -245,6 +245,7 @@ pub(crate) enum Node {
     Any(u32),
     /// One character of the set, which is not empty.
     Set(CharSet),
+    /// One character between two ends as LPeg takes them, C ints: see [`utf_bounds`].
     UtfRange(u32, u32),
     /// A literal of at least two bytes.
     Str(Rc<[u8]>),
@@ -515,7 +516,9 @@ pub(crate) fn first(
         Node::True => (follow, MAY_BE_EMPTY),
         // The first bytes of the encodings of the range.
         Node::UtfRange(lo, hi) => (
-            CharSet::range(utf8_first_byte(*lo), utf8_first_byte(*hi)),
+            utf_bounds(*lo, *hi).map_or(CharSet::EMPTY, |(lo, hi)| {
+                CharSet::range(utf8_first_byte(lo), utf8_first_byte(hi))
+            }),
             NEEDS_CHAR,
         ),
         Node::False => (CharSet::EMPTY, NEEDS_CHAR),
@@ -624,6 +627,13 @@ pub(crate) fn seq_first(
 }
 
 /// The first byte of the UTF-8 encoding of `c`.
+/// The code points that a range matches, if any. The ends are C ints, and LPeg's instruction has room for
+/// the lower 24 bits of the upper one, with their sign.
+pub(crate) fn utf_bounds(low: u32, high: u32) -> Option<(u32, u32)> {
+    let (low, high) = ((low as i32).max(0), (high as i32) << 8 >> 8);
+    (low <= high).then_some((low as u32, high as u32))
+}
+
 fn utf8_first_byte(c: u32) -> u8 {
     let (lead, shift) = match c {
         0..=0x7f => (0, 0),
@@ -708,8 +718,9 @@ pub(crate) fn fixed_len(
         Node::Any(n) => Some(*n),
         Node::Set(_) => Some(1),
         Node::UtfRange(lo, hi) => {
-            let width = |n| match n {
-                0..=0x7f => 1,
+            // An end below 0 has the width of a byte.
+            let width = |n: u32| match n as i32 {
+                ..=0x7f => 1,
                 0x80..=0x7ff => 2,
                 0x800..=0xffff => 3,
                 _ => 4,

@@ -785,7 +785,8 @@ impl Gen {
             }
             Node::Set(s) => self.gen_set(*s, place.tested)?,
             Node::UtfRange(lo, hi) => {
-                self.emit(Inst::UtfRange(*lo, *hi))?;
+                let (low, high) = tree::utf_bounds(*lo, *hi).unwrap_or((1, 0));
+                self.emit(Inst::UtfRange(low, high))?;
             }
             Node::Str(s) => self.gen_literal(s)?,
             Node::Seq(..) => self.gen_seq(p, place, depth)?,

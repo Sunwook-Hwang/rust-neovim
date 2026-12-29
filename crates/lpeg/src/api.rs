@@ -440,9 +440,9 @@ fn utf_range<S: Stack>(stack: S) -> Outcome {
         let set = CharSet::range(low as u8, high as u8);
         return leaf(stack, Op::from_set(set));
     }
-    // LPeg converts both to a C int before it looks at them again.
-    let ends = [low as i32, high as i32];
-    if let Some(wrong) = ends.iter().position(|&end| end > 0x10ffff) {
+    // LPeg goes on with C ints, and looks at the whole number only where the int needs four bytes.
+    let is_wrong = |&end: &u64| end as i32 > 0xffff && end > 0x10ffff;
+    if let Some(wrong) = [low, high].iter().position(is_wrong) {
         let argument = wrong as i32 + 1;
         return Err(MatchError::argument(argument, "invalid code point"));
     }
@@ -721,9 +721,13 @@ fn grammar<S: Stack>(stack: S, index: i32) -> Outcome {
         stack.push_number(1.0);
         stack.insert(first_key);
     }
+    // For these LPeg shows the metatable, which it has just compared, in place of the name.
+    let is_other_object =
+        |value| stack.type_at(value) == Type::Userdata && stack.has_metatable(value);
     if stack.pattern_at(first_rule).is_none() {
         return Err(match stack.type_at(first_rule) {
             Type::Nil => "grammar has no initial rule".into(),
+            _ if is_other_object(first_rule) => "initial rule '(null)' is not a pattern".into(),
             _ => rule_error(stack, "initial rule '", first_key, "' is not a pattern"),
         });
     }
@@ -742,6 +746,9 @@ fn grammar<S: Stack>(stack: S, index: i32) -> Outcome {
             continue;
         }
         if stack.pattern_at(key + 1).is_none() {
+            if is_other_object(key + 1) {
+                return Err("rule '(a table)' is not a pattern".into());
+            }
             return Err(rule_error(stack, "rule '", key, "' is not a pattern"));
         }
         if !stack.reserve(20) {
