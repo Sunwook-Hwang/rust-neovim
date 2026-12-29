@@ -2711,13 +2711,13 @@ fn win_update_rows(
         restart_statuscolumn(win, state);
     }
     loop {
-        let view_height = win.as_ref().view_height();
-        let line_count = buffer.line_count();
-        if state.row == view_height {
+        // Drawing a line runs code of the user, which can change the window, the cursor and the number of
+        // lines: they are looked up again where they are needed after that.
+        if state.row == win.as_ref().view_height() {
             state.did_line = true;
             break;
         }
-        if state.line > line_count {
+        if state.line > buffer.line_count() {
             state.eof = true;
             break;
         }
@@ -2743,12 +2743,12 @@ fn win_update_rows(
                         || (!state.shared.matches.is_empty()
                             && buffer.read(buf::MOD_SET)
                             && buffer.read(buf::MOD_XLINES) != 0)))));
-        let cursor_lnum = win.read(win::CURSOR).line;
         if redraw {
             if state.line == state.modified_top {
                 state.top_to_modification = false;
             }
-            let fold = if win.read(win::CURSORLINE) != 0 && state.line == cursor_lnum {
+            let fold = if win.read(win::CURSORLINE) != 0 && state.line == win.read(win::CURSOR).line
+            {
                 cursor_fold
             } else {
                 fold_info_direct(win.as_ref(), state.line)
@@ -2793,11 +2793,11 @@ fn win_update_rows(
                             && state.line > win.read(win::TOPLINE)
                             && !reovim_base::editor_globals::DY_FLAGS
                                 .intersects(DISPLAY_LASTLINE | DISPLAY_TRUNCATE)
-                            && state.start_row + i32::from(cached.rows) > view_height
+                            && state.start_row + i32::from(cached.rows) > win.as_ref().view_height()
                     })
                 && crate::cursor::plines::fill(win.as_ref(), state.line) == 0
             {
-                state.row = view_height + 1;
+                state.row = win.as_ref().view_height() + 1;
             } else {
                 crate::matches::prepare_search_hl(
                     win.as_ref(),
@@ -2817,7 +2817,7 @@ fn win_update_rows(
                     win.as_ref(),
                     state.line,
                     state.start_row,
-                    view_height,
+                    win.as_ref().view_height(),
                     0,
                     concealed,
                     display_buffer_line,
@@ -2844,7 +2844,7 @@ fn win_update_rows(
                     ) > 0;
                 while !virtual_below
                     && plan.conceal_lines
-                    && last_line < line_count
+                    && last_line < buffer.line_count()
                     && crate::decoration::reovim_decor_conceal_line(win.as_ref(), last_line, false)
                 {
                     last_line += 1;
@@ -2860,8 +2860,9 @@ fn win_update_rows(
                 entry.line = state.line;
                 entry.valid = true;
             });
-            let cursor_line = is_current_win(win.as_ref().raw()) && state.line == cursor_lnum;
-            if state.row > view_height {
+            let cursor_line =
+                is_current_win(win.as_ref().raw()) && state.line == win.read(win::CURSOR).line;
+            if state.row > win.as_ref().view_height() {
                 if reovim_base::editor_globals::dollar_vcol() == -1 || !cursor_line {
                     let size =
                         crate::cursor::plines::plines_win(win.as_ref(), state.line, true) as u16;
@@ -2883,19 +2884,20 @@ fn win_update_rows(
                 && buffer.read(buf::MOD_SET)
                 && buffer.read(buf::MOD_XLINES) != 0)
                 || (win.read(win::RELATIVENUMBER) != 0
-                    && win.read(win::LAST_CURSOR_LNUM_RNU) != cursor_lnum)
+                    && win.read(win::LAST_CURSOR_LNUM_RNU) != win.read(win::CURSOR).line)
             {
-                let fold = if win.read(win::CURSORLINE) != 0 && state.line == cursor_lnum {
-                    cursor_fold
-                } else {
-                    fold_info_direct(win.as_ref(), state.line)
-                };
+                let fold =
+                    if win.read(win::CURSORLINE) != 0 && state.line == win.read(win::CURSOR).line {
+                        cursor_fold
+                    } else {
+                        fold_info_direct(win.as_ref(), state.line)
+                    };
                 let cached_rows = i32::from(state.lines.get(index).rows);
                 retired::reovim_screen_draw_line(
                     win.as_ref(),
                     state.line,
                     state.start_row,
-                    view_height,
+                    win.as_ref().view_height(),
                     cached_rows,
                     false,
                     true,
@@ -2906,7 +2908,7 @@ fn win_update_rows(
             let entry = state.lines.get(index);
             state.row += i32::from(entry.rows);
             state.index += 1;
-            if state.row > view_height {
+            if state.row > win.as_ref().view_height() {
                 break;
             }
             state.line = entry.last_line + 1;
@@ -2917,7 +2919,7 @@ fn win_update_rows(
             restart_statuscolumn(win, state);
             continue;
         }
-        if state.line > line_count {
+        if state.line > buffer.line_count() {
             state.eof = true;
             break;
         }

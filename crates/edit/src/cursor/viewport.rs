@@ -445,11 +445,12 @@ pub(crate) fn adjust_skip(cur: LiveWindow<'_>) {
 }
 pub(super) fn cursor_rows(win: LiveWindow<'_>) {
     let drawn_lines = win.drawn_lines();
-    let known = win.read(win::LINES_VALID);
+    // A provider of concealed lines can set it back while the rows are counted.
+    let known = || win.read(win::LINES_VALID);
     // No entry has a negative index: that gives the empty one.
     let drawn = |index: i32| drawn_lines.get(index as usize);
     let invalid = !crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing()
-        || known == 0
+        || known() == 0
         || drawn(0).line > win.read(win::TOPLINE);
     let mut i = 0;
     super::win_write(win, win::CLINE_ROW, 0);
@@ -457,7 +458,7 @@ pub(super) fn cursor_rows(win: LiveWindow<'_>) {
     let mut plain = None;
     while n < super::cursor_pos(win).line {
         let mut valid = false;
-        if !invalid && i < known {
+        if !invalid && i < known() {
             let entry = drawn(i);
             if entry.line < n || !entry.valid {
                 i += 1;
@@ -514,8 +515,8 @@ pub(super) fn cursor_rows(win: LiveWindow<'_>) {
     if super::win_flags_get(win) & crate::cursor::VALID_CHEIGHT == 0 {
         let entry = drawn(i);
         if invalid
-            || i == known
-            || (i < known && (!entry.valid || entry.line != super::cursor_pos(win).line))
+            || i == known()
+            || (i < known() && (!entry.valid || entry.line != super::cursor_pos(win).line))
         {
             let mut folded = win.read(win::CLINE_FOLDED);
             let height = plines::full(
@@ -528,7 +529,7 @@ pub(super) fn cursor_rows(win: LiveWindow<'_>) {
             );
             super::win_write(win, win::CLINE_FOLDED, folded);
             super::win_write(win, win::CLINE_HEIGHT, height);
-        } else if i > known {
+        } else if i > known() {
             super::win_write(win, win::CLINE_HEIGHT, 0);
             super::win_write(
                 win,

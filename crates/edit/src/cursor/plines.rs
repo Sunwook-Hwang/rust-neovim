@@ -1186,15 +1186,16 @@ pub fn full(
     } else {
         fill(win, n)
     };
+    // The providers of concealed lines run code, which can close a fold and set 'conceallevel'. None runs
+    // when that is off here, and the fold that was looked up holds.
+    let unfolded = !is_folded && win.read(win::CONCEAL) < 2;
     if reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false) {
         return filler;
     }
     (if is_folded {
         1
     } else {
-        // The providers of concealed lines run code, which can close a fold; without
-        // 'conceallevel' none ran since the fold was looked up.
-        nofill_of(win, n, limit, win.read(win::CONCEAL) < 2)
+        nofill_of(win, n, limit, unfolded)
     }) + filler
 }
 
