@@ -296,6 +296,7 @@ pub extern "C-unwind" fn reovim_undo_save(b: *mut c_void, top: i32, bottom: i32)
 }
 
 /// Saves the lines between `top` and `bottom` of the current buffer. 1 when they may be changed.
+#[inline]
 pub extern "C-unwind" fn reovim_undo_save_current(top: i32, bottom: i32) -> i32 {
     let Some(mut buf) = memline::current_live_mut() else {
         return 0;
@@ -304,6 +305,7 @@ pub extern "C-unwind" fn reovim_undo_save_current(top: i32, bottom: i32) -> i32 
 }
 
 /// Saves the cursor line of the current window. 1 when it may be changed.
+#[inline]
 pub extern "C-unwind" fn reovim_undo_save_cursor() -> i32 {
     let line = current_window_mut()
         .map(|w| w.as_ref().read(win::CURSOR).line)
@@ -316,6 +318,7 @@ pub extern "C-unwind" fn reovim_undo_save_cursor() -> i32 {
 
 /// Saves the lines a change of `kind` at `line` touches in the current buffer. 1 when they may be
 /// changed.
+#[inline]
 pub extern "C-unwind" fn reovim_undo_save_range(line: i32, count: i32, kind: i32) -> i32 {
     let Some(mut buf) = memline::current_live_mut() else {
         return 0;

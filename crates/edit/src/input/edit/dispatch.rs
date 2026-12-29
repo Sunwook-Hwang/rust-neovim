@@ -161,7 +161,7 @@ fn normal(s: &mut InsertState) {
         super::with_edit_state(|st| st.revins.record_char());
     }
     crate::input::edit::lifecycle::auto_format(false, true);
-    crate::input::edit::arrow::open_fold();
+    crate::fold::fold_open_cursor(s.view().window);
     autocomplete(s, false);
 }
 fn popup(s: &mut InsertState) {

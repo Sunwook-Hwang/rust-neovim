@@ -90,6 +90,7 @@ pub fn reovim_beginline(flags: i32) {
 }
 
 /// Moves the cursor one character to the right. False when it is on the last one already.
+#[inline]
 pub fn reovim_oneright() -> bool {
     oneright(CurrentView::get())
 }
@@ -127,6 +128,7 @@ pub(crate) fn oneright(view: CurrentView<'_>) -> bool {
 }
 
 /// Moves the cursor one character to the left. False when it is in the first column already.
+#[inline]
 pub fn reovim_oneleft() -> bool {
     oneleft(CurrentView::get())
 }

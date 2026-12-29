@@ -2,6 +2,7 @@
 use super::{controller::InsertState, current_buffer_has_type, cursor};
 use crate::input::{buffer, complete, state::InputMode};
 use reovim_base::{
+    live_state::CurrentView,
     own_work::Script,
     typed_refs::{BufferTypeKind, buf, win},
 };
@@ -41,7 +42,7 @@ impl InputMode for InsertState {
             reovim_base::editor_globals::INSSTART_ORIG
                 .set(reovim_base::editor_globals::INSSTART.get());
         }
-        if (crate::cursor::curbuf().read(buf::TERMINAL)).is_some()
+        if (self.view().buffer.read(buf::TERMINAL)).is_some()
             && !reovim_base::editor_globals::stop_insert_mode()
         {
             reovim_base::editor_globals::set_stop_insert_mode(true);
@@ -55,7 +56,7 @@ impl InputMode for InsertState {
             return 0;
         }
         if !reovim_base::editor_globals::arrow_used() {
-            crate::cursor::win_write(crate::cursor::curwin(), win::SET_CURSWANT, 1);
+            crate::cursor::win_write(self.view().window, win::SET_CURSWANT, 1);
         }
         if buffer::reovim_stuff_empty() {
             reovim_base::editor_globals::set_did_check_timestamps(false);
@@ -65,7 +66,7 @@ impl InputMode for InsertState {
         }
         reovim_base::editor_globals::set_msg_scroll(0);
         if reovim_base::editor_globals::FDO_FLAGS.get() & FOLD_INSERT != 0 {
-            crate::input::edit::arrow::open_fold();
+            crate::fold::fold_open_cursor(self.view().window);
         }
         if !buffer::reovim_char_avail() {
             close_folds();
@@ -74,52 +75,51 @@ impl InputMode for InsertState {
             super::text::reovim_init_prompt(self.pending_command);
             self.pending_command = 0;
         }
-        if crate::cursor::curbuf().read(buf::MOD_SET)
-            && crate::cursor::curwin().read(win::WRAP) != 0
-            && crate::cursor::curwin().read(win::SMOOTHSCROLL) == 0
+        if self.view().buffer.read(buf::MOD_SET)
+            && self.view().window.read(win::WRAP) != 0
+            && self.view().window.read(win::SMOOTHSCROLL) == 0
             && !self.did_backspace
-            && crate::cursor::curwin().read(win::TOPLINE) == self.old_top_line
-            && crate::cursor::curwin().read(win::TOPFILL) == self.old_top_fill
+            && self.view().window.read(win::TOPLINE) == self.old_top_line
+            && self.view().window.read(win::TOPFILL) == self.old_top_fill
             && self.count <= 1
         {
-            self.minimum_column = crate::cursor::win_read(
-                crate::cursor::curwin(),
-                reovim_state::typed_refs::win::WCOL,
-            );
-            validate_column(crate::cursor::curwin());
-            let column = super::ui::reovim_get_nolist_virtcol();
-            let buffer = crate::cursor::curbuf();
+            self.minimum_column =
+                crate::cursor::win_read(self.view().window, reovim_state::typed_refs::win::WCOL);
+            validate_column(self.view().window);
+            let column = super::ui::nolist_virtcol(self.view().window);
+            let buffer = self.view().buffer;
             let tab = crate::regex::tabstop_at(
                 column,
                 buffer.read(buf::TABSTOP_VALUE),
                 &buffer.tabstops(),
                 false,
             );
-            if crate::cursor::win_read(crate::cursor::curwin(), reovim_state::typed_refs::win::WCOL)
+            if crate::cursor::win_read(self.view().window, reovim_state::typed_refs::win::WCOL)
                 < self.minimum_column - tab
                 && i64::from(crate::cursor::win_read(
-                    crate::cursor::curwin(),
+                    self.view().window,
                     reovim_state::typed_refs::win::WROW,
-                )) == i64::from(crate::cursor::curwin().read(win::VIEW_HEIGHT) - 1)
-                    - crate::cursor::curwin().scrolloff()
-                && (cursor().line != crate::cursor::curwin().read(win::TOPLINE)
-                    || crate::cursor::curwin().read(win::TOPFILL) > 0)
+                )) == i64::from(self.view().window.read(win::VIEW_HEIGHT) - 1)
+                    - self.view().window.scrolloff()
+                && (self.view().window.cursor().line != self.view().window.read(win::TOPLINE)
+                    || self.view().window.read(win::TOPFILL) > 0)
             {
-                if crate::cursor::curwin().read(win::TOPFILL) > 0 {
+                if self.view().window.read(win::TOPFILL) > 0 {
                     crate::cursor::win_write(
-                        crate::cursor::curwin(),
+                        self.view().window,
                         win::TOPFILL,
-                        crate::cursor::curwin().read(win::TOPFILL) - 1,
+                        self.view().window.read(win::TOPFILL) - 1,
                     );
                 } else if let Some((_, last)) = crate::fold::closed_fold(
-                    reovim_base::window_cursor::current(),
-                    reovim_base::window_cursor::current()
+                    self.view().window,
+                    self.view()
+                        .window
                         .read(reovim_state::typed_refs::win::TOPLINE),
                 ) {
                     self.old_top_line = last;
-                    set_top(crate::cursor::curwin(), self.old_top_line + 1);
+                    set_top(self.view().window, self.old_top_line + 1);
                 } else {
-                    let window = crate::cursor::curwin();
+                    let window = self.view().window;
                     set_top(
                         window,
                         window.read(reovim_state::typed_refs::win::TOPLINE) + 1,
@@ -128,24 +128,24 @@ impl InputMode for InsertState {
             }
         }
         if self.count <= 1 {
-            crate::cursor::viewport::scroll::update_topline(crate::cursor::curwin());
+            crate::cursor::viewport::scroll::update_topline(self.view().window);
         }
         self.did_backspace = false;
         if self.count <= 1 {
-            crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
+            crate::cursor::viewport::validate_cursor_win(self.view().window);
         }
         super::redraw::reovim_ins_redraw(true);
-        if crate::cursor::curwin().read(win::SCROLLBIND) != 0 {
+        if self.view().window.read(win::SCROLLBIND) != 0 {
             scrollbind(true);
         }
-        if crate::cursor::curwin().read(win::CURSORBIND) != 0 {
+        if self.view().window.read(win::CURSORBIND) != 0 {
             cursorbind();
         }
         if self.count <= 1 {
-            crate::input::edit::redraw::cursor_want();
+            crate::cursor::viewport::update_curswant(self.view().window);
         }
-        self.old_top_line = crate::cursor::curwin().read(win::TOPLINE);
-        self.old_top_fill = crate::cursor::curwin().read(win::TOPFILL);
+        self.old_top_line = self.view().window.read(win::TOPLINE);
+        self.old_top_fill = self.view().window.read(win::TOPFILL);
         if self.character != crate::input::edit::controller::EVENT_KEY {
             self.last_character = self.character;
         }
@@ -281,7 +281,8 @@ impl InputMode for InsertState {
             self.character = 22;
             return 1;
         }
-        if crate::input::edit::controller::indent_on() && complete::tail::reovim_ctrl_x_mode_none()
+        if crate::value::cindent::cindent_on(self.view().buffer)
+            && complete::tail::reovim_ctrl_x_mode_none()
         {
             self.line_white = crate::value::indent::reovim_inindent(0);
             if crate::input::edit::controller::indent_key(self.character, 33, self.line_white)
@@ -297,10 +298,8 @@ impl InputMode for InsertState {
                 crate::input::edit::controller::expression_indent();
             }
         }
-        if crate::cursor::win_read(
-            crate::cursor::curwin(),
-            reovim_state::typed_refs::win::RIGHTLEFT,
-        ) != 0
+        if crate::cursor::win_read(self.view().window, reovim_state::typed_refs::win::RIGHTLEFT)
+            != 0
         {
             let pairs = [
                 (
@@ -382,6 +381,7 @@ pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
         replace_state: 0,
         restarted_edit: 0,
         no_move: false,
+        view: CurrentView::get(),
     };
     super::start::reovim_insert_enter(&mut state);
     state.character == 15

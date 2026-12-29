@@ -348,7 +348,7 @@ fn normal_check_folds(ca: &mut Command) {
     if crate::fold::any_folding(ca.view().window) && !buffer::reovim_char_avail() {
         crate::fold::reovim_fold_check_close();
         if foldopen_flags_bits() & 1 != 0 {
-            crate::fold::reovim_fold_open_cursor();
+            crate::fold::fold_open_cursor(ca.view().window);
         }
     }
 }

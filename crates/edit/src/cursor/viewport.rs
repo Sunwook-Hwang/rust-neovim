@@ -551,6 +551,7 @@ pub(crate) fn set_valid_virtcol(win: LiveWindow<'_>, col: i32) {
     redraw_column(win);
     super::win_flags_or(win, crate::cursor::VALID_VIRTCOL);
 }
+#[inline]
 pub fn reovim_update_curswant() {
     update_curswant(super::curwin());
 }
@@ -660,6 +661,7 @@ pub fn reovim_skipcol_from_plines(win: LiveWindow<'_>, offset: i32) -> i32 {
             0
         })
 }
+#[inline]
 pub fn reovim_adjust_skipcol() {
     adjust_skip(super::curwin());
 }

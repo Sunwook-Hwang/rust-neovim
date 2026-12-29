@@ -2304,6 +2304,7 @@ pub fn line_text(line: &[u8]) -> &[u8] {
 
 /// Replaces line `n` of the current buffer by `text`, which holds no NUL (`line_text`). False when
 /// there is no such line.
+#[inline]
 pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
     replace_same_len_in_place(n, text)
         || current_live_mut().is_some_and(|mut buf| ml_replace_bytes_live(&mut buf, n, text) != 0)

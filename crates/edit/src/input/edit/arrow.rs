@@ -78,6 +78,7 @@ pub fn reovim_stop_arrow() -> bool {
 }
 
 /// Replaces an abbreviation before the cursor, when `character` ends one.
+#[inline]
 pub fn reovim_echeck_abbr(character: i32) -> bool {
     use reovim_base::editor_globals as globals;
     if reovim_base::option_values::PASTE.get() || globals::no_abbr() || globals::arrow_used() {

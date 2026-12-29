@@ -100,17 +100,21 @@ fn format_option_in_bytes(fo: &[u8], x: i32) -> bool {
 
 /// Return true if format option 'x' is in effect.
 /// Take care of no formatting when 'paste' is set.
+#[inline]
 pub(crate) fn has_format_option(x: i32) -> bool {
+    has_format_option_in(curbuf_live(), x)
+}
+fn has_format_option_in(buffer: LiveBuffer<'_>, x: i32) -> bool {
     if reovim_base::option_values::PASTE.get() {
         return false;
     }
-    let buffer = curbuf_live();
     match u8::try_from(x) {
         Ok(flag) if flag < 128 => buffer.cell(buf::FORMATOPTIONS).has_flag(flag),
         _ => format_option_in_bytes(&buffer.read_cstr_bytes(buf::FORMATOPTIONS), x),
     }
 }
 export!(safe reovim_has_format_option,has_format_option,(x:i32) -> bool);
+#[inline]
 fn has(x: u8) -> bool {
     has_format_option(i32::from(x))
 }

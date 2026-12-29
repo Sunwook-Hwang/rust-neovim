@@ -1,6 +1,7 @@
 //! Insert controller state dispatches completion and indent decisions directly in Rust.
 use crate::input::complete;
 use crate::value::expression::evaluator::vars::{StringVariable, set_string_variable};
+use reovim_base::live_state::CurrentView;
 use reovim_base::live_state::{mode_state, replace_mode_state};
 use reovim_base::typed_refs::buf;
 use reovim_base::window_cursor::{cursor, set_cursor_col, update_cursor};
@@ -23,7 +24,19 @@ pub struct InsertState {
     pub replace_state: i32,
     pub restarted_edit: i32,
     pub no_move: bool,
+    /// See [`Self::view`].
+    pub view: CurrentView<'static>,
 }
+
+impl InsertState {
+    /// The current window and buffer: found once, and again when something went to other ones.
+    #[inline]
+    pub fn view(&mut self) -> CurrentView<'static> {
+        self.view = self.view.again();
+        self.view
+    }
+}
+
 /// `kOptBoFlagCtrlg`.
 pub(crate) const CONTROL_G_BEEP: u32 = 32;
 /// `K_DOWN`.
@@ -80,7 +93,7 @@ pub fn reovim_insert_handle_key_post(state: &mut InsertState) {
         reovim_base::editor_globals::set_did_cursorhold(false);
     }
     if complete::tail::reovim_ins_compl_active()
-        && !complete::tail::reovim_ins_compl_win_active(crate::cursor::curwin())
+        && !complete::tail::reovim_ins_compl_win_active(state.view().window)
     {
         complete::tail::reovim_ins_compl_cancel();
     }
@@ -88,7 +101,7 @@ pub fn reovim_insert_handle_key_post(state: &mut InsertState) {
         state.inserted_space = 0;
     }
     if super::with_edit_state(|s| s.can_cindent)
-        && indent_on()
+        && crate::value::cindent::cindent_on(state.view().buffer)
         && complete::tail::reovim_ctrl_x_mode_normal()
     {
         reovim_insert_do_cindent(state);

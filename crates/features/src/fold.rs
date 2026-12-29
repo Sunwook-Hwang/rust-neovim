@@ -847,10 +847,14 @@ pub fn reovim_fold_open_recursive(position: Position) {
 pub fn reovim_fold_close_recursive(position: Position) {
     manual(position, false, true, None);
 }
+#[inline]
 pub fn reovim_fold_open_cursor() {
-    let Some(cw) = crate::value::window::host::curwin_live() else {
-        return;
-    };
+    if let Some(window) = crate::value::window::host::curwin_live() {
+        fold_open_cursor(window);
+    }
+}
+/// Opens the folds at the cursor of the current window `cw`.
+pub fn fold_open_cursor(cw: LiveWindow<'_>) {
     check_update(cw);
     if any_folding(cw) {
         loop {

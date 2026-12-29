@@ -187,8 +187,12 @@ pub fn reovim_ins_digraph() -> i32 {
     0
 }
 
+#[inline]
 fn word(character: i32) -> bool {
-    let table = current_buffer().read(buf::CHARTAB);
+    word_in(current_buffer(), character)
+}
+fn word_in(buffer: LiveBuffer<'_>, character: i32) -> bool {
+    let table = buffer.read(buf::CHARTAB);
     crate::unicode::isword_with(character, &table, |c| {
         crate::utf8proc::unicode_property_bits(c)
     })

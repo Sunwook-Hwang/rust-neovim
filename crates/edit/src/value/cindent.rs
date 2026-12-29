@@ -476,11 +476,13 @@ pub(crate) fn cin_is_cinword(line: &[u8]) -> bool {
 }
 
 /// Whether C indenting (or an indent expression) is in effect.
-fn cindent_on() -> bool {
-    let buf = curbuf_live();
+#[inline]
+pub fn reovim_cindent_on() -> bool {
+    cindent_on(curbuf_live())
+}
+pub(crate) fn cindent_on(buf: LiveBuffer<'_>) -> bool {
     !is_paste_mode() && (buf.read(buf::CINDENT) != 0 || buf.first_byte(buf::INDENTEXPR) != 0)
 }
-export!(safe reovim_cindent_on,cindent_on,() -> bool);
 
 fn cin_skipcomment_offset(bytes: &[u8], hash_comment: bool) -> usize {
     let mut i = 0usize;

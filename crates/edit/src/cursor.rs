@@ -922,6 +922,7 @@ pub fn reovim_get_cursor_pos_len() -> i32 {
     let pos = cursor_pos(curwin());
     buf_line_len(curbuf(), pos.line) - pos.col
 }
+#[inline]
 pub fn reovim_gchar_cursor() -> i32 {
     gchar_cursor_in(CurrentView::get())
 }
@@ -932,6 +933,7 @@ pub(crate) fn gchar_cursor_in(view: CurrentView<'_>) -> i32 {
 }
 /// The byte at `pos`, 0 at the end of the line only: [`reovim_gchar_cursor`] also gives 0 for an
 /// overlong NUL (`C0 80`).
+#[inline]
 pub(crate) fn byte_at_pos(pos: Position) -> u8 {
     byte_at_pos_in(curbuf(), pos)
 }
@@ -941,6 +943,7 @@ fn byte_at_pos_in(buffer: LiveBuffer<'_>, pos: Position) -> u8 {
     };
     with_buf_line(buffer, pos.line, |line| line.get(col).copied().unwrap_or(0))
 }
+#[inline]
 pub(crate) fn byte_at_cursor() -> u8 {
     byte_at_cursor_in(CurrentView::get())
 }
@@ -958,6 +961,7 @@ pub fn reovim_pchar_cursor(character: u8) {
         }
     });
 }
+#[inline]
 pub fn reovim_inc_cursor() -> i32 {
     inc_cursor_in(CurrentView::get())
 }
@@ -970,6 +974,7 @@ pub(crate) fn inc_cursor_in(view: CurrentView<'_>) -> i32 {
         })
     })
 }
+#[inline]
 pub fn reovim_dec_cursor() -> i32 {
     dec_cursor_in(CurrentView::get())
 }

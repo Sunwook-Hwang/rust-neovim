@@ -125,19 +125,20 @@ pub fn reovim_undisplay_dollar() {
 }
 
 /// The virtual column of the cursor, with 'list' off unless 'cpoptions' has `L`.
+#[inline]
 pub fn reovim_get_nolist_virtcol() -> i32 {
-    let Some(shown) = current_window() else {
-        return 0;
-    };
+    current_window().map_or(0, nolist_virtcol)
+}
+pub(crate) fn nolist_virtcol(shown: reovim_state::typed_refs::LiveWindow<'_>) -> i32 {
     let has_line = shown
         .buffer()
-        .is_some_and(|buffer| buffer.is_loaded() && cursor().line <= buffer.line_count());
+        .is_some_and(|buffer| buffer.is_loaded() && shown.cursor().line <= buffer.line_count());
     if !has_line {
         return 0;
     }
     if shown.read(win::LIST) != 0 && !CPOPTIONS.has_flag(b'L') {
-        return update_cursor(plines::getvcol_nolist);
+        return crate::cursor::with_cursor_mut(shown, plines::getvcol_nolist);
     }
-    viewport::validate_vcol(curwin());
+    viewport::validate_vcol(shown);
     shown.read(win::VIRTUAL_COLUMN)
 }

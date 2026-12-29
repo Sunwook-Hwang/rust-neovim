@@ -394,9 +394,11 @@ fn fast_impl(win: LiveWindow<'_>, line: &[u8], c: LineChar, use_tab: bool, col: 
     } else {
         wide_cells(line, c)
     };
+    if width != 2 || ch < 128 {
+        return CharSize { width, head: 0 };
+    }
     let wrap = win.read(win::WRAP) != 0;
-    let at_border = width == 2 && ch >= 128 && wrap && border(win, col);
-    compute_fast_char_size(width, ch, wrap, at_border)
+    compute_fast_char_size(width, ch, wrap, wrap && border(win, col))
 }
 fn cursor_off(ctx: &Context<'_>, nul: bool) -> i32 {
     let normal = reovim_base::live_state::mode_state() & 1 != 0;
