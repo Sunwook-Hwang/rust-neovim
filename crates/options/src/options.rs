@@ -55,7 +55,10 @@ pub mod strings;
 pub use reovim_state::options_facade::{ids, restore_cpoptions};
 
 pub use reovim_base::SyncCell;
-use reovim_state::script::{api_build::Slots, api_object::ApiPair};
+use reovim_state::script::{
+    api_build::{Slots, arena_bytes},
+    api_object::ApiPair,
+};
 
 /// # Safety
 /// `object` must be valid for reads/writes at `offset` aligned for `T`.
@@ -3933,7 +3936,8 @@ pub fn reovim_did_set_undofile(args: &mut OptionSet<'_>) -> Option<OptionError> 
     None
 }
 
-fn api_option_string(text: Option<&[u8]>) -> crate::script::api_object::ApiString {
+/// A text of the option table, which nothing frees. One that can be set goes through [`arena_bytes`].
+fn api_option_string(text: Option<&'static [u8]>) -> crate::script::api_object::ApiString {
     match text {
         Some(slice) => crate::script::api_object::ApiString {
             data: slice.as_ptr().cast_mut(),
@@ -3945,7 +3949,7 @@ fn api_option_string(text: Option<&[u8]>) -> crate::script::api_object::ApiStrin
         },
     }
 }
-fn api_option_string_object(text: Option<&[u8]>) -> crate::script::api_object::ApiObject {
+fn api_option_string_object(text: Option<&'static [u8]>) -> crate::script::api_object::ApiObject {
     crate::script::api_object::ApiObject {
         kind: 4,
         data: crate::script::api_object::ApiData {
@@ -3985,15 +3989,20 @@ fn option_type_cstr(kind: i32) -> &'static CStr {
         _ => unreachable!(),
     }
 }
-/// The default of an option as the API shows it. The object borrows the text of the default.
-fn default_object(default: &OptionDefault) -> crate::script::api_object::ApiObject {
+/// The default of an option as the API shows it. One that was set can be set again before the caller
+/// reads the object, so its text is copied into `arena`.
+fn default_object(
+    default: &OptionDefault,
+    arena: Option<&mut crate::allocation::Arena>,
+) -> crate::script::api_object::ApiObject {
     match default {
         OptionDefault::Boolean(value) if value.tri_state() == -1 => Default::default(),
         OptionDefault::Boolean(value) => api_option_bool(value.tri_state() != 0),
         OptionDefault::Number(value) => api_option_number(value.get()),
-        OptionDefault::Text { .. } => default
-            .read_text(|text| api_option_string_object(Some(text.to_bytes())))
-            .unwrap_or_default(),
+        OptionDefault::Text { own, .. } if own.is_initialized() => {
+            arena_bytes(arena, own.read().to_bytes()).into()
+        }
+        OptionDefault::Text { built_in, .. } => api_option_string_object(Some(built_in.to_bytes())),
     }
 }
 /// What `nvim_get_option_info2()` tells of `option`. The script that set it is the one of the value
@@ -4003,7 +4012,7 @@ fn option_info_dict(
     flags: i32,
     buffer: Option<LiveBuffer<'_>>,
     window: Option<LiveWindow<'_>>,
-    arena: Option<&mut crate::allocation::Arena>,
+    mut arena: Option<&mut crate::allocation::Arena>,
 ) -> crate::script::api_object::ApiDict {
     let index = option.index;
     let scopes = option.scopes;
@@ -4055,7 +4064,10 @@ fn option_info_dict(
         (c"last_set_linenr", api_option_number(context.line as i64)),
         (c"last_set_chan", api_option_number(context.channel as i64)),
         (c"type", api_option_cstr(option_type_cstr(kind))),
-        (c"default", default_object(&option.default)),
+        (
+            c"default",
+            default_object(&option.default, arena.as_deref_mut()),
+        ),
         (
             c"allows_duplicates",
             api_option_bool(option_flags & OPTION_NO_DUP == 0),
