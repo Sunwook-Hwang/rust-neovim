@@ -1123,12 +1123,6 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn nl_langinfo(item: i32) -> *const u8;
     pub safe fn pow(a: f64, b: f64) -> f64;
-    pub fn qsort(
-        base: *mut c_void,
-        length: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
     pub fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     pub fn setlocale(category: i32, locale: *const u8) -> *const u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
