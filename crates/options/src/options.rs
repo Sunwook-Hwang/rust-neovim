@@ -2519,9 +2519,12 @@ fn scoped_slot<'a>(
     flags: i32,
     owners: OptionOwners<'a>,
 ) -> OptionSlot<'a> {
+    // A global option has one value, whatever the scope.
+    if option.scopes == 1 {
+        return option.global_slot().expect("a global option has a value");
+    }
     // Most local options always have a value of their own.
     if flags & 1 == 0
-        && option.scopes != 1
         && !option.is_hidden()
         && let Some(slot) = LOCAL_VARIABLES[option.index as usize].slot_that_counts(owners)
     {
@@ -2529,7 +2532,7 @@ fn scoped_slot<'a>(
     }
     other_scoped_slot(option, flags, owners)
 }
-/// [`scoped_slot`] of an option that is global, or where the scope or an unset local value decides.
+/// [`scoped_slot`] of a local option where the scope or an unset local value decides.
 #[inline(never)]
 fn other_scoped_slot<'a>(
     option: &'static VimOption,
@@ -2537,7 +2540,7 @@ fn other_scoped_slot<'a>(
     owners: OptionOwners<'a>,
 ) -> OptionSlot<'a> {
     let local = LOCAL_VARIABLES[option.index as usize];
-    if flags & 1 != 0 && option.scopes != 1 {
+    if flags & 1 != 0 {
         if let (LocalVariable::Window(field, _), None, Some(window)) =
             (local, option.global_slot(), owners.window)
         {
