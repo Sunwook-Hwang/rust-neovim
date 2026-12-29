@@ -274,19 +274,6 @@ impl MpackWriter<'_> {
         self.buf.extend_from_slice(bytes);
     }
 
-    #[inline]
-    fn write_schar(&mut self, cell: u32) {
-        let len = grid::schar_len(cell);
-        debug_assert!(len < 32);
-        self.write_byte(0xa0 | len as u8);
-        if len > 0 {
-            let start = self.buf.len();
-            self.buf.resize(start + len, 0);
-            let written = grid::schar_write_into(cell, &mut self.buf[start..]);
-            debug_assert_eq!(written, len);
-        }
-    }
-
     /// Writes a `grid_line` 5-element header `[grid, row, col, <dynamic cells>, ...]`
     /// and returns the byte offset of the 16-bit cells-array length slot.
     #[inline]
@@ -301,21 +288,28 @@ impl MpackWriter<'_> {
     /// Writes a single `grid_line` cell tuple `[text, attr?, repeat?]`.
     #[inline]
     fn write_grid_cell(&mut self, cell: u32, attr: i32, repeat: u32, last_hl: i32) {
-        let size = if repeat > 1 {
+        let size: u8 = if repeat > 1 {
             3
         } else if attr != last_hl {
             2
         } else {
             1
         };
-        self.write_array_header(size);
-        self.write_schar(cell);
+        // The packet of a row has a cell for every place where the row changes: each is put
+        // together here and goes into the buffer with one copy.
+        let mut packed = [0u8; 2 + MAX_SCHAR_SIZE + 9 + 9];
+        packed[0] = 0x90 | size;
+        let text: &mut [u8; MAX_SCHAR_SIZE] = packed[2..].first_chunk_mut().unwrap();
+        let len = grid::schar_write_into(cell, text);
+        packed[1] = 0xa0 | len as u8;
+        let mut end = 2 + len;
         if size >= 2 {
-            self.write_uint(attr as u32);
-            if size >= 3 {
-                self.write_uint(repeat);
-            }
+            end += packer::encode_uint(attr as u32, packed[end..].first_chunk_mut().unwrap());
         }
+        if size >= 3 {
+            end += packer::encode_uint(repeat, packed[end..].first_chunk_mut().unwrap());
+        }
+        self.buf.extend_from_slice(&packed[..end]);
     }
 
     /// Writes a clear-space cell tuple `[" ", attr, repeat]`.
@@ -861,46 +855,44 @@ pub(crate) fn raw_line(
         };
         let ascii_runs = ui.ascii_runs;
         let mut run = AsciiRun::default();
-        let mut repeat = 0u32;
-        for i in 0..ncells {
-            repeat += 1;
-            if i == ncells - 1
-                || attrs_slice[i] != attrs_slice[i + 1]
-                || chunk_slice[i] != chunk_slice[i + 1]
+        let (mut cells, mut attrs) = (chunk_slice, &attrs_slice[..ncells]);
+        while let (&[cell, ref next @ ..], &[attr, ref next_attrs @ ..]) = (cells, attrs) {
+            let first = ncells - cells.len();
+            let same = next
+                .iter()
+                .zip(next_attrs)
+                .take_while(|&(&c, &a)| c == cell && a == attr)
+                .count();
+            cells = &next[same..];
+            attrs = &next_attrs[same..];
+            if ascii_runs
+                && same == 0
+                && let Some(byte) = run_byte(cell)
             {
-                let cell = chunk_slice[i];
-                let attr = attrs_slice[i];
-                if ascii_runs
-                    && repeat == 1
-                    && let Some(byte) = run_byte(cell)
-                {
-                    if run.len > 0 && (run.attr != attr || run.len == ASCII_RUN_MAX) {
-                        line.put(ui, Element::Run(&run));
-                        run.len = 0;
-                    }
-                    if run.len == 0 {
-                        run.first = i;
-                        run.attr = attr;
-                    }
-                    run.bytes[run.len] = byte;
-                    run.len += 1;
-                } else {
-                    if run.len > 0 {
-                        line.put(ui, Element::Run(&run));
-                        run.len = 0;
-                    }
-                    let first = i + 1 - repeat as usize;
-                    line.put(
-                        ui,
-                        Element::Cell {
-                            first,
-                            cell,
-                            attr,
-                            repeat,
-                        },
-                    );
+                if run.len > 0 && (run.attr != attr || run.len == ASCII_RUN_MAX) {
+                    line.put(ui, Element::Run(&run));
+                    run.len = 0;
                 }
-                repeat = 0;
+                if run.len == 0 {
+                    run.first = first;
+                    run.attr = attr;
+                }
+                run.bytes[run.len] = byte;
+                run.len += 1;
+            } else {
+                if run.len > 0 {
+                    line.put(ui, Element::Run(&run));
+                    run.len = 0;
+                }
+                line.put(
+                    ui,
+                    Element::Cell {
+                        first,
+                        cell,
+                        attr,
+                        repeat: same as u32 + 1,
+                    },
+                );
             }
         }
         if run.len > 0 {
