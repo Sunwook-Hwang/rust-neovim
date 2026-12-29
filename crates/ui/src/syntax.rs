@@ -439,7 +439,7 @@ pub(crate) fn is_highlighting(window: LiveWindow<'_>) -> bool {
 }
 
 pub(crate) fn is_too_slow(window: LiveWindow<'_>) -> bool {
-    window_syn_block(window).is_some_and(|block| block.slow.get())
+    with_store(block_key(window), |store| store.block.slow.get()).unwrap_or(false)
 }
 
 /// Highlighting a line of `window` gave an error: no other line is tried.
@@ -854,6 +854,69 @@ impl SynRuntime {
     /// The buffer and the block being highlighted; `None` when no window was started.
     fn highlighted<'a>(&self) -> Option<(LiveBuffer<'a>, Rc<SynBlock>)> {
         self.syn_buf.get().zip(self.syn_block.clone())
+    }
+
+    /// The column up to which nothing of the syntax starts or ends in `line`, from the current one
+    /// on; the current one when that is not known without a match. Nothing changes in the columns
+    /// before it, so they can be passed over.
+    fn quiet_until(&self, block: &SynBlock, line: &[u8]) -> i32 {
+        let from = self.current_col;
+        // The last column finishes the line.
+        let mut end = line.len() as i32 - 1;
+        if from < 0 || from >= end || self.current_next_list.is_some() || syn_hf::try_next_column()
+        {
+            return from;
+        }
+        let top = self.current_state.last();
+        if let Some(top) = top.filter(|top| top.ends != 0) {
+            // The item is taken away behind the column before its end.
+            if top.match_end.line < self.current_lnum {
+                return from;
+            }
+            if top.match_end.line == self.current_lnum {
+                end = end.min(top.match_end.col - 1);
+            }
+        }
+        if block.containedin.get() || top.is_none_or(|top| !top.cont_list.is_none()) {
+            if self.next_match_idx < 0 {
+                if !with_patterns(block.key, <[_]>::is_empty) {
+                    return from;
+                }
+            } else if self.next_match_col < from {
+                return from;
+            } else {
+                end = end.min(self.next_match_col);
+            }
+            if from < end && block.keywords.get() + block.keywords_ic.get() > 0 {
+                let chartab = block
+                    .isk_chartab()
+                    .unwrap_or_else(|| self.buffer().read(buf::CHARTAB));
+                let text = &line[..end as usize];
+                end = next_word_start(text, from as usize, &chartab) as i32;
+            }
+        }
+        end.max(from)
+    }
+
+    /// The item whose highlighting shows at the current column, and the first column behind it
+    /// where another one can show.
+    fn shown_item(&self) -> (Option<&StateItem>, i32) {
+        let here = (self.current_lnum, self.current_col);
+        let mut end = i32::MAX;
+        for item in self.current_state.iter().rev() {
+            let (start, stop) = (item.highlight_start, item.highlight_end);
+            if (start.line, start.col) > here {
+                if start.line == here.0 {
+                    end = end.min(start.col);
+                }
+            } else if stop.line == 0 || (stop.line, stop.col) > here {
+                if stop.line == here.0 {
+                    end = end.min(stop.col);
+                }
+                return (Some(item), end);
+            }
+        }
+        (None, end)
     }
 
     /// The window that syntax was started for.
@@ -1734,6 +1797,9 @@ fn syn_finish_line(syncing: bool) -> bool {
         return false;
     };
     while !with_rt(|rt| rt.current_finished) {
+        if !syncing {
+            pass_quiet_columns(buffer, &block, i32::MAX);
+        }
         syn_current_attr((buffer, &block), syncing, false, None, false);
         if syncing && !with_rt(|rt| rt.current_state.is_empty()) {
             let (si_idx, syn_block, syn_buf, lnum, old_col) = with_rt(|rt| {
@@ -1790,6 +1856,7 @@ pub(crate) fn get_syntax_attr(
         validate_current_state();
     }
     loop {
+        pass_quiet_columns(buffer, &block, column);
         let cur_col = with_rt(|rt| rt.current_col);
         if cur_col > column {
             break;
@@ -1804,6 +1871,74 @@ pub(crate) fn get_syntax_attr(
         with_rt_mut(|rt| rt.current_col += 1);
     }
     attr
+}
+/// The first column of line `line` of `window` behind `column` whose highlighting can differ from what
+/// [`get_syntax_attr`] found for the column before `column`; `column` when that is not known. The
+/// columns between them are left out with [`pass_unchanged`].
+pub(crate) fn unchanged_until(window: LiveWindow<'_>, line: i32, column: i32) -> i32 {
+    let end = with_rt(|rt| {
+        let same_place = (rt.current_lnum, rt.current_col) == (line, column)
+            && rt.syn_win == window.id()
+            && rt.current_state_valid;
+        let (item, end) = rt.shown_item();
+        let shown = item.map_or((0, 0, 0, 0, 0), |item| {
+            (item.attr, item.id, item.trans_id, item.flags, item.seqnr)
+        });
+        let last = (
+            rt.current_attr,
+            rt.current_id,
+            rt.current_trans_id,
+            rt.current_flags,
+            rt.current_seqnr,
+        );
+        (same_place && shown == last).then_some(end)
+    });
+    let Some((end, (buffer, block))) = end.zip(with_rt(SynRuntime::highlighted)) else {
+        return column;
+    };
+    let maximum = match buffer.read(buf::SYNMAXCOL) {
+        maximum @ 1.. => i32::try_from(maximum).unwrap_or(i32::MAX),
+        _ => i32::MAX,
+    };
+    quiet_until(buffer, &block)
+        .min(end)
+        .min(maximum)
+        .max(column)
+}
+/// Goes on at `column`, up to which [`unchanged_until`] found nothing new.
+pub(crate) fn pass_unchanged(column: i32) {
+    with_rt_mut(|rt| rt.current_col = column);
+}
+/// The column of the current line up to which nothing starts or ends.
+fn quiet_until(buffer: LiveBuffer<'_>, block: &SynBlock) -> i32 {
+    let line = with_rt(|rt| rt.current_lnum);
+    with_buf_line(buffer, line, |line| {
+        with_rt(|rt| rt.quiet_until(block, line))
+    })
+}
+/// Passes over the columns before `limit` that nothing starts or ends in.
+fn pass_quiet_columns(buffer: LiveBuffer<'_>, block: &SynBlock, limit: i32) {
+    if with_rt(|rt| rt.current_col < limit) {
+        let quiet = quiet_until(buffer, block);
+        with_rt_mut(|rt| rt.current_col = quiet.min(limit));
+    }
+}
+/// Where the first word of `line` from `from` on starts, or the end of the line. A character that is
+/// not ASCII counts as a start.
+fn next_word_start(line: &[u8], from: usize, chartab: &[u64; 4]) -> usize {
+    let is_word = |byte: u8| !byte.is_ascii() || syn_chartab_is_ascii_word(chartab, byte);
+    // Behind a character that is not ASCII, which may be no word character, any word starts.
+    let mut in_word = from
+        .checked_sub(1)
+        .is_some_and(|before| line[before].is_ascii() && is_word(line[before]));
+    for (at, &byte) in line.iter().enumerate().skip(from) {
+        let word = is_word(byte);
+        if (word && !in_word) || !byte.is_ascii() {
+            return at;
+        }
+        in_word = word;
+    }
+    line.len()
 }
 fn did_match_already_in(
     items: &[StateItem],
