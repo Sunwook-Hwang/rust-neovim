@@ -2,7 +2,7 @@ local log = require('vim.lsp.log')
 local protocol = require('vim.lsp.protocol')
 local lsp_transport = require('vim.lsp._transport')
 local strbuffer = require('vim._core.stringbuffer')
-local validate, schedule_wrap, quick = vim.validate, vim.schedule_wrap, {} -- rvim: `quick` is filled at the end, so that nvim's lines keep their numbers
+local validate, schedule_wrap = vim.validate, vim.schedule_wrap
 
 --- Embeds the given string into a table and correctly computes `Content-Length`.
 ---
@@ -371,7 +371,7 @@ end
 --- @package
 --- @param body string
 function Client:handle_body(body)
-  if quick.publish(self, body) then return end local ok, decoded = pcall(vim.json.decode, body) -- rvim
+  local ok, decoded = pcall(vim.json.decode, body)
   if not ok then
     self:on_error(M.client_errors.INVALID_SERVER_JSON, decoded)
     return
@@ -589,7 +589,7 @@ local function merge_dispatchers(dispatchers)
       or default_dispatchers.on_error
     ),
     on_exit = dispatchers.on_exit or default_dispatchers.on_exit,
-    server_request = dispatchers.server_request or default_dispatchers.server_request, notified = dispatchers.notification, -- rvim: `notified` is what the scheduled function calls
+    server_request = dispatchers.server_request or default_dispatchers.server_request,
   }
   return merged
 end
@@ -674,40 +674,6 @@ function M.start(cmd, dispatchers, extra_spawn_params)
   transport:run(cmd, extra_spawn_params, on_read, dispatchers.on_exit)
 
   return public_client(client)
-end
-
---- Reads a large `textDocument/publishDiagnostics` straight into the diagnostic store. False: nothing
---- was done, the message is another one or someone may see the decoded message.
----
---- As with nvim's way the message is read now and handled by one scheduled function, so it keeps its
---- place among all other events.
----@param client vim.lsp.rpc.Client
----@param body string
----@return boolean
-function quick.publish(client, body)
-  local rvim = vim.rvim
-  local notified = client.dispatchers.notified
-  if
-    #body < 32768
-    or not notified
-    or not (rvim and rvim.original and rvim.diag_parse_publish)
-    or vim.json.decode ~= rvim.original['vim.json.decode']
-    or log.get_level() <= log.levels.DEBUG
-  then
-    return false
-  end
-  local job_id, uri, count = rvim.diag_parse_publish(body)
-  if not job_id then
-    return false
-  end
-  vim.schedule(function()
-    local owner = rvim.lsp_notified and rvim.lsp_notified[notified]
-    if not (owner and owner:_publish_parsed(uri, job_id, count)) then
-      rvim.diag_drop_parsed(job_id)
-      notified('textDocument/publishDiagnostics', vim.json.decode(body).params)
-    end
-  end)
-  return true
 end
 
 return M

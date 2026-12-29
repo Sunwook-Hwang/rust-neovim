@@ -2052,34 +2052,6 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
   return true
 end
 
---- Fast-path commit for background-parsed `textDocument/publishDiagnostics` (internal).
---- @package
-function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
-  if
-    not rvim_diag
-    or not rvim_diag.diag_commit_parsed
-    or api.nvim_buf_set_extmark ~= orig_set_extmark
-    or api.nvim_buf_get_lines ~= orig_get_lines
-    or api.nvim_buf_clear_namespace ~= orig_clear_namespace
-    or not api.nvim_buf_is_loaded(bufnr)
-  then
-    return false
-  end
-  bufnr = vim._resolve_bufnr(bufnr)
-  keep_shown_list(bufnr, namespace)
-  local location_ns = location_ns_for_store(namespace)
-  -- Declined diagnostics change nothing: the store replaces the extmarks once it accepts the list.
-  local ok, extmarks_placed, count =
-    rvim_diag.diag_commit_parsed(job_id, bufnr, namespace, location_ns, encoding)
-  if not ok then
-    return false
-  end
-  drop_lua_list(bufnr, namespace)
-  mark_diag_ns(bufnr, namespace, count == 0)
-  show_lsp(namespace, bufnr, extmarks_placed, true)
-  return true
-end
-
 --- Sets diagnostics in the native store. `is_stored` false: it declined them, and nothing has changed.
 --- @return boolean is_stored
 --- @return boolean? extmarks_placed

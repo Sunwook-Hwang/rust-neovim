@@ -731,9 +731,4 @@ for k, fn in pairs(M) do
   end
 end
 
-if vim.rvim and vim.rvim.original then
-  local method = 'textDocument/publishDiagnostics'
-  vim.rvim.original['vim.lsp.handlers.' .. method] = M[method]
-end
-
 return M
