@@ -3,7 +3,51 @@
 //! What matches text sees characters, and some have more than one form: C1 A1 is an "a" too, and
 //! U+212A folds to a "k". The loops over one step have a fixed length: they compile to vector
 //! instructions.
-use crate::utf8;
+use crate::{
+    grapheme::{utf_iscomposing_first, utf_iscomposing_legacy},
+    option_values, utf8,
+};
+
+/// The regex engine that a quick way answers for. The two do not read a text in the same way.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Engine {
+    /// `'regexpengine'` 1. It compares bytes, and characters only to ignore case.
+    Backtracking,
+    /// `'regexpengine'` 2, and the automatic choice for all that it can do. It compares characters.
+    Automaton,
+}
+
+impl Engine {
+    /// The one that runs a plain text now.
+    pub fn for_plain_text() -> Self {
+        if option_values::REGEXPENGINE.get() == 1 {
+            Self::Backtracking
+        } else {
+            Self::Automaton
+        }
+    }
+
+    /// Whether a match of printable ASCII can end at `end` in `line`: what follows must not belong to
+    /// its last character. That is a composing character for one engine, and for the other one each
+    /// that continues the grapheme cluster, a joiner for example.
+    #[inline]
+    pub fn ends_match(self, line: &[u8], end: usize) -> bool {
+        let next = line.get(end..).unwrap_or_default();
+        next.first().is_none_or(u8::is_ascii) || {
+            let next = utf8::decode_with_length_slice(next).1;
+            !match self {
+                Self::Backtracking => utf_iscomposing_first(next),
+                Self::Automaton => utf_iscomposing_legacy(next),
+            }
+        }
+    }
+
+    /// Whether it compares characters, so that an overlong form is one as well, and not bytes.
+    #[inline]
+    pub fn compares_characters(self, ignore_case: bool) -> bool {
+        self == Self::Automaton || ignore_case
+    }
+}
 
 const STEP: usize = 256;
 /// The steps in what is left of a text.
@@ -210,6 +254,23 @@ pub fn has_ascii_fold(text: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_engine_has_its_rule_for_the_end_of_a_match() {
+        for (line, automaton, backtracking) in [
+            ("a", true, true),
+            ("ab", true, true),
+            ("a\u{301}", false, false),
+            ("a\u{200d}", true, false),
+            ("a\u{1f3fb}", true, false),
+            ("a\u{e9}", true, true),
+            ("a\u{d55c}", true, true),
+        ] {
+            let ends = |engine: Engine| engine.ends_match(line.as_bytes(), 1);
+            assert_eq!(ends(Engine::Automaton), automaton, "{line:?}");
+            assert_eq!(ends(Engine::Backtracking), backtracking, "{line:?}");
+        }
+    }
 
     /// Texts of many lengths with one of `parts` at many places, between ASCII or other text.
     fn texts(parts: &[&[u8]], mut check: impl FnMut(&[u8])) {

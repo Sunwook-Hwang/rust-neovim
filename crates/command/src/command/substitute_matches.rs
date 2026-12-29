@@ -216,6 +216,13 @@ impl Matches<'_> {
         }
     }
 
+    /// Replaces the matches in `line`. The new text has no line break, so no line comes to it.
+    pub(super) fn substitute_only(&mut self, line: i32) {
+        let last = core::mem::replace(&mut self.last, line);
+        self.substitute(line);
+        self.last = last;
+    }
+
     fn search(&mut self, edit: &LineEdit) -> i32 {
         self.pattern
             .matches_at(edit.source, edit.search_from, &mut self.deadline)

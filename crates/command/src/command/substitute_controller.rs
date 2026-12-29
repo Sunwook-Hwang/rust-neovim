@@ -22,7 +22,7 @@ use reovim_base::{
 };
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{buf, win};
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 
 const CMOD_KEEPPATTERNS: i32 = 0x1000;
 const CMOD_LOCKMARKS: i32 = 0x0800;
@@ -231,20 +231,24 @@ impl Substitution {
             keeps_line_end,
         }))
     }
+}
 
-    /// The replacement as plain bytes for plain bytes, when nothing else is asked for.
-    fn literal(&self) -> Option<LiteralReplace<'_>> {
-        let flags = &self.flags;
-        let shows = flags.do_print || flags.do_list || flags.do_number;
-        // The first change tells FileChangedRO, which can change the text that was searched.
-        let told = live_buffer().read(buf::READONLY) != 0
-            && crate::autocmd::dispatch::direct::has_event(FILE_CHANGED_RO);
-        let plain = !(flags.do_ask || flags.do_count || shows || told)
-            && !self.regex.ignores_case()
-            && !self.regex.is_multiline();
-        let pattern = self.pattern.as_ref().filter(|_| plain)?;
-        LiteralReplace::new(pattern.to_bytes(), self.new_text.to_bytes())
-    }
+/// `pattern` and `new_text` as plain bytes, when nothing else is asked for.
+fn literal<'a>(
+    pattern: Option<&'a CStr>,
+    new_text: &'a CStr,
+    flags: &Flags,
+    regex: &LinePattern,
+) -> Option<LiteralReplace<'a>> {
+    let shows = flags.do_print || flags.do_list || flags.do_number;
+    // The first change tells FileChangedRO, which can change the text that was searched.
+    let told = live_buffer().read(buf::READONLY) != 0
+        && crate::autocmd::dispatch::direct::has_event(FILE_CHANGED_RO);
+    let plain = !(flags.do_ask || flags.do_count || shows || told)
+        && !regex.ignores_case()
+        && !regex.is_multiline();
+    let pattern = pattern.filter(|_| plain)?;
+    LiteralReplace::new(pattern.to_bytes(), new_text.to_bytes(), regex.engine()?)
 }
 
 /// Puts the cursor at the end of its line.
@@ -337,29 +341,34 @@ pub(super) fn reovim_do_sub(e: &mut ExCommand<'_>, time: u64, target: Option<Tar
         }
     };
     let mut changes = Changes::default();
-    let mut last = e.line2;
-    let mut flags = command.flags;
-    let mut stopped = false;
-    let mut found = None;
-    if let Some(literal) = command.literal().filter(|_| !previews) {
-        substitute_text(&literal, flags.do_all, (e.line1, last), &mut changes);
-    } else {
-        let mut matches = Matches {
-            pattern: &mut command.regex,
-            new_text: &command.new_text,
-            flags,
-            last,
-            deadline: Deadline::new(time),
-            preview: previews.then(|| Preview::new(command.closed)),
-            changes: &mut changes,
-            quit: false,
-        };
-        matches.substitute(e.line1);
-        last = matches.last;
-        flags = matches.flags;
-        stopped = matches.quit;
-        found = matches.preview;
+    let literal = literal(
+        command.pattern.as_deref(),
+        &command.new_text,
+        &command.flags,
+        &command.regex,
+    )
+    .filter(|_| !previews);
+    let mut matches = Matches {
+        pattern: &mut command.regex,
+        new_text: &command.new_text,
+        flags: command.flags,
+        last: e.line2,
+        deadline: Deadline::new(time),
+        preview: previews.then(|| Preview::new(command.closed)),
+        changes: &mut changes,
+        quit: false,
+    };
+    match literal {
+        Some(literal) => substitute_text(&literal, e.line1, &mut matches),
+        None => matches.substitute(e.line1),
     }
+    let Matches {
+        last,
+        flags,
+        quit: stopped,
+        preview: found,
+        ..
+    } = matches;
     if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
         buffer.update(buf::DELETED, |deleted| {
             deleted.restart(DeletedText::Extmarks)

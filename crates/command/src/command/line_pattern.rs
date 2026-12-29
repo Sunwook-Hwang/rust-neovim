@@ -6,7 +6,7 @@ use crate::{
     storage::parallel_search::{ScanOutcome, parse_simple_pattern, scan_matching_lines},
 };
 use core::ffi::CStr;
-use reovim_base::live_state::CurrentView;
+use reovim_base::{live_state::CurrentView, text_scan::Engine};
 
 /// The remembered pattern an empty pattern stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +127,11 @@ impl LinePattern {
 
     pub(crate) fn ignores_case(&self) -> bool {
         self.state.ic != 0
+    }
+
+    /// The engine that runs it. `None` after it gave the program up.
+    pub(crate) fn engine(&self) -> Option<Engine> {
+        self.state.prog.as_ref().map(|program| program.engine())
     }
 
     /// Whether a match can reach into the next line.

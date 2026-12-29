@@ -2,7 +2,7 @@
 use super::{
     line_editing::{Extent, splice_marks},
     ranges::{live_buffer, live_buffer_mut},
-    substitute_controller::Changes,
+    substitute_matches::Matches,
 };
 use crate::{
     storage::{
@@ -98,13 +98,10 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// Replaces the first match, or `all`, in the lines from `first` to `last`.
-pub(super) fn substitute_text(
-    replace: &LiteralReplace<'_>,
-    all: bool,
-    (first, last): (i32, i32),
-    changes: &mut Changes,
-) {
+/// Replaces the first match, or all, in the lines from `first` on, as `matches` says. It does the
+/// lines that take the engine itself.
+pub(super) fn substitute_text(replace: &LiteralReplace<'_>, first: i32, matches: &mut Matches<'_>) {
+    let last = matches.last;
     let old = Extent::in_line(replace.old().len());
     let new = Extent::in_line(replace.new_text().len());
     let mut candidates = Candidates::new(replace.old(), first, last);
@@ -119,18 +116,26 @@ pub(super) fn substitute_text(
         }
         let mut replaced = false;
         let matched = with_buf_line(buffer, line, |text| {
-            replace.replace(stored_text(text), &mut out, || {
+            let text = stored_text(text);
+            if replace.needs_engine(text) {
+                return None;
+            }
+            Some(replace.replace(text, &mut out, || {
                 // CTRL-C ends the line after the match that is found next, as in nvim.
                 if replaced {
                     line_breakcheck();
                 }
                 replaced = true;
-                all && !editor_globals::got_int()
-            })
+                matches.flags.do_all && !editor_globals::got_int()
+            }))
         });
+        let Some(matched) = matched else {
+            matches.substitute_only(line);
+            continue;
+        };
         candidates.found(matched);
         if matched {
-            changes.matched_in(line);
+            matches.changes.matched_in(line);
             // As in nvim, a match counts even when undo refuses to save its line.
             editor_globals::add_sub_nsubs(out.columns.len() as i32);
             editor_globals::add_sub_nlines(1);
@@ -140,7 +145,7 @@ pub(super) fn substitute_text(
                 for &column in &out.columns {
                     splice_marks((line - 1, column as i32), old, new);
                 }
-                changes.changed(line);
+                matches.changes.changed(line);
             }
         }
         line_breakcheck();

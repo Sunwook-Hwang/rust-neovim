@@ -3,6 +3,7 @@
 use self::search_builtins_funcs_retired::*;
 use super::*;
 use crate::search::patterns::SearchArgs;
+use reovim_base::{text_scan::Engine, utf8};
 use std::ffi::CString;
 
 const NOMOVE: i32 = 1;
@@ -139,14 +140,6 @@ fn skip_is_valid_expr(tv: &Value) -> bool {
     !r.is_unknown() && r.as_str_bytes() != Some(b"")
 }
 
-#[inline]
-fn is_multibyte_cluster_at(tail: &[u8], arabic: bool) -> bool {
-    tail.get(1).is_some_and(|&next| next >= 0x80)
-        && reovim_base::grapheme::cluster_len_slice::<false>(tail, arabic, |a, b, state| {
-            reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
-        }) > 1
-}
-
 /// Pure Safe Rust mapping from Vim `search()` flag bits to `searchit()` option bits.
 #[inline]
 pub(crate) fn search_options_from_flags(flags: i32) -> i32 {
@@ -234,7 +227,9 @@ struct AsciiPairScanConfig {
     forward: bool,
     eval_skip: bool,
     time: u64,
-    arabic: bool,
+    engine: Engine,
+    /// Whether the engine sees a character in its overlong form.
+    overlong: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -242,6 +237,22 @@ struct AsciiPairScanState {
     col: usize,
     nesting: i32,
     scanned_bytes: usize,
+}
+
+/// The byte at the start of `text` and its length, or with `overlong` the ASCII character that is
+/// there in more bytes than one.
+#[inline]
+fn ascii_at(text: &[u8], overlong: bool) -> (usize, u8) {
+    if overlong
+        && text[0] >= 0xc0
+        && utf8::starts_overlong(text)
+        && let (len, c) = utf8::decode_with_length_slice(text)
+        && let Ok(c @ ..0x80) = u8::try_from(c)
+    {
+        (len, c)
+    } else {
+        (1, text[0])
+    }
 }
 
 fn scan_line_ascii_pair(
@@ -268,9 +279,9 @@ fn scan_line_ascii_pair(
             state.col -= 1;
             state.col
         };
-        let b = line_bytes[cur_col];
+        let (len, b) = ascii_at(&line_bytes[cur_col..], cfg.overlong);
         if b == cfg.s_byte || b == cfg.e_byte {
-            if is_multibyte_cluster_at(&line_bytes[cur_col..], cfg.arabic) {
+            if !cfg.engine.ends_match(line_bytes, cur_col + len) {
                 continue;
             }
             if cfg.eval_skip {
@@ -335,13 +346,15 @@ fn fast_search_pair_ascii(
         let Some(buf) = crate::value::window::host::curbuf_live() else {
             return FastPairOutcome::NotFound;
         };
+        let engine = Engine::for_plain_text();
         let cfg = AsciiPairScanConfig {
             s_byte,
             e_byte,
             forward,
             eval_skip,
             time,
-            arabic: crate::value::mbyte::arabic_shaping(),
+            engine,
+            overlong: engine.compares_characters(reovim_base::option_values::IGNORECASE.get()),
         };
         let outcome = crate::storage::memline::with_buf_line(buf, lnum, |line_bytes| {
             scan_line_ascii_pair(line_bytes, cfg, &mut state)
@@ -766,9 +779,10 @@ mod tests {
         AsciiPairScanConfig, AsciiPairScanState, COLUMN, COUNT, END, KEEP, LineScanOutcome, MARK,
         NOMOVE, NUMBER, REPEAT, SEARCH_COLUMN, SEARCH_END, SEARCH_START, START, STRING, SUBPAT,
         TypvalRef, Value, build_pair_patterns, invalid_pair_flags, invalid_search_flags,
-        is_multibyte_cluster_at, scan_line_ascii_pair, search_options_from_flags,
-        skip_is_trivially_false, skip_is_valid_expr,
+        scan_line_ascii_pair, search_options_from_flags, skip_is_trivially_false,
+        skip_is_valid_expr,
     };
+    use reovim_base::text_scan::Engine;
 
     #[test]
     fn build_pair_patterns_formats_empty_and_non_empty_middle() {
@@ -846,15 +860,6 @@ mod tests {
     }
 
     #[test]
-    fn is_multibyte_cluster_at_detects_combining_marks_only() {
-        assert!(!is_multibyte_cluster_at(b"(abc)", false));
-        // `(` followed by U+0301 COMBINING ACUTE ACCENT (0xCC 0x81)
-        assert!(is_multibyte_cluster_at(b"(\xCC\x81)", false));
-        // `(` followed by UTF-8 `é` (new grapheme cluster)
-        assert!(!is_multibyte_cluster_at(b"(\xC3\xA9)", false));
-    }
-
-    #[test]
     fn scan_line_ascii_pair_handles_nesting_backward_and_skip_points() {
         let line = b"a (b (c) d) e";
         let cfg = AsciiPairScanConfig {
@@ -863,7 +868,8 @@ mod tests {
             forward: true,
             eval_skip: false,
             time: 0,
-            arabic: false,
+            engine: Engine::Automaton,
+            overlong: true,
         };
         let mut state = AsciiPairScanState {
             col: 3,
@@ -912,6 +918,16 @@ mod tests {
         assert_eq!(
             scan_line_ascii_pair(combined, skip_cfg, &mut comb_state),
             LineScanOutcome::CheckSkip { col: 3, byte: b')' }
+        );
+        // An overlong form is the bracket that it stands for.
+        let mut long_state = AsciiPairScanState {
+            col: 0,
+            nesting: 1,
+            scanned_bytes: 0,
+        };
+        assert_eq!(
+            scan_line_ascii_pair(b"x\xC0\xA9", cfg, &mut long_state),
+            LineScanOutcome::Matched(1)
         );
     }
 }

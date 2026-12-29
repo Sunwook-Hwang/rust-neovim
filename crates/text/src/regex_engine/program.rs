@@ -3,6 +3,7 @@
 use super::{StateId, States, nfa::FirstBytes};
 use core::cell::{Cell, OnceCell};
 use memchr::memmem::Finder;
+use reovim_base::text_scan::Engine;
 use std::{
     ffi::{CStr, CString},
     rc::Rc,
@@ -111,6 +112,15 @@ impl Program {
     #[inline]
     pub fn is_multiline(&self) -> bool {
         self.0.flags & 4 != 0
+    }
+
+    /// The engine that runs it.
+    #[inline]
+    pub fn engine(&self) -> Engine {
+        match self.0.code {
+            Code::Nfa(_) => Engine::Automaton,
+            Code::Bt(_) => Engine::Backtracking,
+        }
     }
 
     /// Whether both own the same compiled pattern.
