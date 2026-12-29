@@ -4412,10 +4412,12 @@ fn find_first_start(rex: &mut Rex<'_>, line: &[u8], p: &NfaProgram, start: i32) 
         }
     };
     if p.first != 0 {
+        // One ASCII character is a whole match too, wherever nothing is combined with it.
+        let lone_ascii = (1..128).contains(&p.first) && !rex.ic && maxcol == 0;
         let text = p
             .text
             .as_deref()
-            .filter(|text| !text.is_empty() && !rex.icombine);
+            .filter(|text| (!text.is_empty() || lone_ascii) && !rex.icombine);
         // The search for the text of a buffer line looks for its first character itself.
         let searched = text.is_some() && rex.multi;
         let start = if searched {
