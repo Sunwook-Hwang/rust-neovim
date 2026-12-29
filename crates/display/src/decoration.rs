@@ -235,6 +235,10 @@ fn key_count(window: LiveWindow<'_>) -> usize {
     buffer.with_extmarks(|marks| marks.tree.len())
 }
 fn providers_invoke_conceal_line(win: LiveWindow<'_>, row: i32) -> bool {
+    // Asked for every line of a window.
+    if !has_active_conceal_line_provider() {
+        return false;
+    }
     let buffer = win.buffer().expect("non-null window buffer");
     let native = crate::decoration_provider::invoke_native_on_conceal_line(
         win.handle(),

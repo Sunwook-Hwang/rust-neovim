@@ -785,17 +785,14 @@ pub(super) fn reovim_winline_highlights(
     let w = win;
     let live_win = win;
     let n = line.line;
-    let plan = crate::screen::RenderPlan::of(w.as_ptr());
-    if plan.virt_lines {
-        line.virtual_line_count = crate::decoration::decor_virt_lines(
-            live_win,
-            n - 1,
-            n,
-            Some(&mut line.virtual_below),
-            Some(virtual_lines),
-            true,
-        );
-    }
+    line.virtual_line_count = crate::decoration::decor_virt_lines(
+        live_win,
+        n - 1,
+        n,
+        Some(&mut line.virtual_below),
+        Some(virtual_lines),
+        true,
+    );
     line.filler_lines += line.virtual_line_count;
     if n == live_win.topline() {
         line.filler_lines = live_win.topfill();
@@ -820,17 +817,15 @@ pub(super) fn reovim_winline_highlights(
         out.area = true;
     }
     let mut sign_attr = 0;
-    if plan.signs {
-        crate::decoration::decor_redraw_signs(
-            live_win,
-            live_win.buffer().expect("a window has a buffer"),
-            n - 1,
-            &mut line.sign_attributes,
-            Some(&mut sign_attr),
-            Some(&mut line.sign_cursorline_attribute),
-            Some(&mut line.sign_number_attribute),
-        );
-    }
+    crate::decoration::decor_redraw_signs(
+        live_win,
+        live_win.buffer().expect("a window has a buffer"),
+        n - 1,
+        &mut line.sign_attributes,
+        Some(&mut sign_attr),
+        Some(&mut line.sign_cursorline_attribute),
+        Some(&mut line.sign_number_attribute),
+    );
     let cursorline = || super::reovim_use_cursor_line_highlight(w, n);
     let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
     if live_win.first_byte(win_fields::STATUSCOLUMN) != 0 {

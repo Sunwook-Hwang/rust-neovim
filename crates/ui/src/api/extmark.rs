@@ -1545,10 +1545,7 @@ pub(crate) fn set_mark(
     })();
 
     match result {
-        Ok(id) => {
-            crate::screen::RenderPlan::end();
-            i64::from(id)
-        }
+        Ok(id) => i64::from(id),
         Err(()) => 0,
     }
 }

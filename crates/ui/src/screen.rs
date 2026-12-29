@@ -2592,99 +2592,6 @@ fn restart_statuscolumn(win: &mut LiveWindowMut<'_>, state: &mut UpdateRows) {
     crate::decoration::decor_redraw_reset(win.as_ref());
     crate::decoration::providers_invoke_win(win.as_ref());
 }
-/// RS-164: window-constant decoration facts for one `win_update`, so each drawn row skips
-/// the virt_lines, sign and conceal_lines queries the buffer has no marks for. A kind that
-/// has no marks when the update starts stays absent while rows draw, unless drawing a row can
-/// run code that adds marks: an `on_line`/`on_range` provider, 'statuscolumn',
-/// 'foldmethod=expr' or a closed fold's 'foldtext'. The plan stays off for those.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RenderPlan {
-    win: *mut c_void,
-    pub(crate) virt_lines: bool,
-    pub(crate) signs: bool,
-    pub(crate) conceal_lines: bool,
-}
-
-thread_local! {
-    static RENDER_PLAN: core::cell::Cell<RenderPlan> = const { core::cell::Cell::new(RenderPlan::ANY) };
-}
-
-/// Unwind-safe RAII guard that resets `RENDER_PLAN` to `RenderPlan::ANY` on drop.
-struct RenderPlanGuard;
-
-impl Drop for RenderPlanGuard {
-    fn drop(&mut self) {
-        RenderPlan::end();
-    }
-}
-
-impl RenderPlan {
-    const ANY: Self = Self {
-        win: ptr::null_mut(),
-        virt_lines: true,
-        signs: true,
-        conceal_lines: true,
-    };
-
-    fn from_facts(
-        win: *mut c_void,
-        has_dynamic_provider: bool,
-        has_statuscolumn: bool,
-        has_fold_expr: bool,
-        has_virt_lines: bool,
-        has_signs: bool,
-        has_conceal_lines: bool,
-    ) -> Self {
-        if has_dynamic_provider || has_statuscolumn || has_fold_expr {
-            Self::ANY
-        } else {
-            Self {
-                win,
-                virt_lines: has_virt_lines,
-                signs: has_signs,
-                conceal_lines: has_conceal_lines,
-            }
-        }
-    }
-
-    /// The kinds that may have marks in `win`'s buffer; all of them outside a planned update.
-    pub(crate) fn of(win: *mut c_void) -> Self {
-        let plan = RENDER_PLAN.with(core::cell::Cell::get);
-        if plan.win == win && !win.is_null() {
-            plan
-        } else {
-            Self::ANY
-        }
-    }
-
-    fn begin(win_ref: LiveWindow<'_>, buf_ref: LiveBuffer<'_>) -> RenderPlanGuard {
-        let win = win_ref.as_ptr();
-        let has_statuscolumn = win_ref.first_byte(win::STATUSCOLUMN) != 0;
-        let has_dynamic_provider = crate::decoration::has_active_line_or_range_provider();
-        let has_fold_expr = crate::fold::reovim_fold_method_expr(win);
-        let plan = if has_dynamic_provider || has_statuscolumn || has_fold_expr {
-            Self::ANY
-        } else {
-            let meta = |kind| buf_meta_total(buf_ref, kind) > 0;
-            Self::from_facts(
-                win,
-                false,
-                false,
-                false,
-                meta(1),
-                meta(2) || meta(3),
-                meta(4) || crate::decoration::has_active_conceal_line_provider(),
-            )
-        };
-        RENDER_PLAN.with(|cell| cell.set(plan));
-        RenderPlanGuard
-    }
-
-    pub(crate) fn end() {
-        RENDER_PLAN.with(|cell| cell.set(Self::ANY));
-    }
-}
-
 fn should_redraw_row_basic(
     state: &UpdateRows,
     cached_rows: Option<u16>,
@@ -2753,17 +2660,10 @@ fn win_update_rows(
             } else {
                 fold_info_direct(win.as_ref(), state.line)
             };
-            if fold.lines > 0 {
-                // 'foldtext' runs code that may add marks.
-                RenderPlan::end();
-            }
-            let plan = RenderPlan::of(win_ptr);
-            let concealed = plan.conceal_lines
-                && crate::decoration::reovim_decor_conceal_line(
-                    win.as_ref(),
-                    state.line - 1,
-                    false,
-                );
+            // Asked again for each line, in O(1) when the buffer has no such marks: what draws a line can
+            // run code that sets some.
+            let concealed =
+                crate::decoration::reovim_decor_conceal_line(win.as_ref(), state.line - 1, false);
             if concealed && crate::cursor::plines::fill(win.as_ref(), state.line) == 0 {
                 let count = if fold.lines != 0 { fold.lines } else { 1 };
                 if state.line == state.modified_top && state.line < state.modified_bottom {
@@ -2832,18 +2732,15 @@ fn win_update_rows(
                 let fold_end = state.line + fold.lines - i32::from(fold.lines > 0);
                 let mut last_line = fold_end;
                 state.did_update = if fold.lines > 0 { 3 } else { 2 };
-                let plan = RenderPlan::of(win_ptr);
-                let virtual_below = plan.virt_lines
-                    && crate::decoration::decor_virt_lines(
-                        win.as_ref(),
-                        last_line,
-                        last_line + 1,
-                        None,
-                        None,
-                        true,
-                    ) > 0;
+                let virtual_below = crate::decoration::decor_virt_lines(
+                    win.as_ref(),
+                    last_line,
+                    last_line + 1,
+                    None,
+                    None,
+                    true,
+                ) > 0;
                 while !virtual_below
-                    && plan.conceal_lines
                     && last_line < buffer.line_count()
                     && crate::decoration::reovim_decor_conceal_line(win.as_ref(), last_line, false)
                 {
@@ -3163,7 +3060,6 @@ pub fn reovim_win_update(win_ref: WindowRef) {
     clear_window_extmarks();
     crate::decoration::decor_redraw_reset(win.as_ref());
     crate::decoration::providers_invoke_win(win.as_ref());
-    let _render_plan_guard = RenderPlan::begin(win.as_ref(), buf_ref);
     if buf_ref
         .read(buf::TERMINAL)
         .is_some_and(retired::terminal_suspended)
@@ -3482,7 +3378,7 @@ mod tests {
     }
 
     #[test]
-    fn render_plan_facts_guard_and_update_rows_initial() {
+    fn update_rows_initial() {
         let mut rows = super::UpdateRows::initial();
         assert_eq!(rows.middle_start, 999);
         assert_eq!(rows.bottom_start, 999);
@@ -3491,25 +3387,6 @@ mod tests {
         rows.row = 12;
         rows.reset_for_statuscolumn(42);
         assert_eq!((rows.index, rows.row, rows.line), (0, 0, 42));
-
-        let fake_win = core::ptr::without_provenance_mut::<core::ffi::c_void>(0x1000);
-        let restricted =
-            super::RenderPlan::from_facts(fake_win, false, false, false, true, false, false);
-        assert!(restricted.virt_lines);
-        assert!(!restricted.signs);
-        assert!(!restricted.conceal_lines);
-
-        let fallback =
-            super::RenderPlan::from_facts(fake_win, true, false, false, false, false, false);
-        assert_eq!(fallback, super::RenderPlan::ANY);
-
-        super::RENDER_PLAN.with(|c| c.set(restricted));
-        assert_eq!(super::RenderPlan::of(fake_win), restricted);
-        {
-            let _guard = super::RenderPlanGuard;
-            assert_eq!(super::RenderPlan::of(fake_win), restricted);
-        }
-        assert_eq!(super::RenderPlan::of(fake_win), super::RenderPlan::ANY);
     }
 
     #[test]
