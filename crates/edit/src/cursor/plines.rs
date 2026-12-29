@@ -992,12 +992,16 @@ pub fn fill(win: LiveWindow<'_>, n: i32) -> i32 {
     }
 }
 pub fn nofill(win: LiveWindow<'_>, n: i32, limit: bool) -> i32 {
+    nofill_of(win, n, limit, false)
+}
+/// [`nofill`] of a line that is known to be in no closed fold when `unfolded` is set.
+fn nofill_of(win: LiveWindow<'_>, n: i32, limit: bool, unfolded: bool) -> i32 {
     if reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false) {
         return 0;
     }
     if win.read(win::WRAP) == 0
         || win.read(win::VIEW_WIDTH) == 0
-        || has_fold(win, n, None, None, false)
+        || (!unfolded && has_fold(win, n, None, None, false))
     {
         return 1;
     }
@@ -1098,7 +1102,13 @@ pub fn full(
     if reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false) {
         return filler;
     }
-    (if is_folded { 1 } else { nofill(win, n, limit) }) + filler
+    (if is_folded {
+        1
+    } else {
+        // The providers of concealed lines run code, which can close a fold; without
+        // 'conceallevel' none ran since the fold was looked up.
+        nofill_of(win, n, limit, win.read(win::CONCEAL) < 2)
+    }) + filler
 }
 
 fn compute_vcol_span(

@@ -11,8 +11,9 @@
 //! count, and both are sequentially consistent, so one of the two sees the other. The editor sets
 //! and reads options on the main thread only, but the test harness runs its tests on several.
 //! A look at the text that ends before anything can set the option ([`StringOption::has_flag`],
-//! [`StringOption::is`], [`StringOption::first_byte`], [`StringOption::copy`]) is not counted: that
-//! holds on the thread that sets the option, the main thread.
+//! [`StringOption::is`], [`StringOption::first_byte`], [`StringOption::byte_at`],
+//! [`StringOption::copy`]) is not counted: that holds on the thread that sets the option, the main
+//! thread.
 
 use core::ffi::CStr;
 use core::ops::Deref;
@@ -355,6 +356,12 @@ impl StringOption {
         self.0.to_bytes_with_nul()[0]
     }
 
+    /// Byte `index` of the value, `None` behind its end.
+    #[inline]
+    pub fn byte_at(&self, index: usize) -> Option<u8> {
+        self.0.to_bytes().get(index).copied()
+    }
+
     /// Store a copy of `text` without running the `did_set` callback.
     pub fn set(&self, text: &[u8]) {
         self.replace(OptionText::copy_of(text));
@@ -451,6 +458,7 @@ mod tests {
         assert_eq!(option.first_outside(b"cba"), None);
         option.set(b"abxcy");
         assert_eq!(option.first_outside(b"abc"), Some(b'x'));
+        assert_eq!((option.byte_at(2), option.byte_at(5)), (Some(b'x'), None));
     }
 
     #[test]

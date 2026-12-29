@@ -284,14 +284,11 @@ fn close_recursive_safe(folds: &mut [Fold], line: i32, level: i32) -> bool {
     changed
 }
 #[inline]
-fn method_matches(foldmethod: &[u8], index: usize, character: u8) -> bool {
-    !foldmethod.is_empty() && foldmethod.get(index) == Some(&character)
-}
-
-#[inline]
 pub(crate) fn window_method(window: LiveWindow<'_>, index: usize, character: u8) -> bool {
-    let foldmethod = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
-    method_matches(&foldmethod, index, character)
+    // Asked for every line that is drawn, measured or changed.
+    window
+        .text(reovim_state::typed_refs::win::FOLDMETHOD)
+        .is_some_and(|foldmethod| foldmethod.byte_at(index) == Some(character))
 }
 
 /// [`window_method`] for a window that may be gone.
@@ -1401,16 +1398,13 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
 }
 /// Computes the folds of `window` again after a change of the lines `top` to `bottom`.
 pub fn update_window(window: LiveWindow<'_>, top: i32, bottom: i32) {
-    let (is_indent, needs_engine) = {
-        let foldmethod = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
-        let is_method = |index, letter| method_matches(&foldmethod, index, letter);
-        let is_indent = is_method(0, b'i');
-        let needs_engine = is_indent
-            || is_method(1, b'x')
-            || is_method(2, b'r')
-            || is_method(0, b'd')
-            || is_method(0, b's');
-        (is_indent, needs_engine)
+    let first = window.first_byte(reovim_state::typed_refs::win::FOLDMETHOD);
+    let is_indent = first == b'i';
+    let needs_engine = match first {
+        b'i' | b'd' | b's' => true,
+        b'e' => window_method(window, 1, b'x'),
+        b'm' => window_method(window, 2, b'r'),
+        _ => false,
     };
     if reovim_base::editor_globals::disable_fold_update() != 0
         || (host::in_insert_mode() && !is_indent)
@@ -1965,16 +1959,7 @@ mod tests {
     }
 
     #[test]
-    fn foldmethod_matching_and_marker_building_are_safe() {
-        assert!(super::method_matches(b"manual", 3, b'u'));
-        assert!(super::method_matches(b"indent", 0, b'i'));
-        assert!(super::method_matches(b"expr", 1, b'x'));
-        assert!(super::method_matches(b"marker", 2, b'r'));
-        assert!(super::method_matches(b"syntax", 0, b's'));
-        assert!(super::method_matches(b"diff", 0, b'd'));
-        assert!(!super::method_matches(b"", 0, b'd'));
-        assert!(!super::method_matches(b"ab", 3, b'u'));
-
+    fn marker_building_is_safe() {
         let (built, added) = super::build_line_with_marker(b"hello", b"{{{", b"/* %s */", false);
         assert_eq!(built, b"hello/* {{{ */");
         assert_eq!(added, 9);
