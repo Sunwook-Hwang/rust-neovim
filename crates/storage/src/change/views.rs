@@ -148,7 +148,7 @@ pub fn lines_changed(
     common::change_common(buffer, curwin, line, col, end, extra);
     if event {
         let lines = i64::from(end + extra - line);
-        retired::update_changes(buffer.as_ptr(), line, lines, i64::from(end - line));
+        retired::update_changes(buffer, line, lines, i64::from(end - line));
     }
 }
 
@@ -174,13 +174,13 @@ pub fn changed_bytes(view: CurrentView<'_>, line: i32, col: i32) {
     // Code that ran for the first change of the buffer can have gone to another one.
     let view = view.again();
     let window = view.window.as_ptr();
-    if retired::spell_check_window(window)
+    if retired::spell_check_window(view.window)
         && line < view.buffer.line_count()
         && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
     {
         retired::window_redraw_line(window, line + 1);
     }
-    retired::update_changes(view.buffer.as_ptr(), line, 1, 1);
+    retired::update_changes(view.buffer, line, 1, 1);
     // A listener can go to another window too.
     if view.window.or_current().read(win::DIFF) != 0 {
         diff_redraw(line, line + 1);

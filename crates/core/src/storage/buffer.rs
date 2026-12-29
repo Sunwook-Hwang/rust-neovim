@@ -22,10 +22,15 @@ pub fn buf_changedtick_live(buf: LiveBuffer<'_>) -> i64 {
 
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
 pub extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {
-    if let Some(buf) = LiveBufferMut::find(b) {
-        let tick = buf.as_ref().changedtick().wrapping_add(1);
-        buf_set_changedtick(Some(buf), tick);
+    if let Some(buf) = LiveBuffer::find(b) {
+        increment_tick(buf);
     }
+}
+
+/// Counts a change of `buf`.
+pub(super) fn increment_tick(buf: LiveBuffer<'_>) {
+    let tick = buf.changedtick().wrapping_add(1);
+    buf_set_changedtick(Some(buf.to_mut()), tick);
 }
 
 /// `buf_init_changedtick()`: puts the count of changes in the variables of the buffer.

@@ -2,7 +2,6 @@
 
 use crate::regex::upcall_exports as defs;
 use crate::upcalls_l3 as decls;
-use core::ffi::c_void;
 
 macro_rules! check_upcall_l3 {
     ($name:ident, $ty:ty) => {
@@ -82,7 +81,7 @@ check_upcall_l3!(
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_check_window,
-    extern "C-unwind" fn(*mut c_void) -> bool
+    fn(reovim_base::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_delete_wordlist,

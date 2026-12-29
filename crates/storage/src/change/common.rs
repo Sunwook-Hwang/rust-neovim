@@ -35,7 +35,7 @@ pub fn change_common(
     extra: i32,
 ) {
     let buffer = buf_ref.as_ptr();
-    notify::reovim_change_modified(buffer);
+    notify::change_modified(buf_ref);
     // The warning about a readonly file and the swap file run other code.
     let current = current.or_current();
     let is_current = current.read(win::BUFFER) == buffer;

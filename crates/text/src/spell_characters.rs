@@ -740,14 +740,17 @@ pub extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
 
 /// Whether words are checked in window `w`, which is looked up.
 pub extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> bool {
-    LiveWindow::find(w).is_some_and(|window| {
-        checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty()
-    })
+    LiveWindow::find(w).is_some_and(is_checking)
+}
+
+/// Whether words are checked in `window`.
+pub fn is_checking(window: LiveWindow<'_>) -> bool {
+    checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty()
 }
 
 /// Gives an error and returns true when `window` cannot check spelling.
 pub(crate) fn no_check(window: LiveWindow<'_>) -> bool {
-    let checks = checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty();
+    let checks = is_checking(window);
     if !checks {
         no_spell_error();
     }

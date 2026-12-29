@@ -68,7 +68,7 @@ pub fn save_common(
             return 0;
         }
         if buf.as_ptr() == current() {
-            super::retired::change_warning(buf.as_ptr(), 0);
+            crate::change::notify::change_warning(buf.as_ref(), 0);
         }
         if bottom > buf.as_ref().line_count() + 1 {
             let msg = b"E881: Line count changed unexpectedly";

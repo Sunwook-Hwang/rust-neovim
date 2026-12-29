@@ -147,14 +147,20 @@ pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_emp
 
 /// Buffer modification/UI scheduling fields are live; header flags retain Rust swap synchronization ordering.
 pub extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
-    if let Some(mut buf_ref) = LiveBufferMut::find(b) {
-        buf_ref.write(buf::CHANGED, 1);
-        buf_ref.write(buf::CHANGED_INVALID, true);
-        retired::storage_set_flags(&mut buf_ref);
-        retired::redraw_buf_status_later(buf_ref.as_ref());
-        reovim_base::editor_globals::set_redraw_tabline(true);
-        reovim_base::editor_globals::set_need_maketitle(1);
+    if let Some(buffer) = LiveBuffer::find(b) {
+        change_internal(buffer);
     }
+}
+
+/// Marks `buffer` as modified.
+fn change_internal(buffer: LiveBuffer<'_>) {
+    let mut buf_ref = buffer.to_mut();
+    buf_ref.write(buf::CHANGED, 1);
+    buf_ref.write(buf::CHANGED_INVALID, true);
+    retired::storage_set_flags(&mut buf_ref);
+    retired::redraw_buf_status_later(buffer);
+    reovim_base::editor_globals::set_redraw_tabline(true);
+    reovim_base::editor_globals::set_need_maketitle(1);
 }
 
 /// Buffer and format snapshots are live; changedtick callback runs after state/header/UI updates.
@@ -171,9 +177,9 @@ pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: boo
         retired::redraw_buf_status_later(buffer);
         reovim_base::editor_globals::set_redraw_tabline(true);
         reovim_base::editor_globals::set_need_maketitle(1);
-        retired::buffer_increment_tick(b);
+        retired::buffer_increment_tick(buffer);
     } else if always {
-        retired::buffer_increment_tick(b);
+        retired::buffer_increment_tick(buffer);
     }
 }
 

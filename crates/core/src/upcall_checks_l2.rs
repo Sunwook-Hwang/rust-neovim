@@ -79,7 +79,7 @@ macro_rules! check_upcall_storage {
 check_upcall_storage!(
     reovim_upcall_l2_chg_buffer_increment_tick,
     change,
-    extern "C-unwind" fn(*mut c_void)
+    fn(reovim_base::typed_refs::LiveBuffer<'_>)
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_mb_adjust_cursor,
@@ -109,7 +109,7 @@ check_upcall_storage!(
 check_upcall_storage!(
     reovim_upcall_l2_chg_update_changes,
     change,
-    extern "C-unwind" fn(*mut c_void, i32, i64, i64)
+    fn(reovim_base::typed_refs::LiveBuffer<'_>, i32, i64, i64)
 );
 check_upcall_storage!(
     reovim_upcall_l2_chg_wait_return,

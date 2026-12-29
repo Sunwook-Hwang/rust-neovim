@@ -130,18 +130,18 @@ pub(crate) mod l2_upcall_exports {
     use core::ffi::c_void;
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]
-    pub extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
-        crate::storage::buffer::reovim_buffer_increment_tick(buf);
+    pub fn reovim_upcall_l2_chg_buffer_increment_tick(buf: LiveBuffer<'_>) {
+        crate::storage::buffer::increment_tick(buf);
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_update_changes")]
-    pub extern "C-unwind" fn reovim_upcall_l2_chg_update_changes(
-        buf: *mut c_void,
+    pub fn reovim_upcall_l2_chg_update_changes(
+        buf: LiveBuffer<'_>,
         lnum: i32,
         added: i64,
         removed: i64,
     ) {
-        crate::storage::updates::reovim_update_changes(buf, lnum, added, removed);
+        crate::storage::updates::changes_live(&mut buf.to_mut(), lnum, added, removed);
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_window_redraw_line")]

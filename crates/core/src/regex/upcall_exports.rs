@@ -4,8 +4,6 @@
 //! by `-Wl,-unexported_symbols_list` (`_reovim_*`) / `--version-script` (`reovim_*`), inlined
 //! directly under fat LTO, and dead-stripped when unused.
 
-use core::ffi::c_void;
-
 macro_rules! upcall_export {
     (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
@@ -106,7 +104,12 @@ upcall_export!(safe reovim_upcall_l3_spell_check_msm, () -> i32, crate::spell::r
 pub(crate) extern "C-unwind" fn reovim_upcall_l3_spell_check_sps() -> i32 {
     crate::spell::retired::entry_spell_check_sps()
 }
-upcall_export!(safe reovim_upcall_l3_spell_check_window, (wp: *mut c_void) -> bool, crate::spell::retired::entry_spell_check_window(wp));
+#[unsafe(export_name = "reovim_upcall_l3_spell_check_window")]
+pub(crate) fn reovim_upcall_l3_spell_check_window(
+    window: reovim_base::typed_refs::LiveWindow<'_>,
+) -> bool {
+    crate::spell::characters::is_checking(window)
+}
 upcall_export!(safe reovim_upcall_l3_spell_delete_wordlist, () -> (), crate::spell::retired::entry_spell_delete_wordlist());
 
 // --- exit diagnostics ---

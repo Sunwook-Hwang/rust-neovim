@@ -7,7 +7,7 @@
 
 use crate::paths::identity::FileId;
 use core::ffi::c_void;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow};
 
 /// A compiled pattern that paths are compared with.
 pub trait PathPattern {
@@ -23,6 +23,14 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_spell_check_window(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_chg_buffer_increment_tick(buf: LiveBuffer<'_>);
+    pub safe fn reovim_upcall_l2_chg_update_changes(
+        buf: LiveBuffer<'_>,
+        lnum: i32,
+        added: i64,
+        removed: i64,
+    );
     /// `FullName_save` callback for `memfile`.
     pub safe fn reovim_upcall_l2_mf_full_name_save(
         fname: &core::ffi::CStr,
@@ -147,7 +155,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
-    pub safe fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked_msg();
@@ -192,13 +199,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
     pub safe fn reovim_upcall_l6s_showmode() -> i32;
-    pub safe fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
-    pub safe fn reovim_upcall_l2_chg_update_changes(
-        buf: *mut c_void,
-        lnum: i32,
-        added: i64,
-        removed: i64,
-    );
     pub safe fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
     pub safe fn reovim_upcall_l2_chg_msg_clr_eos();
     pub safe fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);

@@ -148,7 +148,7 @@ fn apply_entry(
     if old_size > 0 || new_size > 0 {
         retired::change_lines(buf.as_ptr(), top + 1, 0, bottom, added, event);
         let window = crate::change::curwin();
-        if crate::upcalls::reovim_upcall_l3_spell_check_window(window.as_ptr())
+        if crate::upcalls::reovim_upcall_l3_spell_check_window(window)
             && bottom <= buf.as_ref().line_count()
         {
             retired::redrawWinline(window, bottom);

@@ -5,10 +5,10 @@
 //! Zero runtime hook tables, zero init-order hazards. Every declaration is type-checked at
 //! compile time in `crate::upcall_checks_l3`.
 
-use core::ffi::c_void;
-use reovim_base::typed_refs::LiveWindowMut;
+use reovim_base::typed_refs::{LiveWindow, LiveWindowMut};
 
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_spell_check_window(window: LiveWindow<'_>) -> bool;
     pub safe fn reovim_upcall_l3_check_linecomment(line: &[u8]) -> i32;
     /// Splits the window at the match number `count` of the word `text` in this file and the files it
     /// includes: a definition of it, or `any` line. `all` starts at the first line of the file.
@@ -37,7 +37,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_spell_table_init();
     pub safe fn reovim_upcall_l3_spell_check_msm() -> i32;
     pub safe fn reovim_upcall_l3_spell_check_sps() -> i32;
-    pub safe fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l3_spell_delete_wordlist();
 
     // --- syntax ---
@@ -71,7 +70,7 @@ unsafe extern "Rust" {
     ) -> Option<&'static core::ffi::CStr>;
     /// Reads 'spelllang' of `window`; the text of an error.
     pub safe fn reovim_upcall_l3_spell_option_language(
-        window: reovim_base::typed_refs::LiveWindow<'_>,
+        window: LiveWindow<'_>,
     ) -> Option<&'static core::ffi::CStr>;
     /// The same for a window that shows the current buffer with 'spell'.
     pub safe fn reovim_upcall_l3_spell_option() -> Option<&'static core::ffi::CStr>;
