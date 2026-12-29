@@ -102,7 +102,7 @@ struct TsHighlightCursor {
     depends: Vec<(u32, u32)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CachedTsSpan {
     sr: i32,
     sc: i32,
@@ -111,30 +111,24 @@ struct CachedTsSpan {
     hl_id: i32,
     priority: u16,
     spell: i8,
-    seq: u32,
 }
 
 impl CachedTsSpan {
-    #[inline]
-    fn is_multiline(&self) -> bool {
-        self.sr != self.er
-    }
-
     /// Whether the span has text at or after the start of `row`.
     #[inline]
     fn reaches_row(&self, row: i32) -> bool {
         self.er > row || (self.er == row && (self.ec > 0 || self.sr == row))
     }
 
-    #[inline]
-    fn same_payload(&self, other: &Self) -> bool {
-        self.sr == other.sr
-            && self.sc == other.sc
-            && self.er == other.er
-            && self.ec == other.ec
-            && self.hl_id == other.hl_id
-            && self.priority == other.priority
-            && self.spell == other.spell
+    /// What of the span is in `row`, which it reaches.
+    fn in_row(mut self, row: i32) -> Self {
+        if self.sr < row {
+            (self.sr, self.sc) = (row, 0);
+        }
+        if self.er > row {
+            (self.er, self.ec) = (row + 1, 0);
+        }
+        self
     }
 }
 
@@ -162,12 +156,12 @@ struct TsHlCacheKey {
 struct TsHlBufCache {
     /// The text that the tree covers, in order.
     regions: Vec<Range>,
-    /// Ordered, so that a change drops the cached rows it covers without a look at every row.
+    /// For each row what the spans have in it, in the order that the query gave them: the last one of
+    /// the same priority is what shows. Ordered by row, so that a change drops the cached rows it covers
+    /// without a look at every row.
     rows: BTreeMap<u32, Vec<CachedTsSpan>>,
-    multiline: Vec<CachedTsSpan>,
     /// Rows whose text decided, through a predicate, what other rows show.
     depends: Vec<(u32, u32)>,
-    next_seq: u32,
 }
 
 impl TsHlBufCache {
@@ -205,22 +199,12 @@ impl TsHlBufCache {
                 self.depends.push(*depend);
             }
         }
-        for row in rows.clone() {
-            self.rows.insert(row as u32, Vec::new());
-        }
-        for span in spans.iter().filter(|sp| sp.sr < rows.end) {
-            let span = CachedTsSpan {
-                seq: self.next_seq,
-                ..*span
-            };
-            self.next_seq = self.next_seq.wrapping_add(1);
-            if span.is_multiline() {
-                if !self.multiline.iter().any(|e| e.same_payload(&span)) {
-                    self.multiline.push(span);
-                }
-            } else if let Some(row) = self.rows.get_mut(&(span.sr as u32)) {
-                row.push(span);
-            }
+        for row in rows {
+            let in_row = spans
+                .iter()
+                .filter(|span| span.sr <= row && span.reaches_row(row))
+                .map(|span| span.in_row(row));
+            self.rows.insert(row as u32, in_row.collect());
         }
     }
 }
@@ -303,15 +287,11 @@ fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
             if k.buf != buf {
                 return true;
             }
-            let multi_hit = v
-                .multiline
-                .iter()
-                .any(|s| s.sr <= er && (s.er > sr || (s.er == sr && s.ec > 0)));
             let depend_hit = v
                 .depends
                 .iter()
                 .any(|&(first, last)| first as i32 <= er && last as i32 >= sr);
-            if multi_hit || depend_hit || v.covers_other_text(sr as u32, er as u32) {
+            if depend_hit || v.covers_other_text(sr as u32, er as u32) {
                 return false;
             }
             v.drop_rows(sr as u32..=er as u32);
@@ -1303,54 +1283,13 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                     let hit = TS_HL_CACHE.with(|cache| {
                         let map = cache.borrow();
                         let entry = map.get(&cache_key)?;
-                        for r in range_start.row..range_end.row {
-                            if !entry.rows.contains_key(&r) {
-                                return None;
-                            }
+                        let cached =
+                            || (range_start.row..range_end.row).map(|row| entry.rows.get(&row));
+                        if cached().any(|spans| spans.is_none()) {
+                            return None;
                         }
-                        let r_start = range_start.row as i32;
-                        let r_end = range_end.row as i32;
-                        if entry.multiline.is_empty() {
-                            for r in range_start.row..range_end.row {
-                                if let Some(spans) = entry.rows.get(&r) {
-                                    for sp in spans {
-                                        if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                            reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                                                ns_u32,
-                                                sp.sr,
-                                                sp.sc,
-                                                sp.er,
-                                                sp.ec,
-                                                sp.hl_id,
-                                                sp.priority,
-                                                sp.spell,
-                                                subtree_counter,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            let mut ordered: Vec<&CachedTsSpan> = Vec::new();
-                            for sp in &entry.multiline {
-                                if sp.sr < r_end
-                                    && (sp.er > r_start || (sp.er == r_start && sp.ec > 0))
-                                    && sp.er + i32::from(sp.ec > 0) <= line_count
-                                {
-                                    ordered.push(sp);
-                                }
-                            }
-                            for r in range_start.row..range_end.row {
-                                if let Some(spans) = entry.rows.get(&r) {
-                                    for sp in spans {
-                                        if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                            ordered.push(sp);
-                                        }
-                                    }
-                                }
-                            }
-                            ordered.sort_unstable_by_key(|sp| sp.seq);
-                            for sp in ordered {
+                        for sp in cached().flatten().flatten() {
+                            if sp.er + i32::from(sp.ec > 0) <= line_count {
                                 reovim_ui::api::extmark::add_ephemeral_ts_highlight(
                                     ns_u32,
                                     sp.sr,
@@ -1529,7 +1468,6 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                         hl_id: cap_meta.hl_id,
                                         priority,
                                         spell: cap_meta.spell,
-                                        seq: 0,
                                     });
                                 }
                             }
@@ -2429,21 +2367,29 @@ mod tests {
         assert!(contains_subslice(b"hello world", b"world"));
         assert!(contains_subslice(b"abc", b""));
         assert!(!contains_subslice(b"abc", b"abcd"));
+    }
 
-        let a = CachedTsSpan {
-            sr: 1,
-            sc: 0,
-            er: 1,
-            ec: 4,
-            hl_id: 7,
+    #[test]
+    fn cached_rows_keep_the_order_of_the_query() {
+        let span = |sr, sc, er, ec, hl_id| CachedTsSpan {
+            sr,
+            sc,
+            er,
+            ec,
+            hl_id,
             priority: 100,
             spell: 0,
-            seq: 1,
         };
-        let mut b = a;
-        b.seq = 99;
-        assert!(a.same_payload(&b));
-        b.hl_id = 8;
-        assert!(!a.same_payload(&b));
+        let (block, word) = (span(1, 2, 3, 4, 7), span(1, 3, 1, 5, 8));
+        let mut cache = TsHlBufCache::default();
+        // The second match of the block comes after the word, and shows.
+        cache.record(1..5, &[block, word, block], &[]);
+        let first = span(1, 2, 2, 0, 7);
+        assert_eq!(cache.rows[&1], [first, word, first]);
+        assert_eq!(cache.rows[&2], [span(2, 0, 3, 0, 7); 2]);
+        assert_eq!(cache.rows[&3], [span(3, 0, 3, 4, 7); 2]);
+        assert!(cache.rows[&4].is_empty());
+        cache.drop_rows(2..=3);
+        assert_eq!(cache.rows.len(), 2);
     }
 }
