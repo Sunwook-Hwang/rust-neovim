@@ -168,6 +168,18 @@ impl CharacterKey {
         })
     }
 }
+
+/// The locale that `tolower()` of the C library takes the case of a byte from, which `:language ctype`
+/// and `os.setlocale()` change. What is kept of a `strncasecmp_bytes()` has it in its key.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ByteCaseKey(Option<Box<core::ffi::CStr>>);
+
+impl ByteCaseKey {
+    pub fn now() -> Self {
+        crate::environment::locale::with_locale_val(LC_CTYPE, |name| Self(name.map(Into::into)))
+    }
+}
+
 fn mb_case(c: i32, upper: bool) -> i32 {
     let flags = cmp_flags();
     if c < 128 && flags & 2 != 0 {

@@ -4,7 +4,7 @@
 use crate::value::ValueView;
 use crate::value::event::EventScope;
 use crate::value::list_walk::ListWalk;
-use crate::value::mbyte::CharacterKey;
+use crate::value::mbyte::{ByteCaseKey, CharacterKey};
 use crate::value::shared::OwnedDict;
 use crate::{
     cursor::{
@@ -3877,10 +3877,18 @@ pub fn reovim_ins_compl_need_restart() -> bool {
 /// in the popup. Adding a match, a fuzzy build or a per-source cap forgets it.
 struct PumFilter {
     leader: Vec<u8>,
-    before: Option<(i32, Vec<u8>)>,
+    ignore_case: bool,
+    settings: PumFilterSettings,
+}
+
+/// What must be the same for a longer leader to be a narrower filter.
+#[derive(PartialEq, Eq)]
+struct PumFilterSettings {
     mode: i32,
     flags: u32,
-    ignore_case: bool,
+    before: Option<(i32, Vec<u8>)>,
+    /// How [`ins_compl_equal`] compares without case.
+    byte_case: ByteCaseKey,
 }
 
 thread_local! {
@@ -3895,14 +3903,17 @@ fn ins_compl_build_pum() -> i32 {
     let leader_text = compl_leader();
     let leader_opt = leader_text.text();
     let ignore_case = leader_opt.is_some_and(|b| host::case_insensitive_bytes(b) != 0);
-    let (mode, flags) = (compl_state(|s| s.mode.get()), completion_flags());
-    let before = text_before_completion();
+    let mode = compl_state(|s| s.mode.get());
+    let settings = PumFilterSettings {
+        mode,
+        flags: completion_flags(),
+        before: text_before_completion(),
+        byte_case: ByteCaseKey::now(),
+    };
     let narrow = !fuzzy()
         && LAST_PUM_FILTER.with_borrow(|last| {
             last.as_ref().is_some_and(|last| {
-                last.mode == mode
-                    && last.before == before
-                    && last.flags == flags
+                last.settings == settings
                     && (last.ignore_case || !ignore_case)
                     && leader_opt.is_some_and(|text| text.starts_with(&last.leader))
             })
@@ -4015,10 +4026,8 @@ fn ins_compl_build_pum() -> i32 {
     }
     let filter = (!fuzzy() && !truncated).then(|| PumFilter {
         leader: leader_opt.unwrap_or_default().to_vec(),
-        before,
-        mode,
-        flags,
         ignore_case,
+        settings,
     });
     LAST_PUM_FILTER.with_borrow_mut(|last| *last = filter);
     if compl_state(|s| s.popup_count.get()) == 0 {

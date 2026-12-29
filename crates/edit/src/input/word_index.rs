@@ -810,9 +810,9 @@ pub(crate) fn next_match(
     if !query.fuzzy && !matches_bytewise(query.pattern) {
         return None;
     }
-    // Locale case mapping (`:language`) has no key: its fuzzy scores are never cached.
+    // The case that the C library has for the locale (`:language`) has no key: the index does not answer.
     let char_options = CharacterKey::now();
-    if query.fuzzy && char_options.is_none() {
+    if (query.fuzzy || query.ignore_case) && char_options.is_none() {
         return None;
     }
     let fnum = buf.number();
