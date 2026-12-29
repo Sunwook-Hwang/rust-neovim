@@ -262,6 +262,7 @@ pub fn store_option_value(slot: OptionSlot<'_>, value: HeldValue) -> OldSlotValu
         (OptionSlot::Number(option), HeldValue::Number(number)) => {
             let old = option.get();
             option.set(number);
+            reovim_base::editor_globals::update_lines_watched();
             OldSlotValue::Number(old)
         }
         (OptionSlot::Text(option), HeldValue::Text(text)) => {
@@ -280,6 +281,7 @@ pub fn restore_option_value(slot: OptionSlot<'_>, old: OldSlotValue) {
         }
         (OptionSlot::Number(option), OldSlotValue::Number(number)) => {
             option.set(number);
+            reovim_base::editor_globals::update_lines_watched();
         }
         (OptionSlot::Text(option), OldSlotValue::Text(text)) => {
             drop(option.replace(text));

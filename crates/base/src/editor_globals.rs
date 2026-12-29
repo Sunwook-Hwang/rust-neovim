@@ -978,6 +978,31 @@ pub fn debug_tick() -> i32 {
 #[inline]
 pub fn inc_debug_tick() {
     DEBUG_TICK.fetch_add(1, Ordering::Relaxed);
+    update_lines_watched();
+}
+
+static LINES_WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// Whether something looks at each line before it runs: 'verbose' of 12 or more, a profile, the debugger,
+/// or breakpoints that are or were there.
+#[inline]
+pub fn lines_watched() -> bool {
+    LINES_WATCHED.load(Ordering::Relaxed)
+}
+
+/// Sets 'verbose'.
+pub fn set_verbose(value: i64) {
+    crate::option_values::VERBOSE.set(value);
+    update_lines_watched();
+}
+
+/// To call after a change of anything that [`lines_watched`] stands for.
+pub fn update_lines_watched() {
+    let watched = crate::option_values::VERBOSE.get() >= 12
+        || do_profiling() == 1
+        || debug_tick() != 0
+        || debug_break_level() >= 0;
+    LINES_WATCHED.store(watched, Ordering::Relaxed);
 }
 
 /// Active command-line window type (`cmdwin_type`, 0 when inactive).
@@ -1090,6 +1115,7 @@ pub fn do_profiling() -> i32 {
 #[inline]
 pub fn set_do_profiling(value: i32) {
     DO_PROFILING.store(value, Ordering::Relaxed);
+    update_lines_watched();
 }
 
 /// Nesting count disabling fold updates (`disable_fold_update`).
@@ -1918,6 +1944,7 @@ pub fn debug_break_level() -> i32 {
 #[inline]
 pub fn set_debug_break_level(value: i32) {
     DEBUG_BREAK_LEVEL.store(value, Ordering::Relaxed);
+    update_lines_watched();
 }
 
 /// Whether error messages should not be redirected (`emsg_noredir`).

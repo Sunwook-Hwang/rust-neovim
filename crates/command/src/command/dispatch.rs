@@ -133,7 +133,7 @@ pub fn reovim_apply_cmdmod(mods: &mut NativeModifiers) {
         if extra.saved_verbose == 0 {
             extra.saved_verbose = reovim_base::option_values::VERBOSE.get() + 1;
         }
-        reovim_base::option_values::VERBOSE.set(i64::from(verbose) - 1);
+        reovim_base::editor_globals::set_verbose(i64::from(verbose) - 1);
     }
     if flags & (id(1) | id(2)) != 0 && extra.saved_silent == 0 {
         extra.saved_silent = reovim_base::editor_globals::msg_silent() + 1;
@@ -167,7 +167,7 @@ pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
 #[inline(never)]
 fn undo_extra(extra: ExtraModifiers) {
     if extra.saved_verbose > 0 {
-        reovim_base::option_values::VERBOSE.set(extra.saved_verbose - 1);
+        reovim_base::editor_globals::set_verbose(extra.saved_verbose - 1);
     }
     if extra.sandbox {
         reovim_base::editor_globals::adjust_sandbox(-1);

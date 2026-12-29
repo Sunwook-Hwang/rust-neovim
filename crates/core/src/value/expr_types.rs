@@ -1,12 +1,23 @@
 //! Expression-evaluator data types that lower layers (state) read or build.
 //! The evaluator itself is in `reovim_expr::value::expression`.
 #![allow(non_upper_case_globals)]
+use crate::value::conditionals::ConditionalStack;
+use crate::value::exception::Exception;
 use crate::value::function::PartialFunction;
 use crate::value::*;
-use core::any::Any;
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
+use reovim_base::line_source::LineSource;
 use std::ffi::CString;
+use std::rc::Rc;
+
+/// The error, interrupt or exception that waits while a `:finally` clause runs.
+pub struct PendingTry {
+    pub errors: i32,
+    pub interrupted: bool,
+    pub thrown: bool,
+    pub exception: Option<Rc<Exception>>,
+}
 
 /// What the command crate keeps for a compiled function body while it runs: the shell that `do_cmdline`
 /// is around a body that is read line by line. Drop it after `end`.
@@ -18,9 +29,18 @@ pub trait BodyShell {
     /// `:try`.
     fn enter_try(&mut self);
     /// `:finally`: the error, interrupt or exception that waits until the clause is done.
-    fn enter_finally(&mut self) -> Box<dyn Any>;
+    fn enter_finally(&mut self) -> Box<PendingTry>;
     /// Leaves a `:try` region, with what `enter_finally` gave: whether the body must stop.
-    fn leave_try(&mut self, pending: Option<Box<dyn Any>>, resume: bool) -> bool;
+    fn leave_try(&mut self, pending: Option<Box<PendingTry>>, resume: bool) -> bool;
+    /// Goes on with the command loop behind the statement that just ran, up to the end of the body, and
+    /// ends it. `stack` has the conditionals that are open there, `kept` the numbers and the texts of the
+    /// lines from the outermost loop on, and `source` gives the lines that follow.
+    fn go_on_with_lines(
+        &mut self,
+        source: &dyn LineSource,
+        stack: ConditionalStack,
+        kept: &[(i32, &CStr)],
+    );
     /// The end of the body.
     fn end(&mut self);
 }

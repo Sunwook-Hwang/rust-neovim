@@ -286,7 +286,7 @@ pub(super) fn command_line_scan(p: &mut StartupParams) {
                         host::os_exit(0);
                     }
                     b'V' => {
-                        reovim_base::option_values::VERBOSE.set(i64::from(parse_number_arg(
+                        reovim_base::editor_globals::set_verbose(i64::from(parse_number_arg(
                             bytes,
                             &mut cursor,
                             10,
@@ -341,7 +341,7 @@ pub(super) fn command_line_scan(p: &mut StartupParams) {
                         b'l' => {
                             reovim_base::editor_globals::set_headless_mode(true);
                             reovim_base::editor_globals::set_silent_mode(true);
-                            reovim_base::option_values::VERBOSE.set(1);
+                            reovim_base::editor_globals::set_verbose(1);
                             p.no_swap_file = true;
                             p.use_vimrc.get_or_insert_with(|| c"NONE".to_owned());
                             default_shada();

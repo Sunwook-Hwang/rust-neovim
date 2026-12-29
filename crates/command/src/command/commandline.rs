@@ -20,13 +20,12 @@ use crate::ex_eval::{
     reovim_aborting, rewind_conditionals,
 };
 use crate::value::execution_stack;
-use crate::value::expr_types::Function;
+use crate::value::expr_types::{Function, PendingTry};
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 use reovim_base::line_source::{BodyKind, LineSource, RunningBody, SourceKind, SourceLine};
-use std::rc::Rc;
 fn commandline_error_text(kind: i32) -> &'static CStr {
     match kind {
         0 => c"E169: Command too recursive",
@@ -104,25 +103,44 @@ fn find_next_breakpoint(body: &RunningBody, line: i32) {
     body.state.set_breakpoint(next);
 }
 
+/// A loop that starts behind a command that ran already, in a function that was compiled so far.
+struct Begun {
+    collecting: Option<Collecting>,
+    initial_try: i32,
+    inc_nesting: bool,
+    stack: ConditionalStack,
+    /// The lines from the outermost open loop on.
+    lines: Vec<StoredLine>,
+}
+
+/// Whether an interrupt, an error or an exception is on its way out.
+fn stops_commands() -> bool {
+    reovim_base::editor_globals::got_int()
+        || (reovim_base::editor_globals::did_emsg() != 0
+            && reovim_base::editor_globals::force_abort())
+        || reovim_base::editor_globals::did_throw()
+}
+
 /// Runs the commands of `cmdline`, or of `source` when there is none, and those that `source` adds.
 ///
 pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags: i32) -> i32 {
+    run(cmdline, source, flags, None)
+}
+
+fn run(
+    cmdline: Option<&CStr>,
+    source: Option<&dyn LineSource>,
+    flags: i32,
+    begun: Option<Begun>,
+) -> i32 {
     let _script = reovim_base::own_work::Script::runs();
     let mut copy = WorkingLine::default();
     let mut used_getter = false;
     let mut output_before = false;
     let mut count = 0;
     let mut result = 1;
-    let mut stack = ConditionalStack::default();
     // A command borrows it only while it runs; between commands its lines are plainly this loop's.
     let mut in_loop = LoopSource::new(source);
-    let mut current_line: usize = 0;
-    let collecting = Collecting::start();
-    if reovim_do_cmdline_start() == 0 {
-        crate::message::emsg_cstr(commandline_error_text(0));
-        reovim_do_errthrow(None, None);
-        return 0;
-    }
     /// What the end of the loop undoes, also when a command unwinds.
     struct LoopState {
         collecting: Option<Collecting>,
@@ -162,38 +180,63 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             reovim_do_cmdline_end();
         }
     }
+    let kind = source.map_or(SourceKind::Other, LineSource::kind);
+    let body = source.and_then(LineSource::body);
+    let body = body.as_ref();
+    let is_script = kind == SourceKind::Script;
+    let is_function = kind == SourceKind::Function;
+    let goes_on = begun.is_some();
+    let begun = match begun {
+        Some(begun) => begun,
+        None => {
+            let collecting = Collecting::start();
+            if reovim_do_cmdline_start() == 0 {
+                crate::message::emsg_cstr(commandline_error_text(0));
+                reovim_do_errthrow(None, None);
+                return 0;
+            }
+            Begun {
+                collecting: Some(collecting),
+                initial_try: 0,
+                inc_nesting: false,
+                stack: ConditionalStack::default(),
+                lines: Vec::new(),
+            }
+        }
+    };
+    let mut stack = begun.stack;
+    let mut initial_try = begun.initial_try;
+    let mut current_line = begun.lines.len();
+    *in_loop.lines.get_mut() = begun.lines;
     let mut state = LoopState {
-        collecting: Some(collecting),
+        collecting: begun.collecting,
         debug: None,
-        inc_nesting: false,
+        inc_nesting: begun.inc_nesting,
         did_inc: false,
         did_block: false,
         armed: true,
     };
-    let kind = source.map_or(SourceKind::Other, LineSource::kind);
-    let body = source.and_then(LineSource::body);
-    let body = body.as_ref();
     let aborts = body.is_some_and(RunningBody::aborts);
-    let is_script = kind == SourceKind::Script;
-    let is_function = kind == SourceKind::Function;
-    if is_function
-        && body.is_some_and(|body| {
-            body.state.level.get() == reovim_base::editor_globals::ex_nesting_level()
-        })
-    {
-        reovim_base::editor_globals::add_ex_nesting_level(1);
-        state.inc_nesting = true;
-    }
-    if commandline_native::depth() == 0 {
-        reovim_base::editor_globals::set_force_abort(false);
-        reovim_base::editor_globals::set_suppress_errthrow(false);
+    if !goes_on {
+        if is_function
+            && body.is_some_and(|body| {
+                body.state.level.get() == reovim_base::editor_globals::ex_nesting_level()
+            })
+        {
+            reovim_base::editor_globals::add_ex_nesting_level(1);
+            state.inc_nesting = true;
+        }
+        if commandline_native::depth() == 0 {
+            reovim_base::editor_globals::set_force_abort(false);
+            reovim_base::editor_globals::set_suppress_errthrow(false);
+        }
+        initial_try = reovim_base::editor_globals::trylevel();
+        reovim_base::editor_globals::set_did_throw(false);
+        reovim_base::editor_globals::set_did_emsg(0);
     }
     if flags & 0x10 != 0 {
         state.debug = Some(reovim_save_debug());
     }
-    let initial_try = reovim_base::editor_globals::trylevel();
-    reovim_base::editor_globals::set_did_throw(false);
-    reovim_base::editor_globals::set_did_emsg(0);
     let from_ex_prompt = kind == SourceKind::ExPrompt;
     if flags & 8 == 0 && !from_ex_prompt {
         reovim_base::editor_globals::set_key_typed(false);
@@ -201,7 +244,9 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
     if let Some(line) = cmdline {
         copy.hold(line);
     }
-    loop {
+    // The command that ran already can have ended the function.
+    let stopped = goes_on && stops_commands() && stack.try_level == 0;
+    while !stopped {
         if copy.next.is_none()
             && !reovim_base::editor_globals::force_abort()
             && stack.is_empty()
@@ -407,11 +452,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             reovim_base::editor_globals::set_force_abort(false);
         }
         reovim_do_intthrow(&mut stack);
-        if ((reovim_base::editor_globals::got_int()
-            || (reovim_base::editor_globals::did_emsg() != 0
-                && reovim_base::editor_globals::force_abort())
-            || reovim_base::editor_globals::did_throw())
-            && stack.try_level == 0)
+        if (stops_commands() && stack.try_level == 0)
             || (reovim_base::editor_globals::did_emsg() != 0
                 && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
                 && used_getter
@@ -523,14 +564,6 @@ pub(crate) struct CompiledBody {
     statement: Option<super::execution::CommandFrame>,
 }
 
-/// Error, interrupt and exception state set aside while a `:finally` clause runs.
-pub(crate) struct PendingTry {
-    errors: i32,
-    interrupted: bool,
-    thrown: bool,
-    exception: Option<Rc<crate::ex_eval::lifecycle::Exception>>,
-}
-
 impl CompiledBody {
     /// Prologue. `None` when the call is too deep (E169 reported, nothing to run).
     ///
@@ -629,7 +662,7 @@ impl crate::value::expr_types::BodyShell for CompiledBody {
     }
 
     /// Entering `:finally`: set the pending state aside so the clause runs clean.
-    fn enter_finally(&mut self) -> Box<dyn core::any::Any> {
+    fn enter_finally(&mut self) -> Box<PendingTry> {
         let thrown = reovim_base::editor_globals::did_throw();
         reovim_base::editor_globals::set_did_throw(false);
         Box::new(PendingTry {
@@ -647,13 +680,13 @@ impl crate::value::expr_types::BodyShell for CompiledBody {
     /// body must stop.
     ///
     /// Main thread, between `begin` and `end`, once per `enter_try`.
-    fn leave_try(&mut self, pending: Option<Box<dyn core::any::Any>>, resume: bool) -> bool {
+    fn leave_try(&mut self, pending: Option<Box<PendingTry>>, resume: bool) -> bool {
         self.stack.try_level -= 1;
         reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
         if self.stack.try_level == 0 && self.silent != 0 {
             reovim_base::editor_globals::set_emsg_silent(self.silent);
         }
-        if let Some(pending) = pending.and_then(|pending| pending.downcast::<PendingTry>().ok()) {
+        if let Some(pending) = pending {
             let own = reovim_base::editor_globals::did_emsg() != 0
                 || reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::did_throw();
@@ -672,6 +705,36 @@ impl crate::value::expr_types::BodyShell for CompiledBody {
             || (reovim_base::editor_globals::did_emsg() != 0
                 && reovim_base::editor_globals::force_abort())
             || reovim_base::editor_globals::did_throw()
+    }
+
+    fn go_on_with_lines(
+        &mut self,
+        source: &dyn LineSource,
+        mut stack: ConditionalStack,
+        kept: &[(i32, &CStr)],
+    ) {
+        let mut levels = stack.levels_mut().iter_mut();
+        if let Some(outermost) = levels.find(|level| level.is(flag::TRY))
+            && self.silent != 0
+        {
+            outermost.flags |= flag::SILENT;
+            outermost.silent = Some(self.silent);
+        }
+        if reovim_base::editor_globals::did_throw() {
+            reovim_do_throw(&mut stack);
+        }
+        let begun = Begun {
+            collecting: self.collecting.take(),
+            initial_try: self.initial_try,
+            inc_nesting: self.entered_nesting,
+            stack,
+            lines: kept
+                .iter()
+                .map(|&(number, text)| StoredLine::new(text, number))
+                .collect(),
+        };
+        // As for a function that is not compiled: DOCMD_NOWAIT, DOCMD_VERBOSE and DOCMD_REPEAT.
+        run(None, Some(source), 7, Some(begun));
     }
 
     /// Epilogue, as at the end of `do_cmdline` for a function body.

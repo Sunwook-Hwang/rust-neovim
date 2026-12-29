@@ -216,9 +216,9 @@ impl<'a> CompileEnv<'a> {
         })
     }
 
-    /// How many slots the locals have.
-    pub(super) const fn slots(&self) -> usize {
-        self.locals.len()
+    /// The names of the locals, in the order of their slots.
+    pub(super) fn slot_names(&self) -> Vec<Box<[u8]>> {
+        self.locals.iter().map(|&name| name.into()).collect()
     }
 
     /// `false` when a local shares a called builtin's name: a Funcref held there

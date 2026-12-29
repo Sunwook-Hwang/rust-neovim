@@ -6,10 +6,12 @@
 //! targets. Eliminates per-line `get_func_line` `strlen`+`xmalloc`+`memcpy`+`xfree`,
 //! `do_cmdline` setup, Ex command-table lookup, dead-branch scanning, and
 //! blank/comment lines. Unsupported Ex commands or debug/profile/verbose>=12
-//! fall back transparently to `do_cmdline`.
+//! fall back transparently to `do_cmdline`: at the call, or behind the line that turned
+//! them on ([`resume`]).
 
 use super::*;
 use crate::value::execution_stack;
+use crate::value::expr_types::PendingTry;
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalMut;
 use std::cell::RefCell;
@@ -17,6 +19,8 @@ use std::rc::Rc;
 
 #[path = "userfunc_expr.rs"]
 mod expr;
+#[path = "userfunc_resume.rs"]
+mod resume;
 
 enum Stmt {
     Let {
@@ -59,6 +63,20 @@ enum Stmt {
     EndTry,
 }
 
+impl Stmt {
+    /// The line of a statement that evaluates something, and so can run other commands.
+    fn line(&self) -> Option<i32> {
+        match self {
+            Self::Let { line_no, .. }
+            | Self::LetLocal { line_no, .. }
+            | Self::Call { line_no, .. }
+            | Self::Return { line_no, .. }
+            | Self::IfFalse { line_no, .. } => Some(*line_no),
+            _ => None,
+        }
+    }
+}
+
 struct IfFrame {
     cond_idx: usize,
     conds: Vec<usize>,
@@ -80,8 +98,9 @@ struct TryFrame {
 
 struct Compiled {
     stmts: Box<[Stmt]>,
-    /// How many locals live in slots (`expr` subset). `None` when they are in the `l:` dict.
-    slots: Option<usize>,
+    /// The names of the locals that live in slots (`expr` subset). `None` when they are in the `l:`
+    /// dict.
+    slots: Option<Box<[Box<[u8]>]>>,
     /// The deepest `eval7` nesting in the parsed expressions; 0 for source text, which
     /// `eval7` counts itself.
     max_depth: i32,
@@ -197,6 +216,27 @@ fn compile_expr<'a>(
     }
 }
 
+/// The command of a line, without the blanks and colons before it.
+fn command_of(line: &[u8]) -> &[u8] {
+    let before = line.iter().take_while(|b| matches!(b, b' ' | b'\t' | b':'));
+    &line[before.count()..]
+}
+
+/// The kind of block (`i`f, `w`hile, `t`ry) that the command `name` opens, divides or ends; 0 for
+/// another command.
+fn block_of(name: &[u8]) -> u8 {
+    match name {
+        b"if" | b"elseif" | b"elsei" | b"else" | b"el" | b"endif" | b"endi" | b"en" => b'i',
+        b"while" | b"whi" | b"wh" | b"endwhile" | b"endw" => b'w',
+        b"try" | b"finally" | b"fina" | b"endtry" | b"endt" => b't',
+        _ => 0,
+    }
+}
+
+fn opens_block(name: &[u8]) -> bool {
+    matches!(name, b"if" | b"while" | b"whi" | b"wh" | b"try")
+}
+
 #[inline(never)]
 fn compile_lines<'a>(
     lines: &[&'a [u8]],
@@ -212,15 +252,7 @@ fn compile_lines<'a>(
 
     for (idx, &raw) in lines.iter().enumerate() {
         let line_no = (idx as i32) + 1;
-        let mut s = raw;
-        while let Some(&b) = s.first() {
-            if matches!(b, b' ' | b'\t' | b':') {
-                s = &s[1..];
-            } else {
-                break;
-            }
-        }
-        s = trim_ascii_start(s);
+        let s = command_of(raw);
         if s.is_empty() || s[0] == b'"' {
             continue;
         }
@@ -237,14 +269,9 @@ fn compile_lines<'a>(
         }
         let rest = trim_ascii_start(after_kw);
 
-        let block = match kw {
-            b"if" | b"elseif" | b"elsei" | b"else" | b"el" | b"endif" | b"endi" | b"en" => b'i',
-            b"while" | b"whi" | b"wh" | b"endwhile" | b"endw" => b'w',
-            b"try" | b"finally" | b"fina" | b"endtry" | b"endt" => b't',
-            _ => 0,
-        };
+        let block = block_of(kw);
         if block != 0 {
-            if matches!(kw, b"if" | b"while" | b"whi" | b"wh" | b"try") {
+            if opens_block(kw) {
                 blocks.push(block);
                 if blocks.len() >= 50 {
                     // "nesting too deep" is for the command loop to report.
@@ -536,14 +563,14 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
         .then(|| compile_lines(&slices, Some(&mut env)))
         .flatten()
     {
-        Some(stmts) if env.consistent() => Some((stmts, Some((env.max_depth, env.slots())))),
+        Some(stmts) if env.consistent() => Some((stmts, Some((env.max_depth, env.slot_names())))),
         _ => compile_lines(&slices, None).map(|stmts| (stmts, None)),
     };
     let compiled = compiled.map(|(stmts, parsed)| {
         Rc::new(Compiled {
             stmts: stmts.into_boxed_slice(),
-            slots: parsed.map(|(_, slots)| slots),
-            max_depth: parsed.map_or(0, |(depth, _)| depth),
+            max_depth: parsed.as_ref().map_or(0, |(depth, _)| *depth),
+            slots: parsed.map(|(_, slots)| slots.into()),
         })
     });
     COMPILED.with(|c| {
@@ -580,15 +607,21 @@ fn forget_result(result: Option<Value>) {
     }
 }
 
+/// An open `:try` region.
+struct OpenTry {
+    finally_pc: usize,
+    end_line: i32,
+    /// Set once its `:finally` is entered.
+    pending: Option<Box<PendingTry>>,
+    /// What the `:return` gives that waits until its `:finally` is done.
+    returned: Option<Value>,
+}
+
 /// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
 #[inline(never)]
 pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
-    if reovim_base::editor_globals::do_profiling() == 1
-        || super::host_verbose() >= 12
-        || reovim_base::editor_globals::debug_tick() != 0
+    if reovim_base::editor_globals::lines_watched()
         || fc.state.breakpoint.get() != 0
-        // `:debug` or a debugger step: each line is stopped at.
-        || reovim_base::editor_globals::debug_break_level() >= 0
         // The caller was interrupted: every line is read and skipped.
         || reovim_base::editor_globals::got_int()
     {
@@ -619,15 +652,6 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
         return true;
     }
     let mut ctx = expr::EvalCtx::new(&fc.slots, args);
-    /// An open `:try` region.
-    struct OpenTry {
-        finally_pc: usize,
-        end_line: i32,
-        /// Set once its `:finally` is entered.
-        pending: Option<Box<dyn core::any::Any>>,
-        /// What the `:return` gives that waits until its `:finally` is done.
-        returned: Option<Value>,
-    }
     let mut tries: Vec<OpenTry> = Vec::new();
     // A `:return` is on its way out, with no `:finally` before it that was not run.
     let mut returning = false;
@@ -668,6 +692,9 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
         };
     }
     while pc < stmts.len() {
+        let at = pc;
+        // Whether the condition of this line could not be told, and whether it is true.
+        let (mut err, mut truthy) = (false, false);
         let stop = match &stmts[pc] {
             Stmt::Let {
                 line_no,
@@ -753,7 +780,6 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                 jump_err,
             } => {
                 set_source_line(*line_no);
-                let (mut err, mut truthy) = (false, false);
                 let stop = body.run(cmd, || match cond {
                     expr::Expr::Raw(src) => {
                         let text = CStr::from_bytes_until_nul(src).unwrap_or(c"");
@@ -830,6 +856,19 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                 }
             }
         };
+        if reovim_base::editor_globals::lines_watched()
+            && let Some(line) = stmts[at].line()
+        {
+            let names = compiled.slots.as_deref().unwrap_or_default();
+            let behind = resume::Behind {
+                line: line as usize,
+                condition: (!err).then_some(truthy),
+                returning,
+                tries,
+            };
+            resume::go_on_with_lines(fc, names, &mut *body, behind);
+            return true;
+        }
         // get_func_line: no more lines are read, those of an open `:finally` included, after a
         // `:return` in a command that this line ran, such as with `execute()`, or at the first error
         // of an `abort` function that was not turned into an exception.
@@ -844,7 +883,7 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
             unwind!();
         }
     }
-    for slot in &fc.slots[..compiled.slots.unwrap_or(0)] {
+    for slot in &fc.slots[..compiled.slots.as_ref().map_or(0, |names| names.len())] {
         TypvalMut::from_mut(&mut slot.take()).clear();
     }
     body.end();
@@ -854,7 +893,8 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
 #[cfg(test)]
 mod userfunc_vm_safe_tests {
     use super::{
-        Exarg, has_bare_bars, has_unquoted_bar_or_heredoc, nul_box, trim_ascii, trim_ascii_start,
+        Exarg, command_of, has_bare_bars, has_unquoted_bar_or_heredoc, nul_box, trim_ascii,
+        trim_ascii_start,
     };
 
     #[test]
@@ -873,6 +913,7 @@ mod userfunc_vm_safe_tests {
         assert_eq!(trim_ascii(b" \t "), b"");
         assert_eq!(trim_ascii_start(b" \t foo \t "), b"foo \t ");
         assert_eq!(&*nul_box(b"abc"), b"abc\0");
+        assert_eq!(command_of(b" \t: : echo 1"), b"echo 1");
         assert!(!has_unquoted_bar_or_heredoc(b"let x = a || b"));
         assert!(has_unquoted_bar_or_heredoc(b"let x = 1 | return x"));
         assert!(!has_unquoted_bar_or_heredoc(b"let s = 'a | b'"));
