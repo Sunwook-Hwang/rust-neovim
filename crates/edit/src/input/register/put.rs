@@ -824,10 +824,11 @@ fn put_charwise_single(
                 with_cursor_mut(view.window, |c| c.col += total as i32 - 1);
             }
             changed_bytes(view, number, col);
-            // The change can have told a script.
+            // Both tell listeners, which are scripts.
+            view = view.again();
+            splice_columns(view.buffer, number - 1, col, 0, total as i32);
             view = view.again();
             win = view.window;
-            splice_columns(view.buffer, number - 1, col, 0, total as i32);
             if reovim_base::editor_globals::visual_active() {
                 number += 1;
             }
