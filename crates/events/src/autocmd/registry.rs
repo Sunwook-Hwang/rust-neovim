@@ -63,6 +63,8 @@ pub(super) struct Pattern {
     pub(super) kind: PatternKind,
     /// The compiled form. `None` for `<buffer=N>`, and for a fast one until it is needed.
     pub(super) regex: RefCell<Option<SharedRegex>>,
+    /// `'regexpengine'` when it was defined: the engine of a program that is made later.
+    pub(super) engine: i64,
     /// `<event> Autocommands for "<pattern>"`, made at the first match: what the execution stack
     /// shows while a command of it runs.
     pub(super) name: OnceCell<Rc<CStr>>,
@@ -410,6 +412,7 @@ mod tests {
                 scope: PatternScope::FILE_NAMES,
                 kind: PatternKind::Fast(FastPatternKind::Literal),
                 regex: RefCell::new(None),
+                engine: 0,
                 name: OnceCell::new(),
             })),
             id,

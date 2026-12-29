@@ -15,6 +15,7 @@ use reovim_base::buffer_store::BufferNumber;
 use reovim_base::globals_retired::{
     RegexCompileKey, regex_compile_options_key, regex_program_embeds_state,
 };
+use reovim_base::live_state::regexpengine;
 use reovim_base::typed_refs::win;
 use std::cell::{OnceCell, RefCell};
 use std::ffi::CString;
@@ -60,6 +61,17 @@ fn next_intern_tick() -> u64 {
 /// The compiled form of a file pattern, shared with earlier autocmds that have the same one, and
 /// whether it is for whole paths.
 #[inline(never)]
+/// The program of the fast pattern `text`, that was defined while `'regexpengine'` was `engine`.
+pub(super) fn compile_late(text: &[u8], engine: i64) -> Option<SharedRegex> {
+    if engine == regexpengine() {
+        return intern_or_compile_regex(text).map(|(regex, _)| regex);
+    }
+    let (translated, _) = super::retired::file_pat_to_reg_pat(text)?;
+    let with_engine = [format!("\\%#={engine}").as_bytes(), translated.to_bytes()].concat();
+    REGEX_COMPILES.fetch_add(1, Ordering::Relaxed);
+    SharedRegex::compile(&CString::new(with_engine).ok()?, 1)
+}
+
 pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(SharedRegex, bool)> {
     let compile_opts = regex_compile_options_key();
     if let Some(hit) = INTERNED_REGEX.with_borrow_mut(|cache| {
@@ -279,6 +291,7 @@ fn new_pattern(event: i32, text: &[u8], buffer: Option<i32>, group: i32) -> Opti
         scope,
         kind,
         regex: RefCell::new(regex),
+        engine: regexpengine(),
         name: OnceCell::new(),
     }))
 }

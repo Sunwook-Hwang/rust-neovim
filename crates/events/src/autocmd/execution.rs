@@ -218,10 +218,9 @@ fn match_program(
 ) -> bool {
     let held = pat.regex.borrow().clone();
     let program = match pat.kind {
-        PatternKind::Fast(_) => held.or_else(|| {
-            super::registration::intern_or_compile_regex(pat.text.as_bytes())
-                .map(|(regex, _)| regex)
-        }),
+        PatternKind::Fast(_) => {
+            held.or_else(|| super::registration::compile_late(pat.text.as_bytes(), pat.engine))
+        }
         PatternKind::Tail | PatternKind::WholePath => held,
     };
     let Some(mut regex) = program else {
