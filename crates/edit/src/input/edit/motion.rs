@@ -245,9 +245,10 @@ pub(crate) fn move_down(window: &mut LiveWindowMut<'_>, count: i32, skip_conceal
 }
 
 /// Puts the cursor on `line`, in the column it wants to be in.
-fn go_to_line(line: i32, update_topline: bool) {
-    set_cursor_line(line);
-    let win = current();
+fn go_to_line(win: LiveWindow<'_>, line: i32, update_topline: bool) {
+    // A fold or a concealed line on the way can have run a script.
+    let win = win.or_current();
+    with_cursor_mut(win, |pos| pos.line = line);
     super::lifecycle::advance(win, win.curswant());
     if update_topline {
         crate::cursor::viewport::scroll::update_topline(win);
@@ -256,25 +257,26 @@ fn go_to_line(line: i32, update_topline: bool) {
 
 /// Moves the cursor `count` lines up. False when it is on the first line already.
 pub fn reovim_cursor_up(count: i32, update_topline: bool) -> bool {
-    let line = cursor().line;
+    let win = current();
+    let line = win.cursor().line;
     if count > 0 && line <= 1 {
         return false;
     }
-    go_to_line(line_above(current(), line, count, false), update_topline);
+    go_to_line(win, line_above(win, line, count, false), update_topline);
     true
 }
 
 /// Moves the cursor `count` lines down. False when it is on the last line already.
 pub fn reovim_cursor_down(count: i32, update_topline: bool) -> bool {
     let win = current();
-    let line = cursor().line;
+    let line = win.cursor().line;
     if count > 0 {
         let last = closed_fold(win, line).map_or(line, |(_, last)| last);
         if last >= win.buffer().expect("live w_buffer").line_count() {
             return false;
         }
     }
-    go_to_line(line_below(win, line, count, false), update_topline);
+    go_to_line(win, line_below(win, line, count, false), update_topline);
     true
 }
 

@@ -440,16 +440,17 @@ fn buf_meta_total(buf: LiveBuffer<'_>, kind: i32) -> u32 {
     buf.extmark_meta()[kind as usize]
 }
 
-fn number_width_live(live_win: &mut LiveWindowMut<'_>) -> i32 {
-    let wref = live_win.as_ref();
-    let line = if wref.read(win::RELATIVENUMBER) != 0 && wref.read(win::NUMBER) == 0 {
-        wref.view_height()
+/// Computes the number-column width for `window`.
+pub(crate) fn number_width(window: LiveWindow<'_>) -> i32 {
+    let line = if window.read(win::RELATIVENUMBER) != 0 && window.read(win::NUMBER) == 0 {
+        window.view_height()
     } else {
-        wref.buffer().map_or(0, LiveBuffer::line_count)
+        window.buffer().map_or(0, LiveBuffer::line_count)
     };
-    if line == wref.read(win::NRWIDTH_LINES) {
-        return wref.read(win::NRWIDTH_WIDTH);
+    if line == window.read(win::NRWIDTH_LINES) {
+        return window.read(win::NRWIDTH_WIDTH);
     }
+    let mut live_win = window.to_mut();
     live_win.write(win::NRWIDTH_LINES, line);
     if live_win.first_byte(win::STATUSCOLUMN) != 0 {
         live_win.write(win::STATUSCOL_LINE_COUNT, 0);
@@ -469,11 +470,6 @@ fn number_width_live(live_win: &mut LiveWindowMut<'_>) -> i32 {
     }
     live_win.write(win::NRWIDTH_WIDTH, width);
     width
-}
-
-/// Computes the number-column width for `window`.
-pub(crate) fn number_width(window: LiveWindow<'_>) -> i32 {
-    number_width_live(&mut window.to_mut())
 }
 
 fn trim_trailing_zero_sign_width(mut maximum: i32, counts: &[i32; 9]) -> i32 {
@@ -1419,7 +1415,7 @@ pub fn reovim_update_screen() -> i32 {
                 || curwin.read(win::RELATIVENUMBER) != 0
                 || curwin.as_ref().first_byte(win::STATUSCOLUMN) != 0
             {
-                number_width_live(&mut curwin)
+                number_width(curwin.as_ref())
             } else {
                 0
             };
@@ -1961,7 +1957,7 @@ pub(crate) fn reovim_win_update_modified_range(
         || win.read(win::RELATIVENUMBER) != 0
         || win.as_ref().first_byte(win::STATUSCOLUMN) != 0
     {
-        number_width_live(win)
+        number_width(win.as_ref())
     } else {
         0
     };

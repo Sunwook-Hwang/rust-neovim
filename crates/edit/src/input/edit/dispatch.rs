@@ -157,7 +157,7 @@ fn normal(s: &mut InsertState) {
             s.character
         }) && s.character != 29)
     {
-        super::text::reovim_insert_special(s.character, false, false);
+        super::text::insert_special(s.view(), s.character, false, false);
         super::with_edit_state(|st| st.revins.record_char());
     }
     crate::input::edit::lifecycle::auto_format(false, true);

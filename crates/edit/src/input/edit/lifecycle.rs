@@ -19,7 +19,7 @@ pub(crate) use crate::cursor::viewport::scroll::advance;
 /// The character under the cursor, 0 at the end of the line.
 #[inline]
 pub(crate) fn cursor_character() -> i32 {
-    character_at(&cursor())
+    crate::cursor::reovim_gchar_cursor()
 }
 pub(crate) use crate::storage::memline::reovim_ml_position_char as character_at;
 #[inline]

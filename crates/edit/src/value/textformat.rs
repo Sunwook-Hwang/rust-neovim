@@ -927,8 +927,11 @@ export!(safe reovim_check_auto_format,check_auto_format,(end_insert:bool) -> ())
 ///      if invalid value, use 0.
 ///      Set default to window width (maximum 79) for "gq" operator.
 fn comp_textwidth(ff: bool) -> i32 {
-    let b = curbuf_live();
-    let w = curwin_live();
+    text_width(reovim_base::live_state::CurrentView::get(), ff)
+}
+/// [`comp_textwidth`] for the current window and buffer in `view`.
+pub(crate) fn text_width(view: reovim_base::live_state::CurrentView<'_>, ff: bool) -> i32 {
+    let (w, b) = (view.window, view.buffer);
     let mut textwidth = b.read(reovim_state::typed_refs::buf::TEXTWIDTH) as i32;
     let wm = b.read(reovim_state::typed_refs::buf::WRAPMARGIN);
     if textwidth == 0 && wm != 0 {

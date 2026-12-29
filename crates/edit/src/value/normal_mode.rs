@@ -1942,6 +1942,47 @@ const K_CMDWIN: usize = 15;
 // owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
 use crate::input::edit::motion::{oneleft, oneright};
 
+/// Goes to the end of the previous line when 'whichwrap' lets a motion to the left that has `n` steps
+/// left do so. False, with a beep when nothing moved, when it does not.
+#[cold]
+#[inline(never)]
+fn wrap_left(cap: &mut Command, n: i32) -> bool {
+    let keys = keys_table();
+    // <BS> and <Del> wrap to previous line if 'whichwrap' has 'b'.
+    //                 'h' wraps to previous line if 'whichwrap' has 'h'.
+    //         CURS_LEFT wraps to previous line if 'whichwrap' has '<'.
+    let c = cap.character;
+    if (((c == keys[K_BS] || c == CTRL_H) && retired::callbacks::whichwrap_has(i32::from(b'b')))
+        || (c == i32::from(b'h') && retired::callbacks::whichwrap_has(i32::from(b'h')))
+        || (c == keys[K_LEFT] && retired::callbacks::whichwrap_has(i32::from(b'<'))))
+        && cursor().line > 1
+    {
+        let line = update_cursor(|cur| {
+            cur.line -= 1;
+            cur.line
+        });
+        retired::callbacks::col_advance(MAXCOL);
+        set_curswant_later(true);
+
+        // When the NL before the first char has to be deleted we
+        // put the cursor on the NUL after the previous line.
+        // This is a very special case, be careful!
+        // Don't adjust op_end now, otherwise it won't work.
+        let op = op_type(cap);
+        if (op == OP_DELETE || op == OP_CHANGE) && !retired::callbacks::line_empty(line) {
+            if let Some(len) = cursor_char_len() {
+                update_cursor(|cur| cur.col += len);
+            }
+            cap.result |= CA_NO_ADJ_OP_END;
+        }
+        return true;
+    } else if op_type(cap) == OP_NOP && n == cap.count_one {
+        // Only beep and flush if not moved at all.
+        retired::beep_flush();
+    }
+    false
+}
+
 /// Cursor left commands.
 ///
 /// @return  true when operator end should not be adjusted.
@@ -1958,43 +1999,8 @@ pub fn reovim_nv_left(cap: &mut Command) {
     set_motion(cap, MT_CHAR_WISE);
     set_inclusive(cap, false);
     let mut n = cap.count_one;
-    let keys = keys_table();
     while n > 0 {
-        if !oneleft(cap.view()) {
-            // <BS> and <Del> wrap to previous line if 'whichwrap' has 'b'.
-            //                 'h' wraps to previous line if 'whichwrap' has 'h'.
-            //         CURS_LEFT wraps to previous line if 'whichwrap' has '<'.
-            let c = cap.character;
-            if (((c == keys[K_BS] || c == CTRL_H)
-                && retired::callbacks::whichwrap_has(i32::from(b'b')))
-                || (c == i32::from(b'h') && retired::callbacks::whichwrap_has(i32::from(b'h')))
-                || (c == keys[K_LEFT] && retired::callbacks::whichwrap_has(i32::from(b'<'))))
-                && cursor().line > 1
-            {
-                let line = update_cursor(|cur| {
-                    cur.line -= 1;
-                    cur.line
-                });
-                retired::callbacks::col_advance(MAXCOL);
-                set_curswant_later(true);
-
-                // When the NL before the first char has to be deleted we
-                // put the cursor on the NUL after the previous line.
-                // This is a very special case, be careful!
-                // Don't adjust op_end now, otherwise it won't work.
-                let op = op_type(cap);
-                if (op == OP_DELETE || op == OP_CHANGE) && !retired::callbacks::line_empty(line) {
-                    if let Some(len) = cursor_char_len() {
-                        update_cursor(|cur| cur.col += len);
-                    }
-                    cap.result |= CA_NO_ADJ_OP_END;
-                }
-                n -= 1;
-                continue;
-            } else if op_type(cap) == OP_NOP && n == cap.count_one {
-                // Only beep and flush if not moved at all.
-                retired::beep_flush();
-            }
+        if !oneleft(cap.view()) && !wrap_left(cap, n) {
             break;
         }
         n -= 1;
@@ -2004,6 +2010,61 @@ pub fn reovim_nv_left(cap: &mut Command) {
     }
 }
 use reovim_nv_left as nv_left;
+
+/// Goes to the start of the next line when 'whichwrap' lets a motion to the right that has `n` steps
+/// left do so. False, with a beep when nothing moved, when it does not.
+#[cold]
+#[inline(never)]
+fn wrap_right(cap: &mut Command, n: i32) -> bool {
+    let keys = keys_table();
+    //    <Space> wraps to next line if 'whichwrap' has 's'.
+    //        'l' wraps to next line if 'whichwrap' has 'l'.
+    // CURS_RIGHT wraps to next line if 'whichwrap' has '>'.
+    let c = cap.character;
+    let cur_line = cursor().line;
+    if ((c == i32::from(b' ') && retired::callbacks::whichwrap_has(i32::from(b's')))
+        || (c == i32::from(b'l') && retired::callbacks::whichwrap_has(i32::from(b'l')))
+        || (c == keys[K_RIGHT] && retired::callbacks::whichwrap_has(i32::from(b'>'))))
+        && cur_line < line_count()
+    {
+        // When deleting we also count the NL as a character.
+        // Set cap->oap->inclusive when last char in the line is
+        // included, move to next line after that
+        let (op, inclusive) = with_operator(cap, |o| (o.operation, o.inclusive));
+        if op != OP_NOP && !inclusive && !retired::callbacks::line_empty(cur_line) {
+            set_inclusive(cap, true);
+        } else {
+            update_cursor(|cur| {
+                cur.line += 1;
+                cur.col = 0;
+                cur.extra = 0;
+            });
+            set_curswant_later(true);
+            set_inclusive(cap, false);
+        }
+        return true;
+    }
+    if op_type(cap) == OP_NOP {
+        // Only beep and flush if not moved at all.
+        if n == cap.count_one {
+            retired::beep_flush();
+        }
+    } else if !retired::callbacks::line_empty(cur_line) {
+        set_inclusive(cap, true);
+    }
+    false
+}
+
+/// One character to the right in Visual mode, where the cursor can go behind the last one.
+#[inline(never)]
+fn right_past_line(cap: &mut Command) {
+    set_curswant_later(true);
+    if retired::callbacks::virtual_is_active() {
+        oneright(cap.view());
+    } else if let Some(len) = cursor_char_len() {
+        update_cursor(|cur| cur.col += len);
+    }
+}
 
 /// Cursor right commands.
 pub fn reovim_nv_right(cap: &mut Command) {
@@ -2028,55 +2089,15 @@ pub fn reovim_nv_right(cap: &mut Command) {
     }
 
     let mut n = cap.count_one;
-    let keys = keys_table();
     while n > 0 {
-        if (!past_line && !oneright(cap.view()))
-            || (past_line && crate::cursor::byte_at_cursor_in(cap.view()) == 0)
-        {
-            //    <Space> wraps to next line if 'whichwrap' has 's'.
-            //        'l' wraps to next line if 'whichwrap' has 'l'.
-            // CURS_RIGHT wraps to next line if 'whichwrap' has '>'.
-            let c = cap.character;
-            let cur_line = cursor().line;
-            if ((c == i32::from(b' ') && retired::callbacks::whichwrap_has(i32::from(b's')))
-                || (c == i32::from(b'l') && retired::callbacks::whichwrap_has(i32::from(b'l')))
-                || (c == keys[K_RIGHT] && retired::callbacks::whichwrap_has(i32::from(b'>'))))
-                && cur_line < line_count()
-            {
-                // When deleting we also count the NL as a character.
-                // Set cap->oap->inclusive when last char in the line is
-                // included, move to next line after that
-                let (op, inclusive) = with_operator(cap, |o| (o.operation, o.inclusive));
-                if op != OP_NOP && !inclusive && !retired::callbacks::line_empty(cur_line) {
-                    set_inclusive(cap, true);
-                } else {
-                    update_cursor(|cur| {
-                        cur.line += 1;
-                        cur.col = 0;
-                        cur.extra = 0;
-                    });
-                    set_curswant_later(true);
-                    set_inclusive(cap, false);
-                }
-                n -= 1;
-                continue;
+        if past_line {
+            if crate::cursor::byte_at_cursor_in(cap.view()) != 0 {
+                right_past_line(cap);
+            } else if !wrap_right(cap, n) {
+                break;
             }
-            if op_type(cap) == OP_NOP {
-                // Only beep and flush if not moved at all.
-                if n == cap.count_one {
-                    retired::beep_flush();
-                }
-            } else if !retired::callbacks::line_empty(cur_line) {
-                set_inclusive(cap, true);
-            }
+        } else if !oneright(cap.view()) && !wrap_right(cap, n) {
             break;
-        } else if past_line {
-            set_curswant_later(true);
-            if retired::callbacks::virtual_is_active() {
-                oneright(cap.view());
-            } else if let Some(len) = cursor_char_len() {
-                update_cursor(|cur| cur.col += len);
-            }
         }
         n -= 1;
     }

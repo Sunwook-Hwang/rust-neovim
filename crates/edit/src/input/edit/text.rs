@@ -10,7 +10,9 @@ use crate::value::expression::evaluator::vars::{
 use crate::value::window::host::{curbuf_live, curbuf_live_mut, curwin_live};
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::editor_globals;
-use reovim_base::live_state::{TextLock, UnmappedKeys, mode_state, replace_mode_state};
+use reovim_base::live_state::{
+    CurrentView, TextLock, UnmappedKeys, mode_state, replace_mode_state,
+};
 use reovim_base::typed_text::{
     comment_middle_and_end, is_escaped_when_typed, plain_columns, repeated_text, white,
 };
@@ -23,7 +25,6 @@ pub(crate) const CHARACTER_PRE_EVENT: i32 = 72;
 /// `offsetof(buf_T,b_chartab)`.
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
 pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
-pub(crate) use crate::value::textformat::retired::entry_comp_textwidth as text_width;
 pub(crate) use crate::value::textformat::retired::entry_fex_format as expression_format;
 pub(crate) use crate::value::textformat::retired::entry_internal_format as internal_format;
 #[inline]
@@ -72,6 +73,14 @@ fn shows_pending_key() -> bool {
 /// Inserts `character`, a special key as its name. With `allow_modifiers` the modifiers of the key
 /// are part of that name.
 pub fn reovim_insert_special(character: i32, allow_modifiers: bool, literal: bool) {
+    insert_special(CurrentView::get(), character, allow_modifiers, literal);
+}
+pub(super) fn insert_special(
+    view: CurrentView<'_>,
+    character: i32,
+    allow_modifiers: bool,
+    literal: bool,
+) {
     let modifiers = editor_globals::mod_mask();
     let named =
         character < 0 || (modifiers != 0 && (allow_modifiers || modifiers & COMMAND_MODIFIER != 0));
@@ -92,7 +101,8 @@ pub fn reovim_insert_special(character: i32, allow_modifiers: bool, literal: boo
         }
     }
     if arrow::reovim_stop_arrow() {
-        reovim_insertchar(character, if literal { LITERAL } else { 0 }, -1);
+        let flags = if literal { LITERAL } else { 0 };
+        insert_character(view.again(), character, flags, -1);
     }
 }
 
@@ -241,12 +251,12 @@ fn finish_comment(typed: i32) {
 
 /// Takes the characters that are typed ahead and need no special handling, at most up to column
 /// `width`, and inserts them together with `first`.
-fn insert_with_typeahead(first: u8, flags: i32, width: i32) {
+fn insert_with_typeahead(mut view: CurrentView<'_>, first: u8, flags: i32, width: i32) {
     let mut text = [0u8; TYPEAHEAD_LIMIT];
     text[0] = first;
     let mut length = 1;
     let mut column = if width > 0 {
-        ui::reovim_get_nolist_virtcol()
+        ui::nolist_virtcol(view.window)
     } else {
         0
     };
@@ -256,6 +266,8 @@ fn insert_with_typeahead(first: u8, flags: i32, width: i32) {
         if is_escaped_when_typed(character) {
             break;
         }
+        // A mapping can have run a script.
+        view = view.again();
         let previous = i32::from(text[length - 1]);
         if width != 0 {
             column += crate::value::expression::text::reovim_char2cells(previous);
@@ -263,7 +275,10 @@ fn insert_with_typeahead(first: u8, flags: i32, width: i32) {
                 break;
             }
         }
-        if !editor_globals::no_abbr() && !word(character) && word(previous) {
+        if !editor_globals::no_abbr()
+            && !word_in(view.buffer, character)
+            && word_in(view.buffer, previous)
+        {
             break;
         }
         text[length] = buffer::get_after_peek(polled) as u8;
@@ -285,8 +300,11 @@ fn insert_with_typeahead(first: u8, flags: i32, width: i32) {
 /// Inserts `character` before the cursor and breaks the line when it gets too long. With 0 the line
 /// is only formatted.
 pub fn reovim_insertchar(character: i32, flags: i32, second_indent: i32) {
+    insert_character(CurrentView::get(), character, flags, second_indent);
+}
+fn insert_character(view: CurrentView<'_>, character: i32, flags: i32, second_indent: i32) {
     let forced = flags & FORMAT_FORCED != 0;
-    let width = text_width(forced);
+    let width = crate::value::textformat::text_width(view, forced);
     if width > 0 && (forced || may_format(character, width)) {
         let next = if character != 0 {
             character
@@ -323,10 +341,10 @@ pub fn reovim_insertchar(character: i32, flags: i32, second_indent: i32) {
         && !editor_globals::char_avail_disabled()
         && buffer::reovim_vpeekc() != 0
         && !replace_mode()
-        && !super::controller::indent_on()
+        && !crate::value::cindent::cindent_on(view.again().buffer)
         && !reovim_base::option_values::REVINS.get()
     {
-        insert_with_typeahead(character as u8, flags, width);
+        insert_with_typeahead(view.again(), character as u8, flags, width);
         return;
     }
     insert_char(character);
