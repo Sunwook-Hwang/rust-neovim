@@ -78,18 +78,30 @@ fn composing(rex: &Rex<'_>, first: Option<StateRef<'_>>, current: i32, cluster: 
 fn ri(c: i32, flag: i16) -> bool {
     class_tab_has(c, flag)
 }
-fn character_class(rex: &Rex<'_>, state: i32, c: i32) -> bool {
+/// Whether the class `state` matches: `c` is the character of the step, `at` the one at the input,
+/// which is another one once a back-reference in the same step has gone on to a later line.
+fn character_class(rex: &Rex<'_>, state: i32, c: i32, at: i32) -> bool {
     let digit = (48..=57).contains(&c);
     match state {
         NFA_IDENT => is_ident(c),
         NFA_SIDENT => !digit && is_ident(c),
-        NFA_KWORD => rex.is_keyword(c),
-        NFA_SKWORD => !digit && rex.is_keyword(c),
+        NFA_KWORD => rex.is_keyword(at),
+        NFA_SKWORD => !digit && rex.is_keyword(at),
         NFA_FNAME => crate::regex_engine::reovim_regex_is_file(c),
         NFA_SFNAME => !digit && crate::regex_engine::reovim_regex_is_file(c),
-        NFA_PRINT => is_print(c),
-        NFA_SPRINT => !digit && is_print(c),
+        NFA_PRINT => is_print(at),
+        NFA_SPRINT => !digit && is_print(at),
         _ => atom_matches(state, c, rex.ic),
+    }
+}
+/// The character at the input with its length. It is `step`, that of the step, unless there is a
+/// back-reference that may have gone on to a later line.
+#[inline(always)]
+fn at_input(rex: &Rex<'_>, line: &[u8], step: (usize, i32)) -> (usize, i32) {
+    if rex.backref == 0 || !rex.multi {
+        step
+    } else {
+        utf8::decode_with_length_slice(text_at(line, rex.col))
     }
 }
 /// Whether an atom like `\d` matches `c`.
@@ -826,7 +838,8 @@ fn run(
                     *add = node.out;
                 }
                 NFA_IDENT..=NFA_NUPPER_IC => {
-                    if character_class(rex, c, current) {
+                    let (_, at) = at_input(rex, line, (char_len, current));
+                    if character_class(rex, c, current, at) {
                         *add = node.out;
                         *off = clen;
                     }
@@ -935,7 +948,8 @@ fn run(
                         c == current || (rex.ic && literal_fold(c) == literal_fold(current));
                     if found {
                         if !rex.icombine {
-                            clen = if current == 0 { 0 } else { char_len as i32 };
+                            let (len, at) = at_input(rex, line, (char_len, current));
+                            clen = if at == 0 { 0 } else { len as i32 };
                         }
                         *add = node.out;
                         *off = clen;
