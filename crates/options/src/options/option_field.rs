@@ -170,6 +170,7 @@ pub struct OptionOwners<'a> {
 
 impl<'a> OptionOwners<'a> {
     /// The current buffer and window.
+    #[inline]
     pub fn current() -> Self {
         Self {
             buffer: reovim_base::live_state::current_buffer(),

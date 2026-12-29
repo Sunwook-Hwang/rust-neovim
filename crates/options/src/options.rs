@@ -208,9 +208,13 @@ pub fn check_stl_option(format: &[u8]) -> Option<Cow<'static, CStr>> {
     }
 }
 
-/// Whether the callback runs for the local value of the current buffer or window.
+/// Whether the callback runs for the local value of its buffer or window.
 fn sets_local_value(args: &OptionSet<'_>) -> bool {
-    is_local_slot(args.index, args.variable)
+    let owners = OptionOwners {
+        buffer: Some(args.buffer.as_ref()),
+        window: Some(args.window.as_ref()),
+    };
+    LOCAL_VARIABLES[args.index as usize].slot(owners) == Some(args.variable)
 }
 pub fn reovim_did_set_str_generic(args: &mut OptionSet<'_>) -> Option<OptionError> {
     let option = lifecycle::reovim_get_option(args.index);
@@ -3131,7 +3135,13 @@ fn read_new_value(
 
 // OptionContext moved to reovim_base::options_consts.
 /// Notes that the option `index` was set at `context`.
-fn set_option_context(index: i32, flags: i32, mut context: OptionContext) {
+/// `owners` are the current buffer and window.
+fn set_option_context(
+    owners: OptionOwners<'_>,
+    index: i32,
+    flags: i32,
+    mut context: OptionContext,
+) {
     let both = flags & 3 == 0;
     if flags & 4 == 0 {
         context.line = context
@@ -3147,12 +3157,12 @@ fn set_option_context(index: i32, flags: i32, mut context: OptionContext) {
         let scopes = option.scopes;
         let indices = &option.scope_indices;
         if scopes & 4 != 0 {
-            if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+            if let Some(mut buffer) = owners.buffer.map(LiveBuffer::to_mut) {
                 buffer.write(buf::SCRIPT_CONTEXTS.element(indices[2] as usize), context);
             }
         } else if scopes & 2 != 0 {
             let scope_index = indices[1] as usize;
-            if let Some(mut window) = reovim_base::live_state::current_window_mut() {
+            if let Some(mut window) = owners.window.map(LiveWindow::to_mut) {
                 window.write(win::SCRIPT_CONTEXTS.element(scope_index), context);
                 if both {
                     window.write(win::ALL_SCRIPT_CONTEXTS.element(scope_index), context);
@@ -3165,6 +3175,7 @@ fn set_option_context(index: i32, flags: i32, mut context: OptionContext) {
 fn set_option_contexts(flags: i32, indices: &[i32]) {
     for &index in indices {
         set_option_context(
+            OptionOwners::current(),
             index,
             flags,
             reovim_base::editor_globals::CURRENT_SCRIPT.get(),
@@ -3405,7 +3416,7 @@ fn did_set_option(
                 channel: 0,
             }
         };
-        set_option_context(index, flags, context);
+        set_option_context(OptionOwners::current(), index, flags, context);
     }
     drop(old);
     let both = flags & 3 == 0;
@@ -4399,8 +4410,7 @@ fn enter_place(place: OptionPlace<'_>) -> Result<LeftPlace, &'static CStr> {
             Ok(LeftPlace::Window(saved))
         }
         OptionPlace::Buffer(buffer) => {
-            let current = reovim_base::live_state::current_buffer();
-            if current.map(LiveBuffer::raw) == Some(buffer.raw()) {
+            if buffer.is_current() {
                 return Ok(LeftPlace::Same);
             }
             let mut saved = Default::default();
@@ -4443,7 +4453,21 @@ pub fn option_value_for(
         return Ok(value);
     }
     let left = enter_place(place)?;
-    let value = option_value(index, flags);
+    let value = match place {
+        // The buffer is the current one now, and such an option has no value in a window.
+        OptionPlace::Buffer(buffer)
+            if index != -1
+                && matches!(LOCAL_VARIABLES[index as usize], LocalVariable::Buffer(..)) =>
+        {
+            let owners = OptionOwners {
+                buffer: Some(buffer),
+                window: None,
+            };
+            let slot = scoped_slot(lifecycle::reovim_get_option(index), flags, owners);
+            held_value(index, slot)
+        }
+        _ => option_value(index, flags),
+    };
     left.return_to();
     Ok(value)
 }
