@@ -36,7 +36,7 @@ pub fn change_common(
 ) {
     let buffer = buf_ref.as_ptr();
     notify::reovim_change_modified(buffer);
-    // The warning about a readonly file and the swap file run other code; nothing below does.
+    // The warning about a readonly file and the swap file run other code.
     let current = current.or_current();
     let is_current = current.read(win::BUFFER) == buffer;
     let mut in_diff_mode = false;
@@ -160,9 +160,11 @@ pub fn change_common(
         }
     }
     retired::set_must_redraw(views::UPD_VALID);
+    // The folds of a window can come from an expression.
+    let current = current.or_current();
     let cursor = current.read(win::CURSOR).line;
     if reovim_base::live_state::last_cursormoved_window_ptr() == current.as_ptr()
-        && is_current
+        && current.read(win::BUFFER) == buffer
         && line <= cursor
         && end + extra.abs() > cursor
     {

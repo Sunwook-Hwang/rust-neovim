@@ -515,7 +515,7 @@ fn cls(view: CurrentView<'_>) -> i32 {
 
 /// Go forward "count" words ("w" and "W").  With "eol" the last word stops
 /// at the end of the line (for operators).
-fn fwd_word(view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool) -> i32 {
+fn fwd_word(mut view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool) -> i32 {
     with_cursor_mut(view.window, |cur| cur.extra = 0);
     CLS_BIGWORD.store(bigword, Relaxed);
     loop {
@@ -528,7 +528,7 @@ fn fwd_word(view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool) -> 
         let mut fold_last = view.window.cursor().line;
         let folded = has_folding(view.window, fold_last, None, Some(&mut fold_last));
         // An expression can tell where the folds are.
-        let view = view.again();
+        view = view.again();
         if folded {
             with_cursor_mut(view.window, |cur| cur.line = fold_last);
             let _ = crate::cursor::reovim_coladvance(view.window, retired::MAXCOL);
@@ -583,7 +583,7 @@ export!(reovim_fwd_word,(count:i32,bigword:bool,eol:bool) -> i32 => {
 
 /// Go backward "count" words ("b" and "B").  With "stop" stop at the next
 /// change of class.
-fn bck_word(view: CurrentView<'_>, mut count: i32, bigword: bool, mut stop: bool) -> i32 {
+fn bck_word(mut view: CurrentView<'_>, mut count: i32, bigword: bool, mut stop: bool) -> i32 {
     with_cursor_mut(view.window, |cur| cur.extra = 0);
     CLS_BIGWORD.store(bigword, Relaxed);
     loop {
@@ -596,7 +596,7 @@ fn bck_word(view: CurrentView<'_>, mut count: i32, bigword: bool, mut stop: bool
         let mut fold_first = view.window.cursor().line;
         let folded = has_folding(view.window, fold_first, Some(&mut fold_first), None);
         // An expression can tell where the folds are.
-        let view = view.again();
+        view = view.again();
         if folded {
             with_cursor_mut(view.window, |cur| {
                 cur.line = fold_first;
@@ -645,7 +645,7 @@ export!(reovim_bck_word,(count:i32,bigword:bool,stop:bool) -> i32 => {
 /// Go to the end of the word ("e" and "E").  With "stop" stop at the next
 /// change of class; with "empty" also stop on an empty line.
 fn end_word(
-    view: CurrentView<'_>,
+    mut view: CurrentView<'_>,
     mut count: i32,
     bigword: bool,
     mut stop: bool,
@@ -673,7 +673,7 @@ fn end_word(
         let mut fold_last = view.window.cursor().line;
         let folded = has_folding(view.window, fold_last, None, Some(&mut fold_last));
         // An expression can tell where the folds are.
-        let view = view.again();
+        view = view.again();
         if folded {
             with_cursor_mut(view.window, |cur| cur.line = fold_last);
             let _ = crate::cursor::reovim_coladvance(view.window, retired::MAXCOL);
@@ -879,7 +879,7 @@ fn lt(a: Position, b: Position) -> bool {
 /// Find word under cursor, cursor at end.
 /// Used while an operator is pending, and in Visual mode.
 pub(crate) fn current_word(
-    view: CurrentView<'_>,
+    mut view: CurrentView<'_>,
     oap: &mut crate::input::buffer::OperatorArguments,
     mut count: i32,
     include: bool,
@@ -917,6 +917,7 @@ pub(crate) fn current_word(
             if end_word(view, 1, bigword, true, true) == FAIL {
                 return FAIL;
             }
+            view = view.again();
         } else {
             // If the start is not on white space, and white space should be
             // included ("word	 "), or start is on white space and white
@@ -924,6 +925,7 @@ pub(crate) fn current_word(
             // If we end up in the first column of the next line (single char
             // word) back up to end of the line.
             fwd_word(view, 1, bigword, true);
+            view = view.again();
             if view.window.cursor().col == 0 {
                 with_cursor_mut(view.window, ml_decl);
             } else {
@@ -948,6 +950,8 @@ pub(crate) fn current_word(
 
     // When count is still > 0, extend with more objects.
     while count > 0 {
+        // The motions of the round before can have asked an expression where the folds are.
+        view = view.again();
         inclusive = true;
         if reovim_base::editor_globals::visual_active() && lt(view.window.cursor(), visual_pos()) {
             // In Visual mode, with cursor at start: move cursor back.
@@ -973,6 +977,7 @@ pub(crate) fn current_word(
                 if fwd_word(view, 1, bigword, true) == FAIL && count > 1 {
                     return FAIL;
                 }
+                view = view.again();
                 // If end is just past a new-line, we don't want to include
                 // the NL, therefore put_cursor on last char of the line.
                 if !crate::input::edit::motion::oneleft(view) {
@@ -984,6 +989,7 @@ pub(crate) fn current_word(
         }
         count -= 1;
     }
+    view = view.again();
 
     if include_white && (cls(view) != 0 || (view.window.cursor().col == 0 && !inclusive)) {
         // If we don't include white space at the end, move the start
