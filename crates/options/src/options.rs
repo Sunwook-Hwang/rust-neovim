@@ -2511,6 +2511,14 @@ fn scoped_slot<'a>(
     owners: OptionOwners<'a>,
 ) -> OptionSlot<'a> {
     let local = LOCAL_VARIABLES[option.index as usize];
+    // Most local options always have a value of their own.
+    if flags & 1 == 0
+        && option.scopes != 1
+        && !option.is_hidden()
+        && let Some(slot) = local.slot_that_counts(owners)
+    {
+        return slot;
+    }
     if flags & 1 != 0 && option.scopes != 1 {
         if let (LocalVariable::Window(field, _), None, Some(window)) =
             (local, option.global_slot(), owners.window)
@@ -2531,11 +2539,12 @@ fn scoped_slot<'a>(
 }
 /// [`scoped_slot`] for the current buffer and window.
 pub(crate) fn current_slot(index: i32, flags: i32) -> OptionSlot<'static> {
-    scoped_slot(
-        lifecycle::reovim_get_option(index),
-        flags,
-        OptionOwners::current(),
-    )
+    slot_of(index, flags, OptionOwners::current())
+}
+/// [`scoped_slot`] of the option `index`.
+#[inline]
+fn slot_of(index: i32, flags: i32, owners: OptionOwners<'_>) -> OptionSlot<'_> {
+    scoped_slot(lifecycle::reovim_get_option(index), flags, owners)
 }
 /// Whether `slot` is the local value that the option `index` has now.
 fn is_local_slot(index: i32, slot: OptionSlot<'_>) -> bool {
@@ -3405,6 +3414,8 @@ fn did_set_option(
         }
         return result;
     }
+    // The callback can run a script.
+    let owners = OptionOwners::current();
     if script_id != crate::options::NO_SCRIPT_ID {
         let context = if script_id == 0 {
             reovim_base::editor_globals::CURRENT_SCRIPT.get()
@@ -3416,18 +3427,18 @@ fn did_set_option(
                 channel: 0,
             }
         };
-        set_option_context(OptionOwners::current(), index, flags, context);
+        set_option_context(owners, index, flags, context);
     }
     drop(old);
     let both = flags & 3 == 0;
     if both {
         if global_local_option(index) {
             drop(store_option_value(
-                current_slot(index, 2),
+                slot_of(index, 2, owners),
                 get_option_unset_value(index),
             ));
         } else {
-            let global = current_slot(index, 1);
+            let global = slot_of(index, 1, owners);
             // An option without a local value has one variable, which holds the new value already.
             if global != slot {
                 match (slot, global) {
@@ -3470,21 +3481,19 @@ fn did_set_option(
         crate::value::window::reovim_set_winbar(true);
     }
     let option_flags = option.flags();
-    if let Some(mut window) = reovim_base::live_state::current_window_mut()
+    // The autocommands ran.
+    let owners = OptionOwners::current();
+    if let Some(mut window) = owners.window.map(LiveWindow::to_mut)
         && window.read(win::CURSWANT) != MAX_COLUMN
         && option_flags & ((1 << 20) | (1 << 8) | (1 << 9)) != 0
         && option_flags & (1 << 22) == 0
     {
         window.write(win::SET_CURSWANT, 1);
     }
-    check_redraw_for(
-        reovim_base::live_state::current_buffer(),
-        current_window(),
-        option_flags,
-    );
+    check_redraw_for(owners.buffer, owners.window, option_flags);
     option.add_flags(1 << 3);
-    let primary = insecure_word(current_window(), option, flags);
-    let local = both.then(|| insecure_word(current_window(), option, 2));
+    let primary = insecure_word(owners.window, option, flags);
+    let local = both.then(|| insecure_word(owners.window, option, 2));
     if !checked
         && (reovim_base::editor_globals::secure() != 0
             || reovim_base::editor_globals::sandbox() != 0
@@ -3529,13 +3538,16 @@ fn set_option(
     let option = lifecycle::reovim_get_option(index);
     let both = flags & 3 == 0;
     let unset = is_option_local_value_unset(index);
-    let slot = current_slot(
+    // No script runs before the value is stored.
+    let owners = OptionOwners::current();
+    let slot = slot_of(
         index,
         if both && global_local_option(index) {
             1
         } else {
             flags
         },
+        owners,
     );
     // OptionSet (not while starting) reads the old values and the new one; a UI
     // option's `option_set` reads the new one. Copy only what one of them can read:
@@ -3543,14 +3555,14 @@ fn set_option(
     let fires_optionset = !direct && reovim_base::editor_globals::starting() == 0;
     let ui_option = option.flags() & (1 << 5) != 0;
     let saved_old = fires_optionset.then(|| {
-        let old_global = held_value(index, current_slot(index, 1));
+        let old_global = held_value(index, slot_of(index, 1, owners));
         let old_local = if unset {
             old_global.clone()
         } else {
-            held_value(index, current_slot(index, 2))
+            held_value(index, slot_of(index, 2, owners))
         };
         let used = if flags & 2 != 0 && unset {
-            held_value(index, current_slot(index, 0))
+            held_value(index, slot_of(index, 0, owners))
         } else {
             held_value(index, slot)
         };
@@ -3564,8 +3576,7 @@ fn set_option(
     let saved_secure = reovim_base::editor_globals::secure();
     if flags & 4 != 0
         || reovim_base::editor_globals::sandbox() != 0
-        || (!replaced
-            && insecure_word(current_window(), option, flags).load(Relaxed) & (1 << 18) != 0)
+        || (!replaced && insecure_word(owners.window, option, flags).load(Relaxed) & (1 << 18) != 0)
     {
         reovim_base::editor_globals::set_secure(1);
     }

@@ -151,6 +151,16 @@ impl LocalVariable {
         }
     }
 
+    /// The local value of an option whose global value never counts instead.
+    #[inline]
+    pub fn slot_that_counts(self, owners: OptionOwners<'_>) -> Option<OptionSlot<'_>> {
+        match self {
+            Self::Buffer(field, Unset::Never) => owners.buffer.map(|buffer| field.of(buffer)),
+            Self::Window(field, Unset::Never) => owners.window.map(|window| field.of(window)),
+            _ => None,
+        }
+    }
+
     /// The local value, unless it says that the global value counts.
     pub fn slot_if_set(self, owners: OptionOwners<'_>) -> Option<OptionSlot<'_>> {
         let unset = match self {
