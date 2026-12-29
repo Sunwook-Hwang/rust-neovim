@@ -1,98 +1,91 @@
-//! Where the C layout blocks of the windows and of the buffers lie.
+//! Where the records of the windows and of the buffers lie.
 //!
-//! A block stands at a fixed place, one for each slot of the arena that owns the entity. Memory that
+//! A record stands at a fixed place, one for each slot of the arena that owns the entity. Memory that
 //! became a place stays one: it never moves and is never given back. When its entity is freed the
-//! block is made blank (every word zero), and the next entity in that slot begins with a blank one.
-//! Zero is a value of every field (no text, no link, 0, `false`), so reading a field of a block is
-//! defined at any time, and an address names a block or it does not, whoever asks.
+//! record is made blank, and the next entity in that slot begins with a blank one. So a field can be
+//! read at any time, and an address names a record or it does not, whoever asks.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr;
+use std::collections::BTreeMap;
 
-use crate::typed_refs::{Record, TypedRef};
+use crate::records::Blank;
+use crate::typed_refs::TypedRef;
 
-/// Blocks in the first chunk; every later chunk has twice as many as the one before it. An editor
-/// with one window keeps one block: a larger chunk stands in a page of the allocator that then keeps
-/// what the start of the editor left dirty there (240 KiB with four blocks).
-const FIRST_CHUNK: usize = 1;
-const CHUNKS: usize = 24;
-
-/// The words of a chunk. They are pointers because some fields are, the others are plain bytes.
-type Words = [Cell<*mut c_void>];
-
-/// The chunk that holds the block of slot `index`, and the block's place in it.
-fn locate(index: u32) -> (usize, usize) {
-    let biased = index as usize + FIRST_CHUNK;
-    let chunk = (biased.ilog2() - FIRST_CHUNK.ilog2()) as usize;
-    (chunk, biased - (FIRST_CHUNK << chunk))
+/// The records of one kind.
+pub(crate) struct Blocks<Record: 'static> {
+    /// Made with the first record. It is not dropped at the end of the thread: what is dropped there
+    /// may still look for a record.
+    places: Cell<Option<&'static Places<Record>>>,
+    /// The record that [`Blocks::at`] found last. It stays right: a place is never given back.
+    last: Cell<Option<TypedRef<Record>>>,
 }
 
-/// The blocks of the records of one kind. A chunk is zero pages until a block in it is used.
-pub(crate) struct Blocks<Tag> {
-    chunks: [Cell<Option<&'static Words>>; CHUNKS],
-    /// The block that [`Blocks::at`] found last. It stays right: a place is never given back.
-    last: Cell<Option<TypedRef<Tag>>>,
+struct Places<Record: 'static> {
+    /// By the slot of the entity.
+    by_slot: RefCell<Vec<Option<TypedRef<Record>>>>,
+    /// By the address of the record, for a C handle.
+    by_address: RefCell<BTreeMap<usize, TypedRef<Record>>>,
 }
 
-impl<Tag: Record> Blocks<Tag> {
-    const STRIDE: usize = Tag::WORDS * size_of::<*mut c_void>();
-
+impl<Record: Blank> Blocks<Record> {
     pub(crate) const fn new() -> Self {
         Self {
-            chunks: [const { Cell::new(None) }; CHUNKS],
+            places: Cell::new(None),
             last: Cell::new(None),
         }
     }
 
-    /// Makes the block of slot `index` blank.
-    pub(crate) fn blank(&self, index: u32) -> TypedRef<Tag> {
-        let (chunk, slot) = locate(index);
-        let words = self.chunks[chunk].get().unwrap_or_else(|| {
-            let words = vec![ptr::null_mut(); (FIRST_CHUNK << chunk) * Tag::WORDS].leak();
-            let words: &Words = Cell::from_mut(words).as_slice_of_cells();
-            self.chunks[chunk].set(Some(words));
-            words
+    /// Makes the record of slot `index` blank.
+    pub(crate) fn blank(&self, index: u32) -> TypedRef<Record> {
+        if let Some(place) = self.of(index) {
+            place.record().blank();
+            return place;
+        }
+        let places = self.places.get().unwrap_or_else(|| {
+            let places: &_ = Box::leak(Box::new(Places {
+                by_slot: RefCell::default(),
+                by_address: RefCell::default(),
+            }));
+            self.places.set(Some(places));
+            places
         });
-        let block = &words[slot * Tag::WORDS..][..Tag::WORDS];
-        block.iter().for_each(|word| word.set(ptr::null_mut()));
-        TypedRef::of_block(block)
+        let place = TypedRef::new(Box::leak(Box::new(Record::new_blank())));
+        let mut by_slot = places.by_slot.borrow_mut();
+        let slot = index as usize;
+        if slot >= by_slot.len() {
+            by_slot.resize(slot + 1, None);
+        }
+        by_slot[slot] = Some(place);
+        places
+            .by_address
+            .borrow_mut()
+            .insert(place.as_ptr().addr(), place);
+        place
     }
 
-    /// The block of slot `index`, `None` before that slot had one.
-    pub(crate) fn of(&self, index: u32) -> Option<TypedRef<Tag>> {
-        let (chunk, slot) = locate(index);
-        let words = self.chunks.get(chunk)?.get()?;
-        let block = words.get(slot * Tag::WORDS..)?.get(..Tag::WORDS)?;
-        Some(TypedRef::of_block(block))
+    /// The record of slot `index`, `None` before that slot had one.
+    pub(crate) fn of(&self, index: u32) -> Option<TypedRef<Record>> {
+        *self.places.get()?.by_slot.borrow().get(index as usize)?
     }
 
-    /// The block that begins at `address`, `None` for null and for an address of anything else.
+    /// The record that begins at `address`, `None` for null and for an address of anything else.
     #[inline]
-    pub(crate) fn at(&self, address: *const c_void) -> Option<TypedRef<Tag>> {
+    pub(crate) fn at(&self, address: *const c_void) -> Option<TypedRef<Record>> {
         self.last
             .get()
             .filter(|last| ptr::eq(last.as_ptr(), address))
             .or_else(|| self.search(address))
     }
 
-    /// [`Blocks::at`] for another block than the last time.
+    /// [`Blocks::at`] for another record than the last time.
     #[inline(never)]
-    fn search(&self, address: *const c_void) -> Option<TypedRef<Tag>> {
-        for chunk in &self.chunks {
-            let words = chunk.get()?;
-            let distance = address.addr().wrapping_sub(words.as_ptr().addr());
-            if distance < size_of_val(words) {
-                if distance % Self::STRIDE != 0 {
-                    return None;
-                }
-                let first = distance / size_of::<*mut c_void>();
-                let block = TypedRef::of_block(words.get(first..)?.get(..Tag::WORDS)?);
-                self.last.set(Some(block));
-                return Some(block);
-            }
-        }
-        None
+    fn search(&self, address: *const c_void) -> Option<TypedRef<Record>> {
+        let by_address = self.places.get()?.by_address.borrow();
+        let found = *by_address.get(&address.addr())?;
+        self.last.set(Some(found));
+        Some(found)
     }
 }
 
@@ -100,19 +93,18 @@ impl<Tag: Record> Blocks<Tag> {
 mod tests {
     use super::*;
 
-    struct Three;
-    impl Record for Three {
-        const WORDS: usize = 3;
-    }
-
-    struct Two;
-    impl Record for Two {
-        const WORDS: usize = 2;
+    impl<const N: usize> Blank for [Cell<u64>; N] {
+        fn new_blank() -> Self {
+            [const { Cell::new(0) }; N]
+        }
+        fn blank(&self) {
+            self.iter().for_each(|cell| cell.set(0));
+        }
     }
 
     #[test]
-    fn an_address_names_a_block_only_where_one_begins() {
-        let blocks = Blocks::<Three>::new();
+    fn an_address_names_a_record_only_where_one_begins() {
+        let blocks = Blocks::<[Cell<u64>; 3]>::new();
         assert_eq!(blocks.at(ptr::null()), None);
         let places: Vec<_> = (0..13).map(|index| blocks.blank(index)).collect();
         for &place in &places {
@@ -125,11 +117,12 @@ mod tests {
 
     #[test]
     fn a_slot_keeps_its_place_and_gets_it_back_blank() {
-        let blocks = Blocks::<Two>::new();
+        let blocks = Blocks::<[Cell<u64>; 2]>::new();
+        assert_eq!(blocks.of(5), None);
         let place = blocks.blank(5);
-        let word = &blocks.chunks[2].get().expect("the third chunk")[5];
-        word.set(place.as_ptr());
+        place.record()[1].set(9);
+        assert_eq!((blocks.of(5), blocks.of(4)), (Some(place), None));
         assert_eq!(blocks.blank(5), place);
-        assert!(word.get().is_null());
+        assert_eq!(place.record()[1].get(), 0);
     }
 }

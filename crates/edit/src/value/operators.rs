@@ -17,8 +17,7 @@ use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf,
-    win,
+    BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win,
 };
 use reovim_state::value::DictMut;
 use retired::{PosInfoCounts, PosInfoMode, ops_hf};

@@ -15,7 +15,7 @@ use reovim_base::buffer_store::BufferNumber;
 use reovim_base::editor_globals::SharedCStr;
 use reovim_base::live_state::{current_buffer, current_buffer_mut};
 use reovim_base::option_text::LentText;
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, buf, win};
+use reovim_base::typed_refs::{BufferTag, LiveBuffer, LiveWindow, WritableField, buf, win};
 const AFILE_NULL: u16 = 1;
 const NO_EXPAND: u16 = 2;
 const RESTORE_CHANGED: u16 = 4;
@@ -30,7 +30,7 @@ fn end(c: u8) -> bool {
     reovim_base::text::ends_excmd_byte(c as i8 as i32)
 }
 /// Changes a field of the current buffer.
-fn set_current<T>(field: FieldOffset<BufferTag, T>, value: T) {
+fn set_current<F: WritableField<BufferTag>>(field: F, value: F::Value) {
     if let Some(mut buffer) = current_buffer_mut() {
         buffer.write(field, value);
     }

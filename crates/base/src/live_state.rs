@@ -14,86 +14,125 @@ use crate::editor_globals;
 use crate::globals_retired as globals;
 use crate::option_values;
 use crate::tabpage_store::first_windows;
-use crate::typed_refs::{LiveBuffer, LiveBufferMut, LiveRef, LiveWindow, LiveWindowMut, TypedRef};
+use crate::typed_refs::{
+    BufferRef, Link, LiveBuffer, LiveBufferMut, LiveRef, LiveWindow, LiveWindowMut, TypedRef,
+    WindowRef,
+};
+
+/// Which window and buffers are the current, first and last ones. C reads the exported addresses
+/// `curwin` and `curbuf`, which are written with these.
+///
+/// The records belong to the main thread: on any other one there is no current window.
+struct Current {
+    window: Cell<Option<WindowRef>>,
+    buffer: Cell<Option<BufferRef>>,
+    first_buffer: Cell<Option<BufferRef>>,
+    last_buffer: Cell<Option<BufferRef>>,
+}
+
+std::thread_local! {
+    static CURRENT: Current = const {
+        Current {
+            window: Cell::new(None),
+            buffer: Cell::new(None),
+            first_buffer: Cell::new(None),
+            last_buffer: Cell::new(None),
+        }
+    };
+}
 
 /// The window `curwin` points at, or `None` before the first window exists.
 #[inline]
 pub fn current_window<'a>() -> Option<LiveWindow<'a>> {
-    globals::curwin.get().map(TypedRef::as_live)
+    CURRENT
+        .with(|current| current.window.get())
+        .map(TypedRef::as_live)
 }
 
 /// The buffer `curbuf` points at, or `None` before the first buffer exists.
 #[inline]
 pub fn current_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    globals::curbuf.get().map(TypedRef::as_live)
+    CURRENT
+        .with(|current| current.buffer.get())
+        .map(TypedRef::as_live)
 }
 
 /// [`current_window`] with field write access.
 #[inline]
 pub fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
-    globals::curwin.get().map(TypedRef::as_live_mut)
+    CURRENT
+        .with(|current| current.window.get())
+        .map(TypedRef::as_live_mut)
 }
 
 /// [`current_buffer`] with field write access.
 #[inline]
 pub fn current_buffer_mut<'a>() -> Option<LiveBufferMut<'a>> {
-    globals::curbuf.get().map(TypedRef::as_live_mut)
+    CURRENT
+        .with(|current| current.buffer.get())
+        .map(TypedRef::as_live_mut)
 }
 
 /// The first buffer, or `None` before there is one.
 #[inline]
 pub fn first_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    globals::firstbuf.get().map(TypedRef::as_live)
+    CURRENT
+        .with(|current| current.first_buffer.get())
+        .map(TypedRef::as_live)
 }
 
 /// The last buffer, or `None` before there is one.
 #[inline]
 pub fn last_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    globals::lastbuf.get().map(TypedRef::as_live)
+    CURRENT
+        .with(|current| current.last_buffer.get())
+        .map(TypedRef::as_live)
 }
 
 /// `curwin` as the C handle that host upcalls take; null before the first window exists.
 #[inline]
 pub fn current_window_ptr() -> *mut c_void {
-    globals::curwin.address()
+    globals::curwin.load(Relaxed)
 }
 
 /// `curbuf` as the C handle that host upcalls take; null before the first buffer exists.
 #[inline]
 pub fn current_buffer_ptr() -> *mut c_void {
-    globals::curbuf.address()
+    globals::curbuf.load(Relaxed)
 }
 
 /// The first buffer as the C handle; null before there is one.
 #[inline]
 pub fn first_buffer_ptr() -> *mut c_void {
-    globals::firstbuf.address()
+    Link::from(first_buffer()).as_ptr()
 }
 
 /// The last buffer as the C handle; null before there is one.
 #[inline]
 pub fn last_buffer_ptr() -> *mut c_void {
-    globals::lastbuf.address()
+    Link::from(last_buffer()).as_ptr()
 }
 
 #[inline]
 pub fn set_current_window(window: Option<LiveWindow<'_>>) {
-    globals::curwin.set(window.map(LiveRef::raw));
+    CURRENT.with(|current| current.window.set(window.map(LiveRef::raw)));
+    globals::curwin.store(Link::from(window).as_ptr(), Relaxed);
 }
 
 #[inline]
 pub fn set_current_buffer(buffer: Option<LiveBuffer<'_>>) {
-    globals::curbuf.set(buffer.map(LiveRef::raw));
+    CURRENT.with(|current| current.buffer.set(buffer.map(LiveRef::raw)));
+    globals::curbuf.store(Link::from(buffer).as_ptr(), Relaxed);
 }
 
 #[inline]
 pub fn set_first_buffer(buffer: Option<LiveBuffer<'_>>) {
-    globals::firstbuf.set(buffer.map(LiveRef::raw));
+    CURRENT.with(|current| current.first_buffer.set(buffer.map(LiveRef::raw)));
 }
 
 #[inline]
 pub fn set_last_buffer(buffer: Option<LiveBuffer<'_>>) {
-    globals::lastbuf.set(buffer.map(LiveRef::raw));
+    CURRENT.with(|current| current.last_buffer.set(buffer.map(LiveRef::raw)));
 }
 
 /// Makes `window` and the buffer it shows the current ones, without autocommands.
@@ -238,13 +277,13 @@ pub fn current_tab() -> Option<TabpageId> {
 /// The window the last `CursorMoved` was triggered for; only valid for identity comparison.
 #[inline]
 pub fn last_cursormoved_window_ptr() -> *mut c_void {
-    globals::last_cursormoved_win.address()
+    globals::last_cursormoved_win.load(Relaxed)
 }
 
 /// Notes the window that `CursorMoved` is triggered for.
 #[inline]
 pub fn note_cursormoved_window(window: Option<LiveWindow<'_>>) {
-    globals::last_cursormoved_win.set(window.map(LiveRef::raw));
+    globals::last_cursormoved_win.store(Link::from(window).as_ptr(), Relaxed);
 }
 
 /// Windows of the current tab page, first to last: see [`windows_from`].
@@ -639,6 +678,20 @@ fn add(counter: &AtomicI32, by: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_current_buffer_is_that_of_the_main_thread_only() {
+        let id = crate::arena::BufferId::alloc();
+        let buffer = super::LiveBuffer::find(id.as_ptr()).expect("a new buffer");
+        let before = super::current_buffer();
+        super::set_current_buffer(Some(buffer));
+        assert_eq!(super::current_buffer(), Some(buffer));
+        assert_eq!(super::current_buffer_ptr(), id.as_ptr());
+        let elsewhere = std::thread::spawn(|| super::current_buffer().is_some());
+        assert!(!elsewhere.join().expect("the thread ends"));
+        super::set_current_buffer(before);
+        id.free();
+    }
 
     #[test]
     fn key_and_text_locks_nest_and_end_with_their_scope() {

@@ -38,9 +38,7 @@ use reovim_base::live_state::{command_modifiers, mode_state, replace_mode_state}
 use reovim_base::window_cursor::{
     self, cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
-use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, buf, win,
-};
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 
 /// `SIN_CHANGED`: `set_indent` reports the change.
 const SIN_CHANGED: i32 = 1;

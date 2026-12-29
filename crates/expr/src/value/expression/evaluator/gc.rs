@@ -8,7 +8,7 @@ use crate::value::window::scope_vars;
 use core::cell::Cell;
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, win};
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveRef, WindowRef, buf, win};
 
 /// The containers that were marked and whose values are still to be looked at.
 struct Marking<'a> {

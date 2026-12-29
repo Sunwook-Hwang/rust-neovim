@@ -1,6 +1,4 @@
 //! API ownership, keysets, error state and borrowed editor handles.
-pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
-pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
 use super::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::ex_eval::messages::SetAside;
 use crate::value::script_table::is_lua as script_is_lua;

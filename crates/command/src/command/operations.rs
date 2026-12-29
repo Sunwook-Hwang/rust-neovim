@@ -139,7 +139,7 @@ fn set_current_cursor_line(line: i32) {
 }
 
 pub(super) fn cursor() -> *mut Position {
-    curwin_live().field_ptr(win::CURSOR)
+    curwin_live().cell(win::CURSOR).as_ptr()
 }
 
 fn id(i: usize) -> i32 {

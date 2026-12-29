@@ -28,7 +28,6 @@ pub mod upcall_exports {
             }
         };
         (rust $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
-            #[allow(clippy::too_many_arguments)]
             #[unsafe(export_name = stringify!($up))]
             pub fn $up($($arg: $ty),*) $(-> $ret)? {
                 $target($($arg),*)

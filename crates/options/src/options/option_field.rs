@@ -7,28 +7,29 @@ use reovim_base::option_table::OptionKind;
 use reovim_base::option_values::{BoolOption, NumberOption, OptionText, StringOption};
 use reovim_base::options_consts::{HeldValue, OldValue, WINDOW_OPTIONS_SIZE};
 use reovim_base::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveRef, LiveWindow, SynBlockTag, WindowTag, win,
+    BoolField, BufferTag, Field, FlagsField, LiveBuffer, LiveRef, LiveWindow, NumberField,
+    StringField, SynBlockTag, WindowTag, win,
 };
 
 /// The value `'undolevels'` of a buffer has while the global value counts.
 pub const NO_LOCAL_UNDOLEVEL: i64 = -123456;
 
 /// The flag word of an option in a field.
-pub fn flag_word<Tag>(object: LiveRef<'_, Tag>, field: FieldOffset<Tag, u32>) -> &AtomicU32 {
-    object.cell(field.as_atomic())
+pub fn flag_word<Tag>(object: LiveRef<'_, Tag>, field: FlagsField<Tag>) -> &AtomicU32 {
+    object.cell(field)
 }
 
 /// The same option in the second copy of its options that a window keeps: the values that new
 /// windows get.
-pub const fn for_new_windows<T>(field: FieldOffset<WindowTag, T>) -> FieldOffset<WindowTag, T> {
+pub const fn for_new_windows<T, S>(field: Field<WindowTag, T, S>) -> Field<WindowTag, T, S> {
     field.for_new_windows()
 }
 
 /// The field that holds an option of a buffer, a window or a syntax block.
-pub enum OptionField<Tag> {
-    Boolean(FieldOffset<Tag, BoolOption>),
-    Number(FieldOffset<Tag, NumberOption>),
-    Text(FieldOffset<Tag, StringOption>),
+pub enum OptionField<Tag: 'static> {
+    Boolean(BoolField<Tag>),
+    Number(NumberField<Tag>),
+    Text(StringField<Tag>),
 }
 
 impl<Tag> Clone for OptionField<Tag> {
@@ -39,13 +40,13 @@ impl<Tag> Clone for OptionField<Tag> {
 impl<Tag> Copy for OptionField<Tag> {}
 
 impl<Tag> OptionField<Tag> {
-    pub const fn boolean(field: FieldOffset<Tag, i32>) -> Self {
-        Self::Boolean(field.as_bool_option())
+    pub const fn boolean(field: BoolField<Tag>) -> Self {
+        Self::Boolean(field)
     }
-    pub const fn number(field: FieldOffset<Tag, i64>) -> Self {
-        Self::Number(field.as_number_option())
+    pub const fn number(field: NumberField<Tag>) -> Self {
+        Self::Number(field)
     }
-    pub const fn text(field: FieldOffset<Tag, StringOption>) -> Self {
+    pub const fn text(field: StringField<Tag>) -> Self {
         Self::Text(field)
     }
     pub const fn kind(self) -> OptionKind {

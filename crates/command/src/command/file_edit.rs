@@ -218,7 +218,7 @@ pub fn do_ecmd(
             if live_window().read(win::ALT_FNUM) == target.number() && previous_alt != 0 {
                 current_mut().write(win::ALT_FNUM, previous_alt);
             }
-            old_buffer = !target.read(buf::MEMFILE).is_null();
+            old_buffer = target.is_loaded();
             if old_buffer {
                 super::ex_cmds_retired::reovim_buffer_check_timestamp(target.as_ptr());
                 if !buffer.is_live() || !old.names(Some(live_buffer())) || reovim_aborting() {

@@ -20,7 +20,7 @@ use reovim_base::diff_options::{
 };
 use reovim_base::live_state::DrawnExpression;
 use reovim_base::option_text::{OptionText, StringOption};
-use reovim_base::typed_refs::{FieldOffset, LiveWindow, LiveWindowMut, WindowTag, buf, win};
+use reovim_base::typed_refs::{LiveWindow, LiveWindowMut, StringField, WindowTag, buf, win};
 
 fn horizontal_scroll(enable: bool) {
     let sbo = reovim_base::option_values::SCROLLOPT.read();
@@ -64,8 +64,8 @@ fn set_diff_option(window: LiveWindow<'_>, enable: bool) {
 
 fn remember_text(
     window: &mut LiveWindowMut<'_>,
-    current: FieldOffset<WindowTag, StringOption>,
-    saved: FieldOffset<WindowTag, StringOption>,
+    current: StringField<WindowTag>,
+    saved: StringField<WindowTag>,
 ) {
     let copy = OptionText::copy_of(&window.read_cstr_bytes(current));
     window.set_text(saved, Some(copy));
@@ -73,8 +73,8 @@ fn remember_text(
 
 fn restore_text(
     window: &mut LiveWindowMut<'_>,
-    current: FieldOffset<WindowTag, StringOption>,
-    saved: FieldOffset<WindowTag, StringOption>,
+    current: StringField<WindowTag>,
+    saved: StringField<WindowTag>,
     default: &[u8],
 ) {
     let copy = {

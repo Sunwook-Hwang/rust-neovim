@@ -3,7 +3,7 @@ use super::{controller::InsertState, current_buffer_has_type};
 use crate::input::{buffer, complete};
 use reovim_base::typed_refs::win;
 use reovim_base::{
-    typed_refs::{BufferTag, BufferTypeKind, FieldOffset, WindowTag, buf},
+    typed_refs::{BufferTag, BufferTypeKind, Field, WindowTag, buf},
     window_cursor::cursor,
 };
 /// Every former `DispatchHost` field is a constant or a direct reference now; the type stays as an

@@ -90,9 +90,7 @@ const ENTRY_BYTES: usize = mem::size_of::<Entry>();
 /// `offsetof(buf_T, b_ml)`.
 pub const LINES_OFFSET: usize = 8;
 const _: () = assert!(
-    buf::MEMLINE.offset() == LINES_OFFSET
-        && buf::ML_LINE_NUMBER.offset() == LINES_OFFSET + Lines::NUMBER_AT
-        && mem::offset_of!(Lines, file) == 8
+    mem::offset_of!(Lines, file) == 8
         && mem::offset_of!(Lines, text_length) == 36
         && mem::offset_of!(Lines, text) == 48
         && mem::offset_of!(Lines, chunks) == 96
@@ -107,11 +105,20 @@ pub(crate) fn current_live_mut<'a>() -> Option<LiveBufferMut<'a>> {
     reovim_base::live_state::current_buffer_mut()
 }
 
+/// Where the line cache of a buffer is. Its place in the record is made of cells.
+#[inline(always)]
+fn lines_at(buf: LiveBuffer<'_>) -> *mut Lines {
+    const { assert!(mem::size_of::<reovim_base::line_cache::Lines>() == mem::size_of::<Lines>()) };
+    core::ptr::from_ref(buf.cell(buf::MEMLINE))
+        .cast_mut()
+        .cast()
+}
+
 /// Borrows the embedded [`Lines`] controller inside a live mutable buffer.
 #[inline]
 pub fn lines_mut<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Lines {
     // SAFETY: `LiveBufferMut` guarantees `buf` is live for `'a` and `LINES_OFFSET` matches `buf_T.b_ml`.
-    unsafe { &mut *buf.field_ptr(buf::MEMLINE).cast::<Lines>() }
+    unsafe { &mut *lines_at(buf.as_ref()) }
 }
 
 /// The memfile of a loaded buffer. Nothing that runs editor code or uses the editor's allocator may
@@ -1418,7 +1425,7 @@ fn cache_of(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
 fn cached_lines_of<'a>(buf: LiveBuffer<'a>) -> &'a Lines {
     // SAFETY: `buf` is live for `'a` and `b_ml` is at this offset. Only the readers below use this;
     // they lend the text for one closure and keep no reference to the cache over a change of it.
-    unsafe { &*buf.field_ptr(buf::MEMLINE).cast::<Lines>() }
+    unsafe { &*lines_at(buf) }
 }
 
 /// Line `n` with the NUL that ends it. This is one call for every reader, so that only the closure of

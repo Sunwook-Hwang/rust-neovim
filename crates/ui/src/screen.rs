@@ -8,8 +8,8 @@ use reovim_base::arena::TabpageId;
 use reovim_base::drawn_lines::{ChangedPart, DrawnLines};
 use reovim_base::screen_grid::{default_grid, default_view, message_grid};
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, FrameLayout, LiveBuffer, LiveBufferMut, LiveWindow,
-    LiveWindowMut, WindowRef, WindowTag, buf, win,
+    BufferRef, BufferTag, Field, FrameLayout, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    WindowRef, WindowTag, buf, win,
 };
 
 /// Safe Rust redraw & re-entrancy flag table for `screen.rs`, replacing 7 raw `SyncCell<bool>`
@@ -89,7 +89,6 @@ fn fold_info_direct(win: LiveWindow<'_>, line: i32) -> FoldInfo {
 /// `offsetof(win_T, w_nrwidth_line_count)`
 pub(crate) const WIN_NRWIDTH_LINE_COUNT: usize = 10912;
 /// `offsetof(win_T, w_p_rl)`
-pub(crate) use crate::value::abi_types::WIN_RIGHTLEFT;
 pub struct Screen;
 
 pub(crate) fn field<T>(p: *const c_void, offset: usize) -> *mut T {

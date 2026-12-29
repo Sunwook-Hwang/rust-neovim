@@ -7,7 +7,7 @@ use core::ffi::CStr;
 use reovim_base::arena::WindowId;
 use reovim_features::safe_facade::TypvalKind;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, buf, win};
+use reovim_state::typed_refs::{Field, LiveBuffer, LiveWindow, buf, win};
 
 const SEARCH_KEEP: i32 = 0x400;
 const COMMAND_MODE: i32 = 8;

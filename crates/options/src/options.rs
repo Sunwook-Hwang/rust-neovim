@@ -2,8 +2,8 @@
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::typed_refs::{
-    BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow,
-    LiveWindowMut, SynBlockTag, WindowRef, WindowTag, buf, synblock, win,
+    BufferIter, BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    StringField, SynBlockTag, WindowRef, WindowTag, buf, synblock, win,
 };
 use crate::value::TypedPayload;
 use core::ffi::{CStr, c_void};
@@ -802,7 +802,7 @@ pub fn reovim_did_set_spelloptions(args: &mut OptionSet<'_>) -> Option<OptionErr
 }
 fn set_variable_tabstops(
     args: &mut OptionSet<'_>,
-    option: FieldOffset<BufferTag, Columns>,
+    option: Field<BufferTag, Columns>,
     fold: bool,
 ) -> Option<OptionError> {
     let value = args.text().read();
@@ -1511,7 +1511,7 @@ impl CharsOption {
         }
     }
 
-    fn local(self) -> FieldOffset<WindowTag, StringOption> {
+    fn local(self) -> StringField<WindowTag> {
         match self {
             Self::List => win::LISTCHARS,
             Self::Fill => win::FILLCHARS,
@@ -2651,8 +2651,8 @@ pub fn didset_window_options(window: &mut LiveWindowMut<'_>, valid_cursor: bool)
 /// it was set; it sets no widths.
 fn read_tabstops(
     buffer: &mut LiveBufferMut<'_>,
-    text: FieldOffset<BufferTag, StringOption>,
-    columns: FieldOffset<BufferTag, Columns>,
+    text: StringField<BufferTag>,
+    columns: Field<BufferTag, Columns>,
 ) {
     let widths = buffer
         .read_cstr(text)
@@ -3928,7 +3928,7 @@ pub fn reovim_did_set_undofile(args: &mut OptionSet<'_>) -> Option<OptionError> 
             && !crate::value::window::eval_retired::reovim_window_buffer_changed(
                 candidate.as_live(),
             )
-            && !candidate.read(buf::MEMFILE).is_null()
+            && candidate.as_live().is_loaded()
         {
             crate::upcalls_l2_storage::reovim_upcall_l2s_undo_reread(candidate.as_live());
         }

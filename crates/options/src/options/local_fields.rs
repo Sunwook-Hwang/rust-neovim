@@ -5,7 +5,7 @@ use core::sync::atomic::AtomicU32;
 use crate::options::option_field::{LocalVariable, OptionField, Unset, flag_word, for_new_windows};
 use crate::options::{VimOption, ids};
 use reovim_base::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveWindow, WindowTag, buf, synblock, win,
+    BufferTag, FlagsField, LiveBuffer, LiveWindow, WindowTag, buf, synblock, win,
 };
 
 /// One entry for each option, [`LocalVariable::None`] for the options that are only global.
@@ -301,10 +301,10 @@ pub(crate) static LOCAL_VARIABLES: [LocalVariable; ids::K_OPT_COUNT] = {
 /// The flags of an option whose text is evaluated: each window or buffer remembers whether its own
 /// value came from a modeline or the sandbox.
 enum LocalFlags {
-    Buffer(FieldOffset<BufferTag, u32>),
+    Buffer(FlagsField<BufferTag>),
     /// `both` for an option that also has a value for new windows, with flags of its own.
     Window {
-        field: FieldOffset<WindowTag, u32>,
+        field: FlagsField<WindowTag>,
         both: bool,
     },
 }

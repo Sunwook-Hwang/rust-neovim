@@ -246,10 +246,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 super::ex_cmds_retired::buflist_findname(Some(full))
             };
             alternate = BufferNumber::of_opt(other_buffer);
-            if alternate
-                .get()
-                .is_some_and(|buffer| !buffer.read(buf::MEMFILE).is_null())
-            {
+            if alternate.get().is_some_and(|buffer| buffer.is_loaded()) {
                 write_ctrl_error(6, crate::message::FormatArg::Null, 0);
                 break 'write;
             }

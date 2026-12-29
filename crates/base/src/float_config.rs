@@ -113,6 +113,20 @@ pub struct FloatFacts {
     pub bordered: bool,
 }
 
+impl FloatFacts {
+    pub(crate) const ZERO: Self = Self {
+        window: 0,
+        zindex: 0,
+        relative: RelativeTo::Editor,
+        style: WinStyle::Default,
+        external: false,
+        focusable: false,
+        hide: false,
+        mouse: false,
+        bordered: false,
+    };
+}
+
 /// A place in a text: both numbers count from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextPlace {

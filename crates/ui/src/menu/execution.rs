@@ -5,7 +5,7 @@ use super::retired;
 use super::tree::menu_by_name;
 use crate::value::abi_types::Exarg;
 use reovim_base::Position;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
+use reovim_state::typed_refs::{BufferTag, Field, buf};
 
 pub extern "C" fn reovim_get_menu_mode(
     state: i32,

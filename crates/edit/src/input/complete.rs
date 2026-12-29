@@ -30,8 +30,8 @@ use reovim_state::option_callbacks::{
     self, CallbackOwner, CallbackUse, CompleteEntries, HeldCallback,
 };
 use reovim_state::typed_refs::{
-    BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut,
-    LiveWindow, TypedRef, WindowRef, WindowTag, buf, win,
+    BoolField, BufferIter, BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveRef,
+    LiveRefMut, LiveWindow, StringField, TypedRef, WindowRef, WindowTag, buf, win,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -818,62 +818,62 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_cpt() -> FieldOffset<BufferTag, StringOption> {
+    pub(super) fn buf_cpt() -> StringField<BufferTag> {
         buf::COMPLETE_TEXT
     }
 
     #[inline]
-    pub(super) fn buf_scanned() -> FieldOffset<BufferTag, bool> {
+    pub(super) fn buf_scanned() -> Field<BufferTag, bool> {
         buf::SCANNED
     }
 
     #[inline]
-    pub(super) fn buf_local_ac() -> FieldOffset<BufferTag, i32> {
+    pub(super) fn buf_local_ac() -> BoolField<BufferTag> {
         buf::AUTOCOMPLETE
     }
 
     #[inline]
-    pub(super) fn buf_handle() -> FieldOffset<BufferTag, i32> {
+    pub(super) fn buf_handle() -> Field<BufferTag, i32> {
         buf::NUMBER
     }
 
     #[inline]
-    pub(super) fn buf_dict() -> FieldOffset<BufferTag, StringOption> {
+    pub(super) fn buf_dict() -> StringField<BufferTag> {
         buf::DICTIONARY
     }
 
     #[inline]
-    pub(super) fn buf_tsr() -> FieldOffset<BufferTag, StringOption> {
+    pub(super) fn buf_tsr() -> StringField<BufferTag> {
         buf::THESAURUS
     }
 
     #[inline]
-    pub(super) fn buf_tagfunc() -> FieldOffset<BufferTag, StringOption> {
+    pub(super) fn buf_tagfunc() -> StringField<BufferTag> {
         buf::TAGFUNC
     }
 
     #[inline]
-    pub(super) fn buf_func_str(index: usize) -> FieldOffset<BufferTag, StringOption> {
+    pub(super) fn buf_func_str(index: usize) -> StringField<BufferTag> {
         [buf::COMPLETEFUNC, buf::OMNIFUNC, buf::THESAURUSFUNC][index]
     }
 
     #[inline]
-    pub(super) fn buf_infer_case() -> FieldOffset<BufferTag, i32> {
+    pub(super) fn buf_infer_case() -> BoolField<BufferTag> {
         buf::INFERCASE
     }
 
     #[inline]
-    pub(super) fn win_spell() -> FieldOffset<WindowTag, i32> {
+    pub(super) fn win_spell() -> BoolField<WindowTag> {
         reovim_state::typed_refs::win::SPELL
     }
 
     #[inline]
-    pub(super) fn win_row_scan() -> FieldOffset<WindowTag, i32> {
+    pub(super) fn win_row_scan() -> Field<WindowTag, i32> {
         reovim_state::typed_refs::win::WROW
     }
 
     #[inline]
-    pub(super) fn win_col_scan() -> FieldOffset<WindowTag, i32> {
+    pub(super) fn win_col_scan() -> Field<WindowTag, i32> {
         reovim_state::typed_refs::win::LEFTCOL
     }
 
@@ -1685,7 +1685,6 @@ pub struct Source {
     pub started: u64,
     pub flag: i8,
 }
-pub(crate) use crate::value::abi_types::LINE_COUNT_OFFSET;
 
 /// Unwind-safe 0-unsafe RAII guard ensuring `msg_hist_off` is always cleared on exit.
 struct MsgHistOffGuard;

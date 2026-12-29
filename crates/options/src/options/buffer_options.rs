@@ -6,6 +6,7 @@ use crate::typed_refs::BufferTag;
 use core::sync::atomic::AtomicBool;
 use reovim_base::option_values as global;
 use reovim_base::options_consts::OptionContext;
+use reovim_base::typed_refs::{BoolField, NumberField};
 
 /// Flags of [`reovim_buf_copy_options`]: the buffer is about to be entered.
 const ENTER: i32 = 1;
@@ -78,8 +79,8 @@ struct Suspended {
 
 impl Suspended {
     const fn boolean(
-        local: FieldOffset<BufferTag, i32>,
-        saved: FieldOffset<BufferTag, i32>,
+        local: BoolField<BufferTag>,
+        saved: BoolField<BufferTag>,
         global: &'static BoolOption,
         saved_global: &'static BoolOption,
     ) -> Self {
@@ -91,8 +92,8 @@ impl Suspended {
         }
     }
     const fn number(
-        local: FieldOffset<BufferTag, i64>,
-        saved: FieldOffset<BufferTag, i64>,
+        local: NumberField<BufferTag>,
+        saved: NumberField<BufferTag>,
         global: &'static NumberOption,
         saved_global: &'static NumberOption,
     ) -> Self {

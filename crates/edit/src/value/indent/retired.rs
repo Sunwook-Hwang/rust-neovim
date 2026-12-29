@@ -66,12 +66,7 @@ const FO_Q_COMS: i32 = b'q' as i32;
 // `win_T`, `buf_T` and `oparg_T` field offsets of the original initializers.
 pub(crate) const W_CURSOR: usize = 136;
 pub(super) const W_P_BRIOPT: usize = 816;
-pub(crate) const B_ML_LINE_COUNT: usize = reovim_state::typed_refs::buf::LINES.offset();
-pub(crate) use crate::value::abi_types::B_P_AI;
-pub(crate) use crate::value::abi_types::B_P_LISP;
 pub(crate) const B_P_LOP: usize = 10552;
-pub(crate) use crate::value::abi_types::B_P_PI;
-pub(crate) use crate::value::abi_types::B_P_TS;
 pub(crate) use crate::value::abi_types::B_P_VTS_ARRAY;
 pub(super) const B_P_LW: usize = 10944;
 pub(super) const OP_START: usize = 20;

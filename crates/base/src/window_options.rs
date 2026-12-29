@@ -3,12 +3,11 @@
 //! A window keeps two records of them, the options it has and the ones that new windows get. A copy
 //! that stands for itself is a [`WindowOptions`].
 
-use crate::option_text::{OptionText, StringOption};
-use crate::options_consts::OptionContext;
-use crate::typed_refs::{FieldOffset, LiveWindow, LiveWindowMut, WindowTag, win, win::saved};
-
-/// How many window options remember where they were set.
-const CONTEXTS: usize = 51;
+use crate::option_text::OptionText;
+use crate::options_consts::{OptionContext, WINDOW_OPTION_COUNT};
+use crate::typed_refs::{
+    Field, LiveWindow, LiveWindowMut, StringField, WindowTag, win, win::saved,
+};
 
 /// Which of the two records of a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +21,7 @@ pub enum OptionRecord {
 impl OptionRecord {
     const ALL: [Self; 2] = [Self::Window, Self::NewWindows];
 
-    const fn place<T>(self, field: FieldOffset<WindowTag, T>) -> FieldOffset<WindowTag, T> {
+    const fn place<T, S>(self, field: Field<WindowTag, T, S>) -> Field<WindowTag, T, S> {
         match self {
             Self::Window => field,
             Self::NewWindows => field.for_new_windows(),
@@ -59,7 +58,7 @@ macro_rules! window_options {
             }
         }
 
-        const TEXTS: &[FieldOffset<WindowTag, StringOption>] = &[$($text_field),*];
+        const TEXTS: &[StringField<WindowTag>] = &[$($text_field),*];
     };
 }
 
@@ -127,7 +126,7 @@ window_options! {
         winbar_flags: u32 = win::WINBAR_FLAGS,
         foldexpr_flags: u32 = win::FOLDEXPR_FLAGS,
         foldtext_flags: u32 = win::FOLDTEXT_FLAGS,
-        contexts: [OptionContext; CONTEXTS] = win::ALL_CONTEXTS,
+        contexts: [OptionContext; WINDOW_OPTION_COUNT] = win::SCRIPT_CONTEXTS,
     }
 }
 
@@ -171,11 +170,6 @@ impl LiveWindowMut<'_> {
         }
     }
 }
-
-const _: () = assert!(
-    size_of::<[OptionContext; CONTEXTS]>() + win::ALL_CONTEXTS.offset()
-        == win::OPTIONS.offset() + crate::options_consts::WINDOW_OPTIONS_SIZE
-);
 
 #[cfg(test)]
 mod tests {

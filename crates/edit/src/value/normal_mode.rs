@@ -2666,7 +2666,7 @@ use reovim_n_start_visual_mode as n_start_visual_mode;
 /// "gv": Reselect the previous Visual area.  If Visual already active,
 /// exchange previous and current Visual area.
 pub fn reovim_nv_gv_cmd(cap: &mut Command) {
-    use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
+    use reovim_state::typed_refs::{BufferTag, Field, buf};
 
     let (start, end, mode, saved_curswant) = retired::callbacks::with_curbuf_mut(|b| {
         (

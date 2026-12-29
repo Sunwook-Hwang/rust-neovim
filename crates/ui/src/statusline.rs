@@ -8,9 +8,7 @@ use core::{ffi::CStr, ptr};
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::{self, ClickAction, ClickArea, ClickTable};
 use reovim_base::typed_refs::BufferText;
-use reovim_state::typed_refs::{
-    BufferRef, FieldOffset, LiveWindow, WindowRef, WindowTag, buf, win,
-};
+use reovim_state::typed_refs::{BufferRef, Field, LiveWindow, WindowRef, WindowTag, buf, win};
 use std::ffi::CString;
 use std::rc::Rc;
 /// A click item of a drawn line: `action` holds from the text at `start` on.
@@ -70,8 +68,6 @@ pub(crate) const SEPARATOR_HIGHLIGHT: i32 = 21;
 pub(crate) const STATUSCOLUMN_OPTION: i32 = crate::options::ids::K_OPT_STATUSCOLUMN;
 /// `OPT_LOCAL`
 pub(crate) const LOCAL_OPTION: i32 = 2;
-/// `offsetof(buf_T, b_ffname)`
-pub(crate) const BUFFER_FULLNAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
 /// `kOptInvalid`
 pub(crate) const INVALID_OPTION: i32 = -1;
 /// `MAX_STCWIDTH`

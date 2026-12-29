@@ -1,12 +1,9 @@
 //! Cursor validity and viewport dimensions compose canonical text and redraw owners.
 pub mod scroll;
 use super::plines;
-pub(crate) use crate::value::abi_types::W_VALID_CURSOR;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{
-    BufferRef, FieldOffset, LiveWindow, WindowRef, WindowTag, buf, win,
-};
+use reovim_state::typed_refs::{BufferRef, Field, LiveWindow, WindowRef, WindowTag, buf, win};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ColOffsetInputs {
     has_number_or_status: bool,

@@ -395,10 +395,6 @@ use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
 
 pub mod host_fns {
     #[inline(always)]
-    pub const fn win_cursor() -> usize {
-        crate::value::window::WIN_CURSOR
-    }
-    #[inline(always)]
     pub fn empty_option() -> *mut u8 {
         super::empty_string_option.get().cast()
     }

@@ -19,7 +19,7 @@ use core::{
 };
 use reovim_base::option_text::OptionText;
 use reovim_base::registers::Slot;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
+use reovim_state::typed_refs::{BufferTag, Field, buf, win};
 
 use crate::cursor::CharSize;
 use crate::value::{Value, owned::Arguments};
@@ -138,7 +138,6 @@ const BUF_ML_LINE_TEXTLEN: usize = 44;
 const BUF_VISUAL_END: usize = 1436;
 const BUF_VISUAL_MODE: usize = 1448;
 const BUF_VISUAL_MODE_EVAL: usize = 1456;
-const _: () = assert!(buf::VISUAL_START.offset() == buf::VISUAL.offset());
 const BUF_OP_START: usize = 7704;
 const BUF_OP_START_ORIG: usize = 7716;
 const BUF_OP_END: usize = 7728;

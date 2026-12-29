@@ -2,8 +2,6 @@
 use super::*;
 use crate::typed_refs::{BufferRef, WindowRef, buf, win};
 // Batch 24 z2: former `StringHost` scalar fields, initialized in `options/retired.rs`.
-/// `offsetof(win_T,w_p_cc)`
-pub(crate) const COLORCOLUMN_OFFSET: usize = win::COLORCOLUMN.offset();
 pub fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> Option<OptionError> {
     let value = args.buffer.read_cstr_bytes(buf::HIDDEN);
     if string_flags(&value, super::option_retired::table::OPT_BH_VALUES, false).is_some() {

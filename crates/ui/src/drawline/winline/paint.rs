@@ -1,7 +1,7 @@
 //! Cell painting and virtual-column transitions inside the win-line loop.
 use super::{CURSOR_VALID, CURSORCOLUMN_ATTRIBUTE, INSECURE_WRAP, attribute, combine, field};
 use crate::{
-    drawline::{ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, screen_host},
+    drawline::{ATTENTION_HIGHLIGHT, LineVars, MARGIN_HIGHLIGHT, screen_host},
     value::mbyte::Position,
 };
 use core::ffi::c_void;

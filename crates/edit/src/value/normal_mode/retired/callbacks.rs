@@ -688,7 +688,7 @@ pub(in crate::value::normal_mode) fn topline() {
     }
 }
 pub(in crate::value::normal_mode) fn end_visual_save() {
-    use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
+    use reovim_state::typed_refs::{BufferTag, Field, buf, win};
     crate::cursor::mouse::reovim_setmouse();
     // Don't leave the cursor past the end of the line.
     reovim_base::editor_globals::set_mouse_dragging(0);

@@ -53,8 +53,3 @@ pub(crate) const WIN_STATUS_VISUAL_POSITION: usize = 756;
 pub(crate) const NAME_BUFFER_SIZE: usize = 4096;
 /// `MIN_COLUMNS`
 pub(crate) const MIN_COLUMNS: i32 = 12;
-/// `offsetof(win_T, w_nrwidth_width)`
-pub(crate) const WIN_NRWIDTH_WIDTH: usize = reovim_base::typed_refs::win::NRWIDTH_WIDTH.offset();
-/// `offsetof(win_T, w_statuscol_line_count)`
-pub(crate) const WIN_STATUSCOL_LINE_COUNT: usize =
-    reovim_base::typed_refs::win::STATUSCOL_LINE_COUNT.offset();

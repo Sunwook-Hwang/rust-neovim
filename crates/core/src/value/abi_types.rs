@@ -182,8 +182,6 @@ impl Default for Exarg {
 
 // --- L6 (`screen`) ---
 
-pub const WIN_RIGHTLEFT: usize = reovim_base::typed_refs::win::RIGHTLEFT.offset();
-
 // --- L2 (`storage::updates`) ---
 
 #[repr(C)]
@@ -281,15 +279,7 @@ pub enum AutocmdRowAction {
     Function(crate::script::api_object::ApiString),
     Script(crate::script::ScriptEngine, i32),
 }
-pub const B_P_AI: usize = reovim_base::typed_refs::buf::AUTOINDENT.offset();
-pub const B_P_LISP: usize = reovim_base::typed_refs::buf::LISP.offset();
-pub const B_P_PI: usize = reovim_base::typed_refs::buf::PRESERVEINDENT.offset();
-pub const B_P_TS: usize = reovim_base::typed_refs::buf::TABSTOP_VALUE.offset();
 pub const B_P_VTS_ARRAY: usize = reovim_base::window_consts::CLEANUP_B_P_VTS_ARRAY;
-
-pub const BUFFER_CHARTAB: usize = reovim_base::typed_refs::buf::CHARTAB.offset();
-pub const W_VALID_CURSOR: usize = reovim_base::typed_refs::win::VALID_CURSOR.offset();
-pub const W_BOTFILL: usize = reovim_base::typed_refs::win::BOTFILL.offset();
 
 pub use reovim_base::yank_register::YankRegister;
 
@@ -331,8 +321,6 @@ impl BlockSpan {
         &from[..from.len().min(usize::try_from(self.textlen).unwrap_or(0))]
     }
 }
-
-pub const LINE_COUNT_OFFSET: usize = reovim_base::typed_refs::buf::LINES.offset();
 
 #[repr(C)]
 #[derive(Clone, Copy)]

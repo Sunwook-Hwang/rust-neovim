@@ -7,7 +7,7 @@ use reovim_base::typed_refs::buf;
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
-use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowRef};
+use reovim_state::typed_refs::{Field, LiveBuffer, LiveWindow, WindowRef};
 
 macro_rules! export {
     (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {

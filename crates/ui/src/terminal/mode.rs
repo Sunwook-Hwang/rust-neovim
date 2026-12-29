@@ -28,9 +28,7 @@ use crate::{
 };
 use reovim_base::live_state::{mode_state, replace_mode_state};
 use reovim_base::option_text::OptionText;
-use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveWindow, LiveWindowMut, WindowTag, buf, win,
-};
+use reovim_state::typed_refs::{BufferTag, Field, LiveWindow, LiveWindowMut, WindowTag, buf, win};
 use std::rc::Rc;
 
 /// `'cursorlineopt'` in the options block.
@@ -161,7 +159,7 @@ fn curbuf_changed_since_last_check() -> bool {
 }
 /// `curbuf->{seen} = buf_get_changedtick(curbuf)` for `b_last_changedtick_i` (TextChangedT)
 /// or `b_last_changedtick` (TextChanged).
-fn mark_curbuf_tick_seen(seen: FieldOffset<BufferTag, i64>) {
+fn mark_curbuf_tick_seen(seen: Field<BufferTag, i64>) {
     if let Some(mut cur_buf) = crate::value::window::host::curbuf_live_mut() {
         let tick = cur_buf.as_ref().changedtick();
         cur_buf.write(seen, tick);

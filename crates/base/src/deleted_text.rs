@@ -34,6 +34,14 @@ pub struct DeletedCounts {
 const _: () = assert!(size_of::<DeletedCounts>() == 40);
 
 impl DeletedCounts {
+    pub(crate) const NONE: Self = Self {
+        utf_sizes_wanted: false,
+        open: [false; 2],
+        bytes: [0; 2],
+        codepoints: 0,
+        codeunits: 0,
+    };
+
     #[inline]
     pub fn bytes(&self, text: DeletedText) -> DeletedBytes {
         let bytes = self.bytes[text as usize];

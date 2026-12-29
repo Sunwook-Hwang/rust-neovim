@@ -19,7 +19,7 @@ use core::ffi::{CStr, c_void};
 use core::ops::ControlFlow;
 use core::ptr;
 use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
-use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win};
+use reovim_state::typed_refs::{BufferTag, Element, LiveBuffer, LiveBufferMut, buf, win};
 
 /// Unwind-safe RAII guard that saves `curwin->w_cursor` and restores it on drop.
 struct CursorRestoreGuard {
@@ -1979,7 +1979,7 @@ impl CinoOption {
     }
 
     /// Where a buffer keeps the value: the rules stand in the order of this enum.
-    const fn field(self) -> FieldOffset<BufferTag, i32> {
+    const fn field(self) -> Element<BufferTag, i32, 37> {
         buf::INDENT_RULES.element(self as usize)
     }
 }
@@ -5158,8 +5158,6 @@ mod tests {
         assert_eq!(CinoOption::from_byte(b'>'), Some(CinoOption::Level));
         assert_eq!(CinoOption::from_byte(b'P'), Some(CinoOption::Pragma));
         assert_eq!(CinoOption::from_byte(b'?'), None);
-        assert_eq!(CinoOption::Level.field().offset(), 10952);
-        assert_eq!(CinoOption::Pragma.field().offset(), 11096);
 
         let ascii = b"hello";
         assert_eq!(prev_char_offset(ascii, 5), 4);

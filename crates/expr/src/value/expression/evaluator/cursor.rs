@@ -6,7 +6,7 @@ use crate::value::expression::safe_tv;
 use crate::value::window::find_win_by_nr_or_id_live;
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, buf, win};
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveWindow, buf, win};
 
 /// `VALID_VIRTCOL` bit of `win_T.w_valid` (formerly `CursorHost::virtual_valid`).
 const VALID_VIRTCOL: i32 = 4;
@@ -80,7 +80,7 @@ pub fn list2fpos(
     let curbuf_nr = crate::value::window::host::curbuf_live().map_or(0, |b| b.number());
     let resolve = |buf_nr: i32, line: i32, column: i32| -> Option<i32> {
         let buf = find_buf_live(buf_nr)?;
-        if buf.read(buf::MEMFILE).is_null() {
+        if !buf.is_loaded() {
             return None;
         }
         let target_line = if line == 0 {
@@ -129,7 +129,7 @@ fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
 }
 
 fn buf_convert_idx(buf: LiveBuffer<'_>, line: i32, col: i32, conv: BufIndexConv) -> i32 {
-    if buf.read(buf::MEMFILE).is_null() {
+    if !buf.is_loaded() {
         return -1;
     }
     let arabic = crate::value::mbyte::arabic_shaping();

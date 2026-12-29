@@ -34,7 +34,7 @@ use reovim_base::diff_store::{Block, Buffers, SLOTS, TabDiff};
 use reovim_base::live_state::{DrawnExpression, current_tab};
 use reovim_base::tabpage_store::read_current_diff;
 use reovim_base::typed_refs::{
-    BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowTag, win,
+    BufferRef, Field, LiveBuffer, LiveWindow, LiveWindowMut, WindowTag, win,
 };
 
 /// Reads the diff state of the current tab page.

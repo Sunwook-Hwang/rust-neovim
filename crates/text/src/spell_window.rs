@@ -10,7 +10,7 @@ use core::{
 };
 use reovim_base::option_text::{OptionBytes, OptionText};
 use reovim_base::typed_refs::{
-    FieldOffset, Link, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
+    Field, Link, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
 };
 use std::rc::Rc;
 
@@ -58,11 +58,11 @@ impl<'a> SpellBlock<'a> {
         Self(buffer.sub_ref(buf::SYNBLOCK))
     }
 
-    fn write<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) {
+    fn write<T>(&mut self, field: Field<SynBlockTag, T>, value: T) {
         self.0.raw().as_live_mut().write(field, value);
     }
 
-    fn replace<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) -> T {
+    fn replace<T>(&mut self, field: Field<SynBlockTag, T>, value: T) -> T {
         self.0.raw().as_live_mut().replace(field, value)
     }
 

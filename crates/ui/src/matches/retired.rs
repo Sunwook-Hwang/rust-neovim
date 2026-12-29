@@ -13,9 +13,6 @@ use reovim_base::typed_refs::LiveWindow;
 /// `NUMBUFLEN` (vim_defs.h).
 pub(super) const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.
-pub(super) const W_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
-pub(super) const W_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-pub(super) const W_TOPLINE: usize = reovim_base::typed_refs::win::TOPLINE.offset();
 pub(super) const W_P_LIST: usize = 948;
 pub(super) const W_P_WRAP: usize = 1108;
 pub(super) const W_SKIPCOL: usize = 388;

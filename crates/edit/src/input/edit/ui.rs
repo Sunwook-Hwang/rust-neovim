@@ -129,9 +129,9 @@ pub fn reovim_get_nolist_virtcol() -> i32 {
     let Some(shown) = current_window() else {
         return 0;
     };
-    let has_line = shown.buffer().is_some_and(|buffer| {
-        !buffer.read(buf::MEMFILE).is_null() && cursor().line <= buffer.line_count()
-    });
+    let has_line = shown
+        .buffer()
+        .is_some_and(|buffer| buffer.is_loaded() && cursor().line <= buffer.line_count());
     if !has_line {
         return 0;
     }

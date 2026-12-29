@@ -83,7 +83,7 @@ impl Drop for WindowBlockGuard {
 
 use super::helpers::set_error as fail;
 use reovim_state::typed_refs::{
-    FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
+    Field, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
 pub(super) fn borrowed_cstrn(bytes: &[u8]) -> String {

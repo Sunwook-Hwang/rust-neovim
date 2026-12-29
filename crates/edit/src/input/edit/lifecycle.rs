@@ -2,7 +2,7 @@
 use super::{Position, cursor, set_cursor, set_cursor_col, update_cursor};
 use crate::cursor::{curbuf, curwin, with_buf_line};
 use reovim_base::live_state::mode_state;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
+use reovim_state::typed_refs::{BufferTag, Field, buf};
 
 /// Every former `LifecycleHost` field is a constant or a direct reference now; the type stays
 /// as an address token because exports and other hosts still pass `&LifecycleHost` pointers.

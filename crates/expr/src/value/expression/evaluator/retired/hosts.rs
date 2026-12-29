@@ -53,20 +53,6 @@ pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_s
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
 
-// Values of C expressions the tables and callbacks use (target LP64 layout), verified by
-// the test through the tables and `reovim_eval_native_layout`.
-/// `offsetof(buf_T, b_ml.ml_line_count)`
-const B_ML_LINE_COUNT: usize = reovim_state::typed_refs::buf::LINES.offset();
-/// `offsetof(win_T, w_p_script_ctx) + kWinOptFoldexpr * sizeof(sctx_T)`
-const W_FOLDEXPR_CONTEXT: usize = 1584;
-/// `offsetof(win_T, w_p_fdt)`
-const W_P_FDT: usize = reovim_state::typed_refs::win::FOLDTEXT.offset();
-/// `offsetof(win_T, w_p_fde)`
-const W_P_FDE: usize = 920;
-/// `sizeof(yankreg_T)` (`_Alignof` 8)
-const YANKREG_SIZE: usize = 40;
-/// `sizeof(xfmark_T)` (`_Alignof` 8)
-const XFMARK_SIZE: usize = 48;
 pub(crate) const VV_KEY: i32 = 36;
 pub(crate) const VV_VAL: i32 = 35;
 const VV_SHELL_ERROR: i32 = 6;
@@ -76,16 +62,6 @@ const K_UI_MESSAGES: i32 = 4;
 pub(crate) const DOCMD_NOWAIT_VERBOSE: i32 = 3;
 const IOSIZE: usize = 1025;
 const K_OBJECT_TYPE_STRING: i32 = 4;
-
-/// Offsets and sizes the ported callbacks hard-code, in this order, for the test.
-pub static reovim_eval_native_layout: [usize; 6] = [
-    B_ML_LINE_COUNT,
-    W_FOLDEXPR_CONTEXT,
-    W_P_FDT,
-    W_P_FDE,
-    YANKREG_SIZE,
-    XFMARK_SIZE,
-];
 
 // File-scope state of the retired file.
 thread_local! {

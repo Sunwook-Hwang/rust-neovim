@@ -3,10 +3,10 @@
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 
 use crate::SyncCell;
-use crate::typed_refs::{BufferTag, EntitySlot, WindowTag};
-use core::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicU64};
+use core::ffi::c_void;
 #[cfg(windows)]
-use core::sync::atomic::{AtomicPtr, AtomicU8};
+use core::sync::atomic::AtomicU8;
+use core::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicPtr, AtomicU64};
 
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
@@ -22,15 +22,16 @@ pub static Rows: AtomicI32 = AtomicI32::new(24);
 pub static State: AtomicI32 = AtomicI32::new(1);
 #[unsafe(no_mangle)]
 pub static cmdpreview: AtomicBool = AtomicBool::new(false);
+/// The address of the current buffer for C readers: see [`crate::live_state`].
 #[unsafe(no_mangle)]
-pub static curbuf: EntitySlot<BufferTag> = EntitySlot::new();
+pub static curbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+/// The address of the current window for C readers: see [`crate::live_state`].
 #[unsafe(no_mangle)]
-pub static curwin: EntitySlot<WindowTag> = EntitySlot::new();
+pub static curwin: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static display_tick: AtomicU64 = AtomicU64::new(0);
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static firstbuf: EntitySlot<BufferTag> = EntitySlot::new();
 /// Runtime counters reported by `nvim__stats()`.
 #[repr(C)]
 pub struct EditorStats {
@@ -44,8 +45,8 @@ pub static g_stats: EditorStats = EditorStats {
     redraw: AtomicI64::new(0),
     log_skip: AtomicI16::new(0),
 };
-pub static last_cursormoved_win: EntitySlot<WindowTag> = EntitySlot::new();
-pub static lastbuf: EntitySlot<BufferTag> = EntitySlot::new();
+/// The address only: it is compared with that of the current window.
+pub static last_cursormoved_win: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).

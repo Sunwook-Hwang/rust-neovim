@@ -80,17 +80,16 @@ pub(super) fn create_windows(p: &mut StartupParams) {
         p.window_count = 1;
     }
     if reovim_base::editor_globals::recoverymode() {
-        use reovim_base::typed_refs::buf as bf;
         reovim_base::editor_globals::set_msg_scroll(1);
         ml_recover(true);
-        if crate::value::window::host::curbuf_live().is_none_or(|b| b.read(bf::MEMFILE).is_null()) {
+        if crate::value::window::host::curbuf_live().is_none_or(|b| !b.is_loaded()) {
             super::getout(1);
         }
         do_modelines(0);
         return;
     }
     use crate::value::window::host as win_host;
-    use reovim_base::typed_refs::{LiveBuffer, buf as bf, win as wf};
+    use reovim_base::typed_refs::{LiveBuffer, win as wf};
     reovim_base::editor_globals::add_autocmd_no_enter(1);
     reovim_base::editor_globals::add_autocmd_no_leave(1);
     let tabs = p.window_layout == 3;
@@ -119,7 +118,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
         reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
             curbuf,
         ));
-        from_start = LiveBuffer::from_raw(curbuf).is_none_or(|b| b.read(bf::MEMFILE).is_null());
+        from_start = LiveBuffer::from_raw(curbuf).is_none_or(|b| !b.is_loaded());
         if from_start {
             let p_fdls = reovim_base::option_values::FOLDLEVELSTART.get();
             if p_fdls >= 0

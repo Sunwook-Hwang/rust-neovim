@@ -3,7 +3,7 @@ use super::indent::{indent_size_ts_bytes, retired};
 use crate::storage::memline::with_buf_line;
 use crate::value::mbyte::Position;
 use core::ffi::CStr;
-use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, buf, win};
+use reovim_state::typed_refs::{BufferRef, BufferTag, Field, LiveBuffer, buf, win};
 
 /// Pure Safe Rust resolution of effective `'shiftwidth'`: uses `'shiftwidth'` when non-zero,
 /// otherwise delegates to `tabstop_at`.

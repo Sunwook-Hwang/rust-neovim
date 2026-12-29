@@ -4,9 +4,9 @@
 //! back, so a handle that is found names something alive. Handles count up; only the number of a
 //! dummy buffer (`:vimgrep`) is given out again, after that buffer is gone.
 
-use std::sync::OnceLock;
+use core::cell::Cell;
 
-use crate::typed_refs::{EntitySlot, TypedRef};
+use crate::typed_refs::TypedRef;
 
 const FIRST_LEN: usize = 256;
 /// Segments of 256, 512, 1024, ... slots: together they hold every positive `i32`.
@@ -15,9 +15,11 @@ const SEGMENTS: usize = 24;
 /// Handles count up from 1, so a handle is an index: finding one takes the same few steps
 /// whatever the handle and however many there are, and what is listed never moves.
 /// A segment is made when its first handle is listed, and stays.
-pub(crate) struct HandleIndex<Tag> {
-    segments: [OnceLock<Box<[EntitySlot<Tag>]>>; SEGMENTS],
+pub(crate) struct HandleIndex<Tag: 'static> {
+    segments: [Cell<Option<&'static Segment<Tag>>>; SEGMENTS],
 }
+
+type Segment<Tag> = [Cell<Option<TypedRef<Tag>>>];
 
 /// The segment of `handle` and the place in it, `None` for a negative handle.
 fn place(handle: i32) -> Option<(usize, usize)> {
@@ -29,7 +31,7 @@ fn place(handle: i32) -> Option<(usize, usize)> {
 impl<Tag> HandleIndex<Tag> {
     pub(crate) const fn new() -> Self {
         Self {
-            segments: [const { OnceLock::new() }; SEGMENTS],
+            segments: [const { Cell::new(None) }; SEGMENTS],
         }
     }
 
@@ -41,10 +43,10 @@ impl<Tag> HandleIndex<Tag> {
 
     pub(crate) fn list(&self, handle: i32, target: TypedRef<Tag>) {
         let (segment, slot) = place(handle).expect("handles count up from 1");
-        let slots = self.segments[segment].get_or_init(|| {
-            (0..FIRST_LEN << segment)
-                .map(|_| EntitySlot::new())
-                .collect()
+        let slots = self.segments[segment].get().unwrap_or_else(|| {
+            let slots: &Segment<Tag> = vec![Cell::new(None); FIRST_LEN << segment].leak();
+            self.segments[segment].set(Some(slots));
+            slots
         });
         slots[slot].set(Some(target));
     }

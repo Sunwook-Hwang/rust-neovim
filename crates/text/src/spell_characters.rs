@@ -21,7 +21,6 @@ std::thread_local! {
 }
 
 pub const OFF_B_P_SPL: usize = 1104;
-pub const OFF_B_CHARTAB: usize = reovim_base::typed_refs::buf::CHARTAB.offset();
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

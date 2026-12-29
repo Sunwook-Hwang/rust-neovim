@@ -52,7 +52,7 @@ const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use crate::extmark::Extent;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     buf as buf_fields, win as win_fields,
 };
 

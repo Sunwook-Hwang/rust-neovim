@@ -175,7 +175,7 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn replace_string_option<Tag>(
         target: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
-        field: reovim_base::typed_refs::FieldOffset<Tag, reovim_base::option_text::StringOption>,
+        field: reovim_base::typed_refs::StringField<Tag>,
         value: Option<&[u8]>,
     ) {
         use reovim_base::option_text::OptionText;

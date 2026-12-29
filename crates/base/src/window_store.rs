@@ -25,17 +25,6 @@ use crate::place_index::PlaceIndex;
 use crate::tag_stack::TagStack;
 use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef, win};
 
-/// Bytes of `win_T` in nvim's layout.
-pub(crate) const C_SIZE: usize = 10_992;
-
-/// Words of a C layout block: the fields that are still read by offset, and behind them
-/// [`typed_refs::win::ID`], [`typed_refs::win::IS_LISTED`] and what `buffer_store` keeps of the
-/// shown buffer. A C handle to the window is the address of its block.
-pub(crate) const BLOCK_WORDS: usize = C_SIZE / 8 + 3;
-
-/// Words of a syntax block (`synblock_T`), as `buf_T` has one at `b_s`.
-pub(crate) const SYNTAX_WORDS: usize = 1168 / 8;
-
 /// What a window has beside its C layout block.
 struct Window {
     match_ids: MatchIds,
@@ -96,22 +85,24 @@ pub fn free_closed() {
         .for_each(WindowId::free);
 }
 
-static BY_HANDLE: HandleIndex<typed_refs::WindowTag> = HandleIndex::new();
+std::thread_local! {
+    static BY_HANDLE: HandleIndex<typed_refs::WindowTag> = const { HandleIndex::new() };
+}
 
 /// The window with this window ID, unless it was closed or never existed.
 // Kept out of line so handle 0 (the current window) stays inlined in callers.
 #[inline(never)]
 pub fn by_handle(handle: i32) -> Option<WindowRef> {
-    BY_HANDLE.get(handle)
+    BY_HANDLE.with(|index| index.get(handle))
 }
 
 pub fn list_handle(handle: i32, window: WindowRef) {
-    BY_HANDLE.list(handle, window);
+    BY_HANDLE.with(|index| index.list(handle, window));
 }
 
 /// To be called when the window is closed. A running autocommand can keep its memory for longer.
 pub fn unlist_handle(handle: i32) {
-    BY_HANDLE.unlist(handle);
+    BY_HANDLE.with(|index| index.unlist(handle));
 }
 
 /// What [`WindowId::config`] says for `window`, found in one step.

@@ -4,7 +4,7 @@ use core::ops::Deref;
 use std::rc::Rc;
 
 /// A counted list of columns. A reader holds the list that it began with: `:set` puts another one
-/// into the option and does not free this one. Zeroed memory is an empty list.
+/// into the option and does not free this one.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Columns(Option<Rc<Box<[i32]>>>);
@@ -12,6 +12,8 @@ pub struct Columns(Option<Rc<Box<[i32]>>>);
 const _: () = assert!(size_of::<Columns>() == size_of::<usize>());
 
 impl Columns {
+    pub(crate) const NONE: Self = Self(None);
+
     pub fn new(columns: &[i32]) -> Self {
         Self((!columns.is_empty()).then(|| Rc::new(columns.into())))
     }

@@ -10,7 +10,7 @@ use reovim_base::float_config::{Anchor, BorderLook, FloatConfig};
 use reovim_base::menu_items::{MenuItem, MenuItems, Piece};
 use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
 use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
+    BufferTag, Field, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 use std::rc::Rc;
 

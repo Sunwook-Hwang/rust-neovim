@@ -906,11 +906,6 @@ pub struct AChar {
     pub final_form: u32,
 }
 
-/// `offsetof(win_T, w_cursor)`.
-pub const WINDOW_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-/// `offsetof(win_T, w_buffer)`.
-pub const WINDOW_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
-
 /// Atomic regex pattern parser cursor state (replaces 7 scattered `SyncCell<i32>` globals).
 pub(crate) struct ParserCursor {
     prev_len: AtomicI32,

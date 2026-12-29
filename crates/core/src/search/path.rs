@@ -8,7 +8,7 @@ use crate::regex::{Match, Program};
 use crate::upcalls_l5_input;
 use core::ffi::CStr;
 use reovim_base::option_text::{OptionTextRef, StringOption};
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveWindow, buf, win};
+use reovim_base::typed_refs::{BufferTag, LiveWindow, StringField, buf, win};
 use std::collections::VecDeque;
 use std::ffi::CString;
 /// `LSIZE`.
@@ -32,10 +32,7 @@ enum NameShown {
     File(usize),
 }
 /// An option of the current buffer, or where that is empty the global one.
-fn local_or_global(
-    field: FieldOffset<BufferTag, StringOption>,
-    global: &StringOption,
-) -> OptionTextRef {
+fn local_or_global(field: StringField<BufferTag>, global: &StringOption) -> OptionTextRef {
     crate::value::window::host::curbuf_live()
         .and_then(|buffer| buffer.read_cstr(field))
         .filter(|text| !text.is_empty())

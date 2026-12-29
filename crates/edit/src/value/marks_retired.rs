@@ -181,7 +181,7 @@ fn is_window_cursor(position: &Position) -> bool {
     crate::value::window::host::curwin_live().is_some_and(|window| {
         ptr::eq(
             position,
-            window.field_ptr(reovim_state::typed_refs::win::CURSOR),
+            window.cell(reovim_state::typed_refs::win::CURSOR).as_ptr(),
         )
     })
 }

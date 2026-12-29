@@ -10,11 +10,11 @@ use core::{
     ffi::CStr,
     mem::ManuallyDrop,
 };
-use reovim_state::typed_refs::{FieldOffset, LiveWindow, LiveWindowMut, WindowTag, win};
+use reovim_state::typed_refs::{Field, LiveWindow, LiveWindowMut, WindowTag, win};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// The number of the location stack of a window, 0 without one.
-pub(super) const WIN_LLIST: FieldOffset<WindowTag, usize> = win::LLIST;
+pub(super) const WIN_LLIST: Field<WindowTag, usize> = win::LLIST;
 
 /// A place in a stack, and the list that is in it now. When a stack makes room its lists move to
 /// other places: a command that works on a place goes on with the list that is there then.
@@ -346,17 +346,13 @@ pub(super) fn new_location(capacity: i32) -> Rc<Stack> {
 }
 
 /// Makes one more window keep the location stack `stack`.
-pub(super) fn keep(
-    window: &mut LiveWindowMut<'_>,
-    field: FieldOffset<WindowTag, usize>,
-    stack: &Stack,
-) {
+pub(super) fn keep(window: &mut LiveWindowMut<'_>, field: Field<WindowTag, usize>, stack: &Stack) {
     window.write(field, stack.number);
     stack.refs.set(stack.refs.get().wrapping_add(1));
 }
 
 /// Lets a window go of the location stack in `field`.
-pub(super) fn let_go(window: &mut LiveWindowMut<'_>, field: FieldOffset<WindowTag, usize>) {
+pub(super) fn let_go(window: &mut LiveWindowMut<'_>, field: Field<WindowTag, usize>) {
     let number = window.as_ref().read(field);
     window.write(field, 0);
     release(number);

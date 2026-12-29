@@ -46,8 +46,9 @@ impl InsertEnd {
         let Some(end) = end else {
             return Self::OtherBuffer;
         };
-        let live =
-            reovim_base::window_cursor::current().field_ptr(reovim_state::typed_refs::win::CURSOR);
+        let live = reovim_base::window_cursor::current()
+            .cell(reovim_state::typed_refs::win::CURSOR)
+            .as_ptr();
         if core::ptr::eq(end, live) {
             Self::Cursor
         } else {

@@ -1616,8 +1616,10 @@ fn win_comp_scroll_live(win: &mut LiveWindowMut<'_>) -> bool {
 fn win_comp_scroll_mut(live_win: &mut LiveWindowMut<'_>) {
     use reovim_base::typed_refs::win;
     if win_comp_scroll_live(live_win) {
-        live_win.write(win::SCROLL_SID, super::LAYOUT_SID);
-        live_win.write(win::SCROLL_LNUM, 0);
+        live_win.update(win::SCROLL_CONTEXT, |context| {
+            context.id = super::LAYOUT_SID;
+            context.line = 0;
+        });
     }
 }
 pub fn win_comp_scroll(live_win: Option<LiveWindowMut<'_>>) {
@@ -2739,7 +2741,7 @@ export!(safe reovim_win_ui_flush,win_ui_flush,(validate:bool)->());
 fn swap_window_field(
     first: &mut LiveWindowMut<'_>,
     second: &mut LiveWindowMut<'_>,
-    offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, i32>,
+    offset: reovim_base::typed_refs::Field<reovim_base::typed_refs::WindowTag, i32>,
 ) {
     let a = first.read(offset);
     let b = second.read(offset);
@@ -3135,7 +3137,7 @@ export!(safe reovim_make_windows,make_windows,(count:i32,vertical:bool)->i32);
 fn copy_live_string<Tag>(
     new: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
     old: reovim_base::typed_refs::LiveRef<'_, Tag>,
-    field: reovim_base::typed_refs::FieldOffset<Tag, reovim_base::option_text::StringOption>,
+    field: reovim_base::typed_refs::StringField<Tag>,
 ) {
     let text = old.read_cstr(field);
     let copy = text.map(|text| reovim_base::option_text::OptionText::copy_of(text.to_bytes()));

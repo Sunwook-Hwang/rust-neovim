@@ -13,9 +13,7 @@ use core::{mem, ops::RangeInclusive};
 use reovim_base::buffer_store::Extmarks;
 use reovim_base::deleted_text::DeletedText;
 use reovim_base::typed_refs::buf;
-use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
-};
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveBufferMut, buf as buf_fields};
 pub use reovim_storage::undo::extmark::{Extent, Move, SavePos, Splice, UndoObject};
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
@@ -25,15 +23,15 @@ const DECOR_EXT: u16 = 1 << 7;
 const DECOR_MASK: u16 = 0x1f80;
 const EXTERNAL_MASK: u16 = DECOR_MASK | NO_UNDO | INVALIDATE | INVALID | (1 << 13);
 #[inline]
-fn buf_sign_max_offset() -> FieldOffset<BufferTag, i32> {
+fn buf_sign_max_offset() -> Field<BufferTag, i32> {
     buf::SIGN_MAX
 }
 #[inline]
-fn buf_sign_count_offset() -> FieldOffset<BufferTag, [i32; SIGN_COUNT_LEN]> {
+fn buf_sign_count_offset() -> Field<BufferTag, [i32; SIGN_COUNT_LEN]> {
     buf::SIGN_COUNT
 }
 #[inline]
-fn buf_sign_auto_offset() -> FieldOffset<BufferTag, bool> {
+fn buf_sign_auto_offset() -> Field<BufferTag, bool> {
     buf::SIGN_AUTO
 }
 /// Runs `access` on the mark tree of `buf`; it must not call anything that looks at the marks.

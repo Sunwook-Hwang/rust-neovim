@@ -10,8 +10,8 @@ use reovim_base::global_marks::{self, GlobalMark, GlobalMarkName};
 use reovim_base::jump_list::{Jump, JumpList};
 use reovim_base::line_shift::LineShift;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
-    WindowRef, WindowTag, buf, win,
+    BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef,
+    WindowTag, buf, win,
 };
 
 #[inline]
@@ -1312,7 +1312,7 @@ impl SpecialMark {
 /// Where a buffer keeps a mark: with a time and a view, or only its position.
 enum SpecialPlace {
     Mark(BufferMark),
-    Position(FieldOffset<BufferTag, Position>),
+    Position(Field<BufferTag, Position>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1639,7 +1639,7 @@ fn for_each_tag_position(w: LiveWindow<'_>, num: i32, visit: impl FnMut(&mut Pos
 
 fn shift_win_pos<const NODEL: bool>(
     w: &mut LiveWindowMut<'_>,
-    off: FieldOffset<WindowTag, Position>,
+    off: Field<WindowTag, Position>,
     shift: LineShift,
 ) {
     let mut pos = w.as_ref().read(off);
@@ -1908,7 +1908,7 @@ pub(crate) fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
 
 fn visit_buf_pos(
     b: &mut LiveBufferMut<'_>,
-    off: FieldOffset<BufferTag, Position>,
+    off: Field<BufferTag, Position>,
     f: &mut impl FnMut(&mut Position),
 ) {
     let mut pos = b.as_ref().read(off);
@@ -1918,7 +1918,7 @@ fn visit_buf_pos(
 
 fn visit_win_pos(
     w: &mut LiveWindowMut<'_>,
-    off: FieldOffset<WindowTag, Position>,
+    off: Field<WindowTag, Position>,
     f: &mut impl FnMut(&mut Position),
 ) {
     let mut pos = w.as_ref().read(off);

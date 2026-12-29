@@ -23,32 +23,26 @@ use crate::handle_index::HandleIndex;
 use crate::line_shift::LineShift;
 use crate::marktree::{META_COUNT, Tree};
 use crate::typed_refs::{
-    self, BufferRef, BufferTag, FieldOffset, Link, LiveBuffer, LiveBufferMut, LiveWindow,
-    LiveWindowMut, WindowRef, WindowTag, buf, win,
+    self, BufferRef, BufferTag, Field, Link, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    WindowRef, WindowTag, buf, win,
 };
 use crate::win_info::WinInfo;
 use crate::{Mark, Position, live_state, tabpage_store};
 
-/// Bytes of `buf_T` in nvim's layout.
-pub(crate) const C_SIZE: usize = 12_752;
-
-/// The state of a buffer, in the place that nvim's `b_changelist` has after [`buf::ID`]. Private: the
-/// one way to a state is [`LiveBuffer::with_state`].
-const STATE: FieldOffset<BufferTag, Option<&'static BufferState>> = FieldOffset::new(1592);
+/// The state of a buffer. Private: the one way to a state is [`LiveBuffer::with_state`].
+const STATE: Field<BufferTag, Option<&'static BufferState>> = Field::new(|b| &b.state);
 
 /// What [`LiveBufferMut::with_extmarks_mut`] left in the mark tree: how many keys, and how many marks
-/// of each kind. They stand in the buffer, in the place of nvim's `b_marktree`, because each drawn or
-/// counted line asks whether there are any.
-const MARK_KEYS: FieldOffset<BufferTag, u32> = FieldOffset::new(12504);
-const MARK_KINDS: FieldOffset<BufferTag, [u32; META_COUNT]> = FieldOffset::new(12508);
+/// of each kind. They stand in the record because each drawn or counted line asks whether there are
+/// any.
+const MARK_KEYS: Field<BufferTag, u32> = Field::new(|b| &b.mark_keys);
+const MARK_KINDS: Field<BufferTag, [u32; META_COUNT]> = Field::new(|b| &b.mark_kinds);
 
-/// The state that lists a window in [`BufferState::windows`], behind [`win::IS_LISTED`]. Written with
-/// that list and nowhere else.
-const SHOWN_IN: FieldOffset<WindowTag, Option<&'static BufferState>> =
-    FieldOffset::new(crate::window_store::C_SIZE + 16);
+/// The state that lists a window in [`BufferState::windows`]. Written with that list and nowhere
+/// else.
+const SHOWN_IN: Field<WindowTag, Option<&'static BufferState>> = Field::new(|w| &w.shown_in);
 
-/// What a buffer has beside its C layout block, which holds the fields that are still read by offset,
-/// one of them [`buf::ID`]. A C handle to the buffer is the address of that block.
+/// What a buffer has beside its record. A C handle to the buffer is the address of the record.
 struct Buffer {
     state: &'static BufferState,
 }
@@ -59,7 +53,7 @@ struct Buffer {
 /// made when there are more buffers than ever before, and goes to a later buffer, empty, when its
 /// buffer is freed. So a reference to it never dangles, like a slot of the arena never moves.
 #[derive(Default)]
-struct BufferState {
+pub(crate) struct BufferState {
     /// The buffer that has this state now.
     owner: Cell<Option<BufferId>>,
     changes: RefCell<ChangeList>,
@@ -181,7 +175,13 @@ pub(crate) fn place_at(address: *const c_void) -> Option<BufferRef> {
 /// The buffer whose C layout block begins at `address`, `None` when no buffer has that block now.
 #[inline]
 pub(crate) fn buffer_at(address: *const c_void) -> Option<BufferRef> {
-    place_at(address).filter(|buffer| buffer.read(STATE).is_some())
+    place_at(address).filter(|&buffer| has_buffer(buffer))
+}
+
+/// Whether a buffer has this record now.
+#[inline]
+pub(crate) fn has_buffer(record: BufferRef) -> bool {
+    record.read(STATE).is_some()
 }
 
 /// Frees what [`BufferId::free_later`] kept. To be called when no autocommand runs.
@@ -526,7 +526,9 @@ impl LiveBufferMut<'_> {
     }
 }
 
-static BY_HANDLE: HandleIndex<BufferTag> = HandleIndex::new();
+std::thread_local! {
+    static BY_HANDLE: HandleIndex<BufferTag> = const { HandleIndex::new() };
+}
 static WIPED: AtomicU32 = AtomicU32::new(0);
 static ENTERING: AtomicI32 = AtomicI32::new(0);
 
@@ -534,16 +536,16 @@ static ENTERING: AtomicI32 = AtomicI32::new(0);
 // Kept out of line so handle 0 (the current buffer) stays inlined in callers.
 #[inline(never)]
 pub fn by_handle(handle: i32) -> Option<BufferRef> {
-    BY_HANDLE.get(handle)
+    BY_HANDLE.with(|index| index.get(handle))
 }
 
 pub fn list_handle(handle: i32, buffer: BufferRef) {
-    BY_HANDLE.list(handle, buffer);
+    BY_HANDLE.with(|index| index.list(handle, buffer));
 }
 
 /// To be called before the memory of the buffer is given back.
 pub fn unlist_handle(handle: i32) {
-    BY_HANDLE.unlist(handle);
+    BY_HANDLE.with(|index| index.unlist(handle));
     WIPED.fetch_add(1, Relaxed);
 }
 

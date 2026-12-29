@@ -16,7 +16,8 @@ use crate::value::mbyte::Position;
 use crate::value::operators::XmallocLineBuf;
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{
-    BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, win,
+    BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, ReadableField, WindowRef, WindowTag,
+    WritableField, win,
 };
 
 /// Editor mode mask bits from `state_defs.h`.
@@ -611,11 +612,14 @@ fn selection_first_byte() -> u8 {
 }
 const MAXCOL: i32 = 0x7fffffff;
 #[inline]
-pub(crate) fn win_read<T: Copy>(w: LiveWindow<'_>, field: FieldOffset<WindowTag, T>) -> T {
+pub(crate) fn win_read<F: ReadableField<WindowTag, Value: Copy>>(
+    w: LiveWindow<'_>,
+    field: F,
+) -> F::Value {
     w.read(field)
 }
 #[inline]
-pub(crate) fn win_write<T>(w: LiveWindow<'_>, field: FieldOffset<WindowTag, T>, value: T) {
+pub(crate) fn win_write<F: WritableField<WindowTag>>(w: LiveWindow<'_>, field: F, value: F::Value) {
     live_win_mut(w).write(field, value);
 }
 #[inline]

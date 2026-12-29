@@ -29,7 +29,7 @@ use core::{
 use reovim_base::{
     change_list::ExtraFields,
     text::{copy_option_part_bytes, skip_to_option_part_offset},
-    typed_refs::{BufferTag, FieldOffset, buf},
+    typed_refs::{BufferTag, Field, buf},
 };
 
 /// A ShaDa file, or a string of the context functions that is read like one.

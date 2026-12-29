@@ -5,7 +5,6 @@ use super::super::{
     with_buf_line_cstr, with_cursor_mut,
 };
 use super::*;
-pub(crate) use crate::value::abi_types::W_BOTFILL;
 use crate::value::{
     EvalArgs, ValueMut, ValueRef, arg_check::ArgType, window::find_win_by_nr_or_id_live,
 };

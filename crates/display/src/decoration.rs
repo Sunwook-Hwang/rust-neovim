@@ -13,7 +13,7 @@ use core::{
 };
 use reovim_base::typed_refs::buf;
 use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win,
+    BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win,
 };
 
 pub use crate::script::api_object::{

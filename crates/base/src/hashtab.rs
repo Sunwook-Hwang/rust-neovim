@@ -14,6 +14,14 @@ pub struct KeywordCount {
 
 const _: () = assert!(size_of::<KeywordCount>() == 296);
 
+impl KeywordCount {
+    pub(crate) const NONE: Self = Self {
+        before: 0,
+        used: 0,
+        after: [[0; 5]; 7],
+    };
+}
+
 /// Compute the next probe index and perturbation in Neovim's open-addressing sequence.
 #[inline]
 pub fn next_probe(index: usize, perturb: usize) -> (usize, usize) {

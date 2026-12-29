@@ -73,7 +73,7 @@ fn format_appended_option(existing: &[u8], suffix: &[u8]) -> Vec<u8> {
 
 fn append_window_option(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
+    opt: reovim_base::typed_refs::StringField<reovim_base::typed_refs::WindowTag>,
     suffix: &[u8],
 ) {
     let combined = format_appended_option(&win.read_cstr_bytes(opt), suffix);
@@ -82,7 +82,7 @@ fn append_window_option(
 
 fn replace_window_option(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
+    opt: reovim_base::typed_refs::StringField<reovim_base::typed_refs::WindowTag>,
     text: &[u8],
 ) {
     super::host::replace_string_option(win, opt, Some(text));
@@ -90,7 +90,7 @@ fn replace_window_option(
 
 fn clear_window_option_if_nonempty(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
+    opt: reovim_base::typed_refs::StringField<reovim_base::typed_refs::WindowTag>,
 ) -> bool {
     if win.first_byte(opt) == 0 {
         return false;

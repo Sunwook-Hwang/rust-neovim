@@ -7,7 +7,7 @@ use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::tabpage_store;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveWindow, buf, win};
+use reovim_state::typed_refs::{BufferRef, Field, LiveBuffer, LiveRef, LiveWindow, buf, win};
 
 /// The object whose variable or option is read.
 #[derive(Clone, Copy)]

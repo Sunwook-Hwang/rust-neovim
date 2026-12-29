@@ -4,7 +4,7 @@ use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback, TypedPayload, Value, mbyte::Position};
 use core::ptr;
 use reovim_base::typed_refs::{buf, win};
-use reovim_base::{buffer_store::BufferNumber, typed_refs::FieldOffset};
+use reovim_base::{buffer_store::BufferNumber, typed_refs::Field};
 use std::ffi::CString;
 
 const fn empty_value() -> Value {

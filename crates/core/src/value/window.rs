@@ -1,9 +1,8 @@
 //! Window and tab queries traverse borrowed editor objects inside Rust.
 use super::*;
+pub use crate::script::api_object::ApiError;
 use core::ffi::CStr;
 use reovim_base::arena::TabpageId;
-pub(crate) const WIN_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-pub use crate::script::api_object::ApiError;
 macro_rules! export {
     // `$kernel` is a safe function over plain values, so its C name is one too.
     (safe $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -255,8 +254,6 @@ fn get_framelayout_live(fr: FrameId, list: &mut ListMut<'_>, outer: bool) {
         }
     }
 }
-#[cfg(unix)]
-pub const BUFFER_FULL_NAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
 
 /// Parsed selector for `winnr([expr])` and `tabpagewinnr(tabnr [, arg])`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

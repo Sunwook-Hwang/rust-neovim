@@ -40,8 +40,6 @@ const HLF_T: i32 = 23;
 pub const IOSIZE: usize = 1025;
 
 // `buf_T` field offsets of the original initializers.
-pub const B_OP_START: usize = reovim_base::typed_refs::buf::OP_START.offset();
-pub const B_OP_END: usize = reovim_base::typed_refs::buf::OP_END.offset();
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()

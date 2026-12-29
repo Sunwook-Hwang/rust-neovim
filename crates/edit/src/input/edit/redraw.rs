@@ -3,14 +3,10 @@ use super::cursor;
 use crate::value::expression::evaluator::AutoCommandSave;
 use core::{ffi::c_void, ptr};
 use reovim_base::live_state;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf};
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, buf};
 
-/// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
-/// address token because exports and other hosts still pass `&RedrawHost` pointers.
-/// `offsetof(buf_T,b_changed_invalid)`.
-pub(crate) const INVALID: usize = reovim_base::typed_refs::win::LIST_NBSP.offset();
 pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
-const TICK_FIELDS: [FieldOffset<BufferTag, i64>; 2] = [buf::LAST_INSERT_TICK, buf::LAST_POPUP_TICK];
+const TICK_FIELDS: [Field<BufferTag, i64>; 2] = [buf::LAST_INSERT_TICK, buf::LAST_POPUP_TICK];
 /// Execute `f` inside a `reovim_autocmd_prepare` / `reovim_autocmd_restore` scope.
 fn with_autocmd_save(buf: LiveBuffer<'_>, f: impl FnOnce()) {
     struct Guard<'a>(&'a mut AutoCommandSave);

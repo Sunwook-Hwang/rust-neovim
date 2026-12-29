@@ -17,8 +17,8 @@ use reovim_base::{
     yank_register::{RegisterLine, YankRegister},
 };
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
-    WindowRef, buf, win,
+    BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef,
+    buf, win,
 };
 use std::{borrow::Cow, ffi::CString};
 

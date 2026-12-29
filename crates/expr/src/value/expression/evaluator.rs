@@ -4015,10 +4015,7 @@ pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
         }
         return;
     };
-    if live_buf
-        .read(reovim_state::typed_refs::buf::MEMFILE)
-        .is_null()
-    {
+    if !live_buf.is_loaded() {
         safe_tv::emit_error(c"E681: Buffer is not loaded");
         return;
     }

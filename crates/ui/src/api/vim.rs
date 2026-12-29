@@ -12,7 +12,6 @@ use reovim_base::global_marks::{self, GlobalMarkName};
 use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
 use reovim_base::terminal_id::TerminalId;
 pub(crate) const SWAP_FILE: usize = 10672;
-pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 use super::helpers::ApiOwned;
 use super::{converter, helpers};
 use crate::{

@@ -32,7 +32,7 @@ use reovim_base::{
 };
 use reovim_features::ex_command::ExCommand;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
-use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
+use reovim_state::typed_refs::{Field, LiveBuffer, buf};
 use std::{borrow::Cow, ffi::CString};
 pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
     match kind {

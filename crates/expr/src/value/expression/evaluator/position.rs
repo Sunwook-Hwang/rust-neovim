@@ -2,7 +2,7 @@
 use super::retired::hosts;
 use super::*;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_place;
-use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, win};
+use reovim_state::typed_refs::{Field, LiveBuffer, LiveWindow, win};
 pub type PositionHost = u8;
 
 #[inline]

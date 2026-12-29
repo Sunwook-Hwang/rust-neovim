@@ -2,7 +2,7 @@
 use reovim_base::window_options::{OptionRecord, WindowOptions};
 use reovim_base::{MarkView, Position};
 use reovim_base::allocation::HeapText;
-use reovim_base::option_text::{LentText, OptionTextRef, StringOption};
+use reovim_base::option_text::{LentText, OptionTextRef};
 use reovim_base::typed_refs::{BufferText, WhichName};
 use reovim_base::found_names::{FoundNames, highest_first};
 use reovim_base::typed_refs::BufferRef as BufHandle;
@@ -125,7 +125,7 @@ pub fn curbuf_reusable() -> bool {
     ) {
         return false;
     }
-    let unloaded = buf.read(reovim_base::typed_refs::buf::MEMFILE).is_null();
+    let unloaded = !buf.is_loaded();
     let empty_or_unloaded = unloaded || super::host::is_buffer_empty(buf);
     if !empty_or_unloaded {
         return false;
@@ -969,7 +969,7 @@ pub fn read_buffer_into(
 }
 fn clear_buffer_string(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, StringOption>,
+    offset: reovim_base::typed_refs::StringField<reovim_base::typed_refs::BufferTag>,
 ) {
     super::host::replace_string_option(live_buf, offset, None);
 }
@@ -978,14 +978,14 @@ pub fn free_buf_options(
     free_file: bool,
 ) {
     use reovim_base::columns::Columns;
-    use reovim_base::typed_refs::{BufferTag, FieldOffset, buf, synblock};
-    const FILE_STR_OPTS: &[FieldOffset<BufferTag, StringOption>] = &[
+    use reovim_base::typed_refs::{BufferTag, StringField, buf, synblock};
+    const FILE_STR_OPTS: &[StringField<BufferTag>] = &[
         buf::FILEENCODING,
         buf::FORMAT,
         buf::HIDDEN,
         buf::BUFTYPE,
     ];
-    const BUF_STR_OPTS_HEAD: &[FieldOffset<BufferTag, StringOption>] = &[
+    const BUF_STR_OPTS_HEAD: &[StringField<BufferTag>] = &[
         buf::DEFINE,
         buf::INCLUDE,
         buf::INCLUDEEXPR,
@@ -1000,13 +1000,13 @@ pub fn free_buf_options(
         buf::ISKEYWORD,
         buf::SOFT_TABSTOP_TEXT,
     ];
-    const BUF_STR_OPTS_SYN: &[FieldOffset<BufferTag, StringOption>] = &[
+    const BUF_STR_OPTS_SYN: &[StringField<BufferTag>] = &[
         buf::COMMENTS,
         buf::COMMENTSTRING,
         buf::NRFORMATS,
         buf::SYNTAX_OPTION,
     ];
-    const BUF_STR_OPTS_MID: &[FieldOffset<BufferTag, StringOption>] = &[
+    const BUF_STR_OPTS_MID: &[StringField<BufferTag>] = &[
         buf::SUFFIXESADD,
         buf::FILETYPE,
         buf::CINKEYS,
@@ -1017,7 +1017,7 @@ pub fn free_buf_options(
         buf::COMPLETE,
         buf::COMPLETE_TEXT,
     ];
-    const BUF_STR_OPTS_GREP: &[FieldOffset<BufferTag, StringOption>] = &[
+    const BUF_STR_OPTS_GREP: &[StringField<BufferTag>] = &[
         buf::GREPFORMAT,
         buf::GREPPRG,
         buf::MAKEPRG,
@@ -1027,23 +1027,23 @@ pub fn free_buf_options(
         buf::TAGS,
         buf::TAGCASE,
     ];
-    const BUF_STR_OPTS_TAIL: &[FieldOffset<BufferTag, StringOption>] = &[
+    const BUF_STR_OPTS_TAIL: &[StringField<BufferTag>] = &[
         buf::DICTIONARY,
         buf::DIFFANCHORS,
         buf::THESAURUS,
         buf::QUOTEESCAPE,
     ];
-    const BUF_STR_OPTS_END: &[FieldOffset<BufferTag, StringOption>] = &[
+    const BUF_STR_OPTS_END: &[StringField<BufferTag>] = &[
         buf::LISPWORDS,
         buf::BACKUPCOPY,
         buf::MAKEENCODING,
     ];
-    const COMPLETE_FUNCTIONS: [FieldOffset<BufferTag, StringOption>; 3] = [
+    const COMPLETE_FUNCTIONS: [StringField<BufferTag>; 3] = [
         buf::COMPLETEFUNC,
         buf::OMNIFUNC,
         buf::THESAURUSFUNC,
     ];
-    const TAG_FIND_FUNCTIONS: [FieldOffset<BufferTag, StringOption>; 2] = [
+    const TAG_FIND_FUNCTIONS: [StringField<BufferTag>; 2] = [
         buf::TAGFUNC,
         buf::FIND_FUNCTION,
     ];
@@ -1753,7 +1753,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
             buf_close_terminal_live(buf_mut);
         }
         super::host::notify_buffer_unload(buf_mut);
-        if !buf_mut.read(buf::MEMFILE).is_null()
+        if buf_mut.as_ref().is_loaded()
             && crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFUNLOAD, reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName))
             && !reference.is_live()
         {
@@ -1941,7 +1941,7 @@ pub fn setfname(
         if let Some(other_buf) = other
             && other_buf != live_buf.as_ref()
         {
-            if !other_buf.read(buf::MEMFILE).is_null() || other_buf.is_shown() {
+            if other_buf.is_loaded() || other_buf.is_shown() {
                 if message {
                     super::host::duplicate_buffer_name_error();
                 }
@@ -2018,7 +2018,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             cur_win.write(win::TOPLINE_WAS_SET, 0);
             cur_win.write(win::VALID, 0);
         }
-        if super::host::curbuf_live().is_some_and(|b| b.read(buf::MEMFILE).is_null()) {
+        if super::host::curbuf_live().is_some_and(|b| !b.is_loaded()) {
             if let Some(mut cur_buf) = super::host::curbuf_live_mut()
                 && cur_buf.first_byte(buf::FILETYPE) == 0
             {
@@ -2608,7 +2608,7 @@ pub fn open_buffer(
     if status == 0 {
         return status;
     }
-    if let Some(opened) = reference.get().filter(|b| !b.read(buf::MEMFILE).is_null()) {
+    if let Some(opened) = reference.get().filter(|b| b.is_loaded()) {
         let mut context = crate::value::abi_types::AutoCommandSave::default();
         crate::autocmd::context::aucmd_prepbuf(&mut context, opened);
         do_modelines(0);
@@ -3196,7 +3196,7 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
     while let Some(live_buf) = buffer
         && open_windows < count
     {
-        if (!all && live_buf.read(buf::MEMFILE).is_null()) || live_buf.read(buf::LISTED) == 0 {
+        if (!all && !live_buf.is_loaded()) || live_buf.read(buf::LISTED) == 0 {
             buffer = live_buf.next();
             continue;
         }
@@ -3462,7 +3462,7 @@ impl BufListEntryState {
             listed: buf.read(b::LISTED) != 0,
             is_current,
             is_alternate,
-            is_loaded: !buf.read(b::MEMFILE).is_null(),
+            is_loaded: buf.is_loaded(),
             window_count: buf.read(b::WINDOWS),
             modifiable: buf.read(b::MODIFIABLE) != 0,
             readonly: buf.read(b::READONLY) != 0,
@@ -3776,7 +3776,7 @@ pub(super) fn do_buffer_ext(
             }
             let reference = reovim_base::buffer_store::BufferNumber::of(target_buf);
             if action != super::WIPE_ACTION
-                && target_buf.read(buf::MEMFILE).is_null()
+                && !target_buf.is_loaded()
                 && target_buf.read(buf::LISTED) == 0
             {
                 return 0;
@@ -3893,7 +3893,7 @@ pub(super) fn do_buffer_ext(
                                 || cand.read(buf::SPLIT_LOCK) != 0
                             {
                                 buffer = ptr::null_mut();
-                            } else if cand.read(buf::MEMFILE).is_null() {
+                            } else if !cand.is_loaded() {
                                 if fallback.is_null() {
                                     fallback = buffer;
                                 }
@@ -3935,7 +3935,7 @@ pub(super) fn do_buffer_ext(
                         && !live_cand.has_type(BufferTypeKind::Quickfix)
                         && live_cand.read(buf::SPLIT_LOCK) == 0
                     {
-                        if !live_cand.read(buf::MEMFILE).is_null() {
+                        if live_cand.is_loaded() {
                             buffer = live_cand.as_ptr();
                             break;
                         }

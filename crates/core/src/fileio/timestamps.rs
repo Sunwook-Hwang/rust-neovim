@@ -195,7 +195,7 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         return 0;
     };
     if live_b.read(buf::TERMINAL).is_some()
-        || live_b.read(buf::MEMFILE).is_null()
+        || !live_b.as_ref().is_loaded()
         || !live_b
             .as_ref()
             .has_type(reovim_base::typed_refs::BufferTypeKind::Normal)

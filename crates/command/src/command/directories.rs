@@ -10,7 +10,7 @@ use core::{ffi::CStr, ptr};
 use reovim_base::option_text::{OptionText, StringOption};
 use reovim_base::{
     editor_globals::{GLOBALDIR, PREVIOUS_GLOBALDIR},
-    typed_refs::{FieldOffset, LiveWindow, WindowTag, win},
+    typed_refs::{LiveWindow, StringField, WindowTag, win},
 };
 use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
@@ -77,7 +77,7 @@ impl DirScope {
     }
 }
 
-type WindowDir = FieldOffset<WindowTag, StringOption>;
+type WindowDir = StringField<WindowTag>;
 
 /// Replaces a directory of the current window.
 fn replace_window_dir(field: WindowDir, dir: Option<&CStr>) {

@@ -37,9 +37,7 @@ use core::{
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::options_consts::{OptionError, OptionSet};
-use reovim_state::typed_refs::{
-    BufferTypeKind, FieldOffset, LiveBuffer, LiveWindow, WindowTag, win,
-};
+use reovim_state::typed_refs::{BufferTypeKind, Field, LiveBuffer, LiveWindow, WindowTag, win};
 
 #[inline]
 pub(super) fn get_region_bytecount(

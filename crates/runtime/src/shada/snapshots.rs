@@ -10,9 +10,7 @@ use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::jump_list::Jump;
 use reovim_base::registers::{self, Slot};
-use reovim_base::typed_refs::{
-    BufferTag, BufferTypeKind, FieldOffset, LiveBuffer, LiveBufferMut, buf,
-};
+use reovim_base::typed_refs::{BufferTag, BufferTypeKind, Field, LiveBuffer, LiveBufferMut, buf};
 use reovim_expr::value::expression::evaluator::{
     parser::classify_variable_bytes, vars::global_variables,
 };

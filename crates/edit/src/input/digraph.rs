@@ -4,9 +4,7 @@ use crate::value::{List, Value, ValueRef};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
-use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, buf,
-};
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, buf};
 pub mod retired;
 
 #[repr(C)]
