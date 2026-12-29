@@ -1719,8 +1719,11 @@ fn str_utfindex(line: &[u8], enc: OffsetEncoding) -> usize {
 }
 
 /// `vim.str_byteindex(line, enc, target, false)`: past the end is the length of `line`. So is a negative
-/// `target`, except in bytes: then it is the answer.
+/// `target`, except in bytes: then it is the answer, unless `line` is empty.
 fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> i32 {
+    if line.is_empty() {
+        return 0;
+    }
     let len = line.len() as i32;
     if enc == OffsetEncoding::Utf8 {
         return target.min(len);
@@ -2627,6 +2630,14 @@ mod tests {
         assert_eq!(str_byteindex(line, OffsetEncoding::Utf32, 3), 7);
         assert_eq!(str_byteindex(line, OffsetEncoding::Utf8, -1), -1);
         assert_eq!(str_byteindex(line, OffsetEncoding::Utf16, -1), 8);
+        for encoding in [
+            OffsetEncoding::Utf8,
+            OffsetEncoding::Utf16,
+            OffsetEncoding::Utf32,
+        ] {
+            assert_eq!(str_byteindex(b"", encoding, -1), 0);
+            assert_eq!(str_byteindex(b"", encoding, 3), 0);
+        }
     }
 
     #[test]
