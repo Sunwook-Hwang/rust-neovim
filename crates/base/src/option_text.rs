@@ -671,7 +671,8 @@ impl StringOption {
     }
 
     /// The text of the option as one that has an address, so that it can be told from an equal one that is
-    /// set later; `None` before the option has a value.
+    /// set later; `None` before the option has a value. A short text goes into the table for that, also the
+    /// empty one that stands for "not set": only names of buffers come here, which are never blanked.
     pub fn shared(&self) -> Option<HeapText> {
         let word = self.word();
         if word == NULL {
