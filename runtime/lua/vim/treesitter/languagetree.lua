@@ -1420,7 +1420,8 @@ function LanguageTree:_get_injections(range, thread_state)
           inj_query.query,
           rust_plan,
           start_line,
-          end_line + 1
+          end_line + 1,
+          self._parent ~= nil
         )
         if ok then
           handled = true
@@ -1435,7 +1436,7 @@ function LanguageTree:_get_injections(range, thread_state)
               elseif lang_kind == 1 then
                 lang = self:lang()
               elseif lang_kind == 2 then
-                lang = self._parent and self._parent:lang()
+                lang = self._parent:lang()
               elseif lang_kind == 3 then
                 local ft = lang_str and vim.filetype.match({ filename = lang_str })
                 lang = ft and resolve_lang(ft)

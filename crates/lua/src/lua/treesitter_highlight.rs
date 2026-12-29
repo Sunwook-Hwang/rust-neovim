@@ -399,14 +399,10 @@ fn range_intersection(s1: Point, e1: Point, s2: Point, e2: Point) -> Option<(Poi
     Some((start, end))
 }
 
+/// A priority that `nvim_buf_set_extmark` takes, also with the 1 more of `@nospell`.
 fn parse_priority(bytes: &[u8]) -> Option<u16> {
-    let s = core::str::from_utf8(bytes).ok()?;
-    let v: i64 = s.parse().ok()?;
-    if (0..=i64::from(u16::MAX)).contains(&v) {
-        Some(v as u16)
-    } else {
-        None
-    }
+    let priority: u16 = core::str::from_utf8(bytes).ok()?.parse().ok()?;
+    (priority < u16::MAX).then_some(priority)
 }
 
 /// Validates that `pat` only uses Lua 5.1 pattern features supported by `lua_pattern_find`.
@@ -1238,7 +1234,11 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
     };
     let subtree_counter = lua.to_integer(13).clamp(0, u16::MAX as isize) as u16;
     let on_spell = lua.to_bool(14);
-    let base_priority = lua.to_integer(15).clamp(0, u16::MAX as isize) as u16;
+    // `@nospell` gets 1 more.
+    let Some(base_priority) = lua.priority(15).filter(|p| *p < u16::MAX) else {
+        lua.push_bool(false);
+        return 1;
+    };
 
     let Some((live_buf, line_count)) = reovim_ui::api::extmark::ephemeral_decor_context(buf, ns)
     else {
@@ -1503,7 +1503,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                         .map(|(_, p)| *p)
                                 })
                                 .unwrap_or(base_priority);
-                            priority = priority.saturating_add(cap_meta.spell_pri_offset);
+                            priority += cap_meta.spell_pri_offset;
 
                             for tr in &state.tree_ranges {
                                 if let Some((is, ie)) =
@@ -1893,10 +1893,11 @@ fn push_range6(lua: LuaStack, r: [u32; 6]) {
     }
 }
 
-/// `vim.rvim.ts_match_injections(buf, tstree, tsquery, inj_plan, start_line, end_line)`
+/// `vim.rvim.ts_match_injections(buf, tstree, tsquery, inj_plan, start_line, end_line, has_parent)`
 /// Returns `(ok, matches_or_nil)` where each entry in `matches` is:
 /// `{ pattern_1based, lang_kind, lang_str_or_nil, combined, ranges }`
 /// with `lang_kind`: `0 = literal/capture lang`, `1 = self`, `2 = parent`, `3 = filename`, `4 = none`.
+/// `ok` is nil for a match that the Lua code has to look at, which may raise for it.
 extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
     if lua.type_at(1) != LUA_TNUMBER
         || lua.type_at(5) != LUA_TNUMBER
@@ -1909,6 +1910,7 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
     let buf = lua.to_integer(1) as i32;
     let start_line = lua.to_number(5).clamp(0.0, f64::from(u32::MAX)) as u32;
     let end_line = lua.to_number(6).clamp(0.0, f64::from(u32::MAX)) as u32;
+    let has_parent = lua.to_bool(7);
 
     struct InjResult {
         pattern: u32,
@@ -1977,6 +1979,21 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                         if !ok {
                             continue;
                         }
+                    }
+
+                    // The language of the parent is asked for before a capture can name another one,
+                    // and a root has none: that raises.
+                    if pat_plan.injection_parent && !pat_plan.injection_self && !has_parent {
+                        return InjOutcome::Nil;
+                    }
+                    // Which of the two is last, and wins, is up to the order of `pairs()`.
+                    let has_role = |role| {
+                        captures
+                            .iter()
+                            .any(|cap| plan.captures.get(cap.index as usize) == Some(&role))
+                    };
+                    if has_role(InjCaptureRole::Language) && has_role(InjCaptureRole::Filename) {
+                        return InjOutcome::Nil;
                     }
 
                     let mut lang_kind: u8 = if pat_plan.injection_self {
