@@ -62,14 +62,83 @@ impl ApiObjectKind {
         }
     }
 }
+mod sealed {
+    use super::{ApiArray, ApiDict};
+
+    pub trait Sealed {}
+    impl Sealed for ApiArray {}
+    impl Sealed for ApiDict {}
+}
+/// An API `Array` or `Dict`: the address of its items, how many there are, and for how many it has room.
+pub trait Container: sealed::Sealed + Copy {
+    type Item: Copy;
+    const NONE: Self;
+    fn first(&self) -> *mut Self::Item;
+    fn size(&self) -> usize;
+    fn capacity(&self) -> usize;
+    fn set_size(&mut self, size: usize);
+}
+impl Container for ApiArray {
+    type Item = ApiObject;
+    const NONE: Self = Self::EMPTY;
+    #[inline]
+    fn first(&self) -> *mut ApiObject {
+        self.items
+    }
+    #[inline]
+    fn size(&self) -> usize {
+        self.size
+    }
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.capacity
+    }
+    #[inline]
+    fn set_size(&mut self, size: usize) {
+        self.size = size;
+    }
+}
+impl Container for ApiDict {
+    type Item = ApiPair;
+    const NONE: Self = Self::EMPTY;
+    #[inline]
+    fn first(&self) -> *mut ApiPair {
+        self.items
+    }
+    #[inline]
+    fn size(&self) -> usize {
+        self.size
+    }
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.capacity
+    }
+    #[inline]
+    fn set_size(&mut self, size: usize) {
+        self.size = size;
+    }
+}
+#[inline]
+fn items<C: Container>(container: &C) -> &[C::Item] {
+    if container.size() == 0 || container.first().is_null() {
+        return &[];
+    }
+    // SAFETY: a container is either empty or has `size` initialized items at its address.
+    unsafe { core::slice::from_raw_parts(container.first(), container.size()) }
+}
+/// The items of an API `Array` or `Dict`, to be changed.
+#[inline]
+pub(super) fn items_mut<C: Container>(container: &mut C) -> &mut [C::Item] {
+    if container.size() == 0 || container.first().is_null() {
+        return &mut [];
+    }
+    // SAFETY: as in `items`, and they belong to the container, which stays exclusively borrowed.
+    unsafe { core::slice::from_raw_parts_mut(container.first(), container.size()) }
+}
 /// Item view of an API `Array` received from a C/Lua/RPC caller.
 #[inline]
 pub fn array_items(arr: &ApiArray) -> &[ApiObject] {
-    if arr.size == 0 || arr.items.is_null() {
-        return &[];
-    }
-    // SAFETY: An API `Array` is either empty or owns `size` initialized `Object`s at `items`.
-    unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
+    items(arr)
 }
 /// Byte view of an API `String` received from a C/Lua/RPC caller.
 #[inline]
@@ -83,11 +152,7 @@ pub fn string_bytes(s: &ApiString) -> &[u8] {
 /// Pair view of an API `Dict` received from a C/Lua/RPC caller.
 #[inline]
 pub fn dict_pairs(d: &ApiDict) -> &[ApiPair] {
-    if d.size == 0 || d.items.is_null() {
-        return &[];
-    }
-    // SAFETY: An API `Dict` is either empty or owns `size` initialized pairs at `items`.
-    unsafe { core::slice::from_raw_parts(d.items, d.size) }
+    items(d)
 }
 /// Pure Safe Rust slice truncation at the first NUL byte.
 pub fn truncate_at_nul(bytes: &[u8]) -> &[u8] {
@@ -177,21 +242,12 @@ pub enum ContentMut<'a> {
 
 #[inline]
 pub fn content_mut(object: &mut ApiObject) -> ContentMut<'_> {
-    let value = ApiValue::decode(object);
-    // SAFETY: a container holds `size` live elements, which belong to `object`, and `object` stays
-    // exclusively borrowed as long as they are.
+    let kind = ApiObjectKind::from_raw(object.kind);
+    // SAFETY: `kind` names the initialized field, per the module's invariant.
     unsafe {
-        match value {
-            Some(ApiValue::Array(array)) if array_items(array).is_empty() => {
-                ContentMut::Elements(&mut [])
-            }
-            Some(ApiValue::Array(&ApiArray { items, size, .. })) => {
-                ContentMut::Elements(core::slice::from_raw_parts_mut(items, size))
-            }
-            Some(ApiValue::Dict(dict)) if dict_pairs(dict).is_empty() => ContentMut::Pairs(&mut []),
-            Some(ApiValue::Dict(&ApiDict { items, size, .. })) => {
-                ContentMut::Pairs(core::slice::from_raw_parts_mut(items, size))
-            }
+        match kind {
+            Some(ApiObjectKind::Array) => ContentMut::Elements(items_mut(&mut object.data.array)),
+            Some(ApiObjectKind::Dict) => ContentMut::Pairs(items_mut(&mut object.data.dict)),
             _ => ContentMut::Scalar(object),
         }
     }

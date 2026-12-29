@@ -2,9 +2,9 @@
 use super::api_object::{
     ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString, empty_string, string,
 };
-use super::api_value::string_bytes;
+use super::api_value::{Container, items_mut, string_bytes};
 use crate::allocation::Arena;
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::c_memory::{self, CArray};
 
 pub const fn nil() -> ApiObject {
@@ -212,103 +212,113 @@ impl LineSpans {
     }
 }
 
-/// The slots of an API array or dict, allocated with a fixed capacity, of which the first `len`
-/// hold elements. `finish` hands the slots over to the API value.
-pub struct Slots<T> {
-    items: *mut T,
-    capacity: usize,
-    len: usize,
+/// What an API array or dict consists of.
+pub trait Element: Copy {
+    type Container: Container<Item = Self>;
+}
+impl Element for ApiObject {
+    type Container = ApiArray;
+}
+impl Element for ApiPair {
+    type Container = ApiDict;
 }
 
-impl<T: Copy> Slots<T> {
+/// An API array or dict that is being built, allocated with a fixed capacity. The allocators below write
+/// all its slots, as a nil object or an empty key, and its size says how many of them hold elements.
+pub struct Slots<T: Element> {
+    built: T::Container,
+}
+
+impl<T: Element> Slots<T> {
     /// No slots, and no allocation that must be freed.
     pub const EMPTY: Self = Self {
-        items: ptr::null_mut(),
-        capacity: 0,
-        len: 0,
+        built: T::Container::NONE,
     };
-    /// Every slot: the allocators below return them zeroed, which is a nil object or an empty key.
-    #[inline]
-    fn all(&mut self) -> &mut [T] {
-        if self.capacity == 0 {
-            return &mut [];
-        }
-        // SAFETY: `items` is an exclusively owned allocation of `capacity` initialized elements.
-        unsafe { core::slice::from_raw_parts_mut(self.items, self.capacity) }
-    }
 
     /// Adds an element. A container never gets more elements than it was allocated for.
     #[inline]
     pub fn push(&mut self, element: T) {
-        let len = self.len;
-        self.all()[len] = element;
-        self.len += 1;
+        let len = self.count();
+        assert!(len < self.built.capacity(), "an element without a slot");
+        self.built.set_size(len + 1);
+        self.as_mut_slice()[len] = element;
     }
 
     #[inline]
     pub fn last_mut(&mut self) -> Option<&mut T> {
-        let last = self.len.checked_sub(1)?;
-        self.all().get_mut(last)
+        self.as_mut_slice().last_mut()
     }
 
     /// Forgets the last element.
-    pub const fn give_up_last(&mut self) {
-        self.len = self.len.saturating_sub(1);
+    pub fn give_up_last(&mut self) {
+        self.built.set_size(self.count().saturating_sub(1));
     }
 
-    pub const fn count(&self) -> usize {
-        self.len
+    #[inline]
+    pub fn count(&self) -> usize {
+        self.built.size()
     }
 
-    pub const fn is_full(&self) -> bool {
-        self.len == self.capacity
+    #[inline]
+    pub fn is_full(&self) -> bool {
+        self.count() == self.built.capacity()
     }
 
     #[inline]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
-        let len = self.len;
-        &mut self.all()[..len]
+        items_mut(&mut self.built)
     }
 }
 
 impl Slots<ApiObject> {
     pub fn objects(arena: Option<&mut Arena>, capacity: usize) -> Self {
         Self {
-            items: arena_zeroed_objects(arena, capacity),
-            capacity,
-            len: 0,
+            built: arena_array(arena, capacity),
         }
     }
     pub fn into_array(self) -> ApiArray {
-        ApiArray {
-            size: self.len,
-            capacity: self.capacity,
-            items: self.items,
-        }
+        self.built
     }
 }
 
 impl Slots<ApiPair> {
     pub fn pairs(arena: Option<&mut Arena>, capacity: usize) -> Self {
-        let dict = arena_dict_of(arena, capacity, &[]);
         Self {
-            items: dict.items,
-            capacity,
-            len: 0,
+            built: arena_dict_of(arena, capacity, &[]),
         }
     }
     pub fn into_dict(self) -> ApiDict {
-        ApiDict {
-            size: self.len,
-            capacity: self.capacity,
-            items: self.items,
-        }
+        self.built
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_container_grows_up_to_its_capacity() {
+        with_scratch_arena(|arena| {
+            let mut slots = Slots::objects(Some(arena), 2);
+            assert!(slots.last_mut().is_none() && !slots.is_full());
+            slots.push(nil());
+            slots.last_mut().expect("the element").kind = 3;
+            slots.push(nil());
+            assert!(slots.is_full());
+            slots.give_up_last();
+            assert_eq!((slots.count(), slots.as_mut_slice()[0].kind), (1, 3));
+            let array = slots.into_array();
+            assert_eq!((array.size, array.capacity), (1, 2));
+        });
+        assert!(Slots::<ApiPair>::EMPTY.is_full());
+        assert!(Slots::<ApiPair>::EMPTY.into_dict().items.is_null());
+    }
+
+    #[test]
+    #[should_panic(expected = "an element without a slot")]
+    fn an_element_beyond_the_capacity_is_refused() {
+        Slots::<ApiObject>::EMPTY.push(nil());
+    }
 
     #[test]
     fn split_line_spans_handles_lf_crlf_and_trailing_newline() {
