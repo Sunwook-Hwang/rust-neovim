@@ -1157,6 +1157,11 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             empty_register(name);
             break 'body;
         }
+        // The cursor is in line 0 only until the first window shows its buffer. nvim ends there when it puts
+        // a block, or lines in front of the cursor.
+        if cursor().line == 0 && (motion == 2 || motion == 1 && direction == -1) {
+            set_cursor_line(1);
+        }
         if motion == 2 {
             let cur = cursor();
             let bottom = (cur.line + entries.len() as i32 + 1).min(line_count() + 1);
