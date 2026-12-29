@@ -187,6 +187,19 @@ impl<'a> OptionOwners<'a> {
             window: reovim_base::live_state::current_window(),
         }
     }
+
+    /// The one of them that `local` is in; the other one stays out.
+    #[inline]
+    pub fn current_of(local: LocalVariable) -> Self {
+        let (buffer, window) = match local {
+            LocalVariable::None => (None, None),
+            LocalVariable::Buffer(..) => (reovim_base::live_state::current_buffer(), None),
+            LocalVariable::Window(..) | LocalVariable::Syntax(_) => {
+                (None, reovim_base::live_state::current_window())
+            }
+        };
+        Self { buffer, window }
+    }
 }
 
 /// Gives `to` the value of `from`, an option of the same type.

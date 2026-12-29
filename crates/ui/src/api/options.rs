@@ -10,6 +10,7 @@ use crate::{
     storage::memline,
     value::window::{self},
 };
+use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::live_state::{current_buffer, current_window};
 use reovim_base::option_text::OptionText;
@@ -201,27 +202,30 @@ fn wipe(b: BufferRef) {
     }
     crate::value::window::eval_retired::reovim_window_block(false);
 }
-fn get(name: String, o: &Options, e: &mut Error, aco: &mut AutoCommandSave) -> OwnedObject {
-    let Some(v) = validate(o, &name, e) else {
-        return OwnedObject::default();
-    };
+/// The value that the option has in a new buffer of the file type `v.ft`.
+#[inline(never)]
+fn filetype_value(name: &String, v: &ValidatedOption<'_>, e: &mut Error) -> OwnedObject {
+    let mut aco = AutoCommandSave::default();
     let mut used = false;
-    let b = ft_buffer(v.ft, aco, &mut used, e);
+    let b = ft_buffer(v.ft, &mut aco, &mut used, e);
     // The buffer for a file type is the current one now, so the place is still the global one.
     let value = (e.kind == -1).then(|| options::option_value_for(v.index, v.flags, v.place));
     if used {
-        crate::autocmd::context::aucmd_restbuf(aco);
+        crate::autocmd::context::aucmd_restbuf(&mut aco);
     }
     if let Some(b) = b {
         wipe(b);
     }
+    value.map_or_else(OwnedObject::default, |value| answer(name, value, e))
+}
+#[inline]
+fn answer(name: &String, value: Result<HeldValue, &CStr>, e: &mut Error) -> OwnedObject {
     match value {
-        None => {}
-        Some(Err(message)) => fail(e, 0, message.to_bytes()),
-        Some(Ok(HeldValue::Unset)) => {
-            helpers::invalid_cstr(e, c"option", helpers::text_or_null(&name), 0, true);
+        Err(message) => fail(e, 0, message.to_bytes()),
+        Ok(HeldValue::Unset) => {
+            helpers::invalid_cstr(e, c"option", helpers::text_or_null(name), 0, true);
         }
-        Some(Ok(value)) => return value.into(),
+        Ok(value) => return value.into(),
     }
     OwnedObject::default()
 }
@@ -282,8 +286,14 @@ pub extern "C-unwind" fn entry_nvim_get_option_value(
     o: &Options,
     e: &mut Error,
 ) -> OwnedObject {
-    let mut aco = AutoCommandSave::default();
-    get(name, o, e, &mut aco)
+    let Some(v) = validate(o, &name, e) else {
+        return OwnedObject::default();
+    };
+    if v.ft.is_some() {
+        return filetype_value(&name, &v, e);
+    }
+    let value = options::option_value_for(v.index, v.flags, v.place);
+    answer(&name, value, e)
 }
 pub extern "C-unwind" fn entry_nvim_set_option_value(
     id: u64,

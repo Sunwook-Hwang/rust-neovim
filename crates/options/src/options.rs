@@ -953,9 +953,18 @@ pub(crate) fn optval_bytes_equal(left: &[u8], right: &[u8]) -> bool {
     true
 }
 /// The value of the boolean `option` in `slot`: -1 when a local value is not set.
+#[inline]
 fn boolean_value(index: i32, slot: OptionSlot<'_>, option: &BoolOption) -> i32 {
-    // 'modified' of the current buffer is more than its field: the file format can differ too.
-    if index == ids::K_OPT_MODIFIED && is_local_slot(index, slot) {
+    if index == ids::K_OPT_MODIFIED {
+        modified_value(slot, option)
+    } else {
+        option.tri_state()
+    }
+}
+/// 'modified' of the current buffer is more than its field: the file format can differ too.
+#[inline(never)]
+fn modified_value(slot: OptionSlot<'_>, option: &BoolOption) -> i32 {
+    if is_local_slot(ids::K_OPT_MODIFIED, slot) {
         i32::from(crate::options::host::buffer_is_changed())
     } else {
         option.tri_state()
@@ -2510,15 +2519,24 @@ fn scoped_slot<'a>(
     flags: i32,
     owners: OptionOwners<'a>,
 ) -> OptionSlot<'a> {
-    let local = LOCAL_VARIABLES[option.index as usize];
     // Most local options always have a value of their own.
     if flags & 1 == 0
         && option.scopes != 1
         && !option.is_hidden()
-        && let Some(slot) = local.slot_that_counts(owners)
+        && let Some(slot) = LOCAL_VARIABLES[option.index as usize].slot_that_counts(owners)
     {
         return slot;
     }
+    other_scoped_slot(option, flags, owners)
+}
+/// [`scoped_slot`] of an option that is global, or where the scope or an unset local value decides.
+#[inline(never)]
+fn other_scoped_slot<'a>(
+    option: &'static VimOption,
+    flags: i32,
+    owners: OptionOwners<'a>,
+) -> OptionSlot<'a> {
+    let local = LOCAL_VARIABLES[option.index as usize];
     if flags & 1 != 0 && option.scopes != 1 {
         if let (LocalVariable::Window(field, _), None, Some(window)) =
             (local, option.global_slot(), owners.window)
@@ -2538,8 +2556,13 @@ fn scoped_slot<'a>(
     effective_slot_of(option, local, owners)
 }
 /// [`scoped_slot`] for the current buffer and window.
+#[inline]
 pub(crate) fn current_slot(index: i32, flags: i32) -> OptionSlot<'static> {
-    slot_of(index, flags, OptionOwners::current())
+    slot_of(
+        index,
+        flags,
+        OptionOwners::current_of(LOCAL_VARIABLES[index as usize]),
+    )
 }
 /// [`scoped_slot`] of the option `index`.
 #[inline]
@@ -2551,6 +2574,7 @@ fn is_local_slot(index: i32, slot: OptionSlot<'_>) -> bool {
     LOCAL_VARIABLES[index as usize].slot(OptionOwners::current()) == Some(slot)
 }
 /// The value of `slot`, which belongs to the option `index`.
+#[inline]
 fn held_value(index: i32, slot: OptionSlot<'_>) -> HeldValue {
     match slot {
         OptionSlot::Boolean(option) => HeldValue::Boolean(boolean_value(index, slot, option)),
@@ -4453,7 +4477,39 @@ fn other_window_value(index: i32, flags: i32, window: LiveWindow<'_>) -> Option<
     Some(held_value(index, slot))
 }
 /// The value that the option `index` has in `place`, or why that place can not be entered.
+///
+/// Plugins read options thousands of times, nearly always here: no frame of [`value_in_place`].
+#[inline]
 pub fn option_value_for(
+    index: i32,
+    flags: i32,
+    place: OptionPlace<'_>,
+) -> Result<HeldValue, &'static CStr> {
+    match place {
+        OptionPlace::Global => Ok(option_value(index, flags)),
+        OptionPlace::Buffer(buffer) if buffer.is_current() => {
+            Ok(value_in_current_buffer(index, flags, buffer))
+        }
+        _ => value_in_place(index, flags, place),
+    }
+}
+/// The value of the option `index` in `buffer`, which is the current one: it is not asked for again.
+#[inline]
+fn value_in_current_buffer(index: i32, flags: i32, buffer: LiveBuffer<'_>) -> HeldValue {
+    // Such an option has no value in a window.
+    if index != -1 && matches!(LOCAL_VARIABLES[index as usize], LocalVariable::Buffer(..)) {
+        let owners = OptionOwners {
+            buffer: Some(buffer),
+            window: None,
+        };
+        held_value(index, slot_of(index, flags, owners))
+    } else {
+        option_value(index, flags)
+    }
+}
+/// [`option_value_for`] of a place that may have to be entered for it.
+#[inline(never)]
+fn value_in_place(
     index: i32,
     flags: i32,
     place: OptionPlace<'_>,
@@ -4465,18 +4521,7 @@ pub fn option_value_for(
     }
     let left = enter_place(place)?;
     let value = match place {
-        // The buffer is the current one now, and such an option has no value in a window.
-        OptionPlace::Buffer(buffer)
-            if index != -1
-                && matches!(LOCAL_VARIABLES[index as usize], LocalVariable::Buffer(..)) =>
-        {
-            let owners = OptionOwners {
-                buffer: Some(buffer),
-                window: None,
-            };
-            let slot = scoped_slot(lifecycle::reovim_get_option(index), flags, owners);
-            held_value(index, slot)
-        }
+        OptionPlace::Buffer(buffer) => value_in_current_buffer(index, flags, buffer),
         _ => option_value(index, flags),
     };
     left.return_to();

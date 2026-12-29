@@ -154,14 +154,20 @@ impl From<SizedText> for ApiOwned<ApiString> {
 }
 /// C `optval_as_object()`.
 impl From<HeldValue> for OwnedObject {
+    #[inline]
     fn from(value: HeldValue) -> Self {
         match value {
             HeldValue::Unset | HeldValue::Boolean(-1) => Self::default(),
             HeldValue::Boolean(on) => Self(boolean(on != 0)),
             HeldValue::Number(number) => Self(integer(number)),
-            HeldValue::Text(text) => ApiOwned::<ApiString>::from(text).into(),
+            HeldValue::Text(text) => text_object(text),
         }
     }
+}
+/// Out of line: a number and a boolean need no frame.
+#[inline(never)]
+fn text_object(text: SizedText) -> OwnedObject {
+    ApiOwned::<ApiString>::from(text).into()
 }
 /// `value` for an option to take over, C `object_as_optval()`; `None` for a type that no option has.
 pub fn option_value_of(value: &ApiObject) -> Option<HeldValue> {
