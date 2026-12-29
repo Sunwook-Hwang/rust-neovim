@@ -70,9 +70,10 @@ fn is_vim_regex_meta(b: u8) -> bool {
 
 /// Whether a line holds a match for `text` exactly where it holds the bytes of `text`.
 ///
-/// Two kinds of characters break that: a composing character matches in any order after its base
-/// and never at the start of a line, and a character from U+0080 to U+00FF also matches the single
-/// byte of that value, which is how an invalid byte in the line reads.
+/// Two kinds of characters break that: one that continues the character before it, a composing one or
+/// a joiner, matches in any order after its base and never at the start of a line, and a character
+/// from U+0080 to U+00FF also matches the single byte of that value, which is how an invalid byte in
+/// the line reads.
 fn bytes_stand_for_text(text: &str) -> bool {
     let alone = |at: usize, c: char| {
         reovim_base::grapheme::cluster_len_slice::<false>(
@@ -82,10 +83,9 @@ fn bytes_stand_for_text(text: &str) -> bool {
         ) == c.len_utf8()
     };
     text.char_indices().all(|(at, c)| {
-        c.is_ascii()
-            || !('\u{80}'..='\u{ff}').contains(&c)
-                && !reovim_base::grapheme::utf_iscomposing_legacy(c as i32)
-                && alone(at, c)
+        !('\u{80}'..='\u{ff}').contains(&c)
+            && !reovim_base::grapheme::utf_iscomposing_legacy(c as i32)
+            && alone(at, c)
     })
 }
 
@@ -1177,6 +1177,9 @@ mod tests {
             "é",
             "👨\u{200d}👩",
             "\u{1100}\u{1161}",
+            "a\u{200d}",
+            "a\u{903}b",
+            "a\u{1f3fb}",
         ] {
             assert!(
                 parse_simple_pattern(text.as_bytes(), false).is_none(),
