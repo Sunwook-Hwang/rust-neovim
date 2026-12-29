@@ -155,7 +155,6 @@ pub(in crate::regex_engine) fn bt_regexec_both(
         matches!(frame.phase, Phase::Tried { matched: true }),
     );
     super::super::keep_regstack(frame.stack);
-    super::super::backpos_trim();
     if !matched {
         return 0;
     }
@@ -247,7 +246,6 @@ impl Frame<'_> {
                     rex.clear = 1;
                     rex.clear_z = i32::from(self.prog.zgroups);
                     self.stack.reset();
-                    super::super::backpos_reset();
                     self.scan = 1;
                     self.nodes = 0;
                     self.phase = Phase::Look;
@@ -545,9 +543,10 @@ impl Frame<'_> {
                     let Some(length) = length else {
                         return Ok(NO);
                     };
-                    if compose_slice(text, text_at(text, length), &mut 0, arabic_enabled())
+                    if text.get(length as usize).is_some_and(|&byte| byte >= 128)
                         && !rex.icombine
                         && code[*next] != 209
+                        && compose_slice(text, text_at(text, length), &mut 0, arabic_enabled())
                     {
                         return Ok(NO);
                     }
@@ -611,13 +610,13 @@ impl Frame<'_> {
             }
             NOTHING => {}
             BACK => {
-                let existing = super::super::backpos_find_saved(scan);
+                let existing = self.stack.backs.find_saved(scan);
                 if existing.is_some_and(|(_, saved)| reg_save_equal(rex, &saved)) {
                     return Ok(NO);
                 }
-                let mut saved = Saved::zeroed();
-                reg_save(rex, &mut saved);
-                super::super::backpos_set_or_push(existing.map(|(i, _)| i), scan, saved);
+                let saved = reg_save(rex, &self.stack.backs);
+                let index = existing.map(|(i, _)| i);
+                self.stack.backs.set_or_push(index, scan, saved);
             }
             80..=99 | 111..=119 | 121..=129 => {
                 let z = op >= 110;
@@ -701,7 +700,7 @@ impl Frame<'_> {
                         item.no = i as i16;
                         *next = operand;
                     }
-                    reg_save(rex, &mut item.saved);
+                    item.saved = reg_save(rex, &self.stack.backs);
                     self.push(item)?;
                 }
             }
@@ -755,7 +754,7 @@ impl Frame<'_> {
             NOMATCH | MATCH | SUBPAT => {
                 let mut item = RegItem::new(9, scan);
                 item.no = op as i16;
-                reg_save(rex, &mut item.saved);
+                item.saved = reg_save(rex, &self.stack.backs);
                 self.push(item)?;
                 *next = operand;
             }
@@ -764,7 +763,7 @@ impl Frame<'_> {
                 save_subexpr(rex, &mut behind);
                 let mut item = RegItem::new(10, scan);
                 item.no = op as i16;
-                reg_save(rex, &mut item.saved);
+                item.saved = reg_save(rex, &self.stack.backs);
                 let maxmem = super::super::maxmem_value();
                 if !self.stack.push_behind(item, behind, maxmem) {
                     return Err(Need::TooMuchMemory);
@@ -808,12 +807,12 @@ impl Frame<'_> {
                     return Ok(false);
                 }
                 if status != BREAK {
-                    reg_restore(rex, &item.saved);
+                    reg_restore(rex, &mut self.stack.backs, &item.saved);
                     self.scan = item.scan;
                 }
                 if self.scan != 0 && i32::from(code[self.scan]) == BRANCH {
                     item.scan = next_node(code, self.scan);
-                    reg_save(rex, &mut item.saved);
+                    item.saved = reg_save(rex, &self.stack.backs);
                     self.scan += 3;
                     return Ok(true);
                 }
@@ -823,7 +822,7 @@ impl Frame<'_> {
             6 | 7 => {
                 self.scan = item.scan;
                 if status == NO {
-                    reg_restore(rex, &item.saved);
+                    reg_restore(rex, &mut self.stack.backs, &item.saved);
                     super::super::COMPLEX_BRACES.dec(item.no as usize);
                     if item.state == 7 {
                         self.status = CONT;
@@ -836,7 +835,7 @@ impl Frame<'_> {
             8 => {
                 self.scan = item.scan;
                 if status == NO {
-                    reg_restore(rex, &item.saved);
+                    reg_restore(rex, &mut self.stack.backs, &item.saved);
                     self.scan += 3;
                     self.status = CONT;
                 }
@@ -853,20 +852,21 @@ impl Frame<'_> {
                 } else {
                     self.status = CONT;
                     if i32::from(item.no) != SUBPAT {
-                        reg_restore(rex, &item.saved);
+                        reg_restore(rex, &mut self.stack.backs, &item.saved);
                     }
                     self.scan = next_node(code, self.scan);
                 }
             }
             10 => {
+                let after = reg_save(rex, &self.stack.backs);
                 if status == NO {
                     self.scan = item.scan;
                 } else if let Some(behind) = self.stack.top_behind() {
-                    reg_save(rex, &mut behind.after);
+                    behind.after = after;
                     behind.behind = super::super::behind_pos_get();
                     super::super::behind_pos_set(item.saved);
                     item.state = 11;
-                    reg_restore(rex, &item.saved);
+                    reg_restore(rex, &mut self.stack.backs, &item.saved);
                     self.scan = item.scan + 7;
                     return Ok(true);
                 }
@@ -895,7 +895,8 @@ impl Frame<'_> {
             };
             super::super::behind_pos_set(behind.behind);
             if i32::from(item.no) == BEHIND {
-                reg_restore(rex, &behind.after);
+                let after = behind.after;
+                reg_restore(rex, &mut self.stack.backs, &after);
             } else {
                 self.status = NO;
                 restore_subexpr(rex, behind);
@@ -917,17 +918,18 @@ impl Frame<'_> {
         };
         if let Some(place) = place {
             item.saved.pos = place;
-            reg_restore(rex, &item.saved);
             self.scan = item.scan + 7;
             if self.status == MATCHED {
                 self.status = NO;
                 restore_subexpr(rex, behind);
             }
+            reg_restore(rex, &mut self.stack.backs, &item.saved);
             return Ok(true);
         }
         super::super::behind_pos_set(behind.behind);
         if i32::from(item.no) == NOBEHIND {
-            reg_restore(rex, &behind.after);
+            let after = behind.after;
+            reg_restore(rex, &mut self.stack.backs, &after);
             self.status = MATCHED;
         } else if self.status == MATCHED {
             self.status = NO;
@@ -950,18 +952,18 @@ impl Frame<'_> {
         if self.status == MATCHED {
             return Ok(false);
         }
-        let Some(star) = self.stack.top_star() else {
-            return Err(Need::Damaged(c"E44: Corrupted regexp program"));
-        };
         let mut moved = matches!(self.phase, Phase::Star { moved: true });
         if matches!(self.phase, Phase::Unwind) && self.status != BREAK {
             let lent = rex.line_number;
-            reg_restore(rex, &item.saved);
+            reg_restore(rex, &mut self.stack.backs, &item.saved);
             if rex.line_number != lent {
                 self.phase = Phase::Star { moved: false };
                 return Err(Need::Line);
             }
         }
+        let Some(star) = self.stack.top_star() else {
+            return Err(Need::Damaged(c"E44: Corrupted regexp program"));
+        };
         loop {
             if self.status == BREAK {
                 self.status = NO;
@@ -1002,7 +1004,7 @@ impl Frame<'_> {
             }
             let first = i32::from(byte_at(line, rex.col));
             if star.next == 0 || first == star.next || first == star.folded {
-                reg_save(rex, &mut item.saved);
+                item.saved = reg_save(rex, &self.stack.backs);
                 self.scan = next_node(code, item.scan);
                 self.status = CONT;
                 return Ok(true);

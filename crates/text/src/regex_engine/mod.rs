@@ -1382,6 +1382,8 @@ pub(crate) struct RegStack {
     items: Vec<RegItem>,
     stars: Vec<Star>,
     behinds: Vec<Behind>,
+    /// Where the loops of the pattern were the last time.
+    pub(crate) backs: BackposStack,
     logical_bytes: usize,
 }
 
@@ -1409,6 +1411,7 @@ impl RegStack {
             items: Vec::new(),
             stars: Vec::new(),
             behinds: Vec::new(),
+            backs: BackposStack::new(),
             logical_bytes: 0,
         }
     }
@@ -1429,6 +1432,7 @@ impl RegStack {
         self.items.clear();
         self.stars.clear();
         self.behinds.clear();
+        self.backs.reset();
         self.logical_bytes = 0;
     }
 
@@ -1437,6 +1441,7 @@ impl RegStack {
         if self.items.capacity() > max_items {
             *self = Self::new();
         }
+        self.backs.trim_if_over(max_items);
     }
 
     #[inline]
@@ -1847,7 +1852,8 @@ pub(crate) struct BackPosition {
 }
 
 /// Safe Rust backtracking loop-detection stack (replaces `BACKPOS: SyncCell<GArray>`).
-struct BackposStack {
+#[derive(Default)]
+pub(crate) struct BackposStack {
     entries: Vec<BackPosition>,
 }
 
@@ -1864,11 +1870,6 @@ impl BackposStack {
     }
 
     #[inline]
-    fn clear(&mut self) {
-        self.entries = Vec::new();
-    }
-
-    #[inline]
     fn trim_if_over(&mut self, max_cap: usize) {
         if self.entries.capacity() > max_cap {
             self.entries = Vec::new();
@@ -1876,17 +1877,17 @@ impl BackposStack {
     }
 
     #[inline]
-    fn len(&self) -> i32 {
+    pub(crate) fn len(&self) -> i32 {
         self.entries.len() as i32
     }
 
     #[inline]
-    fn truncate(&mut self, len: i32) {
+    pub(crate) fn truncate(&mut self, len: i32) {
         self.entries.truncate(len.max(0) as usize);
     }
 
     #[inline]
-    fn find_saved(&self, scan: usize) -> Option<(usize, Saved)> {
+    pub(crate) fn find_saved(&self, scan: usize) -> Option<(usize, Saved)> {
         self.entries
             .iter()
             .position(|e| e.scan == scan)
@@ -1894,7 +1895,7 @@ impl BackposStack {
     }
 
     #[inline]
-    fn set_or_push(&mut self, idx: Option<usize>, scan: usize, saved: Saved) {
+    pub(crate) fn set_or_push(&mut self, idx: Option<usize>, scan: usize, saved: Saved) {
         if let Some(i) = idx {
             self.entries[i].saved = saved;
         } else {
@@ -1904,48 +1905,12 @@ impl BackposStack {
 }
 
 thread_local! {
-    static BACKPOS_STACK: core::cell::RefCell<BackposStack> =
-        const { core::cell::RefCell::new(BackposStack::new()) };
     /// Where a look-behind has to end.
     static END_POSITION: core::cell::Cell<Option<Pos>> = const { core::cell::Cell::new(None) };
     static BEHIND_POS_CELL: core::cell::Cell<Saved> =
         const { core::cell::Cell::new(Saved::zeroed()) };
 }
 
-#[inline]
-pub(crate) fn backpos_reset() {
-    BACKPOS_STACK.with(|s| s.borrow_mut().reset());
-}
-
-#[inline]
-pub(crate) fn backpos_clear() {
-    BACKPOS_STACK.with(|s| s.borrow_mut().clear());
-}
-
-#[inline]
-pub(crate) fn backpos_trim() {
-    BACKPOS_STACK.with(|s| s.borrow_mut().trim_if_over(64));
-}
-
-#[inline]
-pub(crate) fn backpos_len() -> i32 {
-    BACKPOS_STACK.with(|s| s.borrow().len())
-}
-
-#[inline]
-pub(crate) fn backpos_truncate(len: i32) {
-    BACKPOS_STACK.with(|s| s.borrow_mut().truncate(len));
-}
-
-#[inline]
-pub(crate) fn backpos_find_saved(scan: usize) -> Option<(usize, Saved)> {
-    BACKPOS_STACK.with(|s| s.borrow().find_saved(scan))
-}
-
-#[inline]
-pub(crate) fn backpos_set_or_push(idx: Option<usize>, scan: usize, saved: Saved) {
-    BACKPOS_STACK.with(|s| s.borrow_mut().set_or_push(idx, scan, saved));
-}
 #[inline(always)]
 pub(crate) fn one_exactly_get() -> i32 {
     ONE_EXACTLY.load(Ordering::Relaxed)
@@ -2781,9 +2746,6 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
         if pos >= len {
             break;
         }
-    if (1..0x80).contains(&c) {
-        return regc(c);
-    }
         let tail = &slice[pos..];
         let decoded = utf8::decode_with_length_slice(tail).1;
         if (decoded < 128 || decoded != i32::from(slice[pos])) && fold(decoded) == lower {
@@ -2819,6 +2781,9 @@ pub(crate) fn regc(b: i32) {
     BT_CODE_BUF.with(|cell| cell.borrow_mut().push(b as u8));
 }
 pub(crate) fn regmbc(c: i32) {
+    if (1..0x80).contains(&c) {
+        return regc(c);
+    }
     let mut encoded = [0u8; 7];
     let n = unicode::char2bytes_slice(c, &mut encoded);
     BT_CODE_BUF.with(|cell| cell.borrow_mut().extend_from_slice(&encoded[..n]));
@@ -2956,15 +2921,20 @@ fn coll_get_char() -> i32 {
     }
     n.min(i64::from(i32::MAX)) as i32
 }
-fn reg_save(rex: &Rex<'_>, s: &mut Saved) {
-    s.pos = rex.place();
-    s.len = backpos_len();
+/// The place of the match, to go back to with [`reg_restore`].
+#[inline]
+fn reg_save(rex: &Rex<'_>, backs: &BackposStack) -> Saved {
+    Saved {
+        pos: rex.place(),
+        len: backs.len(),
+    }
 }
 /// Goes back to `s`. The line of it has to be lent before its text is looked at.
-fn reg_restore(rex: &mut Rex<'_>, s: &Saved) {
+#[inline]
+fn reg_restore(rex: &mut Rex<'_>, backs: &mut BackposStack, s: &Saved) {
     rex.line_number = s.pos.line;
     rex.col = s.pos.col;
-    backpos_truncate(s.len);
+    backs.truncate(s.len);
 }
 fn reg_save_equal(rex: &Rex<'_>, s: &Saved) -> bool {
     rex.place() == s.pos
@@ -6079,7 +6049,7 @@ mod posix_char_class_tests {
         assert!(stack.find_saved(key2).is_none());
         stack.reset();
         assert_eq!(stack.len(), 0);
-        stack.clear();
+        stack.trim_if_over(0);
         assert_eq!(stack.entries.capacity(), 0);
 
         let mut z = super::ZSubmatches::new();

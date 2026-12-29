@@ -2,7 +2,6 @@
 pub fn reovim_regex_free_scratch() {
     super::cache::drain_unreferenced();
     super::regstack_clear();
-    super::backpos_clear();
     super::clear_previous_sub();
 }
 pub fn reovim_regex_cpo_flags() {
