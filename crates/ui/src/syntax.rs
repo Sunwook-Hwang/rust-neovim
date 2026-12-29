@@ -6,7 +6,7 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::hash::{BuildHasherDefault, Hasher};
 use core::mem;
-use core::ops::{Deref, DerefMut};
+use core::ops::{Deref, DerefMut, Index};
 use core::ptr;
 use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::BufferNumber;
@@ -325,30 +325,77 @@ impl SynStatePool {
 
 /// A list matching reads while it runs: a clone is a second handle to the same list, and a
 /// change made while another handle is alive leaves that handle on the list it started with.
-struct SharedList<T>(Rc<Vec<T>>);
+struct SharedList<L>(Rc<L>);
 
-impl<T> Clone for SharedList<T> {
+impl<L> Clone for SharedList<L> {
     fn clone(&self) -> Self {
         Self(Rc::clone(&self.0))
     }
 }
 
-impl<T> Default for SharedList<T> {
+impl<L: Default> Default for SharedList<L> {
     fn default() -> Self {
         Self(Rc::default())
     }
 }
 
-impl<T> Deref for SharedList<T> {
-    type Target = Vec<T>;
-    fn deref(&self) -> &Vec<T> {
+impl<L> Deref for SharedList<L> {
+    type Target = L;
+    fn deref(&self) -> &L {
         &self.0
     }
 }
 
-impl<T: Clone> DerefMut for SharedList<T> {
-    fn deref_mut(&mut self) -> &mut Vec<T> {
+impl<L: Clone> DerefMut for SharedList<L> {
+    fn deref_mut(&mut self) -> &mut L {
         Rc::make_mut(&mut self.0)
+    }
+}
+
+/// The patterns of a block (`b_syn_patterns`), as a slice.
+///
+/// The state of the line being matched outlives a change of the patterns, and names them by their
+/// place. A place that lost its pattern keeps what was there until another one is put into it, as
+/// the memory behind nvim's array does: an index reads such a place too, everything else does not.
+#[derive(Clone, Default)]
+struct Patterns {
+    places: Vec<SynPattern>,
+    used: usize,
+}
+
+impl Patterns {
+    fn push(&mut self, pattern: SynPattern) {
+        if let Some(place) = self.places.get_mut(self.used) {
+            *place = pattern;
+        } else {
+            self.places.push(pattern);
+        }
+        self.used += 1;
+    }
+
+    /// Takes pattern `index` out; the ones behind it move down by one place.
+    fn remove(&mut self, index: usize) {
+        let last = self.used - 1;
+        if index != last {
+            self.places[index..=last].rotate_left(1);
+            self.places[last] = self.places[last - 1].clone();
+        }
+        self.used = last;
+        adjust_sync_indices_on_remove(&mut self.places[..last], index as i32);
+    }
+}
+
+impl Deref for Patterns {
+    type Target = [SynPattern];
+    fn deref(&self) -> &[SynPattern] {
+        &self.places[..self.used]
+    }
+}
+
+impl Index<usize> for Patterns {
+    type Output = SynPattern;
+    fn index(&self, place: usize) -> &SynPattern {
+        &self.places[place]
     }
 }
 
@@ -367,8 +414,8 @@ impl SynProg {
 #[derive(Default)]
 struct SynBlockStore {
     block: Rc<SynBlock>,
-    patterns: SharedList<SynPattern>,
-    clusters: SharedList<SynCluster>,
+    patterns: SharedList<Patterns>,
+    clusters: SharedList<Vec<SynCluster>>,
     tables: RefCell<Option<Rc<SynTables>>>,
     keywords: KeywordTable<KeywordEntry>,
     keywords_ic: KeywordTable<KeywordEntry>,
@@ -474,21 +521,24 @@ fn with_store_mut<R>(key: usize, f: impl FnOnce(&mut SynBlockStore) -> R) -> R {
     SYN_STORES.with(|stores| {
         let mut map = stores.borrow_mut();
         let store = map.entry(key).or_insert_with(|| SynBlockStore {
-            block: Rc::new(SynBlock {
-                key,
-                ..SynBlock::default()
-            }),
+            // The highlighted block is still named by its address when `forget_block()` emptied it.
+            block: with_rt(|rt| rt.syn_block.clone().filter(|block| block.key == key))
+                .unwrap_or_else(|| {
+                    Rc::new(SynBlock {
+                        key,
+                        ..SynBlock::default()
+                    })
+                }),
             ..SynBlockStore::default()
         });
         f(store)
     })
 }
 
-fn with_patterns<R>(key: usize, f: impl FnOnce(&[SynPattern]) -> R) -> R {
-    SYN_STORES.with(|stores| {
-        let map = stores.borrow();
-        let pats = map.get(&key).map_or(&[][..], |s| s.patterns.as_slice());
-        f(pats)
+fn with_patterns<R>(key: usize, f: impl FnOnce(&Patterns) -> R) -> R {
+    SYN_STORES.with(|stores| match stores.borrow().get(&key) {
+        Some(store) => f(&store.patterns),
+        None => f(&Patterns::default()),
     })
 }
 
@@ -884,7 +934,7 @@ impl SynRuntime {
         }
         if block.containedin.get() || top.is_none_or(|top| !top.cont_list.is_none()) {
             if self.next_match_idx < 0 {
-                if !with_patterns(block.key, <[_]>::is_empty) {
+                if !with_patterns(block.key, |patterns| patterns.is_empty()) {
                     return from;
                 }
             } else if self.next_match_col < from {
@@ -972,13 +1022,12 @@ impl SynRuntime {
         }
     }
 
+    /// The match that comes next in the line stays known, as in nvim: what is asked further right
+    /// without a new start finds no other one before it.
     fn invalidate_fields(&mut self) {
         self.current_state_valid = false;
         self.current_next_list = None;
         self.keepend_level = -1;
-        self.next_match_idx = -1;
-        self.next_match_end_idx = 0;
-        self.current_state_stored = false;
     }
 
     fn pop_state_bookkeeping_after_pop(&mut self) {
@@ -1016,14 +1065,6 @@ fn advance_skip_column(column: i32, pos_col: i32, match_end_col: i32, line_len: 
     } else {
         match_end_col.max(pos_col.min(line_len))
     }
-}
-
-fn remove_pattern_at_slice(patterns: &mut [SynPattern], index: usize) -> usize {
-    debug_assert!(index < patterns.len());
-    patterns[index..].rotate_left(1);
-    let new_len = patterns.len() - 1;
-    adjust_sync_indices_on_remove(&mut patterns[..new_len], index as i32);
-    new_len
 }
 
 /// Pure Safe Rust match-offset base selection for `syn_apply_match_offset`.
@@ -1099,14 +1140,9 @@ impl Drop for ChartabGuard {
         }
     }
 }
+/// Drops the states stored for the lines of a block. The state of the line being matched stays:
+/// `synstack()` still tells it, and the next line goes on from it (see [`Patterns`]).
 fn syn_stack_free_block(key: usize) {
-    // Always invalidate cached runtime state for the block (even if the state pool was not yet
-    // allocated) so stale `StateItem.idx` never survive `:syntax clear`,
-    // `:syntax match/region/cluster/sync`, or `reset_synblock`.
-    if with_rt(|rt| rt.block_key() == key) {
-        invalidate_current_state();
-        with_rt_mut(|rt| rt.syn_block = None);
-    }
     let freed = SYN_STORES.with(|stores| {
         let mut map = stores.borrow_mut();
         let Some(store) = map.get_mut(&key) else {
@@ -1396,7 +1432,7 @@ fn store_current_state() -> Option<i32> {
     with_rt_mut(|rt| rt.current_state_stored = true);
     stored_lnum
 }
-fn load_current_state_from_store(patterns: &[SynPattern], from: &SynState) {
+fn load_current_state_from_store(patterns: &Patterns, from: &SynState) {
     clear_current_state();
     validate_current_state();
     let saved_items = from.saved_slice();
@@ -1529,7 +1565,7 @@ fn syntax_check_changed(lnum: i32) -> bool {
 export!(safe_entry "syntax_check_changed", entry_syntax_check_changed, reovim_syntax_check_changed, syntax_check_changed,(lnum:i32)->bool);
 fn update_si_attr_in(
     items: &mut [StateItem],
-    patterns: &[SynPattern],
+    patterns: &(impl Index<usize, Output = SynPattern> + ?Sized),
     index: usize,
     id_to_attr: impl FnOnce(i32) -> i32,
 ) {
@@ -2848,10 +2884,7 @@ fn syn_remove_pattern(block: &SynBlock, index: i32) {
     if is_fold {
         block.folditems.set(block.folditems.get() - 1);
     }
-    let _removed = with_store_mut(key, |store| {
-        remove_pattern_at_slice(&mut store.patterns, index as usize);
-        store.patterns.pop()
-    });
+    with_store_mut(key, |store| store.patterns.remove(index as usize));
 }
 fn syn_clear_keyword(block: &SynBlock, id: i32) -> Vec<KeywordEntry> {
     let mut removed = Vec::new();
@@ -2918,10 +2951,21 @@ fn syntax_clear(block: &SynBlock) {
 pub(crate) fn forget_buffer(buffer: LiveBuffer<'_>) {
     forget_block(buffer_block_key(buffer));
 }
+/// Drops what an own block of `:ownsyntax` that the window left behind set at `key`. As in nvim,
+/// where the new block has another address, the state of the last asked line stays.
+fn start_block(key: usize) {
+    if with_rt(|rt| rt.block_key()) == key {
+        forget_block(key);
+    } else {
+        SYN_STORES.with(|stores| stores.borrow_mut().remove(&key));
+    }
+}
 /// Drops all that was set for a block: a later one at its address starts from nothing.
 fn forget_block(key: usize) {
     if with_store(key, |_| ()).is_some() {
-        syntax_clear(&block_of(key));
+        let block = block_of(key);
+        syntax_clear(&block);
+        block.topgroup.set(0);
         SYN_STORES.with(|stores| stores.borrow_mut().remove(&key));
     }
 }
@@ -3092,8 +3136,8 @@ struct StartCandidates {
 /// The patterns and clusters of one block and what follows from them alone. Holding on to both
 /// lists makes a later change to either go to a new list, for which new tables are made.
 struct SynTables {
-    patterns: SharedList<SynPattern>,
-    clusters: SharedList<SynCluster>,
+    patterns: SharedList<Patterns>,
+    clusters: SharedList<Vec<SynCluster>>,
     candidates: RefCell<HashMap<StartContext, StartCandidates, BuildHasherDefault<AddressHasher>>>,
 }
 
@@ -4412,7 +4456,10 @@ impl GroupItems {
     fn of(key: usize, syncing: bool) -> Self {
         let mut patterns = HashMap::<_, Vec<_>>::new();
         with_patterns(key, |pats| {
-            for (index, pat) in (0..).zip(pats).filter(|(_, pat)| pat.syncing == syncing) {
+            for (index, pat) in (0..)
+                .zip(pats.iter())
+                .filter(|(_, pat)| pat.syncing == syncing)
+            {
                 patterns
                     .entry(i32::from(pat.syn.id))
                     .or_default()
@@ -4718,7 +4765,7 @@ pub fn ex_ownsyntax(command: &crate::value::abi_types::Exarg) {
         && shares_buffer_block(window.as_ref())
     {
         window.begin_own_syntax();
-        forget_block(block_key(window.as_ref()));
+        start_block(block_key(window.as_ref()));
         window.write(win::SPELL, 0);
         if let Some(mut block) = window.linked_mut(win::SYNTAX) {
             for option in [
@@ -5855,7 +5902,7 @@ fn register_syn_region_patterns(
     let mut has_containedin = false;
     let mut added_folditems = 0i32;
     with_store_mut(block.key, |store| {
-        store.patterns.reserve(count);
+        store.patterns.places.reserve(count);
         // Iterate in reverse to preserve LIFO ordering of the original linked list.
         for (kind, entries) in lists.iter().enumerate() {
             for (entry_group, entry_pattern) in entries.iter().rev() {
@@ -7000,7 +7047,7 @@ mod tests {
             store.patterns.push(blank_syn_pattern(1, 0, 0))
         });
         assert!(block.is_present());
-        with_store_mut(block.key, |store| store.patterns.pop());
+        with_store_mut(block.key, |store| store.patterns.remove(0));
         block.keywords_ic.set(2);
         assert!(block.is_present());
     }
@@ -7163,14 +7210,10 @@ mod tests {
 
         rt.keepend_level = 2;
         rt.next_match_idx = 5;
-        rt.next_match_end_idx = 3;
-        rt.current_state_stored = true;
         rt.invalidate_fields();
         assert!(!rt.current_state_valid);
         assert_eq!(rt.keepend_level, -1);
-        assert_eq!(rt.next_match_idx, -1);
-        assert_eq!(rt.next_match_end_idx, 0);
-        assert!(!rt.current_state_stored);
+        assert_eq!(rt.next_match_idx, 5);
         assert!(rt.current_next_list.is_none());
     }
 
@@ -7494,16 +7537,20 @@ mod tests {
                 matched: 0,
             }),
         };
-        let mut pats = [
-            mk_pat(10, 0, -1),
-            mk_pat(20, HL_SYNC, 1),
-            mk_pat(30, HL_SYNC, 2),
-        ];
-        let new_len = remove_pattern_at_slice(&mut pats, 1);
-        assert_eq!(new_len, 2);
-        assert_eq!(pats[0].syn.id, 10);
-        assert_eq!(pats[1].syn.id, 30);
+        let mut pats = Patterns::default();
+        pats.push(mk_pat(10, 0, -1));
+        pats.push(mk_pat(20, HL_SYNC, 1));
+        pats.push(mk_pat(30, HL_SYNC, 2));
+        pats.remove(1);
+        let ids = |pats: &Patterns| pats.iter().map(|pat| pat.syn.id).collect::<Vec<_>>();
+        assert_eq!(ids(&pats), [10, 30]);
         assert_eq!(pats[1].sync_idx, 1);
+        // The place behind the last pattern is not one of them, but keeps what was there.
+        assert_eq!(pats[2].syn.id, 30);
+        pats.remove(1);
+        assert_eq!((ids(&pats), pats[1].syn.id), (vec![10], 30));
+        pats.push(mk_pat(40, 0, -1));
+        assert_eq!((ids(&pats), pats[2].syn.id), (vec![10, 40], 30));
 
         // Character-offset stepper handles forward, backward, multibyte steps, and clamping.
         assert_eq!(step_line_by_chars(10, 2, 3, |_| 2, |_| 1), 8);
