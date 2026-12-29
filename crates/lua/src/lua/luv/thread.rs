@@ -114,8 +114,20 @@ std::thread_local! {
     static OWN_STATE: OnceCell<Arc<ThreadState>> = const { OnceCell::new() };
 }
 
+/// How the native thread of a slot is given back.
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Finish {
+    Join,
+    Detach,
+    /// The thread ended and nobody asked for it. Its object stays the one of this thread.
+    Ended,
+}
+
 struct ThreadSlot {
+    /// Who the thread is, 0 after a join or a detach.
     tid: AtomicUsize,
+    /// Whether the system knows `tid` no more.
+    gone: AtomicBool,
     state: Arc<ThreadState>,
     join_handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -128,6 +140,7 @@ impl ThreadSlot {
     ) -> Arc<Self> {
         Arc::new(Self {
             tid: AtomicUsize::new(tid),
+            gone: AtomicBool::new(false),
             state,
             join_handle: Mutex::new(Some(handle)),
         })
@@ -136,6 +149,7 @@ impl ThreadSlot {
     fn current(tid: usize) -> Arc<Self> {
         Arc::new(Self {
             tid: AtomicUsize::new(tid),
+            gone: AtomicBool::new(false),
             state: OWN_STATE.with(|own| Arc::clone(own.get_or_init(Arc::default))),
             join_handle: Mutex::new(None),
         })
@@ -145,12 +159,22 @@ impl ThreadSlot {
         self.tid.load(Ordering::Acquire)
     }
 
-    fn finish(&self, detach: bool) -> Result<(), i32> {
+    /// The thread for the system, 0 when it is over.
+    fn live_tid(&self) -> usize {
+        if self.gone.load(Ordering::Acquire) {
+            0
+        } else {
+            self.tid()
+        }
+    }
+
+    fn finish(&self, how: Finish) -> Result<(), i32> {
+        let detach = how == Finish::Detach;
         let mut guard = self
             .join_handle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let tid = self.tid();
+        let tid = self.live_tid();
         if tid == 0 {
             return Err(-libc::ESRCH);
         }
@@ -161,17 +185,14 @@ impl ThreadSlot {
             let ended = self.state.ended.load(Ordering::Acquire);
             return Err(if ended { -libc::ESRCH } else { -libc::EINVAL });
         }
-        let handle = match guard.take() {
-            Some(handle) => {
-                self.tid.store(0, Ordering::Release);
-                Some(handle)
-            }
-            None if detach => {
-                self.tid.store(0, Ordering::Release);
-                None
-            }
-            None => return Err(-libc::ESRCH),
-        };
+        let handle = guard.take();
+        if handle.is_none() && !detach {
+            return Err(-libc::ESRCH);
+        }
+        self.gone.store(true, Ordering::Release);
+        if how != Finish::Ended {
+            self.tid.store(0, Ordering::Release);
+        }
         self.state.detached.store(detach, Ordering::Release);
         drop(guard);
         if let Some(handle) = handle {
@@ -222,7 +243,7 @@ extern "C-unwind" fn thread_notify_close_cb(closed: Closed<'_>) {
     if let Some(n) = entry {
         n.storage.mark_closed(closed);
         if let Some(thread) = &n.thread {
-            let _ = thread.finish(false);
+            let _ = thread.finish(Finish::Ended);
         }
         let s = n.owner_ctx.get().state;
         release_parent_refs(s, &n.parent_refs);
@@ -258,11 +279,10 @@ fn check_thread_tid(s: LuvStack, index: i32) -> usize {
 
 /// Returns the thread ID at `index`, or raises `ESRCH` once its native ID was released.
 ///
-/// `join`, `detach`, and the exit notification clear `tid` to 0. Passing that 0 (or the
-/// stale ID) to `pthread_*sched*`/`pthread_*affinity_np` is undefined: macOS returns `ESRCH`,
+/// `join`, `detach`, and the exit notification release it. Passing 0 (or the stale ID) to `pthread_*sched*`/`pthread_*affinity_np` is undefined: macOS returns `ESRCH`,
 /// glibc dereferences the descriptor and faults.
 fn check_live_thread_tid(s: LuvStack, index: i32) -> Result<usize, i32> {
-    let tid = check_thread_tid(s, index);
+    let tid = check_thread_slot(s, index).map_or(0, |slot| slot.live_tid());
     if tid == 0 {
         return Err(s.push_error(-libc::ESRCH));
     }
@@ -455,11 +475,11 @@ fn luv_thread_equal(s: LuvStack) -> i32 {
     1
 }
 
-fn finish_thread(s: LuvStack, detach: bool) -> i32 {
+fn finish_thread(s: LuvStack, how: Finish) -> i32 {
     let Some(slot) = check_thread_slot(s, 1) else {
         return s.push_error(-libc::ESRCH);
     };
-    if let Err(status) = slot.finish(detach) {
+    if let Err(status) = slot.finish(how) {
         return s.push_error(status);
     }
     s.push_bool(true);
@@ -467,11 +487,11 @@ fn finish_thread(s: LuvStack, detach: bool) -> i32 {
 }
 
 fn luv_thread_join(s: LuvStack) -> i32 {
-    finish_thread(s, false)
+    finish_thread(s, Finish::Join)
 }
 
 fn luv_thread_detach(s: LuvStack) -> i32 {
-    finish_thread(s, true)
+    finish_thread(s, Finish::Detach)
 }
 
 fn with_live_thread<R>(
@@ -513,9 +533,7 @@ fn push_cpumask_table(s: LuvStack, mask: &[u8]) {
 }
 
 fn luv_thread_getaffinity(s: LuvStack) -> i32 {
-    if let Err(ret) = check_live_thread_tid(s, 1) {
-        return ret;
-    }
+    let _ = check_thread_id(s, 1);
     let default_size = native_thread::uv_cpumask_size();
     if default_size < 0 {
         return s.push_error(default_size);
@@ -547,9 +565,6 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
 fn luv_thread_setaffinity(s: LuvStack) -> i32 {
     let _ = check_thread_id(s, 1);
     s.check_type(2, 5);
-    if let Err(ret) = check_live_thread_tid(s, 1) {
-        return ret;
-    }
     let get_old = s.to_bool(3);
     let min_size = native_thread::uv_cpumask_size();
     if min_size < 0 {
@@ -590,7 +605,7 @@ fn luv_thread_getcpu(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getname(s: LuvStack) -> i32 {
-    if check_thread_tid(s, 1) == 0 {
+    if check_thread_slot(s, 1).is_none_or(|slot| slot.live_tid() == 0) {
         // Without an error, as in nvim.
         s.push_bytes(b"");
         return 1;
