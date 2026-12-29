@@ -469,16 +469,6 @@ function Client.create(config)
     notification = function(...)
       self:_notification(...)
     end,
-    _on_parsed_publish_diagnostics = function(uri, job_id, count)
-      if
-        self.handlers['textDocument/publishDiagnostics'] ~= nil
-        or lsp.handlers['textDocument/publishDiagnostics'] ~= lsp.handlers._orig_publish_diagnostics
-        or lsp.diagnostic.on_publish_diagnostics ~= lsp.diagnostic._orig_on_publish_diagnostics
-      then
-        return false
-      end
-      return vim.lsp.diagnostic._on_parsed_publish_diagnostics(uri, self.id, job_id, count)
-    end,
     server_request = function(...)
       return self:_server_request(...)
     end,
@@ -489,7 +479,7 @@ function Client.create(config)
       self:_on_exit(...)
     end,
   }
-
+  if vim.rvim then vim.rvim.lsp_notified[dispatchers.notification] = self end -- rvim: who is behind the function
   -- Start the RPC client.
   local config_cmd = config.cmd
   if type(config_cmd) == 'function' then
@@ -1526,5 +1516,30 @@ end
 
 -- Export for internal use only.
 Client._all = all_clients
+
+if vim.rvim then
+  --- The client of each function that `_notification()` is called by.
+  --- @type table<fun(...), vim.lsp.Client>
+  vim.rvim.lsp_notified = setmetatable({}, { __mode = 'kv' })
+end
+local notification, resolve_handler = Client._notification, Client._resolve_handler
+
+--- Handles the diagnostics that `vim.rvim.diag_parse_publish()` has read, if `_notification()` would
+--- have given them to nvim's own functions only. False: nothing was done.
+---
+--- @package
+--- @param uri string
+--- @param job_id integer
+--- @param count integer
+--- @return boolean
+function Client:_publish_parsed(uri, job_id, count)
+  local method = 'textDocument/publishDiagnostics'
+  local original = vim.rvim.original
+  return self._notification == notification
+    and self._resolve_handler == resolve_handler
+    and self:_resolve_handler(method) == original['vim.lsp.handlers.' .. method]
+    and lsp.diagnostic.on_publish_diagnostics == original['vim.lsp.diagnostic.on_publish_diagnostics']
+    and lsp.diagnostic._publish_parsed(uri, self.id, job_id, count)
+end
 
 return Client

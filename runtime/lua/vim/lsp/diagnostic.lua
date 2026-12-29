@@ -7,13 +7,7 @@ local lsp = vim.lsp
 local protocol = lsp.protocol
 local util = lsp.util
 
-local api = vim.api
-
---- Whether no one has wrapped `vim.diagnostic.set()`, which nvim calls for each list of a server.
-local function is_orig_diag_set()
-  local original = vim.rvim and vim.rvim.original
-  return original ~= nil and vim.diagnostic.set == original['vim.diagnostic.set']
-end
+local api, quick = vim.api, {} -- rvim: `quick` is filled at the end, so that nvim's lines keep their numbers
 
 local M = {}
 
@@ -255,40 +249,8 @@ local function handle_diagnostics(uri, client_id, diagnostics, is_pull, pull_id)
   client_id = client_id or DEFAULT_CLIENT_ID
 
   local namespace = M.get_namespace(client_id, is_pull, pull_id)
-
-  if is_orig_diag_set() and vim.diagnostic._set_lsp then
-    local client = lsp.get_client_by_id(client_id)
-    local position_encoding = client and client.offset_encoding or 'utf-16'
-    if vim.diagnostic._set_lsp(namespace, bufnr, diagnostics, position_encoding) then
-      return
-    end
-  end
-
+  if quick.set('_set_lsp', namespace, bufnr, diagnostics, client_id) then return end -- rvim
   vim.diagnostic.set(namespace, bufnr, diagnostic_lsp_to_vim(diagnostics, bufnr, client_id))
-end
-
---- Fast-path handler for background-parsed `textDocument/publishDiagnostics`.
---- @package
-function M._on_parsed_publish_diagnostics(uri, client_id, job_id, count)
-  if not is_orig_diag_set() or not vim.diagnostic._set_lsp_parsed then
-    return false
-  end
-  local fname = vim.uri_to_fname(uri)
-  if count == 0 and vim.fn.bufexists(fname) == 0 then
-    if vim.rvim and vim.rvim.diag_drop_parsed then
-      vim.rvim.diag_drop_parsed(job_id)
-    end
-    return true
-  end
-  local bufnr = vim.fn.bufadd(fname)
-  if not bufnr then
-    return false
-  end
-  client_id = client_id or DEFAULT_CLIENT_ID
-  local namespace = M.get_namespace(client_id, false)
-  local client = lsp.get_client_by_id(client_id)
-  local position_encoding = client and client.offset_encoding or 'utf-16'
-  return vim.diagnostic._set_lsp_parsed(namespace, bufnr, job_id, position_encoding)
 end
 
 --- |lsp-handler| for the method "textDocument/publishDiagnostics"
@@ -608,6 +570,42 @@ function M._workspace_diagnostics(opts)
   end
 end
 
-M._orig_on_publish_diagnostics = M.on_publish_diagnostics
+--- Gives the list of a server to the store as it is. False: nothing was done.
+---@param name '_set_lsp'|'_set_lsp_parsed'
+---@param namespace integer
+---@param bufnr integer
+---@param diagnostics lsp.Diagnostic[]|integer the list, or the number of one that was read already
+---@param client_id integer
+---@return boolean
+function quick.set(name, namespace, bufnr, diagnostics, client_id)
+  local original = vim.rvim and vim.rvim.original
+  local set = vim.diagnostic[name]
+  if not (original and set) or vim.diagnostic.set ~= original['vim.diagnostic.set'] then
+    return false
+  end
+  local client = lsp.get_client_by_id(client_id)
+  return set(namespace, bufnr, diagnostics, client and client.offset_encoding or 'utf-16')
+end
+
+--- `on_publish_diagnostics()` for a list that `vim.rvim.diag_parse_publish()` has read. False: nothing
+--- was done but what `on_publish_diagnostics()` does again.
+---@package
+---@param uri string
+---@param client_id integer
+---@param job_id integer
+---@param count integer
+---@return boolean
+function M._publish_parsed(uri, client_id, job_id, count)
+  local ok, fname = pcall(vim.uri_to_fname, uri)
+  if not ok or (count == 0 and vim.fn.bufexists(fname) == 0) then
+    return false
+  end
+  local bufnr = vim.fn.bufadd(fname)
+  return quick.set('_set_lsp_parsed', M.get_namespace(client_id), bufnr, job_id, client_id)
+end
+
+if vim.rvim and vim.rvim.original then
+  vim.rvim.original['vim.lsp.diagnostic.on_publish_diagnostics'] = M.on_publish_diagnostics
+end
 
 return M

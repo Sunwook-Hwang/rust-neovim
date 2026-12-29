@@ -1,8 +1,5 @@
 //! Native Rust diagnostic store and semantic tokens batch apply bindings (`vim.rvim.*`).
-use super::diag_async_parse::{
-    ParsedJsonDoc, ParsedJsonVal, ParsedPublishDiag, poll_completed_job, poll_completed_json_job,
-    submit_json_parse_job, submit_parse_job,
-};
+use super::diag_async_parse::{ParsedPublishDiag, parse_publish_diagnostics};
 use super::stack::{LuaStack, SafeLuaFn};
 use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id;
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
@@ -314,14 +311,9 @@ pub(super) fn register(lua: LuaStack) {
         (c"semantic_tokens_set", semantic_tokens_set),
         (c"semantic_tokens_apply", semantic_tokens_apply),
         (c"semantic_tokens_take", semantic_tokens_take),
-        (c"diag_parse_publish_async", diag_parse_publish_async),
-        (c"diag_poll_parsed", diag_poll_parsed),
+        (c"diag_parse_publish", diag_parse_publish),
         (c"diag_commit_parsed", diag_commit_parsed),
         (c"diag_drop_parsed", diag_drop_parsed),
-        (c"lsp_parse_json_async", lsp_parse_json_async),
-        (c"lsp_poll_json", lsp_poll_json),
-        (c"lsp_take_parsed_json", lsp_take_parsed_json),
-        (c"lsp_drop_parsed_json", lsp_drop_parsed_json),
         (c"fuzzy_score", fuzzy_score),
     ];
     for &(name, func) in funcs {
@@ -1466,43 +1458,26 @@ extern "C-unwind" fn semantic_tokens_take(lua: LuaStack) -> i32 {
 
 thread_local! {
     static READY_PARSED: RefCell<HashMap<u64, ParsedPublishDiag>> = RefCell::new(HashMap::new());
+    static NEXT_PARSED: Cell<u64> = const { Cell::new(1) };
 }
 
-/// `vim.rvim.diag_parse_publish_async(body: string, async_handle: uv_async) -> job_id: integer`
-extern "C-unwind" fn diag_parse_publish_async(lua: LuaStack) -> i32 {
+/// `vim.rvim.diag_parse_publish(body: string) -> (job_id, uri, count)?`
+///
+/// Reads a `textDocument/publishDiagnostics` message and keeps its list for `diag_commit_parsed()`
+/// or `diag_drop_parsed()`. Nothing for any other message.
+extern "C-unwind" fn diag_parse_publish(lua: LuaStack) -> i32 {
     if lua.type_at(1) != LUA_TSTRING {
-        lua.push_nil();
-        return 1;
+        return 0;
     }
-    let body = lua.bytes_at(1).to_vec();
-    let waker = (lua.type_at(2) == LUA_TUSERDATA).then(|| super::luv::async_waker(lua, 2));
-    let job_id = submit_parse_job(body, waker);
-    lua.push_integer(job_id as isize);
-    1
-}
-
-/// `vim.rvim.diag_poll_parsed() -> (job_id, ok, uri, count)` or `nil` when empty.
-extern "C-unwind" fn diag_poll_parsed(lua: LuaStack) -> i32 {
-    let Some(done) = poll_completed_job() else {
-        lua.push_nil();
-        return 1;
+    let Ok(parsed) = parse_publish_diagnostics(lua.bytes_at(1)) else {
+        return 0;
     };
-    lua.push_integer(done.job_id as isize);
-    if let Some(parsed) = done.parsed {
-        let count = parsed.items.len();
-        lua.push_bool(true);
-        lua.push_bytes(parsed.uri.as_bytes());
-        lua.push_integer(count as isize);
-        READY_PARSED.with(|cell| {
-            cell.borrow_mut().insert(done.job_id, parsed);
-        });
-        4
-    } else {
-        lua.push_bool(false);
-        lua.push_nil();
-        lua.push_integer(0);
-        4
-    }
+    let job_id = NEXT_PARSED.with(|next| next.replace(next.get() + 1));
+    lua.push_integer(job_id as isize);
+    lua.push_bytes(parsed.uri.as_bytes());
+    lua.push_integer(parsed.items.len() as isize);
+    READY_PARSED.with_borrow_mut(|jobs| jobs.insert(job_id, parsed));
+    3
 }
 
 /// `vim.rvim.diag_drop_parsed(job_id: integer)`
@@ -1568,186 +1543,6 @@ extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
     lua.push_bool(extmarks_placed);
     lua.push_integer(count as isize);
     3
-}
-
-thread_local! {
-    static READY_JSON: RefCell<HashMap<u64, ParsedJsonDoc>> = RefCell::new(HashMap::new());
-}
-
-/// `vim.rvim.lsp_parse_json_async(body: string, async_handle: uv_async) -> job_id: integer`
-extern "C-unwind" fn lsp_parse_json_async(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TSTRING {
-        lua.push_nil();
-        return 1;
-    }
-    let body = lua.bytes_at(1).to_vec();
-    let waker = (lua.type_at(2) == LUA_TUSERDATA).then(|| super::luv::async_waker(lua, 2));
-    let job_id = submit_json_parse_job(body, waker);
-    lua.push_integer(job_id as isize);
-    1
-}
-
-/// `vim.rvim.lsp_poll_json() -> (job_id, ok)` or `nil` when empty.
-extern "C-unwind" fn lsp_poll_json(lua: LuaStack) -> i32 {
-    let Some(done) = poll_completed_json_job() else {
-        return 0;
-    };
-    let job_id = done.job_id;
-    let ok = if let Some(parsed) = done.parsed {
-        READY_JSON.with(|cell| {
-            cell.borrow_mut().insert(job_id, parsed);
-        });
-        true
-    } else {
-        false
-    };
-    lua.push_integer(job_id as isize);
-    lua.push_bool(ok);
-    2
-}
-
-/// `vim.rvim.lsp_drop_parsed_json(job_id)`
-extern "C-unwind" fn lsp_drop_parsed_json(lua: LuaStack) -> i32 {
-    if lua.type_at(1) == LUA_TNUMBER {
-        let job_id = lua.to_integer(1) as u64;
-        READY_JSON.with(|cell| {
-            cell.borrow_mut().remove(&job_id);
-        });
-    }
-    0
-}
-
-fn push_parsed_json_val<'a>(
-    lua: LuaStack,
-    val: &ParsedJsonVal,
-    arena: &'a [u8],
-    vim_nil_slot: i32,
-    empty_dict_mt_slot: i32,
-    key_cache: &mut HashMap<&'a [u8], i32>,
-    key_cache_tbl: i32,
-) {
-    match val {
-        ParsedJsonVal::Null => {
-            lua.push_value(vim_nil_slot);
-        }
-        ParsedJsonVal::Bool(b) => {
-            lua.push_bool(*b);
-        }
-        ParsedJsonVal::Int(iv) => {
-            lua.push_number(*iv as f64);
-        }
-        ParsedJsonVal::Float(fv) => {
-            lua.push_number(*fv);
-        }
-        ParsedJsonVal::Str(sp) => {
-            let s = sp.as_slice(arena);
-            lua.push_bytes(s);
-        }
-        ParsedJsonVal::Array(arr) => {
-            lua.check_stack(6);
-            lua.create_table(arr.len().min(i32::MAX as usize) as i32, 0);
-            let tbl = lua.get_top();
-            for (i, item) in arr.iter().enumerate() {
-                push_parsed_json_val(
-                    lua,
-                    item,
-                    arena,
-                    vim_nil_slot,
-                    empty_dict_mt_slot,
-                    key_cache,
-                    key_cache_tbl,
-                );
-                lua.raw_seti(tbl, (i + 1) as i32);
-            }
-        }
-        ParsedJsonVal::Object(pairs) => {
-            lua.check_stack(6);
-            lua.create_table(0, pairs.len().min(i32::MAX as usize) as i32);
-            let tbl = lua.get_top();
-            if pairs.is_empty() && empty_dict_mt_slot != 0 {
-                lua.push_value(empty_dict_mt_slot);
-                lua.set_metatable(tbl);
-            }
-            for (ksp, v) in pairs {
-                let kb = ksp.as_slice(arena);
-                if let Some(&slot_id) = key_cache.get(kb) {
-                    lua.raw_geti(key_cache_tbl, slot_id);
-                } else if key_cache.len() < 128 {
-                    let slot_id = (key_cache.len() + 1) as i32;
-                    lua.push_bytes(kb);
-                    lua.push_value(-1);
-                    lua.raw_seti(key_cache_tbl, slot_id);
-                    key_cache.insert(kb, slot_id);
-                } else {
-                    lua.push_bytes(kb);
-                }
-                push_parsed_json_val(
-                    lua,
-                    v,
-                    arena,
-                    vim_nil_slot,
-                    empty_dict_mt_slot,
-                    key_cache,
-                    key_cache_tbl,
-                );
-                lua.raw_set(tbl);
-            }
-        }
-    }
-}
-
-/// `vim.rvim.lsp_take_parsed_json(job_id) -> value | nil`
-extern "C-unwind" fn lsp_take_parsed_json(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER {
-        lua.push_nil();
-        return 1;
-    }
-    let job_id = lua.to_integer(1) as u64;
-    let Some(doc) = READY_JSON.with(|cell| cell.borrow_mut().remove(&job_id)) else {
-        lua.push_nil();
-        return 1;
-    };
-    lua.check_stack(14);
-    lua.get_field(-10002, c"vim");
-    let mut empty_dict_mt_slot = 0i32;
-    if lua.type_at(-1) == LUA_TTABLE {
-        lua.get_field(-1, c"NIL");
-        lua.get_field(-2, c"_empty_dict_mt");
-        if lua.type_at(-1) == LUA_TTABLE {
-            lua.remove(-3);
-            empty_dict_mt_slot = lua.get_top();
-        } else {
-            lua.set_top(-2);
-            lua.remove(-2);
-        }
-    } else {
-        lua.set_top(-2);
-        lua.push_nil();
-    }
-    let vim_nil_slot = if empty_dict_mt_slot != 0 {
-        empty_dict_mt_slot - 1
-    } else {
-        lua.get_top()
-    };
-    lua.create_table(64, 0);
-    let key_cache_tbl = lua.get_top();
-    let mut key_cache: HashMap<&[u8], i32> = HashMap::with_capacity(64);
-    push_parsed_json_val(
-        lua,
-        &doc.root,
-        &doc.arena,
-        vim_nil_slot,
-        empty_dict_mt_slot,
-        &mut key_cache,
-        key_cache_tbl,
-    );
-    // Remove helper slots beneath the returned value in descending stack index order.
-    lua.remove(key_cache_tbl);
-    if empty_dict_mt_slot != 0 {
-        lua.remove(empty_dict_mt_slot);
-    }
-    lua.remove(vim_nil_slot);
-    1
 }
 
 /// `vim.rvim.fuzzy_score(value: string, prefix: string) -> integer|false|nil`

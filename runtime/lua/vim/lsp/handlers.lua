@@ -731,6 +731,9 @@ for k, fn in pairs(M) do
   end
 end
 
-M._orig_publish_diagnostics = M['textDocument/publishDiagnostics']
+if vim.rvim and vim.rvim.original then
+  local method = 'textDocument/publishDiagnostics'
+  vim.rvim.original['vim.lsp.handlers.' .. method] = M[method]
+end
 
 return M
