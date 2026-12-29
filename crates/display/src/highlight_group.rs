@@ -301,7 +301,34 @@ pub fn check_group(name: &[u8]) -> i32 {
     if id == 0 { add_group_bytes(name) } else { id }
 }
 
+/// Whether a group can be defined otherwise in `namespace`, -1 for the active one.
+#[inline]
+fn is_own_namespace(namespace: i32) -> bool {
+    namespace > 0 || (namespace < 0 && reovim_base::editor_globals::ns_hl_active() > 0)
+}
+/// The group that `id` is linked to in the end and its number, without a namespace. `None` when no
+/// group has that number.
+fn linked_group(groups: &[Group], mut id: i32) -> Option<(&Group, i32)> {
+    let group = |id: i32| groups.get(usize::try_from(id).ok()?.checked_sub(1)?);
+    let mut found = group(id)?;
+    for _ in 0..100 {
+        let next = if group(found.link).is_some() {
+            found.link
+        } else if found.cleared && found.parent > 0 {
+            found.parent
+        } else {
+            break;
+        };
+        id = next;
+        found = group(id)?;
+    }
+    Some((found, id))
+}
 fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
+    if !is_own_namespace(*namespace) {
+        *id = retired::with_groups(|groups| linked_group(groups, *id).map_or(0, |(_, id)| id));
+        return false;
+    }
     let mut current = *id;
     let mut used = false;
     let total = host::groups_len();
@@ -335,6 +362,9 @@ fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
 /// Resolves `id` in `namespace` to its highlight attribute, clearing `*optional` when a link
 /// overrides it.
 pub(crate) fn syn_ns_id2attr_ref(mut namespace: i32, mut id: i32, optional: &mut bool) -> i32 {
+    if !is_own_namespace(namespace) {
+        return retired::with_groups(|groups| linked_group(groups, id).map_or(0, |(g, _)| g.attr));
+    }
     if final_id(&mut namespace, &mut id) {
         *optional = false;
     }

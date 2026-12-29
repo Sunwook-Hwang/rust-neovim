@@ -96,6 +96,11 @@ pub(super) fn with_group<R>(index: i32, read: impl FnOnce(&Group) -> R) -> R {
     HIGHLIGHT_GROUPS.with(|g| read(&g.borrow()[index as usize]))
 }
 
+/// Lends all groups to `read`, for a lookup that goes from one to another.
+pub(super) fn with_groups<R>(read: impl FnOnce(&[Group]) -> R) -> R {
+    HIGHLIGHT_GROUPS.with(|g| read(&g.borrow()))
+}
+
 pub(super) fn set_group(index: i32, value: Group) {
     HIGHLIGHT_GROUPS.with(|g| {
         g.borrow_mut()[index as usize] = value;
