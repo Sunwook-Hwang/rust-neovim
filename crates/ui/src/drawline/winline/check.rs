@@ -15,6 +15,8 @@ pub struct State {
     pub has_syntax: bool,
     pub syntax_flags: i32,
     pub syntax_sequence: i32,
+    /// The look at the syntax that `decoration` is from.
+    pub syntax_visit: Option<u64>,
     pub decoration: i32,
     pub conceal: i32,
     pub base: i32,
@@ -136,6 +138,7 @@ pub(super) fn kernel_check<'w>(
             spell.has_spell.then_some(&mut can_spell),
             false,
         );
+        state.syntax_visit = crate::syntax::last_visit();
         if reovim_base::editor_globals::did_emsg() != 0 {
             crate::syntax::stop_after_error(w);
             state.has_syntax = false;

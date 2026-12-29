@@ -856,6 +856,11 @@ impl SynRuntime {
         self.syn_buf.get().zip(self.syn_block.clone())
     }
 
+    fn begin_visit(&mut self) {
+        self.visits += 1;
+        self.answered = false;
+    }
+
     /// The column up to which nothing of the syntax starts or ends in `line`, from the current one
     /// on; the current one when that is not known without a match. Nothing changes in the columns
     /// before it, so they can be passed over.
@@ -958,6 +963,8 @@ impl SynRuntime {
             current_next_list: None,
             current_next_flags: 0,
             current_line_id: 0,
+            visits: 0,
+            answered: false,
             syn_win: None,
             syn_buf: BufferNumber::NONE,
             syn_block: None,
@@ -1831,6 +1838,7 @@ pub(crate) fn get_syntax_attr(
     mut can_spell: Option<&mut bool>,
     keep_state: bool,
 ) -> i32 {
+    with_rt_mut(SynRuntime::begin_visit);
     let Some((buffer, block)) = with_rt(SynRuntime::highlighted) else {
         return 0;
     };
@@ -1868,17 +1876,26 @@ pub(crate) fn get_syntax_attr(
             can_spell.as_deref_mut(),
             cur_col == column && keep_state,
         );
-        with_rt_mut(|rt| rt.current_col += 1);
+        with_rt_mut(|rt| {
+            rt.current_col += 1;
+            rt.answered = cur_col == column;
+        });
     }
     attr
 }
+/// Names the last [`get_syntax_attr`], for [`unchanged_until`]. `None` when the state was behind the
+/// column already, so that nothing was found for it: another look at the line had moved it there.
+pub(crate) fn last_visit() -> Option<u64> {
+    with_rt(|rt| rt.answered.then_some(rt.visits))
+}
 /// The first column of line `line` of `window` behind `column` whose highlighting can differ from what
-/// [`get_syntax_attr`] found for the column before `column`; `column` when that is not known. The
-/// columns between them are left out with [`pass_unchanged`].
-pub(crate) fn unchanged_until(window: LiveWindow<'_>, line: i32, column: i32) -> i32 {
+/// [`get_syntax_attr`] found at `visit` for the column before `column`; `column` when that is not known,
+/// also because the state was used for something else since. The columns between them are left out with
+/// [`pass_unchanged`].
+pub(crate) fn unchanged_until(line: i32, column: i32, visit: u64) -> i32 {
     let end = with_rt(|rt| {
-        let same_place = (rt.current_lnum, rt.current_col) == (line, column)
-            && rt.syn_win == window.id()
+        let same_place = rt.visits == visit
+            && (rt.current_lnum, rt.current_col) == (line, column)
             && rt.current_state_valid;
         let (item, end) = rt.shown_item();
         let shown = item.map_or((0, 0, 0, 0, 0), |item| {
@@ -2352,6 +2369,7 @@ fn syntax_start(window: &mut LiveWindowMut<'_>, line: i32) {
     let win_buf_live = window.as_ref().buffer();
     let win_buf = BufferNumber::of_opt(win_buf_live);
     let (cur_block, cur_buf) = with_rt_mut(|rt| {
+        rt.begin_visit();
         rt.current_sub_char = 0;
         (rt.block_key(), rt.syn_buf)
     });
@@ -6530,6 +6548,10 @@ pub struct SynRuntime {
     pub current_next_list: Option<IdList>,
     pub current_next_flags: i32,
     pub current_line_id: i32,
+    /// How often the state was asked for or moved. Drawing knows by it that its own look was the last.
+    visits: u64,
+    /// Whether the last look came to the column that was asked for, and not to one behind it.
+    answered: bool,
     syn_win: Option<WindowId>,
     syn_buf: BufferNumber,
     syn_block: Option<Rc<SynBlock>>,
@@ -7127,6 +7149,8 @@ mod tests {
             current_next_list: None,
             current_next_flags: 0,
             current_line_id: 0,
+            visits: 0,
+            answered: false,
             syn_win: None,
             syn_buf: BufferNumber::NONE,
             syn_block: None,

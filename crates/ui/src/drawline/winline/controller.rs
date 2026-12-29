@@ -300,8 +300,9 @@ pub(crate) fn reovim_win_line<'w>(
     // of the columns up to there have been looked up and combined into it. The decoration state
     // itself can be further on, it is also moved over the text left of the first shown column.
     let mut decor_run_end = -1;
-    // On a line with syntax, the text column behind the character that `text_attribute` is of.
-    let mut syntax_drawn = -1;
+    // On a line with syntax, the text column behind the character that `text_attribute` is of, and the
+    // look at the syntax that found it.
+    let mut syntax_drawn = None;
     let mut saved_second = 0;
     let mut saved_third = 0;
     let mut third_count = 0;
@@ -401,7 +402,7 @@ pub(crate) fn reovim_win_line<'w>(
             && (b' '..=b'~').contains(&text.byte(position))
             && in_runs
             && decor_idle
-            && (!preparation.syntax || syntax_drawn == position)
+            && (!preparation.syntax || syntax_drawn.is_some_and(|(behind, _)| behind == position))
             && area.search == 0
             && reovim_base::editor_globals::dollar_vcol() < 0
             && !concealing
@@ -425,8 +426,10 @@ pub(crate) fn reovim_win_line<'w>(
             if has_decor {
                 room = room.min(decor_run_end - position + 1);
             }
-            if preparation.syntax {
-                let same = crate::syntax::unchanged_until(w, n, position);
+            if preparation.syntax
+                && let Some((_, visit)) = syntax_drawn
+            {
+                let same = crate::syntax::unchanged_until(n, position, visit);
                 room = room.min(same - position);
             }
             if has_search {
@@ -463,7 +466,7 @@ pub(crate) fn reovim_win_line<'w>(
                 position += columns;
                 if preparation.syntax {
                     crate::syntax::pass_unchanged(position);
-                    syntax_drawn = position;
+                    syntax_drawn = syntax_drawn.map(|(_, visit)| (position, visit));
                 }
                 viewport.multispace_position = 0;
                 previous_column = line.virtual_column + columns - 1;
@@ -670,6 +673,7 @@ pub(crate) fn reovim_win_line<'w>(
                         has_syntax: preparation.syntax,
                         syntax_flags,
                         syntax_sequence,
+                        syntax_visit: None,
                         decoration: area.decoration,
                         conceal: decoration_conceal,
                         base,
@@ -705,7 +709,7 @@ pub(crate) fn reovim_win_line<'w>(
                     length = check.length;
                     cell = check.cell;
                     preparation.syntax = check.has_syntax;
-                    syntax_drawn = position;
+                    syntax_drawn = check.syntax_visit.map(|visit| (position, visit));
                     syntax_flags = check.syntax_flags;
                     syntax_sequence = check.syntax_sequence;
                     area.decoration = check.decoration;
