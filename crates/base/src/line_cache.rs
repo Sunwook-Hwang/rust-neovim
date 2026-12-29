@@ -41,6 +41,7 @@ use crate::memfile::{Block, BlockId, MemFile, Page, TextTree};
 use crate::records::Blank;
 use core::cell::{Cell, RefCell};
 use core::ops::{BitOr, Deref, Range};
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::rc::Rc;
 
 /// The bits of `ml_flags` that describe the locked block.
@@ -224,6 +225,22 @@ fn drop_late(line: LineText) {
     drop(line);
 }
 
+static TEXT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// A number that is another one after every change of the text of any buffer: what somebody keeps about a
+/// line holds as long as it is the same. The methods of [`Lines`] that change text or the number of
+/// lines move it on, so whoever edits need not think of it.
+#[inline]
+pub fn text_generation() -> u64 {
+    TEXT_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Only the thread of the editor changes text: a load and a store do, without an atomic addition.
+#[inline]
+fn text_changed() {
+    TEXT_GENERATION.store(text_generation().wrapping_add(1), Ordering::Relaxed);
+}
+
 /// Whether the text of the lines stays where it is when their block is changed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Texts {
@@ -366,6 +383,7 @@ impl Lines {
     #[inline]
     fn set_count(&self, count: i32) {
         self.count.set(count);
+        text_changed();
         if self.shown.get() > count {
             self.shown.set(NO_LINE);
         }
@@ -551,6 +569,7 @@ impl Lines {
         self.set_number(number);
         self.show_page(Rc::clone(&text));
         self.edited.set(Some(text));
+        text_changed();
         self.flags.set(self.flags.get() & !NO_LINES | EDITED);
     }
 
@@ -620,6 +639,7 @@ impl Lines {
             let block = file.block_mut(id);
             let held = self.let_go_of(block.page());
             let result = change(block);
+            text_changed();
             if held {
                 if texts == Texts::Stay {
                     self.page.set(Some(Rc::clone(block.page())));
@@ -627,6 +647,23 @@ impl Lines {
                     self.shown.set(NO_LINE);
                 }
             }
+            result
+        })
+    }
+
+    /// Lends two blocks, which must be locked, to `change`, which moves lines from one to the other and must
+    /// not reach the editor.
+    ///
+    /// # Panics
+    /// If a block is gone.
+    pub fn change_blocks<R>(
+        &self,
+        ids: [BlockId; 2],
+        change: impl FnOnce([&mut Block; 2]) -> R,
+    ) -> Option<R> {
+        self.with_text_tree(|file| {
+            let result = change(file.blocks_mut(ids));
+            text_changed();
             result
         })
     }
@@ -658,6 +695,7 @@ impl Lines {
                 }
                 return None;
             };
+            text_changed();
             let old = (self.number() == number)
                 .then(|| self.begin_flush())
                 .flatten();
@@ -722,6 +760,7 @@ impl Lines {
         } else {
             self.flags.get() & !OPEN
         });
+        text_changed();
         self.file.replace(file)
     }
 

@@ -37,17 +37,6 @@ pub const POINTER: u16 = 0x7074;
 // `buf_T` field offsets (buffer_defs.h).
 pub const B_FLUSH_COUNT: usize = 12744;
 
-static EDIT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-
-#[inline]
-pub fn edit_generation() -> u64 {
-    EDIT_GENERATION.load(core::sync::atomic::Ordering::Relaxed)
-}
-
-#[inline]
-fn bump_edit_generation() {
-    EDIT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-}
 pub const B_P_FIXEOL: usize = 10384;
 pub const B_P_BIN: usize = 10136;
 pub const B_P_EOL: usize = 10380;
@@ -1717,7 +1706,6 @@ pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
 fn store_edited(buf: &mut LiveBufferMut<'_>, line: &EditedLine) {
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
     buf.write(buf::FLUSH_COUNT, flush_count);
-    bump_edit_generation();
     if is_large_file(buf) {
         store_large_file_line(buf, line);
         return;
@@ -1729,7 +1717,6 @@ fn store_edited(buf: &mut LiveBufferMut<'_>, line: &EditedLine) {
     };
     let lines = lines(buf);
     if let Some(extra) = store_edited_line(lines, handle, line) {
-        bump_edit_generation();
         if extra != 0 {
             update_chunk(buf, n, extra, 3);
         }
@@ -1803,7 +1790,6 @@ pub fn replace_in_line(
         let old = ml_line_again(buf, n);
         splice_unedited(buf, n, old, range, with);
     }
-    bump_edit_generation();
     true
 }
 
@@ -1864,7 +1850,6 @@ fn ml_replace_in_block(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8]) -> bool
     };
     lines.set_cache(CacheFlags::BLOCK_CHANGED);
     lines.holds_line();
-    bump_edit_generation();
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
     buf.write(buf::FLUSH_COUNT, flush_count);
     if extra != 0 {
@@ -2184,7 +2169,6 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8]) -> i
     ml_begin_replace(buf, n);
     if !ml_replace_in_block(buf, n, bytes) {
         own_line(buf, n, new_line(&[bytes]));
-        bump_edit_generation();
     }
     1
 }
@@ -2225,7 +2209,6 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     }
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
     buf.write(buf::FLUSH_COUNT, flush_count);
-    bump_edit_generation();
     lines.holds_line();
     lines.set_cache(CacheFlags::BLOCK_CHANGED);
     true
@@ -2364,8 +2347,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
         } else {
             (handle, new_handle, count, 0)
         };
-        let split = lines(buf).with_text_tree(|file| {
-            let [left, right] = file.blocks_mut([left_h, right_h]);
+        let split = lines(buf).change_blocks([left_h, right_h], |[left, right]| {
             let [left_at, right_at] =
                 [&*left, &*right].map(|block| (block.number().0, block.pages() as i32));
             let mut dl = DataBlockMut::new(left.data_mut())?;
@@ -2545,7 +2527,6 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
         }
     }
     update_chunk(buf, n + 1, len, 1);
-    bump_edit_generation();
     1
 }
 
@@ -2654,7 +2635,6 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         lines(buf).set_cache(CacheFlags::BLOCK_CHANGED);
     }
     update_chunk(buf, n, size, 2);
-    bump_edit_generation();
     1
 }
 
@@ -3023,7 +3003,6 @@ pub fn ml_delete_range_live(
     if count <= 0 || first < 1 {
         return 0;
     }
-    bump_edit_generation();
     ml_flush_live(buf, false);
     if is_large_file(buf) {
         let cur_count = lines(buf).count();
@@ -3183,7 +3162,6 @@ fn large_file_lines_deleted(buf: &mut LiveBufferMut<'_>, first: i32, count: i32)
 pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &mut SavedLines) {
     // The usual line of a long list of edits: it is looked up once for its text, size and end.
     if count == 1 && is_large_file(buf) && lines(buf).count() > 1 {
-        bump_edit_generation();
         ml_flush_live(buf, false);
         let mut built = LineBuffer::new();
         if let Some(line) = crate::large_file::take_line(buf.as_ref(), first, &mut built) {
@@ -3528,7 +3506,6 @@ pub fn ml_append_bulk_current(
     }
     // The empty line that stands in for no lines can still be an edited one.
     ml_flush_live(&mut buf, false);
-    bump_edit_generation();
     let Some(first_nl_pos) = memchr::memchr(b'\n', body) else {
         return Some((0, 0));
     };
@@ -3650,7 +3627,6 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
             return None;
         }
     }
-    bump_edit_generation();
     ml_flush_live(&mut buf, false);
     // Unlocks the data block.
     ml_find_live(&mut buf, 0, 2);

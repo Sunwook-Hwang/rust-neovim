@@ -793,7 +793,7 @@ fn vcol_cache_key(
         buf: b.number(),
         changedtick: crate::storage::buffer::buf_changedtick_live(b),
         flush_count: b.read(buf::FLUSH_COUNT),
-        memline_gen: crate::storage::memline::edit_generation(),
+        memline_gen: reovim_base::line_cache::text_generation(),
         lnum,
         line_len: line_len as i32,
         tabstop,
