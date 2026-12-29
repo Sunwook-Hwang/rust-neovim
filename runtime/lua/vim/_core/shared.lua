@@ -15,47 +15,31 @@ _G.vim = _G.vim or {} --[[@as table]]
 ---@param cache? table<any,any>
 ---@return T
 local function deepcopy(orig, cache)
-  local ty = type(orig)
-  if ty ~= 'table' then
-    if orig == vim.NIL then
-      return vim.NIL
-    elseif ty == 'userdata' or ty == 'thread' then
-      error('Cannot deepcopy object of type ' .. ty)
-    end
+  if orig == vim.NIL then
+    return vim.NIL
+  elseif type(orig) == 'userdata' or type(orig) == 'thread' then
+    error('Cannot deepcopy object of type ' .. type(orig))
+  elseif type(orig) ~= 'table' then
     return orig
   end
 
   --- @cast orig table<any,any>
 
-  if cache then
-    if cache[orig] then
-      return cache[orig]
-    end
-    local copy = {} --- @type table<any,any>
-    cache[orig] = copy
-    for k, v in pairs(orig) do
-      copy[deepcopy(k, cache)] = deepcopy(v, cache)
-    end
-    local mt = getmetatable(orig)
-    if mt ~= nil then
-      return setmetatable(copy, mt)
-    end
-    return copy
+  if cache and cache[orig] then
+    return cache[orig]
   end
 
   local copy = {} --- @type table<any,any>
-  for k, v in pairs(orig) do
-    local kt = type(k)
-    local nk = (kt == 'table' or kt == 'userdata' or kt == 'thread') and deepcopy(k, nil) or k
-    local vt = type(v)
-    copy[nk] = (vt == 'table' or vt == 'userdata' or vt == 'thread') and deepcopy(v, nil) or v
+
+  if cache then
+    cache[orig] = copy
   end
 
-  local mt = getmetatable(orig)
-  if mt ~= nil then
-    return setmetatable(copy, mt)
+  for k, v in pairs(orig) do
+    copy[deepcopy(k, cache)] = deepcopy(v, cache)
   end
-  return copy
+
+  return setmetatable(copy, getmetatable(orig))
 end
 
 --- Returns a deep copy of the given object. Non-table objects are copied as
