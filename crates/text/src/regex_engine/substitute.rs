@@ -1,6 +1,7 @@
 //! Replacement parsing, nested evaluation state, and capture copying.
 use super::*;
 use core::ffi::CStr;
+use reovim_base::heap_text::HeapSlice;
 /// Case transformation requested by `\u` / `\l` / `\U` / `\L` in regex replacement strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseTransform {
@@ -301,7 +302,7 @@ fn append_template(
 
 /// Owned evaluated replacement text, edited in place without copying when coming from `\=`.
 enum EvaluatedText {
-    Heap(reovim_base::heap_text::HeapText),
+    Heap(HeapSlice<u8, 1>),
     Owned(Vec<u8>),
 }
 
@@ -309,7 +310,7 @@ impl EvaluatedText {
     #[inline]
     fn as_bytes_mut(&mut self) -> &mut [u8] {
         match self {
-            Self::Heap(text) => text.as_bytes_mut(),
+            Self::Heap(text) => text.as_mut_slice(),
             Self::Owned(bytes) => bytes.as_mut_slice(),
         }
     }
@@ -436,7 +437,7 @@ pub fn append_replacement(
                 build_submatch(),
                 || {
                     crate::upcalls::reovim_upcall_l4e_e_eval_to_string(expr, true, false)
-                        .map(EvaluatedText::Heap)
+                        .map(|text| EvaluatedText::Heap(text.into()))
                 },
                 options.escape,
                 out,

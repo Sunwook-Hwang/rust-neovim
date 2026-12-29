@@ -24,7 +24,6 @@ pub mod allocation;
 pub mod api_string;
 pub mod arena;
 pub mod arglist;
-pub mod array_host;
 pub mod aucmd_windows;
 pub mod click_table;
 pub mod cmdmod;

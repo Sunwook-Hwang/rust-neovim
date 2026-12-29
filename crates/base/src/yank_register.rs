@@ -5,38 +5,16 @@
 //! that stay. `append_lines` moves the array at most once (16 bytes a line, never the text), and
 //! `RegisterLine::push` copies the pushed text and at most once the line. Nothing inserts or
 //! deletes in the middle of a register.
-use crate::allocation::{xfree, xrealloc};
 use crate::change_list::ExtraFields;
-use crate::heap_text::{HeapText, SizedText};
-use core::{ffi::CStr, mem::ManuallyDrop, ptr, slice};
-
-/// An `xmalloc` allocation that nothing else frees, or none.
-#[repr(transparent)]
-struct Allocation<T>(*mut T);
-
-impl<T> Allocation<T> {
-    const NONE: Self = Self(ptr::null_mut());
-}
-
-impl<T> Drop for Allocation<T> {
-    fn drop(&mut self) {
-        // SAFETY: the allocation is owned; what lies in it was dropped or needs no drop.
-        unsafe { xfree(self.0.cast()) };
-    }
-}
+use crate::heap_text::{HeapSlice, HeapText, SizedText};
+use core::ffi::CStr;
 
 /// One line of a register: `size` bytes and a NUL, allocated with `xmalloc`; or no text at all.
-#[repr(C)]
-pub struct RegisterLine {
-    data: Allocation<u8>,
-    size: usize,
-}
+#[repr(transparent)]
+pub struct RegisterLine(HeapSlice<u8, 1>);
 
 impl RegisterLine {
-    pub const EMPTY: Self = Self {
-        data: Allocation::NONE,
-        size: 0,
-    };
+    pub const EMPTY: Self = Self(HeapSlice::NONE);
 
     pub fn new(text: &[u8]) -> Self {
         let mut line = Self::EMPTY;
@@ -44,39 +22,18 @@ impl RegisterLine {
         line
     }
 
-    /// Takes over a text that the editor allocated.
-    ///
-    /// # Safety
-    /// `data` is null and `size` 0, or `data` is an `xmalloc` allocation that nothing else frees,
-    /// with `size` bytes and a NUL.
-    pub unsafe fn from_raw(data: *mut u8, size: usize) -> Self {
-        Self {
-            data: Allocation(data),
-            size,
-        }
-    }
-
-    /// The text and its NUL; nothing at all when there is no text.
-    fn with_nul(&self) -> &[u8] {
-        if self.data.0.is_null() {
-            return &[];
-        }
-        // SAFETY: a line with text owns `size` bytes and the NUL after them.
-        unsafe { slice::from_raw_parts(self.data.0, self.size + 1) }
-    }
-
     pub fn as_bytes(&self) -> &[u8] {
-        &self.with_nul()[..self.size]
+        self.0.as_slice()
     }
 
     /// The text up to its first NUL.
     pub fn as_c_str(&self) -> &CStr {
-        CStr::from_bytes_until_nul(self.with_nul()).unwrap_or(c"")
+        CStr::from_bytes_until_nul(self.0.with_tail()).unwrap_or(c"")
     }
 
     /// Gives the allocation to C code, which frees it with `xfree`.
     pub fn into_raw(self) -> *mut u8 {
-        ManuallyDrop::new(self).data.0
+        self.0.into_raw()
     }
 
     /// Adds `text` at the end. The line grows in place when the allocator can do that.
@@ -86,25 +43,13 @@ impl RegisterLine {
 
     /// Adds the `parts` at the end; the line grows once.
     pub fn push_parts(&mut self, parts: &[&[u8]]) {
-        let size = self.size + parts.iter().map(|part| part.len()).sum::<usize>();
-        // SAFETY: the allocation is owned and gets room for the old text, the parts and a NUL; no
-        // part can lie in it, because `self` is borrowed exclusively.
-        unsafe {
-            self.data.0 = xrealloc(self.data.0.cast(), size + 1).cast();
-            let mut end = self.data.0.add(self.size);
-            for part in parts {
-                ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
-                end = end.add(part.len());
-            }
-            *end = 0;
-        }
-        self.size = size;
+        self.0.append_text(parts);
     }
 }
 
 impl Clone for RegisterLine {
     fn clone(&self) -> Self {
-        if self.data.0.is_null() {
+        if self.0.is_none() {
             Self::EMPTY
         } else {
             Self::new(self.as_bytes())
@@ -114,11 +59,7 @@ impl Clone for RegisterLine {
 
 impl From<HeapText> for RegisterLine {
     fn from(text: HeapText) -> Self {
-        let size = text.count_bytes();
-        Self {
-            data: Allocation(text.into_raw()),
-            size,
-        }
+        Self(text.into())
     }
 }
 
@@ -130,11 +71,7 @@ impl From<Option<HeapText>> for RegisterLine {
 
 impl From<SizedText> for RegisterLine {
     fn from(text: SizedText) -> Self {
-        let (text, size) = text.into_parts();
-        Self {
-            data: Allocation(text.into_raw()),
-            size,
-        }
+        Self(text.into_slice())
     }
 }
 
@@ -142,8 +79,7 @@ impl From<SizedText> for RegisterLine {
 /// is not the same as a register with zero lines, which still has a type.
 #[repr(C)]
 pub struct YankRegister {
-    lines: Allocation<RegisterLine>,
-    count: usize,
+    lines: HeapSlice<RegisterLine>,
     /// 0 characters, 1 lines, 2 a block, -1 not known yet.
     pub motion: i32,
     /// The width of a block minus one.
@@ -155,8 +91,7 @@ pub struct YankRegister {
 
 impl YankRegister {
     pub const EMPTY: Self = Self {
-        lines: Allocation::NONE,
-        count: 0,
+        lines: HeapSlice::NONE,
         motion: 0,
         width: 0,
         timestamp: 0,
@@ -170,8 +105,7 @@ impl YankRegister {
         lines: impl IntoIterator<Item = RegisterLine, IntoIter: ExactSizeIterator>,
     ) -> Self {
         let mut register = Self {
-            lines: Allocation::NONE,
-            count: 0,
+            lines: HeapSlice::NONE,
             motion,
             width,
             timestamp,
@@ -183,32 +117,24 @@ impl YankRegister {
 
     /// Whether something was written to it, be it no line at all.
     pub fn is_set(&self) -> bool {
-        !self.lines.0.is_null()
+        !self.lines.is_none()
     }
 
     /// Whether it holds no text (`reg_empty`).
     pub fn is_empty(&self) -> bool {
         match self.lines() {
             [] => true,
-            [line] => self.motion == 0 && line.size == 0,
+            [line] => self.motion == 0 && line.0.is_empty(),
             _ => false,
         }
     }
 
     pub fn lines(&self) -> &[RegisterLine] {
-        if self.lines.0.is_null() {
-            return &[];
-        }
-        // SAFETY: a register that is set owns `count` initialized lines.
-        unsafe { slice::from_raw_parts(self.lines.0, self.count) }
+        self.lines.as_slice()
     }
 
     pub fn lines_mut(&mut self) -> &mut [RegisterLine] {
-        if self.lines.0.is_null() {
-            return &mut [];
-        }
-        // SAFETY: as in `lines`; `self` is borrowed exclusively.
-        unsafe { slice::from_raw_parts_mut(self.lines.0, self.count) }
+        self.lines.as_mut_slice()
     }
 
     /// Adds `lines` at the end; the register is set afterwards.
@@ -218,17 +144,10 @@ impl YankRegister {
     ) {
         let lines = lines.into_iter();
         let added = lines.len();
-        // SAFETY: the array is owned and gets room for the lines that are there and `added` more;
-        // `take` keeps an iterator that gives too many out of what lies behind it. `count` only
-        // grows after a line was written.
-        unsafe {
-            let size = (self.count + added) * core::mem::size_of::<RegisterLine>();
-            self.lines.0 = xrealloc(self.lines.0.cast(), size).cast();
-            for line in lines.take(added) {
-                self.lines.0.add(self.count).write(line);
-                self.count += 1;
-            }
-        }
+        // `take` keeps an iterator that gives too many out of what lies behind the array.
+        self.lines.append(added, |spare| {
+            lines.take(added).for_each(|line| spare.push(line))
+        });
     }
 
     /// Replaces the text; the type and the time stay.
@@ -255,7 +174,7 @@ impl YankRegister {
     pub fn pop_line(&mut self) {
         if let Some(last) = self.lines_mut().last_mut() {
             *last = RegisterLine::EMPTY;
-            self.count -= 1;
+            self.lines.truncate(self.lines.len() - 1);
         }
     }
 
@@ -269,8 +188,7 @@ impl YankRegister {
         for line in self.lines_mut() {
             *line = RegisterLine::EMPTY;
         }
-        self.lines = Allocation::NONE;
-        self.count = 0;
+        self.lines = HeapSlice::NONE;
     }
 
     pub fn extra(&self) -> Option<&ExtraFields> {
@@ -286,8 +204,7 @@ impl YankRegister {
 impl Clone for YankRegister {
     fn clone(&self) -> Self {
         let mut copy = Self {
-            lines: Allocation::NONE,
-            count: 0,
+            lines: HeapSlice::NONE,
             extra: None,
             motion: self.motion,
             width: self.width,
@@ -320,6 +237,7 @@ mod tests {
 
     #[test]
     fn layout_is_that_of_yankreg_t() {
+        assert_eq!(core::mem::offset_of!(YankRegister, motion), 16);
         assert_eq!(core::mem::size_of::<RegisterLine>(), 16);
         assert_eq!(core::mem::size_of::<YankRegister>(), 40);
     }

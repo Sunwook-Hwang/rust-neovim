@@ -1,8 +1,6 @@
 //! Retired `memory.c` (REOVIM_RUST_CORE): its C entry points (`xmalloc` and friends, the
 //! arena), the `reovim_allocation_host` table, the `static` callbacks and file-scope state
-//! the table named and the `UNIT_TESTING` allocator hooks. The kernels stay in `crate::allocation`; every entry point calls them
-//! with this table, exactly as the C wrappers did (checked by
-//! `tests/core_retired_garray_memory_verify.py`).
+//! the table named. The kernels stay in `crate::allocation`.
 #![allow(non_upper_case_globals)]
 use crate::SyncCell;
 pub use crate::allocation::{
@@ -12,23 +10,17 @@ pub use crate::allocation::{
     reovim_xmallocz as xmallocz, reovim_xmemdup as xmemdup, reovim_xmemdupz as xmemdupz,
     reovim_xrealloc as xrealloc, reovim_xstrdup as xstrdup,
 };
-use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
+use crate::ffi::libc_ext::free;
 use core::ffi::c_void;
 #[cfg(not(test))]
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
-pub type MemMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
-pub type MemCalloc = unsafe extern "C" fn(usize, usize) -> *mut c_void;
-pub type MemRealloc = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
+/// `MemFree` of `memory.h`.
 pub type MemFree = unsafe extern "C" fn(*mut c_void);
 
-// The ON build compiles memory.c with `UNIT_TESTING` (nvim_bin, LuaJIT builds), which routes
-// `malloc`/`calloc`/`realloc`/`free` through these replaceable hooks for the unit tests.
-pub static mem_malloc: SyncCell<MemMalloc> = SyncCell::new(malloc);
+/// What frees the memory of tree-sitter with the feature `alloc-hooks`. Nothing replaces it: the
+/// hooks of the unit tests of nvim are not exported.
 pub static mem_free: SyncCell<MemFree> = SyncCell::new(free);
-pub static mem_calloc: SyncCell<MemCalloc> = SyncCell::new(calloc);
-pub static mem_realloc: SyncCell<MemRealloc> = SyncCell::new(realloc);
 
 // File-scope `static` state of the retired file.
 #[cfg(not(test))]

@@ -194,14 +194,10 @@ impl Drop for YankPostGuard {
 
 /// Takes the text out of `value`, which has none afterwards; `EMPTY` when it had none.
 pub(super) fn taken_text(value: &mut crate::value::Value) -> RegisterLine {
-    let Some(size) = value.as_text().map(CStr::count_bytes) else {
-        return RegisterLine::EMPTY;
-    };
-    let text = value.text_ptr();
-    value.set_owned_string(ptr::null_mut());
-    // SAFETY: a value of the string kind owns its text, an `xmalloc` allocation with a NUL, and has
-    // just given it up.
-    unsafe { RegisterLine::from_raw(text, size) }
+    match value.take_owned() {
+        crate::value::OwnedPayload::Text(text) => text.into(),
+        _ => RegisterLine::EMPTY,
+    }
 }
 
 pub(crate) mod host {

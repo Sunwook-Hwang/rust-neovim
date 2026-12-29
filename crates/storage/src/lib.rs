@@ -5,9 +5,6 @@ pub(crate) mod foundations {
     #[allow(unused_imports)]
     pub(crate) use reovim_base::layout;
 }
-pub(crate) mod startup {
-    pub(crate) use reovim_base::globals_retired;
-}
 pub use reovim_base::marktree;
 pub(crate) use reovim_base::{unicode, utf8};
 

@@ -1,16 +1,11 @@
 //! C-owned growing arrays. Allocation and path comparison remain host services.
 use crate::cstr_arg::CStrArg;
-use core::ffi::c_void;
+use crate::heap_text::{Allocation, HeapSlice, HeapText};
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use core::ptr;
-
-pub use crate::array_host::GArray;
 
 #[cfg(not(test))]
 mod ops {
-    pub use crate::array_host::free as ga_free;
-    pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc};
-
     #[inline(always)]
     pub(super) fn ga_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
         crate::upcalls::reovim_upcall_l0_compare_names(a.to_bytes(), b.to_bytes())
@@ -24,9 +19,6 @@ mod ops {
 
 #[cfg(test)]
 mod ops {
-    pub use crate::array_host::free as ga_free;
-    pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc};
-
     pub(super) fn compare_bytes(sa: &[u8], sb: &[u8], ignore_case: bool) -> i32 {
         if !ignore_case {
             match sa.cmp(sb) {
@@ -63,18 +55,20 @@ pub(crate) fn same_file_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
     a == b || ops::ga_compare(a, b) == 0
 }
 
-pub use crate::array_host::string_len;
-pub use ops::ga_free;
-pub use reovim_ga_append as ga_append;
-pub use reovim_ga_append_via_ptr as ga_append_via_ptr;
-pub use reovim_ga_clear as ga_clear;
-pub use reovim_ga_clear_strings as ga_clear_strings;
-pub use reovim_ga_concat as ga_concat;
-pub use reovim_ga_concat_len as ga_concat_len;
-#[cfg(test)]
-pub use reovim_ga_concat_strings as ga_concat_strings;
-pub use reovim_ga_grow as ga_grow;
-pub use reovim_ga_init as ga_init;
+pub use crate::text::length as string_len;
+
+/// `garray_T`: `len` items of `itemsize` bytes in memory with room for `maxlen` of them. All of that
+/// memory is initialized, what holds no item yet with zeros. `T` is the type of the items where the
+/// name of a C function says it.
+#[repr(C)]
+pub struct GArray<T = u8> {
+    len: i32,
+    maxlen: i32,
+    itemsize: i32,
+    growsize: i32,
+    data: Option<Allocation>,
+    items: PhantomData<T>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GrowPlan {
@@ -117,8 +111,8 @@ fn plan_grow(
     Ok(GrowPlan {
         warn_invalid_growsize: growsize < 1,
         new_maxlen,
-        old_bytes: item_bytes * maxlen as usize,
-        new_bytes: item_bytes * new_maxlen as usize,
+        old_bytes: item_bytes.saturating_mul(maxlen as usize),
+        new_bytes: item_bytes.saturating_mul(new_maxlen as usize),
     })
 }
 
@@ -132,103 +126,57 @@ const fn clamp_growsize(growsize: i32) -> (i32, bool) {
     }
 }
 
-/// Computes the total byte length (excluding trailing NUL) of joining `count` parts with `sep_len`.
-#[inline]
-fn joined_byte_len(
-    count: usize,
-    lengths: impl IntoIterator<Item = usize>,
-    sep_len: usize,
-) -> usize {
-    if count == 0 {
-        return 0;
-    }
-    lengths.into_iter().sum::<usize>() + (count - 1) * sep_len
-}
-
-/// Writes `parts` separated by `sep` followed by a trailing NUL byte into `out`.
-fn write_joined_with_nul<'a>(
-    out: &mut [u8],
-    parts: impl IntoIterator<Item = &'a [u8]>,
-    sep: &[u8],
-) {
-    let mut pos = 0;
-    for (i, part) in parts.into_iter().enumerate() {
-        if i > 0 {
-            out[pos..pos + sep.len()].copy_from_slice(sep);
-            pos += sep.len();
-        }
-        out[pos..pos + part.len()].copy_from_slice(part);
-        pos += part.len();
-    }
-    out[pos] = 0;
-}
-
 /// Byte offset for appending one item of `item_size` bytes at slot `len`.
 #[inline]
 const fn append_slot_offset(len: i32, item_size: usize) -> usize {
     item_size * len as usize
 }
 
-/// # Safety
-/// valid array metadata and positive item size. A size the array cannot count ends the editor with E41.
-#[unsafe(export_name = "ga_grow")]
-pub unsafe extern "C" fn reovim_ga_grow(gap: &mut GArray, n: usize) {
-    if !has_room(gap.len, gap.maxlen, n) {
-        allocate_room(gap, n);
-    }
-}
-
-/// Moves the items of `array` to an allocation with room for `n` more of them.
-#[cold]
-#[inline(never)]
-fn allocate_room(array: &mut GArray, n: usize) {
-    let Ok(plan) = plan_grow(array.len, array.maxlen, array.itemsize, array.growsize, n) else {
-        crate::allocation::exit_out_of_memory()
-    };
-    if plan.warn_invalid_growsize {
-        ops::ga_warn(1, array.growsize as usize, 0);
-    }
-    // SAFETY: the buffer of `array` is its own allocation, and `plan` has the sizes before and after.
-    unsafe {
-        let p = ops::ga_realloc(array.data.cast(), plan.new_bytes).cast::<u8>();
-        ptr::write_bytes(p.add(plan.old_bytes), 0, plan.new_bytes - plan.old_bytes);
-        array.data = p;
-    }
-    array.maxlen = plan.new_maxlen;
-}
-pub use reovim_ga_grow as grow;
-
-/// # Safety
-/// host and gap are live; gap owns its allocation.
-#[unsafe(export_name = "ga_clear")]
-pub unsafe extern "C" fn reovim_ga_clear(gap: *mut GArray) {
-    // SAFETY: free accepts NULL; itemsize/growsize are intentionally retained.
-    unsafe {
-        ops::ga_free((*gap).data.cast());
-        (*gap).data = ptr::null_mut();
-        (*gap).maxlen = 0;
-        (*gap).len = 0;
-    }
-}
-pub use reovim_ga_clear as clear;
-
-/// # Safety
-/// gap contains len independently owned string pointers.
-#[unsafe(export_name = "ga_clear_strings")]
-pub unsafe extern "C" fn reovim_ga_clear_strings(gap: *mut GArray) {
-    // SAFETY: only the active pointer slots are visited; frees preserve C ownership.
-    unsafe {
-        if !(*gap).data.is_null() && (*gap).len > 0 {
-            let strings =
-                core::slice::from_raw_parts((*gap).data.cast::<*mut c_void>(), (*gap).len as usize);
-            for &entry in strings {
-                ops::ga_free(entry);
-            }
-        }
-        clear(gap);
-    }
-}
 impl GArray {
+    /// Moves the memory out, as the bytes that it holds. Whoever takes it sets `maxlen` or gives it back.
+    #[inline]
+    fn take_bytes(&mut self) -> HeapSlice<u8> {
+        let count = self.maxlen as usize * self.itemsize as usize;
+        // SAFETY: the array has initialized memory for `maxlen` items, none for no item.
+        unsafe { HeapSlice::from_parts(self.data.take(), count) }
+    }
+
+    /// Makes room for `n` more items. An array that cannot count them ends the editor with E41.
+    #[inline]
+    pub fn grow(&mut self, n: usize) {
+        if !has_room(self.len, self.maxlen, n) {
+            self.allocate_room(n);
+        }
+    }
+
+    /// Moves the items to memory with room for `n` more of them.
+    #[cold]
+    #[inline(never)]
+    fn allocate_room(&mut self, n: usize) {
+        let Ok(plan) = plan_grow(self.len, self.maxlen, self.itemsize, self.growsize, n) else {
+            crate::allocation::exit_out_of_memory()
+        };
+        if plan.warn_invalid_growsize {
+            ops::ga_warn(1, self.growsize as usize, 0);
+        }
+        let mut bytes = self.take_bytes();
+        bytes.append(plan.new_bytes - plan.old_bytes, |spare| spare.fill_with(0));
+        self.data = bytes.into_allocation();
+        self.maxlen = plan.new_maxlen;
+    }
+
+    /// Adds `text` to an array of bytes.
+    fn append_bytes(&mut self, text: &[u8]) {
+        if text.is_empty() {
+            return;
+        }
+        self.grow(text.len());
+        let mut bytes = self.take_bytes();
+        bytes.as_mut_slice()[self.len as usize..][..text.len()].copy_from_slice(text);
+        self.data = bytes.into_allocation();
+        self.len += text.len() as i32; // `grow` made room for them
+    }
+
     /// Sets by how many items the array grows at least; a size below 1 is reported and counts as 1.
     #[inline]
     pub fn set_growsize(&mut self, growsize: i32) {
@@ -239,6 +187,37 @@ impl GArray {
         self.growsize = clamped;
     }
 }
+
+impl<T> GArray<T> {
+    /// Moves the items out; the array is empty then and keeps the sizes.
+    fn take_items(&mut self) -> HeapSlice<T> {
+        self.maxlen = 0;
+        let count = core::mem::take(&mut self.len) as usize;
+        // SAFETY: the first `len` slots hold items, and an array without memory has none.
+        unsafe { HeapSlice::from_parts(self.data.take(), count) }
+    }
+}
+
+/// `ga_grow`: room for `n` more items.
+#[unsafe(export_name = "ga_grow")]
+pub extern "C" fn reovim_ga_grow(gap: &mut GArray, n: usize) {
+    gap.grow(n);
+}
+
+/// `ga_clear`: frees the memory. What the items own is not freed; the sizes stay.
+#[unsafe(export_name = "ga_clear")]
+pub extern "C" fn reovim_ga_clear(gap: &mut GArray) {
+    drop(gap.take_items());
+}
+
+/// `ga_clear_strings`: frees the texts and the memory.
+#[unsafe(export_name = "ga_clear_strings")]
+pub extern "C" fn reovim_ga_clear_strings(gap: &mut GArray<Option<HeapText>>) {
+    for text in gap.take_items().as_mut_slice() {
+        *text = None;
+    }
+}
+
 /// Initializes `gap` to an empty growarray with `itemsize` and `growsize` (`ga_init`).
 #[unsafe(export_name = "ga_init")]
 pub extern "C" fn reovim_ga_init(gap: &mut MaybeUninit<GArray>, itemsize: i32, growsize: i32) {
@@ -247,100 +226,80 @@ pub extern "C" fn reovim_ga_init(gap: &mut MaybeUninit<GArray>, itemsize: i32, g
         maxlen: 0,
         itemsize,
         growsize: 0,
-        data: ptr::null_mut(),
+        data: None,
+        items: PhantomData,
     });
     initialized.set_growsize(growsize);
 }
-/// # Safety
-/// gap contains live terminated strings; sep is terminated, host allocation never returns NULL.
+
+/// `ga_concat_strings`: the texts with `sep` between them, in one that the caller frees. The array is
+/// `const` in C: it is as before afterwards.
 #[unsafe(export_name = "ga_concat_strings")]
-pub unsafe extern "C" fn reovim_ga_concat_strings(gap: *const GArray, sep: CStrArg<'_>) -> *mut u8 {
-    let sep_bytes = sep.text().to_bytes();
-    // SAFETY: length calculation reserves all copies and one terminator.
-    unsafe {
-        let nelem = (*gap).len as usize;
-        if nelem == 0 {
-            let result = ops::ga_alloc(1).cast::<u8>();
-            *result = 0;
-            return result;
-        }
-        let strings = core::slice::from_raw_parts((*gap).data.cast::<*const u8>(), nelem);
-        if nelem == 1 {
-            let text = strings[0];
-            let size = string_len(text) + 1;
-            let copy = ops::ga_alloc(size).cast::<u8>();
-            ptr::copy_nonoverlapping(text, copy, size);
-            return copy;
-        }
-        let len = joined_byte_len(
-            nelem,
-            strings.iter().map(|&s| string_len(s)),
-            sep_bytes.len(),
-        );
-        let result = ops::ga_alloc(len + 1).cast::<u8>();
-        let out = core::slice::from_raw_parts_mut(result, len + 1);
-        write_joined_with_nul(
-            out,
-            strings
-                .iter()
-                .map(|&s| core::slice::from_raw_parts(s, string_len(s))),
-            sep_bytes,
-        );
-        result
-    }
+pub extern "C" fn reovim_ga_concat_strings(
+    gap: &mut GArray<Option<CStrArg<'_>>>,
+    sep: CStrArg<'_>,
+) -> HeapText {
+    let (len, maxlen) = (gap.len, gap.maxlen);
+    let texts = gap.take_items();
+    let joined = join(texts.as_slice(), sep.text().to_bytes());
+    gap.data = texts.into_allocation();
+    (gap.len, gap.maxlen) = (len, maxlen);
+    joined
 }
-/// # Safety
-/// s is readable for len bytes and disjoint.
-#[unsafe(export_name = "ga_concat_len")]
-pub unsafe extern "C" fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
-    // SAFETY: s is readable for len bytes, disjoint from the array's allocation.
-    unsafe {
-        if len == 0 {
-            return;
+
+/// The `texts` with `sep` between them.
+fn join(texts: &[Option<CStrArg<'_>>], sep: &[u8]) -> HeapText {
+    let mut parts = Vec::with_capacity(2 * texts.len());
+    for (i, &text) in texts.iter().enumerate() {
+        if i > 0 {
+            parts.push(sep);
         }
-        grow(&mut *gap, len);
-        ptr::copy_nonoverlapping(s, (*gap).data.add((*gap).len as usize), len);
-        (*gap).len += len as i32; // `grow` made room for them
+        parts.push(CStrArg::text_or_empty(text).to_bytes());
     }
+    HeapText::concat(&parts)
 }
-pub use reovim_ga_concat_len as concat;
 
 /// # Safety
-/// host/gap are live; s is NULL or a terminated, disjoint string.
+/// `s` is readable for `len` bytes and not in the array.
+#[unsafe(export_name = "ga_concat_len")]
+pub unsafe extern "C" fn reovim_ga_concat_len(gap: &mut GArray, s: *const u8, len: usize) {
+    if len != 0 {
+        // SAFETY: the caller has `len` readable bytes at `s`.
+        gap.append_bytes(unsafe { core::slice::from_raw_parts(s, len) });
+    }
+}
+
+/// `ga_concat`: adds a text, nothing for null.
 #[unsafe(export_name = "ga_concat")]
-pub unsafe extern "C" fn reovim_ga_concat(gap: *mut GArray, s: Option<CStrArg<'_>>) {
-    if let Some(s) = s {
-        let bytes = s.text().to_bytes();
-        // SAFETY: `bytes` is disjoint from the array's allocation and valid for `bytes.len()`.
-        unsafe { concat(gap, bytes.as_ptr(), bytes.len()) };
-    }
+pub extern "C" fn reovim_ga_concat(gap: &mut GArray, s: Option<CStrArg<'_>>) {
+    gap.append_bytes(CStrArg::text_or_empty(s).to_bytes());
 }
-/// # Safety
-/// host/gap are valid; gap has byte elements and representable growth sizes.
+
+/// `ga_append`: adds a byte.
 #[unsafe(export_name = "ga_append")]
-pub unsafe extern "C" fn reovim_ga_append(gap: *mut GArray, c: u8) {
-    // SAFETY: growth reserves exactly the next byte before writing.
-    unsafe {
-        grow(&mut *gap, 1);
-        *(*gap).data.add((*gap).len as usize) = c;
-        (*gap).len += 1;
-    }
+pub extern "C" fn reovim_ga_append(gap: &mut GArray, c: u8) {
+    gap.append_bytes(&[c]);
 }
-/// # Safety
-/// host/gap are valid; item_size matches allocated slot capacity and lengths fit C.
+
+/// `ga_append_via_ptr`: the address of one more item, which the caller writes. As in C it is counted
+/// with `item_size`, also when that is not the size of the items, which is reported.
 #[unsafe(export_name = "ga_append_via_ptr")]
-pub unsafe extern "C" fn reovim_ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8 {
-    // SAFETY: preserves C's warning and offset semantics even on mismatched item sizes.
-    unsafe {
-        if item_size as i32 != (*gap).itemsize {
-            ops::ga_warn(2, item_size, (*gap).itemsize as usize);
-        }
-        grow(&mut *gap, 1);
-        let result = (*gap).data.add(append_slot_offset((*gap).len, item_size));
-        (*gap).len += 1;
-        result
+pub extern "C" fn reovim_ga_append_via_ptr(gap: &mut GArray, item_size: usize) -> *mut u8 {
+    if item_size as i32 != gap.itemsize {
+        ops::ga_warn(2, item_size, gap.itemsize as usize);
     }
+    gap.grow(1);
+    let slot = Allocation::address_or_null(gap.data.as_ref())
+        .cast::<u8>()
+        .wrapping_add(append_slot_offset(gap.len, item_size));
+    gap.len += 1;
+    slot
 }
+
+const _: () = {
+    assert!(size_of::<GArray>() == 24);
+    assert!(core::mem::offset_of!(GArray, data) == 16);
+};
 
 #[cfg(test)]
 mod tests {
@@ -420,35 +379,79 @@ mod tests {
         }
     }
 
-    #[test]
-    fn safe_join_randomized_invariants() {
-        let mut rng: u32 = 0x2718_2818;
-        let mut next_random = || {
-            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            rng
-        };
-
-        for _ in 0..300 {
-            let n = (next_random() % 64) as usize;
-            let texts: Vec<Vec<u8>> = (0..n)
-                .map(|_| {
-                    let prefix = if next_random() % 2 == 1 { b'A' } else { b'a' };
-                    format!("{}_file_{}", prefix as char, next_random() % 13).into_bytes()
-                })
-                .collect();
-
-            let sep = b"\xff|";
-            let total = joined_byte_len(texts.len(), texts.iter().map(Vec::len), sep.len());
-            let mut out = vec![0xAAu8; total + 1];
-            write_joined_with_nul(&mut out, texts.iter().map(Vec::as_slice), sep);
-            let expected_joined: Vec<u8> = texts.join(&sep[..]);
-            assert_eq!(&out[..total], expected_joined.as_slice());
-            assert_eq!(out[total], 0);
+    fn array<T>(itemsize: usize) -> GArray<T> {
+        GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: itemsize as i32,
+            growsize: 3,
+            data: None,
+            items: PhantomData,
         }
     }
 
     #[test]
-    fn safe_helpers_plan_grow_clamp_and_join() {
+    fn an_array_of_bytes_grows_and_is_cleared() {
+        let mut bytes = array::<u8>(1);
+        reovim_ga_concat(&mut bytes, None);
+        assert!(bytes.data.is_none());
+        reovim_ga_concat(&mut bytes, Some(CStrArg::new(c"text")));
+        reovim_ga_append(&mut bytes, b'!');
+        assert_eq!((bytes.len, bytes.maxlen), (5, 7));
+        let memory = bytes.take_bytes();
+        assert_eq!(memory.as_slice(), b"text!\0\0");
+        bytes.data = memory.into_allocation();
+        reovim_ga_clear(&mut bytes);
+        assert_eq!((bytes.len, bytes.maxlen, bytes.growsize), (0, 0, 3));
+        assert!(bytes.data.is_none());
+        reovim_ga_grow(&mut bytes, 1);
+        assert_eq!((bytes.len, bytes.maxlen), (0, 3));
+    }
+
+    #[test]
+    fn a_slot_is_counted_with_the_size_that_is_asked_for() {
+        let mut items = array::<u8>(8);
+        let first = reovim_ga_append_via_ptr(&mut items, 8);
+        assert_eq!(
+            reovim_ga_append_via_ptr(&mut items, 8).addr(),
+            first.addr() + 8
+        );
+        assert_eq!((items.len, items.maxlen), (2, 3));
+    }
+
+    fn filled<T>(items: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>) -> GArray<T> {
+        let items = items.into_iter();
+        let mut array = array::<T>(size_of::<T>());
+        array.len = items.len() as i32;
+        array.maxlen = array.len;
+        let mut slice: HeapSlice<T> = HeapSlice::NONE;
+        slice.append(items.len(), |spare| items.for_each(|item| spare.push(item)));
+        array.data = slice.into_allocation();
+        array
+    }
+
+    #[test]
+    fn texts_are_joined_and_freed() {
+        let text = |text| Some(CStrArg::new(text));
+        for (texts, joined) in [
+            (&[][..], c""),
+            (&[text(c"alpha")][..], c"alpha"),
+            (&[text(c"alpha"), None, text(c"b")][..], c"alpha::::b"),
+        ] {
+            let mut array = filled(texts.iter().copied());
+            assert_eq!(
+                &*reovim_ga_concat_strings(&mut array, CStrArg::new(c"::")),
+                joined
+            );
+            assert_eq!(array.take_items().len(), texts.len());
+        }
+        let mut owned = filled([Some(HeapText::copy_of(b"a")), None]);
+        reovim_ga_clear_strings(&mut owned);
+        assert!(owned.data.is_none() && owned.len == 0 && owned.maxlen == 0);
+    }
+
+    #[test]
+    fn safe_helpers_plan_grow_and_clamp() {
         assert!(has_room(4, 8, 4) && !has_room(4, 8, 5) && !has_room(4, 8, usize::MAX));
         assert_eq!(
             plan_grow(4, 8, 2, 4, 5),
@@ -485,13 +488,6 @@ mod tests {
         assert_eq!(clamp_growsize(-5), (1, true));
         assert_eq!(clamp_growsize(8), (8, false));
         assert_eq!(append_slot_offset(5, 8), 40);
-
-        let parts: [&[u8]; 3] = [b"alpha", b"beta", b"gamma"];
-        let total = joined_byte_len(parts.len(), parts.iter().map(|p| p.len()), 2);
-        assert_eq!(total, 18);
-        let mut out = vec![0xAAu8; total + 1];
-        write_joined_with_nul(&mut out, parts, b"::");
-        assert_eq!(&out, b"alpha::beta::gamma\0");
 
         assert_eq!(ops::compare_bytes(b"Abc", b"abc", true), 0);
         assert!(ops::compare_bytes(b"Abc", b"abc", false) < 0);

@@ -4,7 +4,6 @@ use core::{
     cell::{Cell, RefCell, UnsafeCell},
     ffi::c_void,
     mem::MaybeUninit,
-    ptr,
 };
 use std::rc::Rc;
 
@@ -292,17 +291,8 @@ pub mod ops {
         if is_mock() {
             return ptr::null_mut();
         }
-        // SAFETY: Forwards to the configured editor allocator; `malloc()` takes any size.
-        unsafe {
-            #[cfg(all(not(test), feature = "alloc-hooks"))]
-            {
-                (*crate::foundations::memory_retired::mem_malloc.get())(n)
-            }
-            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
-            {
-                crate::ffi::libc_ext::malloc(n)
-            }
-        }
+        // SAFETY: `malloc()` takes any size. It is not declared as safe, because rustc knows its type.
+        unsafe { crate::ffi::libc_ext::malloc(n) }
     }
 
     #[inline(always)]
@@ -311,15 +301,7 @@ pub mod ops {
         if is_mock() {
             return ptr::null_mut();
         }
-        #[cfg(all(not(test), feature = "alloc-hooks"))]
-        {
-            // SAFETY: The hook has the contract of `calloc`; tests set it before they allocate.
-            unsafe { (*crate::foundations::memory_retired::mem_calloc.get())(n, size) }
-        }
-        #[cfg(not(all(not(test), feature = "alloc-hooks")))]
-        {
-            crate::ffi::libc_ext::calloc(n, size)
-        }
+        crate::ffi::libc_ext::calloc(n, size)
     }
 
     #[inline(always)]
@@ -460,6 +442,7 @@ pub mod ops {
 }
 
 pub use crate::heap_text::HeapText;
+use crate::heap_text::{Allocation, HeapSlice};
 pub use reovim_xcalloc as xcalloc;
 pub use reovim_xfree as xfree;
 pub use reovim_xmalloc as xmalloc;
@@ -484,13 +467,6 @@ const fn normalize_calloc_args(count: usize, size: usize) -> (usize, usize) {
 #[inline]
 const fn checked_nul_alloc_size(size: usize) -> Option<usize> {
     size.checked_add(1)
-}
-
-#[inline]
-fn copy_with_nul(dst: &mut [u8], src: &[u8]) {
-    debug_assert_eq!(dst.len(), src.len() + 1);
-    dst[..src.len()].copy_from_slice(src);
-    dst[src.len()] = 0;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -609,16 +585,7 @@ pub unsafe extern "C" fn reovim_xfree(allocation: *mut c_void) {
     #[cfg(test)]
     ops::record_free();
     // SAFETY: Caller transfers ownership of `allocation` allocated by the editor allocator.
-    unsafe {
-        #[cfg(all(not(test), feature = "alloc-hooks"))]
-        {
-            (*crate::foundations::memory_retired::mem_free.get())(allocation);
-        }
-        #[cfg(not(all(not(test), feature = "alloc-hooks")))]
-        {
-            crate::ffi::libc_ext::free(allocation);
-        }
-    }
+    unsafe { crate::ffi::libc_ext::free(allocation) };
 }
 /// Allocates `count * size` zeroed bytes for [`reovim_xfree`] to release, exiting on OOM.
 #[unsafe(export_name = "xcalloc")]
@@ -642,19 +609,10 @@ pub unsafe extern "C" fn reovim_xrealloc(allocation: *mut c_void, size: usize) -
     let try_realloc = || {
         #[cfg(test)]
         if ops::is_mock() {
-            return ptr::null_mut();
+            return core::ptr::null_mut();
         }
         // SAFETY: Caller transfers ownership of `allocation` to resize via the editor allocator.
-        unsafe {
-            #[cfg(all(not(test), feature = "alloc-hooks"))]
-            {
-                (*crate::foundations::memory_retired::mem_realloc.get())(allocation, size)
-            }
-            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
-            {
-                crate::ffi::libc_ext::realloc(allocation, size)
-            }
-        }
+        unsafe { crate::ffi::libc_ext::realloc(allocation, size) }
     };
     let mut result = try_realloc();
     if result.is_null() {
@@ -666,35 +624,25 @@ pub unsafe extern "C" fn reovim_xrealloc(allocation: *mut c_void, size: usize) -
     }
     result
 }
-/// Allocates `size` bytes and a NUL after them, exiting on OOM.
+/// Allocates `size` bytes and a NUL after them, exiting on OOM. All of them are zero.
 #[unsafe(export_name = "xmallocz")]
 pub extern "C" fn reovim_xmallocz(size: usize) -> *mut c_void {
     let Some(total) = checked_nul_alloc_size(size) else {
         ops::exit(ops::too_large());
     };
-    // SAFETY: `total == size + 1`, so `reovim_xmalloc(total)` returns `size + 1` writable bytes.
-    unsafe {
-        let result = reovim_xmalloc(total);
-        *result.cast::<u8>().add(size) = 0;
-        result
-    }
+    reovim_xcalloc(total, 1)
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(export_name = "xmemdupz")]
 pub unsafe extern "C" fn reovim_xmemdupz(source: *const c_void, length: usize) -> *mut c_void {
-    // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
-    unsafe {
-        let result = reovim_xmallocz(length);
-        let src = if length == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(source.cast::<u8>(), length)
-        };
-        let dst = core::slice::from_raw_parts_mut(result.cast::<u8>(), length + 1);
-        copy_with_nul(dst, src);
-        result
-    }
+    let bytes = if length == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `source` is readable for `length` bytes.
+        unsafe { core::slice::from_raw_parts(source.cast::<u8>(), length) }
+    };
+    HeapText::copy_of(bytes).into_raw().cast()
 }
 /// Duplicates NUL-terminated `text` on the editor heap (`xstrdup`).
 #[unsafe(export_name = "xstrdup")]
@@ -705,14 +653,15 @@ pub extern "C" fn reovim_xstrdup(text: CStrArg<'_>) -> *mut u8 {
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(export_name = "xmemdup")]
 pub unsafe extern "C" fn reovim_xmemdup(source: *const c_void, length: usize) -> *mut c_void {
-    // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
-    unsafe {
-        let result = reovim_xmalloc(length);
-        if length != 0 {
-            ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
-        }
-        result
-    }
+    let bytes = if length == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `source` is readable for `length` bytes.
+        unsafe { core::slice::from_raw_parts(source.cast::<u8>(), length) }
+    };
+    let mut copy: HeapSlice<u8> = HeapSlice::NONE;
+    copy.append(length, |spare| spare.extend_from_slice(bytes));
+    copy.into_raw().cast()
 }
 /// Allocates one `ARENA_BLOCK_SIZE` block for C callers (`alloc_block`).
 #[unsafe(export_name = "alloc_block")]
@@ -726,14 +675,10 @@ pub fn reovim_arena_align_offset(offset: u64) -> usize {
     offset.wrapping_add(alignment - 1) as usize & !(alignment as usize - 1)
 }
 
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
+/// Takes over a block of [`reovim_alloc_block`] and frees it (`free_block`).
 #[unsafe(export_name = "free_block")]
-pub unsafe extern "C" fn reovim_free_block(block: *mut c_void) {
-    // SAFETY: caller transfers exclusive ownership of `block`.
-    unsafe {
-        reovim_xfree(block);
-    }
+pub extern "C" fn reovim_free_block(block: Option<Allocation>) {
+    drop(block);
 }
 
 #[cfg(test)]
@@ -820,10 +765,6 @@ mod tests {
         assert_eq!(normalize_calloc_args(4, 16), (4, 16));
         assert_eq!(checked_nul_alloc_size(0), Some(1));
         assert_eq!(checked_nul_alloc_size(usize::MAX), None);
-
-        let mut nul_buf = [0xFFu8; 5];
-        copy_with_nul(&mut nul_buf, b"abcd");
-        assert_eq!(&nul_buf, b"abcd\0");
 
         assert_eq!(reovim_arena_align_offset(0), 0);
         assert_eq!(reovim_arena_align_offset(1), 8);

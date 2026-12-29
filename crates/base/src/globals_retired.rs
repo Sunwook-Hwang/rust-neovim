@@ -4,76 +4,12 @@
 
 use crate::SyncCell;
 use crate::typed_refs::{BufferTag, EntitySlot, WindowTag};
-use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicU64};
 #[cfg(windows)]
 use core::sync::atomic::{AtomicPtr, AtomicU8};
 
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
-
-/// The scalars of a C global, read and written by value. `at` is the byte offset in the global.
-impl<const N: usize> SyncCell<Align8<N>> {
-    /// The `int` at `at`.
-    #[inline(always)]
-    pub fn int(&self, at: usize) -> i32 {
-        i32::from_ne_bytes(self.slot(at).get())
-    }
-
-    #[inline(always)]
-    pub fn set_int(&self, at: usize, value: i32) {
-        self.slot(at).set(value.to_ne_bytes());
-    }
-
-    /// The `OptInt` at `at`.
-    #[inline(always)]
-    pub fn long(&self, at: usize) -> i64 {
-        i64::from_ne_bytes(self.slot(at).get())
-    }
-
-    #[inline(always)]
-    pub fn set_long(&self, at: usize, value: i64) {
-        self.slot(at).set(value.to_ne_bytes());
-    }
-
-    /// The `bool` at `at`.
-    #[inline(always)]
-    pub fn flag(&self, at: usize) -> bool {
-        self.slot::<1>(at).get() != [0]
-    }
-
-    #[inline(always)]
-    fn slot<const LEN: usize>(&self, at: usize) -> &Cell<[u8; LEN]> {
-        assert!(at + LEN <= N);
-        // SAFETY: The range is inside the global. Only the editor main thread uses it, `Cell` lets
-        // C-layout pointers to it write, and every byte pattern is a valid array.
-        unsafe { &*self.get().cast::<u8>().add(at).cast::<Cell<[u8; LEN]>>() }
-    }
-}
-
-#[cfg(test)]
-mod scalar_tests {
-    use super::{Align8, SyncCell};
-
-    #[test]
-    fn scalars_round_trip_at_their_offset() {
-        let cell = SyncCell::new(Align8([0; 16]));
-        cell.set_int(4, -7);
-        cell.set_long(8, i64::MIN + 3);
-        assert_eq!(
-            (cell.int(0), cell.int(4), cell.long(8)),
-            (0, -7, i64::MIN + 3)
-        );
-        assert!(!cell.flag(0));
-        assert!(cell.flag(4));
-    }
-
-    #[test]
-    #[should_panic(expected = "at + LEN <= N")]
-    fn a_scalar_past_the_global_is_refused() {
-        SyncCell::new(Align8([0; 8])).int(6);
-    }
-}
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]

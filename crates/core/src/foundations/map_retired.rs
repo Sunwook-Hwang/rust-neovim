@@ -9,6 +9,7 @@ use crate::{
     maps::{CStrKey, Map, MapKey, Set, ValidApiString, hash_bytes_slice},
 };
 use core::{
+    cell::Cell,
     ffi::{c_char, c_void},
     mem::{MaybeUninit, offset_of, size_of},
     ptr,
@@ -161,7 +162,7 @@ impl RawKeyOutput for CStrKey {
     type Raw = *const c_char;
     #[inline]
     fn into_raw_key(self) -> *const c_char {
-        self.as_ptr()
+        self.0.as_ptr()
     }
 }
 impl RawKeyOutput for ValidApiString {
@@ -201,24 +202,7 @@ const INIT_MTDAMAGE_PAIR: MtDamagePair = MtDamagePair {
     end: MTDAMAGE_INIT,
 };
 
-/// Shared `mh_delete_*` C entry point (`key: *mut RawK` may alias `set.keys`).
-macro_rules! mh_delete_export {
-    ($name:literal, $StoredK:ty) => {
-        /// # Safety
-        /// Retains Neovim's typed `mh_delete_*` C entry point contract (`key` may alias `set.keys`).
-        #[unsafe(export_name = concat!("mh_delete_", $name))]
-        pub unsafe extern "C" fn delete(
-            set: &mut Set<$StoredK>,
-            key: *mut <$StoredK as RawKeyOutput>::Raw,
-        ) -> u32 {
-            // SAFETY: Caller guarantees `key` is readable/writable for the key layout when `set`
-            // is non-empty, and for pointer/slice keys that the referenced text is valid.
-            unsafe { set.delete_raw(key.cast()) }
-        }
-    };
-}
-
-/// `map_value_impl.c.h` for safe key types.
+/// `map_value_impl.c.h` for one key type.
 macro_rules! values {
     ($key_name:literal, $StoredK:ty, $QueryK:ty;
      $($module:ident $name:literal $V:ty = $init:expr;)*) => {$(
@@ -276,7 +260,7 @@ macro_rules! values {
     )*};
 }
 
-/// `map_key_impl.c.h` for safe key types, plus their value instances.
+/// `map_key_impl.c.h` for one key type, plus its value instances.
 macro_rules! keys {
     ($module:ident $name:literal $StoredK:ty $(, query = $QueryK:ty)?; $($values:tt)*) => {
         pub mod $module {
@@ -284,12 +268,12 @@ macro_rules! keys {
             type QueryK<'a> = keys!(@query $StoredK $(, $QueryK)?);
 
             #[unsafe(export_name = concat!("mh_find_bucket_", $name))]
-            pub extern "C" fn find_bucket(set: &Set<$StoredK>, key: QueryK<'_>, put: bool) -> u32 {
+            pub extern "C" fn find_bucket(set: &mut Set<$StoredK>, key: QueryK<'_>, put: bool) -> u32 {
                 set.find_bucket(key, put)
             }
 
             #[unsafe(export_name = concat!("mh_get_", $name))]
-            pub extern "C" fn get(set: &Set<$StoredK>, key: QueryK<'_>) -> u32 {
+            pub extern "C" fn get(set: &mut Set<$StoredK>, key: QueryK<'_>) -> u32 {
                 set.get(key)
             }
 
@@ -307,7 +291,12 @@ macro_rules! keys {
                 set.put(key, status)
             }
 
-            mh_delete_export!($name, $StoredK);
+            /// `key` may be a key of the set. It gets the key that the set had.
+            #[unsafe(export_name = concat!("mh_delete_", $name))]
+            pub extern "C" fn delete(set: &mut Set<$StoredK>, key: Option<&Cell<$StoredK>>) -> u32 {
+                set.delete(key)
+            }
+
             values!($name, $StoredK, QueryK<'_>; $($values)*);
         }
     };
@@ -328,117 +317,9 @@ keys!(cstr_key "cstr_t" CStrKey, query = CStrArg<'a>;
     v_int "int" i32 = INIT_INT;
 );
 
-/// `String` (`ApiString`) key exports retain `unsafe extern "C"` because `ApiString` carries a
-/// raw pointer and length (`{ *mut u8, usize }`).
-pub mod string_key {
-    use super::*;
-
-    /// # Safety
-    /// `key` must satisfy `ValidApiString::from_raw`.
-    #[unsafe(export_name = "mh_find_bucket_String")]
-    pub unsafe extern "C" fn find_bucket(
-        set: &Set<ValidApiString>,
-        key: ApiString,
-        put: bool,
-    ) -> u32 {
-        // SAFETY: Caller guarantees `key.data` is valid for `key.size` bytes.
-        let key = unsafe { ValidApiString::from_raw(key) };
-        set.find_bucket(key, put)
-    }
-
-    /// # Safety
-    /// `key` must satisfy `ValidApiString::from_raw`.
-    #[unsafe(export_name = "mh_get_String")]
-    pub unsafe extern "C" fn get(set: &Set<ValidApiString>, key: ApiString) -> u32 {
-        // SAFETY: Caller guarantees `key.data` is valid for `key.size` bytes.
-        let key = unsafe { ValidApiString::from_raw(key) };
-        set.get(key)
-    }
-
-    #[unsafe(export_name = "mh_rehash_String")]
-    pub extern "C" fn rehash(set: &mut Set<ValidApiString>) {
-        set.rehash();
-    }
-
-    /// # Safety
-    /// `key` must satisfy `ValidApiString::from_raw` and stay valid while stored in `set`.
-    #[unsafe(export_name = "mh_put_String")]
-    pub unsafe extern "C" fn put(
-        set: &mut Set<ValidApiString>,
-        key: ApiString,
-        status: Option<&mut MaybeUninit<i32>>,
-    ) -> u32 {
-        // SAFETY: Caller guarantees `key.data` is valid for `key.size` bytes while stored.
-        let key = unsafe { ValidApiString::from_raw(key) };
-        set.put(key, status)
-    }
-
-    mh_delete_export!("String", ValidApiString);
-
-    pub mod v_int {
-        use super::*;
-        type V = i32;
-        const INIT: V = INIT_INT;
-
-        /// # Safety
-        /// `key` must satisfy `ValidApiString::from_raw`.
-        #[unsafe(export_name = "map_ref_String_int")]
-        pub unsafe extern "C" fn map_ref(
-            map: &mut Map<ValidApiString, V>,
-            key: ApiString,
-            key_alloc: Option<&mut MaybeUninit<*mut ApiString>>,
-        ) -> *mut V {
-            // SAFETY: Caller guarantees `key.data` is valid for `key.size` bytes.
-            let key = unsafe { ValidApiString::from_raw(key) };
-            let Some((key_ptr, val_ptr)) = map.get_ref(key) else {
-                return ptr::null_mut();
-            };
-            if let Some(dest) = key_alloc {
-                dest.write(key_ptr.cast());
-            }
-            val_ptr
-        }
-
-        /// # Safety
-        /// `key` must satisfy `ValidApiString::from_raw` and stay valid while stored in `map`.
-        #[unsafe(export_name = "map_put_ref_String_int")]
-        pub unsafe extern "C" fn map_put_ref(
-            map: &mut Map<ValidApiString, V>,
-            key: ApiString,
-            key_alloc: Option<&mut MaybeUninit<*mut ApiString>>,
-            new_item: Option<&mut MaybeUninit<bool>>,
-        ) -> *mut V {
-            // SAFETY: Caller guarantees `key.data` is valid for `key.size` bytes while stored.
-            let key = unsafe { ValidApiString::from_raw(key) };
-            let (key_ptr, val_ptr, is_new) = map.put_ref(key, INIT);
-            if let Some(dest) = new_item {
-                dest.write(is_new);
-            }
-            if let Some(dest) = key_alloc {
-                dest.write(key_ptr.cast());
-            }
-            val_ptr
-        }
-
-        /// # Safety
-        /// `key` must satisfy `ValidApiString::from_raw`.
-        #[unsafe(export_name = "map_del_String_int")]
-        pub unsafe extern "C" fn map_del(
-            map: &mut Map<ValidApiString, V>,
-            key: ApiString,
-            key_alloc: Option<&mut MaybeUninit<ApiString>>,
-        ) -> V {
-            // SAFETY: Caller guarantees `key.data` is valid for `key.size` bytes.
-            let key = unsafe { ValidApiString::from_raw(key) };
-            let (value, deleted) = map.delete(key, INIT);
-            if let (Some(dest), Some(deleted_key)) = (key_alloc, deleted) {
-                dest.write(deleted_key.into_raw());
-            }
-            value
-        }
-    }
-}
-
+keys!(string_key "String" ValidApiString;
+    v_int "int" i32 = INIT_INT;
+);
 keys!(u32_key "uint32_t" u32;
     v_ptr "ptr_t" *mut c_void = INIT_PTR;
     v_u32 "uint32_t" u32 = INIT_U32;
