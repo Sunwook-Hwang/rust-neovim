@@ -18,6 +18,17 @@ pub(crate) struct Compiled {
     pub code: Code,
 }
 
+impl Compiled {
+    /// What the program holds, nearly.
+    pub fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + match &self.code {
+                Code::Nfa(nfa) => nfa.states.bytes() + nfa.pattern.count_bytes(),
+                Code::Bt(bt) => bt.code.len(),
+            }
+    }
+}
+
 pub(crate) enum Code {
     Nfa(NfaProgram),
     Bt(BtProgram),

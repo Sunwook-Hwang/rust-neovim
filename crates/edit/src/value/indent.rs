@@ -390,6 +390,7 @@ thread_local! {
                 engine: 0,
                 cpo_literal: false,
                 arabic: false,
+                verbose: false,
             },
             embeds_state: false,
             prog: None,

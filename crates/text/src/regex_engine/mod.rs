@@ -4780,12 +4780,14 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
     let pat_bytes = pattern.to_bytes();
     let options = compile_options_key();
     let extmatch = extmatch_flags_get();
-    let can_cache = extmatch == 0 && verbose_level() == 0;
+    let can_cache = extmatch == 0;
     if can_cache && let Some((cached_prog, had_eol)) = cache::lookup(pat_bytes, flags, options) {
         sync_warm_hit(cached_prog.compiled(), flags, options, had_eol);
         return Some(cached_prog);
     }
     compiler_engine_set(options.engine);
+    // The next use of the pattern gives such a message again.
+    let mut told = false;
     match parse_regex_engine_directive(pat_bytes) {
         RegexEngineDirective::None => {}
         RegexEngineDirective::Select { engine, advance } => {
@@ -4796,6 +4798,7 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
         RegexEngineDirective::Invalid => {
             emsg_cstr(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ");
             compiler_engine_set(0);
+            told = true;
         }
     }
     submatch_in_current_buffer();
@@ -4812,9 +4815,13 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
     {
         compiler_engine_set(1);
         report_re_switch(Some(expr));
+        told |= options.verbose;
         code = bt::bt_regcomp(expr, flags);
     }
     let (prog_flags, code) = code?;
+    if told {
+        set_regex_program_embeds_state(true);
+    }
     let prog = Program::new(Compiled {
         flags: prog_flags,
         engine_number: compiler_engine_get(),

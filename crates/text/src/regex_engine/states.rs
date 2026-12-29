@@ -73,6 +73,10 @@ impl States {
         self.0.len() - 1
     }
 
+    pub fn bytes(&self) -> usize {
+        self.0.capacity() * size_of::<State>()
+    }
+
     pub fn iter(&self) -> core::slice::Iter<'_, State> {
         self.0[1..].iter()
     }

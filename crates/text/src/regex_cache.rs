@@ -10,6 +10,8 @@ use std::cell::RefCell;
 
 const MAX_ENTRIES: usize = 128;
 const MAX_PATTERN_LEN: usize = 4096;
+/// What all kept programs may hold. `\v(a{300}){60}` alone has half a megabyte of states.
+const MAX_BYTES: usize = 8 * 1024 * 1024;
 /// More than the entries, so that most chains have one entry.
 const BUCKETS: usize = 256;
 /// The index of no entry.
@@ -30,7 +32,8 @@ impl Key<'_> {
                 .wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 .rotate_left(29)
         };
-        let options = u64::from(self.options.engine as u32) << 2
+        let options = u64::from(self.options.engine as u32) << 3
+            | u64::from(self.options.verbose) << 2
             | u64::from(self.options.arabic) << 1
             | u64::from(self.options.cpo_literal);
         let hash = mix(self.pattern.len() as u64, options);
@@ -52,6 +55,7 @@ struct Entry {
     flags: i32,
     options: RegexCompileKey,
     prog: Program,
+    bytes: usize,
     had_eol: i32,
     /// The next entry of the same bucket.
     chained: u16,
@@ -64,6 +68,8 @@ struct Entry {
 /// they were used in.
 struct ProgCache {
     entries: Vec<Entry>,
+    /// The sum of what the entries hold.
+    bytes: usize,
     buckets: [u16; BUCKETS],
     newest: u16,
     oldest: u16,
@@ -75,6 +81,7 @@ impl ProgCache {
     const fn new() -> Self {
         Self {
             entries: Vec::new(),
+            bytes: 0,
             buckets: [NONE; BUCKETS],
             newest: NONE,
             oldest: NONE,
@@ -168,50 +175,77 @@ impl ProgCache {
         Some(found)
     }
 
-    /// The entry that was used the longest time ago and whose program nobody else has. It is no
-    /// longer in the order of use and in its bucket.
-    fn evict(&mut self) -> Option<u16> {
+    /// Removes the entry that was used the longest time ago and whose program nobody else has.
+    /// Whether there was one.
+    fn evict(&mut self) -> bool {
         let mut at = self.oldest;
-        while !self.entries.get(usize::from(at))?.prog.is_last() {
-            at = self.entries[usize::from(at)].newer;
+        loop {
+            match self.entries.get(usize::from(at)) {
+                None => return false,
+                Some(entry) if entry.prog.is_last() => break,
+                Some(entry) => at = entry.newer,
+            }
         }
         self.unlink(at);
         self.unchain(at);
-        Some(at)
+        // The last entry comes to the place that gets free.
+        let last = (self.entries.len() - 1) as u16;
+        if last != at {
+            self.unchain(last);
+        }
+        self.bytes -= self.entries.swap_remove(usize::from(at)).bytes;
+        if last != at {
+            self.chain(at);
+            let Entry { newer, older, .. } = self.entries[usize::from(at)];
+            match self.entries.get_mut(usize::from(newer)) {
+                Some(entry) => entry.older = at,
+                None => self.newest = at,
+            }
+            match self.entries.get_mut(usize::from(older)) {
+                Some(entry) => entry.newer = at,
+                None => self.oldest = at,
+            }
+        }
+        true
     }
 
-    /// Keeps a program that was just compiled, in the place of an old one when there are many.
+    /// Makes `entry` the newest one.
+    fn push(&mut self, entry: Entry) {
+        self.bytes += entry.bytes;
+        self.entries.push(entry);
+        let at = (self.entries.len() - 1) as u16;
+        self.chain(at);
+        self.link(at);
+    }
+
+    /// Keeps a program that was just compiled, in the place of old ones when there are many or they
+    /// are large.
     fn insert(&mut self, key: Key<'_>, prog: Program, had_eol: i32) {
         self.compiles = self.compiles.wrapping_add(1);
         let hash = key.hash();
-        if self.find(key, hash).is_some() {
+        let bytes = prog.compiled().bytes();
+        if bytes > MAX_BYTES || self.find(key, hash).is_some() {
             // An entry for this key already exists (e.g. it was `in_use` during a
             // recursive compile); this fresh program stays uncached.
             return;
         }
-        let entry = |pattern| Entry {
+        while self.entries.len() >= MAX_ENTRIES || self.bytes + bytes > MAX_BYTES {
+            if !self.evict() {
+                return;
+            }
+        }
+        self.push(Entry {
             hash,
-            pattern,
+            pattern: key.pattern.into(),
             flags: key.flags,
             options: key.options,
             prog,
+            bytes,
             had_eol,
             chained: NONE,
             newer: NONE,
             older: NONE,
-        };
-        let at = if self.entries.len() < MAX_ENTRIES {
-            self.entries.push(entry(key.pattern.into()));
-            (self.entries.len() - 1) as u16
-        } else {
-            let Some(at) = self.evict() else {
-                return;
-            };
-            self.entries[usize::from(at)] = entry(key.pattern.into());
-            at
-        };
-        self.chain(at);
-        self.link(at);
+        });
     }
 
     /// Frees the programs that nobody else has.
@@ -227,14 +261,11 @@ impl ProgCache {
             .map(Some)
             .collect();
         self.buckets = [NONE; BUCKETS];
-        (self.newest, self.oldest) = (NONE, NONE);
+        (self.newest, self.oldest, self.bytes) = (NONE, NONE, 0);
         for at in order {
             let kept = old[usize::from(at)].take_if(|entry| !entry.prog.is_last());
             if let Some(entry) = kept {
-                self.entries.push(entry);
-                let at = (self.entries.len() - 1) as u16;
-                self.chain(at);
-                self.link(at);
+                self.push(entry);
             }
         }
     }
@@ -244,20 +275,11 @@ thread_local! {
     static PROG_CACHE: RefCell<ProgCache> = const { RefCell::new(ProgCache::new()) };
 }
 
-/// Returns whether `(pattern, flags)` is eligible for caching.
-///
-/// Patterns starting with invalid `\%#=X` (X not in '0'..'2') are skipped so
-/// `vim_regcomp` still emits `E864`.
+/// Whether a program of `pattern` may be kept. The compiler itself keeps none that it gave a message
+/// for.
 #[inline]
-pub fn is_cacheable(pattern: &[u8]) -> bool {
-    if pattern.len() > MAX_PATTERN_LEN {
-        return false;
-    }
-    if pattern.len() >= 5 && &pattern[..4] == b"\\%#=" && !matches!(pattern[4], b'0' | b'1' | b'2')
-    {
-        return false;
-    }
-    true
+fn is_cacheable(pattern: &[u8]) -> bool {
+    pattern.len() <= MAX_PATTERN_LEN
 }
 
 /// Looks up a cached compiled program.
@@ -304,13 +326,17 @@ pub(crate) mod tests {
     use core::cell::Cell;
 
     pub(crate) fn program() -> Program {
+        program_of(0)
+    }
+
+    fn program_of(bytes: usize) -> Program {
         Program::new(Compiled {
             flags: 0,
             engine_number: 0,
             re_flags: 0,
             in_use: Cell::new(false),
             code: Code::Bt(BtProgram {
-                code: Box::default(),
+                code: vec![0; bytes].into(),
                 start: 0,
                 anchored: false,
                 must: None,
@@ -358,6 +384,9 @@ pub(crate) mod tests {
             count += 1;
         }
         assert_eq!((count, cache.oldest), (cache.entries.len(), newer));
+        let bytes = cache.entries.iter().map(|entry| entry.bytes).sum::<usize>();
+        assert_eq!(cache.bytes, bytes);
+        assert!(bytes <= MAX_BYTES);
     }
 
     #[test]
@@ -465,6 +494,24 @@ pub(crate) mod tests {
         check(&cache);
         cache.drain_unreferenced();
         assert!(cache.entries.is_empty());
+        check(&cache);
+    }
+
+    #[test]
+    fn large_programs_are_kept_up_to_a_sum() {
+        let mut cache = ProgCache::new();
+        for i in 0..40 {
+            cache.insert(key(0, &format!("small_{i}")), program(), 0);
+            cache.insert(key(0, &format!("large_{i}")), program_of(MAX_BYTES / 4), 0);
+            check(&cache);
+        }
+        assert!(cache.lookup(key(0, "large_39")).is_some());
+        assert!(cache.lookup(key(0, "large_30")).is_none());
+        // One that is larger than the sum puts no other one out.
+        let kept = cache.entries.len();
+        cache.insert(key(0, "huge"), program_of(MAX_BYTES + 1), 0);
+        assert!(cache.lookup(key(0, "huge")).is_none());
+        assert_eq!(cache.entries.len(), kept);
         check(&cache);
     }
 }

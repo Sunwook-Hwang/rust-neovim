@@ -1823,8 +1823,10 @@ fn update_search_stat(
                     0
                 };
                 let mut reusable = crate::regex::MultiMatch::new(None, 0);
-                let mut indexable =
-                    is_indexable_pattern(pat_bytes) && order(entry.cache.last) == (0, 0, 0);
+                let verbose = cur_key.compile_options.verbose;
+                let mut indexable = !verbose
+                    && is_indexable_pattern(pat_bytes)
+                    && order(entry.cache.last) == (0, 0, 0);
                 let mut collected: Vec<(Position, Position)> = Vec::new();
                 let cur_win = crate::value::window::host::curwin_live();
                 let cur_live_buf = crate::value::window::host::curbuf_live();
@@ -1862,6 +1864,10 @@ fn update_search_stat(
                                 indexable = false;
                                 collected.clear();
                             }
+                        }
+                        if verbose {
+                            // nvim compiles the pattern for every match and tells of the engine.
+                            reusable.prog = None;
                         }
                         entry.cache.stat.count += 1;
                         if order(entry.cache.last) <= order(p) {

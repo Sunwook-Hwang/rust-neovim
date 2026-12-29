@@ -99,6 +99,7 @@ pub fn regex_compile_options_key() -> RegexCompileKey {
         engine: regexpengine() as i32,
         cpo_literal: crate::option_values::CPOPTIONS.has_flag(b'l'),
         arabic: arabic_shaping(),
+        verbose: crate::option_values::VERBOSE.get() > 0,
     }
 }
 
@@ -112,14 +113,18 @@ pub struct RegexCompileKey {
     pub cpo_literal: bool,
     /// `'arabicshape'` without `'termbidi'`: lam and alef parse as one character.
     pub arabic: bool,
+    /// `'verbose'`: a pattern that goes over to the other engine is told.
+    pub verbose: bool,
 }
 
 static REGEX_PROGRAM_EMBEDS_STATE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the program the last `vim_regcomp` returned contains editor state outside
 /// [`RegexCompileKey`]: the cursor (`\%.l`), the last substitute string (`~`), or members of an
-/// option-defined class (`[[:keyword:]]` in the backtracking engine). Such a program is right
-/// only for the call that compiled it, so nothing may keep it for reuse.
+/// option-defined class (`[[:keyword:]]` in the backtracking engine); or whether that compile gave
+/// a message, which every use of the pattern has to give (`E864`, the other engine with
+/// `'verbose'`). Such a program is right only for the call that compiled it, so nothing may keep it
+/// for reuse.
 #[inline]
 pub fn regex_program_embeds_state() -> bool {
     REGEX_PROGRAM_EMBEDS_STATE.load(core::sync::atomic::Ordering::Relaxed)
