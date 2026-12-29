@@ -820,6 +820,11 @@ pub fn stderr_stream<'a>() -> Option<FileStream<'a>> {
     core::ptr::NonNull::new(stderr).map(|raw| FileStream(raw, core::marker::PhantomData))
 }
 
+/// Process standard output as a borrowed [`FileStream`], or `None` if null.
+pub fn stdout_stream<'a>() -> Option<FileStream<'a>> {
+    core::ptr::NonNull::new(stdout).map(|raw| FileStream(raw, core::marker::PhantomData))
+}
+
 /// Standard POSIX signal disposition (`SIG_DFL` or `SIG_IGN`) for [`signal`].
 #[cfg(unix)]
 #[repr(transparent)]
@@ -847,6 +852,7 @@ unsafe extern "C" {
     pub fn fclose(file: *mut c_void) -> i32;
     #[link_name = "fclose"]
     safe fn fclose_owned(file: RawFile) -> i32;
+    pub safe fn fflush(file: FileStream<'_>) -> i32;
     pub fn fileno(stream: *mut c_void) -> i32;
     pub safe fn fmod(a: f64, b: f64) -> f64;
     pub fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
@@ -863,7 +869,6 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn setgid(gid: u32) -> c_int;
 
-    pub fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     #[cfg(unix)]
     pub fn access(path: *const c_char, amode: c_int) -> c_int;
     #[cfg(unix)]
@@ -1084,7 +1089,7 @@ unsafe extern "C" {
     pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     pub fn freopen(path: *const c_char, mode: *const c_char, stream: *mut c_void) -> *mut c_void;
     #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
-    pub static stdout: *mut c_void;
+    pub safe static stdout: *mut c_void;
     pub fn setbuf(stream: *mut c_void, buf: *mut c_char);
     #[cfg(unix)]
     pub safe fn tcdrain(fd: c_int) -> c_int;

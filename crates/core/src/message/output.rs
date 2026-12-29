@@ -1,7 +1,8 @@
 //! Where messages go without a UI: the callback of `stdioopen()`, or the terminal.
+use crate::ffi::libc_ext::{fflush, stdout_stream};
 use crate::value::Callback;
 use core::cell::RefCell;
-use std::rc::Rc;
+use std::{io::Write as _, rc::Rc};
 
 thread_local! {
     /// What `on_print` of `stdioopen()` gave.
@@ -18,15 +19,11 @@ pub(super) fn print_callback() -> Option<Rc<Callback>> {
     PRINT_CALLBACK.with_borrow(Clone::clone)
 }
 
-/// Writes to the `stdout` of C, whose buffer Lua's `io.write()` shares.
+/// Writes to standard output, after what Lua's `io.write()` left in the `stdout` of C.
 pub(super) fn write_stdout(text: &[u8]) {
-    // SAFETY: `stdout` is open as long as the process lives, and `text` is read during the call.
-    unsafe {
-        crate::ffi::libc_ext::fwrite(
-            text.as_ptr().cast(),
-            1,
-            text.len(),
-            crate::ffi::libc_ext::stdout,
-        );
+    if let Some(stream) = stdout_stream() {
+        fflush(stream);
     }
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(text).and_then(|()| stdout.flush());
 }
