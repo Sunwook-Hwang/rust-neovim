@@ -62,6 +62,8 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
     if crate::storage::undo::reovim_undo_save_current(dest, dest + 1) == 0 {
         return 0;
     }
+    // A FileChangedRO that went to another window leaves another current buffer.
+    let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
     let mut extra = 0;
     for line in first..=last {
         let mut current = buffer.to_mut();
