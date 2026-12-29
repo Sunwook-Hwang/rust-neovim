@@ -704,12 +704,12 @@ mod tests {
     #[test]
     fn test_direct_alloc_zero_and_null_and_reentrant_oom() {
         let free_before = TEST_FREE_CALLS.load(Ordering::SeqCst);
-        let empty = HeapText::copy_of(b"");
+        let empty = c_memory::CText::copy_of(b"");
         assert_eq!(empty.to_bytes_with_nul(), b"\0");
         drop(empty);
         assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 1);
 
-        let non_empty = HeapText::copy_of(b"reovim");
+        let non_empty = c_memory::CText::copy_of(b"reovim");
         assert_eq!(non_empty.to_bytes_with_nul(), b"reovim\0");
         drop(non_empty);
         assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 2);
