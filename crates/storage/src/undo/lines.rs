@@ -82,7 +82,7 @@ impl SavedLines {
             Self::Many(pieces) => (&pieces.full[..], &pieces.last[..]),
         };
         let pieces = full.iter().map(Vec::as_slice).chain([last]);
-        pieces.flat_map(|piece| lines_of(piece))
+        pieces.flat_map(lines_of)
     }
 
     /// The memory of the lines, in order: [`lines_of`] shows what is in a piece.
