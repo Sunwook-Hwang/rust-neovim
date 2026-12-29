@@ -1,5 +1,6 @@
 //! Writes the undo steps of a buffer to its undo file, and reads them back.
 use super::{codec, io, metadata, retired, *};
+use reovim_base::heap_text::c_string;
 use reovim_base::text_file::path_of;
 use std::{ffi::CString, fs::File, io::Read};
 
@@ -387,7 +388,7 @@ fn read_tree(
         return None;
     }
     let line = if len > 0 {
-        info.read_string(len as usize)
+        info.read_text(len as usize).map(c_string)
     } else {
         None
     };

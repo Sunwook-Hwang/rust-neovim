@@ -1,8 +1,6 @@
 //! The numbers, positions and texts of an undo file.
 use super::*;
-use reovim_base::heap_text::c_string;
 use std::{
-    ffi::CString,
     fs::File,
     io::{BufReader, BufWriter, Read, Write},
 };
@@ -172,13 +170,14 @@ impl UndoReader {
         success
     }
 
-    /// Reads a text of `len` bytes; `None` when the file does not have them.
-    pub fn read_string(&mut self, len: usize) -> Option<CString> {
+    /// Reads a text of `len` bytes, which is there until the next one is read; `None` when the file does
+    /// not have them.
+    pub fn read_text(&mut self, len: usize) -> Option<&[u8]> {
         let mut text = core::mem::take(&mut self.text);
         text.clear();
-        let found = self.read_long(&mut text, len).then(|| c_string(&text));
+        let found = self.read_long(&mut text, len);
         self.text = text;
-        found
+        found.then_some(&self.text[..])
     }
 
     /// Reads `len` bytes into `text`, which grows only as far as the file has the bytes: a damaged

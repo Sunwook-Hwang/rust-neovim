@@ -1,11 +1,13 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
-use super::{retired, *};
+use super::{
+    lines::{SavedLines, lines_of},
+    retired, *,
+};
 use reovim_base::Mark;
 use reovim_base::buffer_marks::{BufferMark, BufferMarks};
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
-use std::ffi::CString;
 
 /// This many lines of an entry are put back into the large-file store in one operation.
 const RESTORED_AT_ONCE: usize = 4096;
@@ -33,33 +35,41 @@ fn update_op_end_line(end_line: i32, top: i32, new_size: i32) -> i32 {
 
 /// Adds `lines` below line `line` of a buffer in the large-file store.
 #[inline(never)]
-fn restore_at_once(buf: &mut LiveBufferMut<'_>, line: i32, lines: &[CString]) {
-    let texts: Vec<&[u8]> = lines.iter().map(|line| line.to_bytes_with_nul()).collect();
-    memline::append_lines_at_once(buf, line, &texts[..], 0..texts.len());
+fn restore_at_once(buf: &mut LiveBufferMut<'_>, line: i32, lines: &[&[u8]]) {
+    memline::append_lines_at_once(buf, line, lines, 0..lines.len());
 }
 
 /// Puts `lines` below line `top` of `buf`. `was_empty` says that the buffer has only the empty line
 /// that stands for no lines, which the first one replaces then.
-fn restore_lines(buf: &mut LiveBufferMut<'_>, top: i32, lines: Vec<CString>, was_empty: bool) {
+fn restore_lines(buf: &mut LiveBufferMut<'_>, top: i32, lines: SavedLines, was_empty: bool) {
     // The large-file store takes all lines behind the first one in a few operations.
     let at_once = lines.len() > 1 && crate::large_file::is_active(buf.as_ref());
-    let one_by_one = if at_once { 1 } else { lines.len() };
     let mut line = top;
-    let mut lines = lines.into_iter();
-    for text in lines.by_ref().take(one_by_one) {
-        if was_empty && line == 0 {
-            memline::replace_current_line(1, text.to_bytes());
+    // The old copies in a piece are freed before the next one is added.
+    for piece in lines.into_pieces() {
+        let mut texts = lines_of(&piece);
+        let one_by_one = if !at_once {
+            usize::MAX
         } else {
-            memline::append_line(buf, line, &text);
+            usize::from(line == top)
+        };
+        for text in texts.by_ref().take(one_by_one) {
+            if was_empty && line == 0 {
+                memline::replace_current_line(1, text.to_bytes());
+            } else {
+                memline::append_line(buf, line, text);
+            }
+            line += 1;
         }
-        line += 1;
-    }
-    while lines.len() > 0 {
-        let run = lines.len().min(RESTORED_AT_ONCE);
-        restore_at_once(buf, line, &lines.as_slice()[..run]);
-        line += run as i32;
-        // The old copies of a run are freed before the next one is added.
-        lines.by_ref().take(run).for_each(drop);
+        loop {
+            let run = texts.by_ref().take(RESTORED_AT_ONCE);
+            let run: Vec<&[u8]> = run.map(CStr::to_bytes_with_nul).collect();
+            if run.is_empty() {
+                break;
+            }
+            restore_at_once(buf, line, &run);
+            line += run.len() as i32;
+        }
     }
 }
 
@@ -99,7 +109,7 @@ fn apply_entry(
         };
     } else if top < new_cursor.line {
         let same = (top + 1..bottom)
-            .zip(&entry.lines)
+            .zip(entry.lines.iter())
             .take_while(|&(line, text)| memline::ml_get_line_bytes(buf, line) == text.to_bytes())
             .count() as i32;
         if (same == new_size && new_cursor.line == i32::MAX && is_last) || same < new_size {
@@ -108,23 +118,15 @@ fn apply_entry(
         }
     }
     let mut was_empty = false;
-    let mut lines = core::mem::take(&mut entry.lines);
+    let lines = core::mem::take(&mut entry.lines);
     if (old_size, new_size) == (1, 1) {
-        // One line for one line: the list serves again.
-        let text = lines.remove(0);
         was_empty = buf.as_ref().line_count() <= 1;
-        memline::take_lines(buf, top + 1, 1, &mut lines);
+        memline::take_lines(buf, top + 1, 1, &mut entry.lines);
         retired::check_cursor_lnum(crate::change::curwin());
-        if was_empty && top == 0 {
-            memline::replace_current_line(1, text.to_bytes());
-        } else {
-            memline::append_line(buf, top, &text);
-        }
-        entry.lines = lines;
+        restore_lines(buf, top, lines, was_empty);
     } else {
         if old_size > 0 {
             was_empty = old_size >= buf.as_ref().line_count();
-            entry.lines.reserve_exact(old_size as usize);
             memline::take_lines(buf, top + 1, old_size, &mut entry.lines);
         }
         retired::check_cursor_lnum(crate::change::curwin());

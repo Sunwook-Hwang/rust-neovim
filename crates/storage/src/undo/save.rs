@@ -93,7 +93,6 @@ pub fn save_common(
     }
     let mut entry = Entry {
         top,
-        lines: Vec::with_capacity(size.max(0) as usize),
         ..Entry::default()
     };
     for line in top + 1..bottom {
@@ -101,7 +100,10 @@ pub fn save_common(
         if reovim_base::editor_globals::got_int() {
             return 0;
         }
-        entry.lines.push(memline::ml_dup_line(buf, line));
+        memline::save_line(buf, line, bottom - line, &mut entry.lines);
+    }
+    if size > 1 {
+        entry.lines.finish();
     }
     let is_open = set_bottom(&mut entry, buf.as_ref().line_count(), bottom, new_bottom);
     steps::with_step_mut(buf.read(buf::U_NEWHEAD), |newest| {
@@ -324,7 +326,7 @@ mod tests {
             top: 2,
             bottom: -1,
             line_count: -1,
-            lines: Vec::new(),
+            ..Entry::default()
         };
         let mut e = entry();
         assert!(!set_bottom(&mut e, 10, 4, 7));

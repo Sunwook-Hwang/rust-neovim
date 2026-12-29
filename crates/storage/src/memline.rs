@@ -7,7 +7,6 @@ use reovim_base::{
     Position,
     allocation::int_length,
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
-    heap_text::c_string,
     mbyte::{cluster_len, head_off},
     sha256::reovim_sha256_update,
     text::FileFormat,
@@ -22,8 +21,8 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
-use std::ffi::CString;
 mod lines;
+use crate::undo::lines::SavedLines;
 use lines::OwnedLine;
 pub use lines::{CacheFlags, Lines};
 pub(crate) mod text_blocks;
@@ -152,11 +151,6 @@ fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]
         line.copy_within(range.end..=len, end);
     }
     line[range.start..end].copy_from_slice(with);
-}
-
-/// An owned copy of the cached line.
-fn dup_cached(buf: &mut LiveBufferMut<'_>) -> CString {
-    c_string(lines_mut(buf).cached_text())
 }
 
 /// Reads the `N` bytes at `at` of a header.
@@ -1388,17 +1382,18 @@ pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [
     lines_mut(buf).line_after_read(n)
 }
 
-/// A copy of line `n`.
-pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> CString {
+/// Adds line `n`, the first of `coming` ones, to `saved`.
+pub(crate) fn save_line(buf: &mut LiveBufferMut<'_>, n: i32, coming: i32, saved: &mut SavedLines) {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
-    if l.file.is_none() {
-        return CString::default();
-    }
-    if n > l.count() {
-        return c"???".to_owned();
-    }
-    dup_cached(buf)
+    let text = if l.file.is_none() {
+        b""
+    } else if n > l.count() {
+        &b"???"[..]
+    } else {
+        l.cached_text()
+    };
+    saved.push(text, coming.max(1) as usize);
 }
 
 fn ml_get_impl_live(buf: &mut LiveBufferMut<'_>, n: i32, change: bool) -> *mut u8 {
@@ -3320,7 +3315,7 @@ fn large_file_lines_deleted(buf: &mut LiveBufferMut<'_>, first: i32, count: i32)
 }
 
 /// Moves `count` lines from `first` on out of the text to the end of `taken`, as undo does.
-pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &mut Vec<CString>) {
+pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &mut SavedLines) {
     // The usual line of a long list of edits: it is looked up once for its text, size and end.
     if count == 1 && is_large_file(buf) && lines_mut(buf).count() > 1 {
         bump_edit_generation();
@@ -3330,11 +3325,14 @@ pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &m
             let text = &line[..line.len() - 1];
             count_deleted_line(buf, text);
             large_file_lines_deleted(buf, first, 1);
-            taken.push(c_string(text));
+            taken.push(text, 1);
             return;
         }
     }
-    taken.extend((first..first + count).map(|line| ml_dup_line(buf, line)));
+    for coming in (1..=count).rev() {
+        save_line(buf, first + count - coming, coming, taken);
+    }
+    taken.finish();
     delete_lines_backwards(buf, first, count);
 }
 

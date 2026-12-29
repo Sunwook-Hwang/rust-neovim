@@ -443,7 +443,7 @@ pub fn reovim_undo_first_changed() {
     };
     let count = buf.as_ref().line_count();
     let changed = (1..count)
-        .zip(&saved)
+        .zip(saved.iter())
         .find(|&(line, saved)| memline::ml_get_line_bytes(&mut buf, line) != saved.to_bytes())
         .map(|(line, _)| line)
         .or_else(|| compute_first_changed_fallback(count, saved.len() as i32));
@@ -542,6 +542,7 @@ pub mod codec;
 pub mod extmark;
 pub use extmark::UndoObject;
 pub mod io;
+pub mod lines;
 pub mod replay;
 pub mod report;
 pub mod save;

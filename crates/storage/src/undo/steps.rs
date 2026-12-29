@@ -6,14 +6,14 @@
 //!
 //! No borrow of the steps leaves this module but into a closure, and that closure must not come back
 //! to the steps: whoever runs editor code copies or takes out first what it needs.
-use super::{UndoObject, buf};
+use super::{UndoObject, buf, lines::SavedLines};
 use core::mem::ManuallyDrop;
 use reovim_base::{
     Mark, Position, VisualArea,
     arena::{SlotArena, UndoStepId, UndoStepTag},
     typed_refs::{LiveBuffer, LiveBufferMut},
 };
-use std::{cell::RefCell, ffi::CString};
+use std::cell::RefCell;
 
 /// Lines that an undo step puts back (nvim's `u_entry_T`).
 #[derive(Debug, Default)]
@@ -24,7 +24,7 @@ pub struct Entry {
     pub bottom: i32,
     /// The line count when the entry was saved, for `bottom` to be computed.
     pub line_count: i32,
-    pub lines: Vec<CString>,
+    pub lines: SavedLines,
 }
 
 impl Entry {
