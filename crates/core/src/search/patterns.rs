@@ -1463,8 +1463,9 @@ use std::cell::RefCell;
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct IndexKey {
     text: BufferText,
-    /// on_bytes sees changed text before changedtick moves (#116).
-    splice_epoch: u64,
+    /// The text can be another one before changedtick moves: on_bytes listeners run then (#116), and
+    /// `:s` with the `c` flag draws the line as it will be (#814).
+    text_generation: u64,
     ic: i32,
     magic: bool,
     /// The options every compile reads; `is_indexable_pattern` excludes other editor state.
@@ -1493,8 +1494,7 @@ impl MatchIndex {
 fn index_key(text: BufferText, ic: i32, magic: bool) -> IndexKey {
     IndexKey {
         text,
-        splice_epoch: crate::storage::updates::SPLICE_EPOCH
-            .load(std::sync::atomic::Ordering::Relaxed),
+        text_generation: reovim_base::line_cache::text_generation(),
         ic,
         magic,
         compile_options: crate::regex::compile_options_key(),
@@ -1905,8 +1905,10 @@ fn update_search_stat(
                     && entry.cache.stat.incomplete == 0
                 {
                     // Key on the ignore-case value the count loop actually compiled with.
+                    // Reading all lines has stored an edited one, which moves the generation.
                     let key = IndexKey {
                         ic: reusable.ic,
+                        text_generation: reovim_base::line_cache::text_generation(),
                         ..cur_key
                     };
                     MATCH_INDEX.with_borrow_mut(|slot| {

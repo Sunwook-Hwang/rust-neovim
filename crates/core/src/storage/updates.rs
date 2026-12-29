@@ -551,16 +551,12 @@ pub extern "C-unwind" fn reovim_update_changes(
         changes_live(&mut buf, line, added, removed);
     }
 }
-/// Counts splices announced to on_bytes callbacks. Those callbacks see the new text before
-/// changedtick is bumped, so caches of buffer text key on this as well as on changedtick.
-pub static SPLICE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn splice_live(buf: &mut LiveBufferMut<'_>, coords: [i64; 9]) {
     // Empty splices do not inspect callbacks or channel state.
     if (coords[5] == 0 && coords[8] == 0) || !buf.as_ref().updates_active() {
         return;
     }
-    SPLICE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let t0 = crate::key_trace::enter_stage();
     notify(buf, NotifyMode::Bytes, &coords, true);
     crate::key_trace::record_on_bytes(t0);
