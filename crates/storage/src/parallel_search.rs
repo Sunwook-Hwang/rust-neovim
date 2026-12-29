@@ -12,6 +12,7 @@ use crate::memline::{
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use memchr::memmem::Finder;
+use reovim_base::grapheme;
 use reovim_base::text_scan::{Literal, LiteralScan};
 use reovim_base::typed_refs::LiveBufferMut;
 
@@ -344,6 +345,14 @@ impl<'a> PreparedMatcher<'a> {
         }
     }
 
+    /// Whether only the engine can tell if it sees the needle at `at` of `line`: it begins with a
+    /// character that is combined with the one before it. From a place where the text is not whole the
+    /// engines go on behind that character with all that belongs to it.
+    #[inline]
+    fn may_be_inside(&self, line: &[u8], at: usize) -> bool {
+        !self.needle[0].is_ascii() && grapheme::cluster_start(line, at, true) != at
+    }
+
     /// The first place of the needle in `text`.
     #[inline]
     fn find(&self, text: &[u8]) -> Option<usize> {
@@ -384,9 +393,15 @@ impl<'a> PreparedMatcher<'a> {
             }
             // A character that combines with the end of the needle needs a closer look, and so does
             // a place behind a NUL, which is not in the text.
-            let before = &blk.raw[blk.line_span(lnum).start.max(at)..hit];
+            let line = &blk.raw[blk.line_span(lnum).start.max(at)..];
+            let before = &line[..hit - blk.line_span(lnum).start.max(at)];
             let needs_verify = match blk.raw.get(hit + self.needle.len()) {
-                Some(..0x80) if memchr::memchr(0, before).is_none() => Some(false),
+                Some(..0x80)
+                    if memchr::memchr(0, before).is_none()
+                        && !self.may_be_inside(line, before.len()) =>
+                {
+                    Some(false)
+                }
                 _ => self.match_line(blk.stored_line(lnum)),
             };
             hits.extend(needs_verify.map(|needs_combining_verify| LineHit {
@@ -428,7 +443,7 @@ impl<'a> PreparedMatcher<'a> {
                 } else {
                     tail == self.needle
                 };
-                eq.then_some(false)
+                eq.then(|| self.may_be_inside(line, line.len() - nlen))
             }
             SimplePatKind::Prefix => {
                 let head = &line[..nlen];
@@ -455,7 +470,7 @@ impl<'a> PreparedMatcher<'a> {
                         break;
                     };
                     let end = from + r + nlen;
-                    if end < line.len() && line[end] >= 0x80 {
+                    if end < line.len() && line[end] >= 0x80 || self.may_be_inside(line, from + r) {
                         saw_ambiguous = true;
                         from = from + r + 1;
                         continue;

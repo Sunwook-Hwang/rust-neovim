@@ -281,7 +281,10 @@ fn scan_line_ascii_pair(
         };
         let (len, b) = ascii_at(&line_bytes[cur_col..], cfg.overlong);
         if b == cfg.s_byte || b == cfg.e_byte {
-            if !cfg.engine.ends_match(line_bytes, cur_col + len) {
+            // Another form of a bracket can be combined with the character before it.
+            let inside = len > 1
+                && reovim_base::grapheme::cluster_start(line_bytes, cur_col, true) != cur_col;
+            if inside || !cfg.engine.ends_match(line_bytes, cur_col + len) {
                 continue;
             }
             if cfg.eval_skip {

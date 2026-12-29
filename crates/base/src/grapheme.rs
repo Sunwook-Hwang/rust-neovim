@@ -96,6 +96,50 @@ pub fn continue_cluster<const BOUNDED: bool>(
     }
     len
 }
+/// Where the character that the byte at `at` of `text` belongs to starts, with all that is combined
+/// with it. `text` begins with a whole one. Who steps through a text sees no character in between: a
+/// joiner, the second letter of a Hangul syllable, the second half of a flag.
+pub fn cluster_start(text: &[u8], at: usize, arabic: bool) -> usize {
+    let character = |at: usize| decode_with_length_slice(&text[at..]);
+    let previous = |at: usize| {
+        let ends_here = |from: &usize| from + character(*from).0 >= at;
+        (at.saturating_sub(6)..at).find(ends_here).unwrap_or(0)
+    };
+    // Two characters that are not combined by themselves never are, but for a pictogram behind a joiner:
+    // there another pictogram has to be before the joiner.
+    let is_start = |at: usize| {
+        at == 0 || text[at] < 128 || {
+            let first = character(previous(at)).1;
+            let mut state = 0;
+            if first == 0x200d {
+                stateful_break(0x1f468, first, &mut state);
+            }
+            !composes_with(first, character(at).1, &mut state, arabic, stateful_break)
+        }
+    };
+    if text.get(at).is_none_or(u8::is_ascii) {
+        return at;
+    }
+    // The byte can be inside of a character.
+    let before = previous(at);
+    let at = if before + character(before).0 > at {
+        before
+    } else {
+        at
+    };
+    let mut start = at;
+    while !is_start(start) {
+        start = previous(start);
+    }
+    loop {
+        let next =
+            start + cluster_len_slice::<false>(&text[start..], arabic, stateful_break).max(1);
+        if next > at {
+            return start;
+        }
+        start = next;
+    }
+}
 
 /// Whether `second` continues the cluster that `first` is in.
 #[inline(always)]

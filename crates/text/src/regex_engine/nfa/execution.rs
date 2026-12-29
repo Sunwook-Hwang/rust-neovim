@@ -1037,7 +1037,20 @@ fn run(
                     let mut add = true;
                     if prog.first != 0 && clen != 0 {
                         if next.threads.is_empty() {
-                            let Some(start) = find_start(rex, line, prog.first, col + clen) else {
+                            let mut from = col + clen;
+                            let mut found = find_start(rex, line, prog.first, from);
+                            if next.left_out && found.is_some_and(|start| start > from) {
+                                // The thread that was left out ends at the character here, and only
+                                // behind that one is there no thread: a start that is combined with
+                                // it is not seen.
+                                let text = text_at(line, from);
+                                from +=
+                                    cluster_len(text, utf8::decode_with_length_slice(text)) as i32;
+                                if found.is_some_and(|start| start < from) {
+                                    found = find_start(rex, line, prog.first, from);
+                                }
+                            }
+                            let Some(start) = found else {
                                 return Need::Nothing;
                             };
                             rex.col = start - clen;

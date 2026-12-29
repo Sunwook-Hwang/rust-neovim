@@ -4337,10 +4337,8 @@ fn allowed_start(text: &[u8], mut found: usize, maxcol: i32, from: i32) -> Optio
     let arabic = arabic_enabled();
     let step = |at: usize| cluster_slice(&text[at..], arabic);
     let continues = |at: usize| text.get(at).is_some_and(|&byte| byte >= 128);
-    if found > 0 && continues(found) && step(found - 1) > 1 {
-        // It is combined with the character before it, so a match starts there or after it.
-        found -= 1;
-    }
+    // Combined with a character before it, a match starts there or after it.
+    found = grapheme::cluster_start(text, found, arabic);
     if maxcol > 0 {
         // The last start is where the character that reaches the column ends.
         let limit = usize::try_from(maxcol - from).unwrap_or(0);
