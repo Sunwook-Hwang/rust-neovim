@@ -72,6 +72,16 @@ pub fn utf8_char_byte_len(c: i32) -> usize {
     }
 }
 
+/// Appends `c`, which mostly has two bytes: then they are stored without a copy of unknown length.
+#[inline]
+fn push_letter(out: &mut Vec<u8>, c: i32) {
+    if let 0x80..0x800 = c {
+        out.extend_from_slice(&[0xc0 | (c >> 6) as u8, 0x80 | (c & 0x3f) as u8]);
+    } else {
+        out.extend_from_slice(super::safe_tv::encode_utf_char(c, &mut [0; 7]));
+    }
+}
+
 /// `strcase_save()`, for tolower() and toupper().
 pub fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
     /// 'casemap' has "internal": letters behind ASCII do not depend on the locale.
@@ -103,6 +113,16 @@ pub fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
             } else {
                 out[start..].make_ascii_lowercase();
             }
+            continue;
+        }
+        if internal && matches!(rest, [0xc2..=0xdf, 0x80..=0xbf, ..]) {
+            out.extend_from_slice(&source[copied..at]);
+            while let Some(&[lead @ 0xc2..=0xdf, next @ 0x80..=0xbf]) = source[at..].first_chunk() {
+                let c = i32::from(lead & 0x1f) << 6 | i32::from(next & 0x3f);
+                push_letter(&mut out, map_char(c));
+                at += 2;
+            }
+            copied = at;
             continue;
         }
         let (step, c) = crate::utf8::decode_with_length_slice(rest);
