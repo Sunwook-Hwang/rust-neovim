@@ -1070,7 +1070,7 @@ impl MemFile {
 
 /// Whether the main loop is already processing events.
 fn main_loop_is_recursive() -> bool {
-    crate::startup::globals_retired::main_loop.int(1920) != 0
+    reovim_base::editor_globals::running_polls() != 0
 }
 
 /// Writes the changed blocks of `buf` to its swap file and returns whether that worked.

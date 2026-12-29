@@ -24,7 +24,6 @@ struct EventLoop {
     timers: Cell<Option<Timers>>,
     /// Whether the timer of the running poll ran.
     poll_expired: Cell<bool>,
-    recursive: Cell<i32>,
     closing: Cell<bool>,
 }
 
@@ -47,7 +46,6 @@ thread_local! {
             before_blocking: Cell::new(None),
             timers: Cell::new(None),
             poll_expired: Cell::new(false),
-            recursive: Cell::new(0),
             closing: Cell::new(false),
         }
     };
@@ -97,11 +95,11 @@ impl MainLoop {
     }
 
     fn recursive(self) -> i32 {
-        LOOP.with(|state| state.recursive.get())
+        reovim_base::editor_globals::running_polls()
     }
 
     fn set_recursive(self, value: i32) {
-        LOOP.with(|state| state.recursive.set(value));
+        reovim_base::editor_globals::set_running_polls(value);
     }
 }
 
@@ -211,8 +209,8 @@ fn init_live() {
         children: signal_new().expect(handle),
     };
     let events = Queue::root(Some(on_put));
+    reovim_base::editor_globals::set_running_polls(0);
     LOOP.with(|state| {
-        state.recursive.set(0);
         state.closing.set(false);
         state.timers.set(Some(timers));
         state.resize_events.set(Some(events.child()));

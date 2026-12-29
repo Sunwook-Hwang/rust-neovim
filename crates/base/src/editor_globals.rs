@@ -387,6 +387,22 @@ pub enum EditSubmode {
 }
 
 std::thread_local! {
+    static RUNNING_POLLS: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+}
+
+/// How many polls of the main loop of this thread run (`main_loop.recursive`). Whoever finds one must
+/// not poll: the loop cannot be entered twice.
+#[inline]
+pub fn running_polls() -> i32 {
+    RUNNING_POLLS.get()
+}
+
+#[inline]
+pub fn set_running_polls(polls: i32) {
+    RUNNING_POLLS.set(polls);
+}
+
+std::thread_local! {
     static EDIT_SUBMODE_TEXT: core::cell::RefCell<[Option<std::ffi::CString>; 3]> =
         const { core::cell::RefCell::new([None, None, None]) };
 }
