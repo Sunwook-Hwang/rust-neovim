@@ -45,12 +45,20 @@ pub struct LentText(*const c_char);
 #[inline]
 pub fn own_texts(values: &mut [Value]) {
     for value in values {
-        if let Value::Lent(lock, LentText(text)) = *value {
-            // SAFETY: `crates/lua` makes a value of the address of a text only for the call under way. The
-            // text ends with a NUL, and it lies in the frame of the caller or is a literal.
-            let text = unsafe { CStr::from_ptr(text) };
-            *value = Value::from(text).locked(lock);
+        if matches!(value, Value::Lent(..)) {
+            own_text(value);
         }
+    }
+}
+
+/// Apart, so that a call without texts needs no stack frame for them.
+#[inline(never)]
+fn own_text(value: &mut Value) {
+    if let Value::Lent(lock, LentText(text)) = *value {
+        // SAFETY: `crates/lua` makes a value of the address of a text only for the call under way. The
+        // text ends with a NUL, and it lies in the frame of the caller or is a literal.
+        let text = unsafe { CStr::from_ptr(text) };
+        *value = Value::from(text).locked(lock);
     }
 }
 
