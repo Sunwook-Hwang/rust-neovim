@@ -149,8 +149,10 @@ mod tests {
         list.append_owned(list.clone().into());
         list.append_owned(kept.clone().into());
         dict.add_list(b"list", list.clone());
-        let (list, dict) = (Rc::downgrade(&list.0), Rc::downgrade(&dict.0));
-        assert!(list.strong_count() > 0 && dict.strong_count() > 0);
+        let own = (list, dict);
+        let (list, dict) = (Rc::downgrade(&own.0.0), Rc::downgrade(&own.1.0));
+        drop(own);
+        assert_eq!((list.strong_count(), dict.strong_count()), (2, 1));
         assert!(free_unreachable(|id| id == 1));
         assert_eq!((list.strong_count(), dict.strong_count()), (0, 0));
         assert_eq!(kept.references(), 1);

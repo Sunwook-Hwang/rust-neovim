@@ -1435,6 +1435,7 @@ pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
                 return true;
             };
             if let Some(Some(name)) = name {
+                old = old.known();
                 notify_watchers(dict, &name, watcher_change(None, Some(&old)));
             }
             old.clear();
@@ -1477,6 +1478,7 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
         return true;
     };
     if watched {
+        old = old.known();
         let change = watcher_change(None, Some(&old));
         let key = &name[bytes.len() - key.len()..];
         scope.with(|dict| notify_watchers(dict, key, change));

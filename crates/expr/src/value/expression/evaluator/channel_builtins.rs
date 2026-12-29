@@ -118,6 +118,10 @@ pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
+    if arg1.kind() == UNKNOWN {
+        invalid();
+        return;
+    }
     let id = id_num as u64;
     let blob_slice = (arg1.kind() == BLOB).then(|| arg1.blob_bytes());
     if blob_slice.as_ref().is_some_and(|bytes| bytes.is_empty()) {

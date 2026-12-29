@@ -6,7 +6,7 @@
 //! `eval_addsub_number`, `eexe_mod_op`, ...). Anything outside the subset makes
 //! the parser return `None`, and the function keeps the stage-1 source-text path.
 
-use super::builtin_table::{Body, body, run};
+use super::builtin_table::{Builtin, builtin, run};
 use super::lvalue::is_locked;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
@@ -157,7 +157,7 @@ pub(super) enum Expr {
     OptIc,
     /// Builtin when `def` is `Some`, else a user function; `name` is NUL-terminated.
     Call {
-        def: Option<Body>,
+        def: Option<Builtin>,
         name: Box<[u8]>,
         args: Box<[Expr]>,
         /// How many `eval7` calls are open around this call in the source text.
@@ -168,7 +168,7 @@ pub(super) enum Expr {
     Regex {
         kind: i32,
         ic: u8,
-        def: Option<Body>,
+        def: Option<Builtin>,
         subject: Box<Expr>,
         pat: CString,
         prog: CachedRegex,
@@ -491,7 +491,7 @@ impl<'a> Parser<'a, '_> {
         }
         let place = find(ident)?;
         let definition = &DEFINITIONS[place];
-        let def = body(place);
+        let def = builtin(place);
         if args.len() < usize::from(definition.min) || args.len() > usize::from(definition.max) {
             return None;
         }
@@ -825,7 +825,7 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             let _nested = super::parser::ParserRecurseGuard::add(*depth);
             let argv = &mut argv[..=args.len()];
             match *def {
-                Some(body) => call_builtin(body, argv, out),
+                Some(builtin) => call_builtin(builtin, argv, out),
                 None => call_user(name, argv, out),
             }
         }
@@ -848,8 +848,8 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
                 let subject = core::mem::take(out);
                 let mut argv = [subject, super::empty_value(), super::empty_value()];
                 set_str_value(&mut argv[1], pat);
-                if let Some(body) = *def {
-                    return call_builtin(body, &mut argv, out);
+                if let Some(builtin) = *def {
+                    return call_builtin(builtin, &mut argv, out);
                 }
                 *out = core::mem::take(&mut argv[0]);
                 let ok = super::tv_compare(out, &mut argv[1], *kind, cmp_ic(*ic));
@@ -954,13 +954,13 @@ fn regex_find(pat: &CStr, prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
 /// `get_func_tv` of a builtin after its arguments are evaluated: all of `args` but the last, which
 /// `run` needs. Clears them.
 #[inline(never)]
-fn call_builtin(body: Body, args: &mut [Value], out: &mut Value) -> bool {
+fn call_builtin(builtin: Builtin, args: &mut [Value], out: &mut Value) -> bool {
     let count = args.len() - 1;
     let _exposed = ExposedArguments::new(&args[..count]);
     // call_func's builtin branch: the result defaults to 0, then the builtin.
     TypvalMut::from_mut(out).set_number(0);
     let _script = reovim_base::own_work::Script::runs();
-    run(body, args, out);
+    run(builtin, args, out);
     crate::value::expression::safe_tv::update_force_abort();
     finish_call(true, &mut args[..count], out)
 }

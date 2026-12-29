@@ -101,14 +101,14 @@ impl<'a> Copying<'a> {
         let comes_again = self.id != 0 && source.references() - held != 1;
         if comes_again
             && source.copy_id.get() == self.id
-            && let Some(copy) = self.lists.get(source.copy_at.get())
+            && let Some(copy) = self.lists.get(source.copy_at.get() as usize)
         {
             return Some(copy.clone());
         }
         let copy = OwnedList::with_capacity(source.items.len() as isize);
         if comes_again {
             source.copy_id.set(self.id);
-            source.copy_at.set(self.lists.len());
+            source.copy_at.set(self.lists.len() as u32);
             self.lists.push(copy.clone());
         }
         if !self.deep {
@@ -171,14 +171,14 @@ impl<'a> Copying<'a> {
         let comes_again = self.id != 0 && source.references() - held != 1;
         if comes_again
             && source.copy_id.get() == self.id
-            && let Some(copy) = self.dicts.get(source.copy_at.get())
+            && let Some(copy) = self.dicts.get(source.copy_at.get() as usize)
         {
             return Some(copy.clone());
         }
         let copy = OwnedDict::new();
         if comes_again {
             source.copy_id.set(self.id);
-            source.copy_at.set(self.dicts.len());
+            source.copy_at.set(self.dicts.len() as u32);
             self.dicts.push(copy.clone());
         }
         let mut at = 0;

@@ -451,7 +451,10 @@ mod tests {
         assert_eq!((list.items.len(), list.len()), (1, 1));
         drop(list);
         assert_eq!(value.as_list().map(|list| list.references()), Some(1));
+        let freed = || crate::upcalls::FREED_LUA_REFS.take();
+        assert_eq!(freed(), []);
         value.clear();
+        assert_eq!(freed(), [7]);
     }
 
     #[test]

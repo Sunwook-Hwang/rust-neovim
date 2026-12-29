@@ -2289,7 +2289,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
         // replacing one, so each value is found by its index and copied.
         let mut at = skip;
         while let Some(value) = safe_tv::list_ref(list_val).and_then(|list| list.items.get(at)) {
-            let mut argv = [core::mem::take(ret), value.known(), empty_value()];
+            let mut argv = [core::mem::take(ret), value, empty_value()];
             let ok = eval_expr(expr, true, &mut argv, ret);
             clear_val(&mut argv[0]);
             clear_val(&mut argv[1]);

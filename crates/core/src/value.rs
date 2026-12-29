@@ -1062,7 +1062,7 @@ impl Drop for LuaTableCell {
 pub struct List {
     pub items: ListItems,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
-    copy_at: Cell<usize>,
+    copy_at: Cell<u32>,
     slot: chain::Slot,
     pub copy_id: Cell<i32>,
     pub lock: Cell<i32>,
@@ -1080,11 +1080,14 @@ pub struct Dict {
     pub scope: Cell<i32>,
     pub copy_id: Cell<i32>,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
-    copy_at: Cell<usize>,
+    copy_at: Cell<u32>,
     slot: chain::Slot,
     watchers: RefCell<dict_watch::Watchers>,
     table: LuaTableCell,
 }
+
+/// With its two counts a dictionary takes 384 bytes of the allocator; the next step is 448.
+const _: () = assert!(size_of::<Dict>() + 2 * size_of::<usize>() <= 384);
 
 /// `lua_ref` of the table that a container was made from.
 impl core::ops::Deref for List {

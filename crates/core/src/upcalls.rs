@@ -97,6 +97,10 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    thread_local! {
+        /// What [`reovim_lua_free_ref`] was called for.
+        pub static FREED_LUA_REFS: core::cell::RefCell<Vec<i32>> = const { core::cell::RefCell::new(Vec::new()) };
+    }
     macro_rules! stub {
         ($($name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
             $(
@@ -107,7 +111,7 @@ mod test_stubs {
         };
     }
     pub fn reovim_lua_free_ref(ref_: i32) {
-        unreachable!("reovim_lua_free_ref is not linked in reovim-state --lib unit tests")
+        FREED_LUA_REFS.with_borrow_mut(|freed| freed.push(ref_));
     }
     pub fn reovim_lua_copy_ref(original: i32) -> i32 {
         unreachable!("reovim_lua_copy_ref is not linked in reovim-state --lib unit tests")
