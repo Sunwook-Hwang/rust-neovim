@@ -51,17 +51,19 @@ fn missing_bytes(line: &[u8]) -> usize {
 
 /// The register `lines` as one text: a `\n` between them, and after the last one when `linewise`.
 fn joined_register_lines<'a>(
-    lines: impl ExactSizeIterator<Item = &'a [u8]>,
+    lines: impl Iterator<Item = &'a [u8]> + Clone,
     linewise: bool,
-) -> Vec<&'a [u8]> {
-    let mut parts = Vec::with_capacity(2 * lines.len());
+) -> Vec<u8> {
+    let length = lines.clone().map(|line| line.len() + 1).sum();
+    let mut text = Vec::with_capacity(length);
     for line in lines {
-        parts.extend([line, b"\n"]);
+        text.extend_from_slice(line);
+        text.push(b'\n');
     }
     if !linewise {
-        parts.pop();
+        text.pop();
     }
-    parts
+    text
 }
 
 const MAX_EXPR_EVAL_DEPTH: i32 = 10;
@@ -853,7 +855,7 @@ pub(super) fn register_contents(
     let lines = register.lines();
     let text = match lines {
         [line] if !linewise => reovim_base::heap_text::HeapText::copy_of(line.as_bytes()),
-        _ => reovim_base::heap_text::HeapText::concat(&joined_register_lines(
+        _ => reovim_base::heap_text::HeapText::copy_of(&joined_register_lines(
             lines.iter().map(RegisterLine::as_bytes),
             linewise,
         )),
@@ -1404,10 +1406,10 @@ mod tests {
         }
 
         let lines: [&[u8]; 3] = [b"one", b"two", b"three"];
-        let charwise = joined_register_lines(lines.into_iter(), false).concat();
+        let charwise = joined_register_lines(lines.into_iter(), false);
         assert_eq!(charwise, b"one\ntwo\nthree");
 
-        let linewise = joined_register_lines(lines.into_iter(), true).concat();
+        let linewise = joined_register_lines(lines.into_iter(), true);
         assert_eq!(linewise, b"one\ntwo\nthree\n");
     }
 }

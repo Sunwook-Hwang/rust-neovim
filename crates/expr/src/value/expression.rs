@@ -1634,14 +1634,16 @@ pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
 }
 /// The values of the List `values` as text, with `separator` between them. Nothing after an interrupt.
 fn joined_values(values: &Value, separator: &[u8]) -> Vec<u8> {
-    let mut joined = Vec::new();
-    for (at, value) in list_values(values).iter().enumerate() {
+    let text = |value| reovim_features::safe_facade::TypvalRef::from_ref(value).as_str_bytes();
+    let values = list_values(values);
+    let length = |value| separator.len() + text(value).map_or(0, <[u8]>::len);
+    let mut joined = Vec::with_capacity(values.iter().map(length).sum());
+    for (at, value) in values.iter().enumerate() {
         if at != 0 {
             joined.extend_from_slice(separator);
         }
         // A String is joined as it is; other values are as `:echo` shows them.
-        if let Some(text) = reovim_features::safe_facade::TypvalRef::from_ref(value).as_str_bytes()
-        {
+        if let Some(text) = text(value) {
             joined.extend_from_slice(text);
         } else {
             encode::append_echo(value, &mut joined);
