@@ -22,7 +22,7 @@ pub extern "C-unwind" fn reovim_ts_add_object(lua: LuaStack) -> i32 {
 pub extern "C-unwind" fn reovim_ts_push_parser(lua: LuaStack) -> i32 {
     let lang = language::reovim_ts_language_check(lua, 1);
     let Some(parser) = OwnedTsParser::new_with_language(lang) else {
-        lua.raise_error([b"Failed to load language : ", lua.check_lstring(1)].concat());
+        lua.raise_error([b"Failed to load language : ", lua.check_cstr(1).to_bytes()].concat());
     };
     push_ts_boxed(lua, LuaTsParser::new(parser), TsMeta::Parser);
     1

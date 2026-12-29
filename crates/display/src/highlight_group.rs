@@ -1,6 +1,7 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
 pub mod boundary;
 use reovim_base::group_attributes::{ANNOUNCED, GLOBAL};
+use reovim_base::text_scan::until_nul;
 use reovim_state::script::{
     api_build::Slots,
     api_object::{self, ApiDict, ApiPair, ApiString},
@@ -211,7 +212,12 @@ pub fn lookup_slice(name: &[u8]) -> i32 {
     for (dst, &src) in upper.iter_mut().zip(name) {
         *dst = src.to_ascii_uppercase();
     }
-    host::lookup_name(&upper[..name.len()])
+    let upper = &upper[..name.len()];
+    match host::lookup_name(upper) {
+        // The names are C strings, and no group has a NUL in its name.
+        0 if upper.contains(&0) => host::lookup_name(until_nul(upper)),
+        id => id,
+    }
 }
 
 pub extern "C" fn reovim_highlight_clear(index: i32) {

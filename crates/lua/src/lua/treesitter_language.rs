@@ -3,23 +3,18 @@ use super::*;
 use crate::runtime_rs::uv::os::DynamicLibrary;
 
 pub extern "C-unwind" fn reovim_ts_has_language(lua: LuaStack) -> i32 {
-    let name_bytes = lua.check_lstring(1);
+    let name_bytes = lua.check_cstr(1).to_bytes();
     lua.push_bool(retired::reovim_ts_language_contains(name_bytes));
     1
 }
 
 /// Validates that argument `index` names a registered Tree-sitter language and returns its handle.
 pub(super) fn reovim_ts_language_check(lua: LuaStack, index: i32) -> TsLanguageRef {
-    let name_bytes = lua.check_lstring(index);
+    let name_bytes = lua.check_cstr(index).to_bytes();
     match retired::reovim_ts_language_lookup(name_bytes) {
         Some(language) => language,
         None => {
-            // nvim formats the name with `%s`.
-            let shown = name_bytes
-                .split(|&byte| byte == 0)
-                .next()
-                .unwrap_or_default();
-            lua.raise_error([b"no such language: ", shown].concat());
+            lua.raise_error([b"no such language: ", name_bytes].concat());
         }
     }
 }
@@ -65,10 +60,10 @@ fn load_language_object(path: &[u8], name: &[u8], symbol: &[u8]) -> Result<TsLan
 }
 
 pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
-    let path = lua.check_lstring(1);
-    let name = lua.check_lstring(2);
+    let path = lua.check_cstr(1).to_bytes();
+    let name = lua.check_cstr(2).to_bytes();
     let symbol = if !wasm && lua.get_top() >= 3 && lua.type_at(3) != NIL {
-        lua.check_lstring(3)
+        lua.check_cstr(3).to_bytes()
     } else {
         name
     };
@@ -105,7 +100,7 @@ pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_remove_language(lua: LuaStack) -> i32 {
-    let name_bytes = lua.check_lstring(1);
+    let name_bytes = lua.check_cstr(1).to_bytes();
     let present = retired::reovim_ts_language_remove(name_bytes);
     lua.push_bool(present);
     1

@@ -3011,7 +3011,8 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     let name = match args[0].kind {
         FUNC => args[0].as_text(),
         PARTIAL => args[0].as_partial().map(Partial::name),
-        _ if registered.is_some() => registered.as_deref(),
+        // One that can not be called gives nothing, without an error.
+        _ if vars::retired::reovim_evaluator_lua_table(&args[0]) => registered.as_deref(),
         _ => safe_tv::get_string_buf(&args[0], &mut buf),
     };
     let Some(name) = name.filter(|name| !name.is_empty()) else {

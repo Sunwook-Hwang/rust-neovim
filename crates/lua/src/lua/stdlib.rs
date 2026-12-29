@@ -75,7 +75,7 @@ fn push_errstr(lua: LuaStack, prefix: &[u8], text: Option<&core::ffi::CStr>) {
     lua.concat(3);
 }
 fn scope(lua: LuaStack) -> Option<OwnedDict> {
-    let key = lua.check_lstring(1);
+    let key = lua.check_cstr(1).to_bytes();
     let handle = lua.check_integer(2) as i32;
     let kind = if key.len() == 1 { key[0] } else { 0 };
     let mut error = OwnedError::default();

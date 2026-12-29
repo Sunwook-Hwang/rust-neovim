@@ -12,6 +12,7 @@ use core::{
     ffi::CStr,
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
+use reovim_base::text_scan::until_nul;
 use std::rc::Rc;
 const LUA_NOREF: i32 = -2;
 
@@ -1277,12 +1278,14 @@ pub const fn ts_query_error_kind_str(kind: i32) -> &'static str {
 pub fn format_ts_query_error_bytes(source: &[u8], error_offset: i32, kind: i32) -> Vec<u8> {
     use std::fmt::Write as _;
 
+    // The lines are looked for in a C string, so an error behind a NUL is behind all of them.
+    let lines = until_nul(source);
     let mut line_start = 0usize;
     let mut row = 0i32;
     let mut error_line: Option<&[u8]> = None;
     let target_offset = error_offset.max(0) as usize;
-    while line_start <= source.len() {
-        let rest = &source[line_start..];
+    while line_start <= lines.len() {
+        let rest = &lines[line_start..];
         let newline = rest.iter().position(|&b| b == b'\n');
         let length = newline.unwrap_or(rest.len());
         let end = line_start + length;
@@ -1348,6 +1351,7 @@ pub fn format_ts_query_error_bytes(source: &[u8], error_offset: i32, kind: i32) 
             out.extend_from_slice(b"^\n");
         }
     }
+    out.truncate(super::executor::retired::IOSIZE - 1);
     out
 }
 

@@ -662,6 +662,11 @@ fn repeat<S: Stack>(stack: S) -> Outcome {
     })
 }
 
+/// A name as error messages show it: a C string.
+pub(crate) fn shown_name(name: &[u8]) -> &[u8] {
+    name.split(|&byte| byte == 0).next().unwrap_or_default()
+}
+
 /// The name of a grammar rule at `index`, as error messages show it.
 fn rule_name<S: Stack>(stack: S, index: i32) -> Vec<u8> {
     let kind = stack.type_at(index);
@@ -670,10 +675,7 @@ fn rule_name<S: Stack>(stack: S, index: i32) -> Vec<u8> {
     }
     stack.push_copy(index);
     let copy = stack.top();
-    let name = stack.bytes_at(copy);
-    // A C string.
-    let end = name.iter().position(|&byte| byte == 0);
-    let name = name[..end.unwrap_or(name.len())].to_vec();
+    let name = shown_name(stack.bytes_at(copy)).to_vec();
     stack.set_top(copy - 1);
     name
 }

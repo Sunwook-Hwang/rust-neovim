@@ -24,6 +24,7 @@
 //!   capture and calls the function with the accumulator and the values of
 //!   each following capture.
 
+use super::api::shown_name;
 use super::compile::Program;
 use super::stack::{Helper, MatchError, Stack, Type};
 use super::tree::{Cap, Key};
@@ -449,12 +450,10 @@ impl<'a, S: Stack> Eval<'a, S> {
             }
         }
         let name = match self.stack.type_at(slot) {
-            Type::String | Type::Number => {
-                String::from_utf8_lossy(self.stack.bytes_at(slot)).into_owned()
-            }
-            _ => "(null)".into(),
+            Type::String | Type::Number => shown_name(self.stack.bytes_at(slot)),
+            _ => b"(null)",
         };
-        Err(format!("back reference '{name}' not found").into())
+        Err([b"back reference '", name, b"' not found"].concat().into())
     }
 
     fn table(&mut self, i: &mut usize) -> Result<usize, MatchError> {
