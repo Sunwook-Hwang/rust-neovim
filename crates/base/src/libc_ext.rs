@@ -1299,7 +1299,7 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub safe fn _get_osfhandle(fd: i32) -> isize;
     #[cfg(windows)]
-    pub fn _close(fd: i32) -> i32;
+    pub safe fn _close(fd: i32) -> i32;
     #[cfg(windows)]
     pub safe fn _getdrive() -> i32;
     pub fn fputc(byte: i32, stream: *mut c_void) -> i32;

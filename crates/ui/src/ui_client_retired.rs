@@ -199,14 +199,16 @@ pub(super) fn reovim_ui_client_start_job(
 }
 
 pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {
-    let _ = reovim_state::runtime_rs::uv::fs::close(0);
     #[cfg(windows)]
     {
         let _ = fd;
+        // `uv_fs_close` leaves the descriptors 0 to 2 open on Windows.
+        reovim_base::libc_ext::_close(0);
         os_open_conin_fd();
     }
     #[cfg(not(windows))]
     {
+        let _ = reovim_state::runtime_rs::uv::fs::close(0);
         let _ = dup(fd);
     }
 }
