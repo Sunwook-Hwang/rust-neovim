@@ -832,31 +832,25 @@ pub fn find_buffer(handle: i32) -> *mut c_void {
     buffer_store::by_handle(handle).map_or(ptr::null_mut(), |buf| buf.as_ptr())
 }
 
-fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
-    if id == 0 {
-        return match kind {
-            HandleKind::Buffer => crate::value::window::host::curbuf_live()
-                .map_or(ptr::null_mut(), LiveBuffer::as_ptr),
-            HandleKind::Window => crate::value::window::host::curwin_live()
-                .map_or(ptr::null_mut(), LiveWindow::as_ptr),
-        };
-    }
-    let p = match kind {
-        HandleKind::Buffer => find_buffer(id),
-        HandleKind::Window => {
-            window_store::by_handle(id).map_or(ptr::null_mut(), |win| win.as_ptr())
-        }
-    };
-    if p.is_null() {
-        set_invalid_num(err, kind.error_label(), id as i64);
-    }
-    p
-}
 pub(crate) fn find_buffer_live<'a>(id: i32, err: &mut Error) -> Option<LiveBuffer<'a>> {
-    LiveBuffer::find(handle(id, HandleKind::Buffer, err))
+    if id == 0 {
+        return reovim_base::live_state::current_buffer();
+    }
+    let buffer = buffer_store::by_handle(id);
+    if buffer.is_none() {
+        set_invalid_num(err, HandleKind::Buffer.error_label(), i64::from(id));
+    }
+    buffer.map(BufferRef::as_live)
 }
 pub(crate) fn find_window_live<'a>(id: i32, err: &mut Error) -> Option<LiveWindow<'a>> {
-    LiveWindow::find(handle(id, HandleKind::Window, err))
+    if id == 0 {
+        return reovim_base::live_state::current_window();
+    }
+    let window = window_store::by_handle(id);
+    if window.is_none() {
+        set_invalid_num(err, HandleKind::Window.error_label(), i64::from(id));
+    }
+    window.map(WindowRef::as_live)
 }
 pub(crate) fn find_tab_live(id: i32, err: &mut Error) -> Option<TabpageId> {
     if id == 0 {
@@ -1055,13 +1049,13 @@ pub use luarefs_object as entry_api_luarefs_free_object;
 /// plugin `ffi.cdef` callers.
 #[unsafe(export_name = "find_buffer_by_handle")]
 pub extern "C" fn entry_find_buffer_by_handle(id: i32, e: &mut Error) -> *mut c_void {
-    handle(id, HandleKind::Buffer, e)
+    find_buffer_live(id, e).map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers (nvim-ufo, statuscol.nvim, snacks.nvim, nvim-bqf).
 #[unsafe(export_name = "find_window_by_handle")]
 pub extern "C" fn entry_find_window_by_handle(id: i32, e: &mut Error) -> *mut c_void {
-    handle(id, HandleKind::Window, e)
+    find_window_live(id, e).map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 /// Retains Neovim's `api_metadata_raw` entry point: the packed bytes are static.
 pub fn entry_api_metadata_raw() -> String {
