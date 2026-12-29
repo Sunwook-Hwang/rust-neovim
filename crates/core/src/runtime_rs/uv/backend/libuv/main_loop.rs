@@ -30,9 +30,7 @@ pub fn init() {
 }
 
 pub fn run(mode: RunMode) {
-    with_live(|loop_| {
-        ffi::uv_run_typed(loop_, mode as i32);
-    });
+    MAIN.with(|main| main.run(mode as i32));
 }
 
 /// Ends the turn that runs, or the next one.

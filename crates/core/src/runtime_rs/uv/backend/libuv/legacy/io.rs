@@ -1,6 +1,6 @@
 //! Native stream buffers and synchronous libuv I/O helpers.
 
-use super::super::{FsRequest, main_loop, os::ResolvedAddresses};
+use super::super::{main_loop, os::ResolvedAddresses};
 use super::ffi;
 use core::ffi::{CStr, c_void};
 use reovim_base::cstr_arg::CStrArg;
@@ -42,33 +42,21 @@ impl Buffer {
 /// Reads a block of a file, and answers how many bytes that were or an error.
 pub fn read_file(fd: i32, space: &mut [u8], position: i64) -> isize {
     let mut buf = ffi::WriteSlice::new_clamped(space);
-    let mut req = FsRequest::new();
-    ffi::uv_fs_read_sync(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        fd,
-        &mut buf,
-        ffi::ONE_BUF,
-        position,
-        ffi::SYNC_NULL,
-    );
-    req.result()
+    let (null, one) = (ffi::SYNC_NULL, ffi::ONE_BUF);
+    ffi::fs_call(
+        |req| ffi::uv_fs_read_sync(null, req, fd, &mut buf, one, position, null),
+        |_, answer| ffi::uv_fs_get_result(answer),
+    )
 }
 
 /// Writes a block of a file: the error of the call, and how many bytes were written.
 pub fn write_file(fd: i32, bytes: &[u8], position: i64) -> (i32, isize) {
     let buf = ffi::ReadSlice::new_clamped(bytes);
-    let mut req = FsRequest::new();
-    let error = ffi::uv_fs_write_sync(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        fd,
-        &buf,
-        ffi::ONE_BUF,
-        position,
-        ffi::SYNC_NULL,
-    );
-    (error, req.result())
+    let (null, one) = (ffi::SYNC_NULL, ffi::ONE_BUF);
+    ffi::fs_call(
+        |req| ffi::uv_fs_write_sync(null, req, fd, &buf, one, position, null),
+        |error, answer| (error, ffi::uv_fs_get_result(answer)),
+    )
 }
 
 /// The stream addresses of a host and port, in the order of the resolver. Without a port theirs is 0. A

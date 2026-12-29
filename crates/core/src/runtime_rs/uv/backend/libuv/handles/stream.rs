@@ -1,7 +1,7 @@
 use super::{
     HandleKind, can_dispatch, close_handle, fast_callback_boundary,
     ffi::{self, OpenHandle, Tcp},
-    register_handle, status, with_active_open,
+    register_handle, status, with_active_native,
 };
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
@@ -145,7 +145,7 @@ pub fn tcp_connect(
 ) -> UvResult<()> {
     let address = SocketStorage::for_address(address);
     let callback: Box<dyn FnOnce(UvResult<()>)> = Box::new(callback);
-    let result = with_active_open::<Tcp, _>(id.0, |handle| {
+    let result = with_active_native::<Tcp, _>(id.0, |handle| {
         ffi::submit_tcp_connect(handle, &address, callback, completed)
     });
     match result {

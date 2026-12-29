@@ -9,12 +9,12 @@ use super::{
     ffi::{self, Idle, Loop, Native, OpenHandle, Pipe, Stream, Tcp, Tty},
     handle_id, handle_ptr, register_handle,
     stream::SocketStorage,
-    with_active, with_active_accept, with_active_native, with_active_open, with_active_stream,
+    with_active, with_active_accept, with_active_native, with_active_stream,
 };
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
     legacy::run_trampoline,
-    luv_stream::Buffer,
+    luv_stream::{Buffer, ReadSpace},
     registry::HandleId,
 };
 use core::{
@@ -171,14 +171,12 @@ impl StreamHandle {
 
     /// The pipe takes `fd` over when the status is 0.
     pub fn open(self, fd: i32) -> i32 {
-        with_active_open::<Pipe, _>(self.id, |pipe| ffi::uv_pipe_open_typed(pipe, fd))
-            .unwrap_or(INVALID.0)
+        with_active_native::<Pipe, _>(self.id, |pipe| pipe.take_descriptor(fd)).unwrap_or(INVALID.0)
     }
 
     pub fn start(self) {
         if self.is_file() {
-            let _ =
-                with_active_open::<Idle, _>(self.id, |idle| ffi::uv_idle_start(idle, file_idle));
+            let _ = with_active_native::<Idle, _>(self.id, |idle| idle.start(file_idle));
         } else {
             let _ = with_active_stream(self.id, self.kind, |stream| {
                 ffi::uv_read_start(stream, read_buffer, read_complete)
@@ -248,7 +246,7 @@ impl StreamHandle {
         }
         let address = SocketStorage::for_address(address);
         let done: Box<dyn FnOnce(i32)> = Box::new(done);
-        match with_active_open::<Tcp, _>(self.id, |socket| {
+        match with_active_native::<Tcp, _>(self.id, |socket| {
             ffi::submit_tcp_connect(socket, &address, done, connected)
         }) {
             Ok(Ok(())) => 0,
@@ -267,10 +265,14 @@ impl StreamHandle {
         }
         let name = CStrArg::new(name);
         let done: Box<dyn FnOnce(i32)> = Box::new(done);
-        match with_active_open::<Pipe, _>(self.id, |pipe| {
-            ffi::submit_pipe_connect(pipe, name, done, connected);
+        match with_active_native::<Pipe, _>(self.id, |pipe| {
+            ffi::submit_pipe_connect(pipe, name, done, connected)
         }) {
-            Ok(()) => 0,
+            Ok(Ok(())) => 0,
+            Ok(Err((code, done))) => {
+                drop(done);
+                code
+            }
             Err(error) => error.0,
         }
     }
@@ -344,7 +346,7 @@ impl StreamHandle {
             Self::pipe()?
         };
         let status = match with_active_accept(self.id, client.id, self.kind, |server, client| {
-            ffi::uv_accept(server, client)
+            client.accept_from(server)
         }) {
             Ok(status) => status,
             Err(error) => {
@@ -396,19 +398,21 @@ fn events(id: Option<HandleId>) -> Option<Rc<dyn StreamEvents>> {
 }
 
 /// Leaves `buffer` with the handle while libuv reads into its space.
-fn lend(id: Option<HandleId>, buffer: Option<Box<ReadBuffer>>) -> Buffer {
+fn lend(id: Option<HandleId>, buffer: Option<Box<ReadBuffer>>) -> ReadSpace {
     with_part(id, |part| {
         part.lent = buffer;
         part.lent.as_mut().map(|buffer| {
             let space = buffer.space();
-            Buffer::new(space.as_mut_ptr(), space.len())
+            let space = Buffer::new(space.as_mut_ptr(), space.len());
+            // SAFETY: the box stays in `lent`, which nothing looks into until `read_complete` takes it out.
+            unsafe { ReadSpace::lend(space) }
         })
     })
     .flatten()
-    .unwrap_or(Buffer::new(ptr::null_mut(), 0))
+    .unwrap_or(ReadSpace::none())
 }
 
-extern "C" fn read_buffer(handle: Native<'_, Stream>, _suggested: usize, buf: &mut Buffer) {
+extern "C" fn read_buffer(handle: Native<'_, Stream>, _suggested: usize, buf: &mut ReadSpace) {
     run_trampoline(|| {
         let id = handle_id(handle.any());
         *buf = lend(id, events(id).and_then(|events| events.space()));

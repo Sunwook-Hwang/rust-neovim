@@ -27,41 +27,18 @@ fn io_to_uv_error(err: std::io::Error) -> UvError {
     }
 }
 
-/// Owned stack storage for one synchronous `uv_fs_*` request; cleans up via `uv_fs_req_cleanup` on drop.
-pub(super) struct FsRequest(ffi::FsReqBuf);
-
-impl FsRequest {
-    pub(super) fn new() -> Self {
-        Self(ffi::FsReqBuf::zeroed())
-    }
-
-    pub(super) fn raw_mut(&mut self) -> &mut ffi::FsReqBuf {
-        &mut self.0
-    }
-
-    pub(super) fn result(&self) -> isize {
-        ffi::uv_fs_get_result(&self.0)
-    }
-
-    pub(super) fn statbuf(&self) -> Stat {
-        *ffi::uv_fs_get_statbuf(&self.0)
-    }
-}
-
-impl Drop for FsRequest {
-    fn drop(&mut self) {
-        ffi::uv_fs_req_cleanup(&mut self.0);
-    }
-}
-
 pub fn translate_sys_error(error: i32) -> i32 {
     ffi::uv_translate_sys_error(error)
 }
 
-fn metadata(call: impl FnOnce(&mut ffi::FsReqBuf) -> i32) -> UvResult<Stat> {
-    let mut req = FsRequest::new();
-    UvError::from_status(call(req.raw_mut()))?;
-    Ok(req.statbuf())
+fn metadata(call: impl FnOnce(ffi::FsCall<'_>) -> i32) -> UvResult<Stat> {
+    ffi::fs_call(call, |status, answer| {
+        UvError::from_status(status).map(|_| *ffi::uv_fs_get_statbuf(answer))
+    })
+}
+
+fn status_of(call: impl FnOnce(ffi::FsCall<'_>) -> i32) -> UvResult<i32> {
+    ffi::fs_call(call, |status, _| UvError::from_status(status))
 }
 
 pub fn stat(path: &CStr) -> UvResult<Stat> {
@@ -77,14 +54,15 @@ pub fn fstat(fd: i32) -> UvResult<Stat> {
 }
 
 pub fn access(path: &CStr, mode: i32) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_access(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        CStrArg::new(path),
-        mode,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| {
+        ffi::uv_fs_access(
+            ffi::SYNC_NULL,
+            req,
+            CStrArg::new(path),
+            mode,
+            ffi::SYNC_NULL,
+        )
+    })
 }
 
 pub fn chmod(path: &CStr, mode: i32) -> UvResult<i32> {
@@ -128,47 +106,28 @@ pub fn chown(path: &CStr, uid: Owner, gid: Owner) -> UvResult<i32> {
 }
 
 pub fn close(fd: i32) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_close(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        fd,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| ffi::uv_fs_close(ffi::SYNC_NULL, req, fd, ffi::SYNC_NULL))
 }
 
 pub fn copyfile(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_copyfile(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        CStrArg::new(from),
-        CStrArg::new(to),
-        flags,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| {
+        ffi::uv_fs_copyfile(
+            ffi::SYNC_NULL,
+            req,
+            CStrArg::new(from),
+            CStrArg::new(to),
+            flags,
+            ffi::SYNC_NULL,
+        )
+    })
 }
 
 pub fn fchown(fd: i32, uid: Owner, gid: Owner) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_fchown(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        fd,
-        uid,
-        gid,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| ffi::uv_fs_fchown(ffi::SYNC_NULL, req, fd, uid, gid, ffi::SYNC_NULL))
 }
 
 pub fn fsync(fd: i32) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_fsync(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        fd,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| ffi::uv_fs_fsync(ffi::SYNC_NULL, req, fd, ffi::SYNC_NULL))
 }
 
 pub fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
@@ -187,15 +146,16 @@ pub fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
 }
 
 pub fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_open(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        CStrArg::new(path),
-        flags,
-        mode,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| {
+        ffi::uv_fs_open(
+            ffi::SYNC_NULL,
+            req,
+            CStrArg::new(path),
+            flags,
+            mode,
+            ffi::SYNC_NULL,
+        )
+    })
 }
 
 pub fn rename(from: &CStr, to: &CStr) -> UvResult<i32> {
@@ -217,15 +177,16 @@ pub fn unlink(path: &CStr) -> UvResult<i32> {
 }
 
 pub fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
-    let mut req = FsRequest::new();
-    UvError::from_status(ffi::uv_fs_utime(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        CStrArg::new(path),
-        atime,
-        mtime,
-        ffi::SYNC_NULL,
-    ))
+    status_of(|req| {
+        ffi::uv_fs_utime(
+            ffi::SYNC_NULL,
+            req,
+            CStrArg::new(path),
+            atime,
+            mtime,
+            ffi::SYNC_NULL,
+        )
+    })
 }
 
 pub fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResult<i32> {

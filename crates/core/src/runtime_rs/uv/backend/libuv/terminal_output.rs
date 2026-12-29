@@ -42,26 +42,26 @@ impl OutputHandle {
 
     fn open_pipe_fd(&self, fd: i32) -> i32 {
         match self {
-            Self::Pipe(pipe) => ffi::uv_pipe_open_typed(pipe.as_open(), fd),
+            Self::Pipe(pipe) => pipe.as_native().take_descriptor(fd),
             Self::Tty(_) => INVALID.0,
         }
     }
 
-    fn close_on(self, loop_: ffi::Loop<'_>, run_mode: i32) {
+    fn close_on(self, owner: &mut OwnedLoop, run_mode: i32) {
         match self {
-            Self::Tty(tty) => tty.close_and_drain(loop_, run_mode),
-            Self::Pipe(pipe) => pipe.close_and_drain(loop_, run_mode),
+            Self::Tty(tty) => tty.close_and_drain(owner, run_mode),
+            Self::Pipe(pipe) => pipe.close_and_drain(owner, run_mode),
         }
     }
 }
 
 /// Sets blocking mode on `fd` via a short-lived private `uv_loop_t` and pipe handle.
 pub(super) fn set_pipe_blocking(fd: i32, blocking: bool) -> i32 {
-    let loop_ = OwnedLoop::new().expect("uv_loop_init failed");
+    let mut loop_ = OwnedLoop::new().expect("uv_loop_init failed");
     let pipe = OutputHandle::init_pipe(loop_.as_loop(), 0).expect("uv_pipe_init failed");
     let _ = pipe.open_pipe_fd(fd);
     let result = ffi::uv_stream_set_blocking_typed(pipe.as_stream(), i32::from(blocking));
-    pipe.close_on(loop_.as_loop(), RUN_NOWAIT);
+    pipe.close_on(&mut loop_, RUN_NOWAIT);
     let _ = loop_.close();
     result
 }
@@ -136,7 +136,7 @@ impl TerminalOutput {
         if parts.is_empty() {
             return;
         }
-        let Some(write_loop) = self.write_loop.as_ref() else {
+        let Some(write_loop) = self.write_loop.as_mut() else {
             on_error(INVALID.0);
             return;
         };
@@ -144,31 +144,30 @@ impl TerminalOutput {
             on_error(INVALID.0);
             return;
         };
-        let loop_ = write_loop.as_loop();
         let req = self.write_req.ptr();
         for chunk in parts.chunks(3) {
             let mut buffers = [Buffer::new(ptr::null_mut(), 0); 3];
             for (dst, part) in buffers.iter_mut().zip(chunk) {
                 *dst = Buffer::new(part.as_ptr().cast_mut(), part.len());
             }
-            // SAFETY: `stream` and `loop_` are live, `req` has `uv_req_size(UV_WRITE)` bytes, and
-            // `uv_run(loop_, RUN_DEFAULT)` drains the write before `buffers` or `parts` end.
+            // SAFETY: `stream` and its loop are live, `req` has `uv_req_size(UV_WRITE)` bytes, and
+            // `write_loop.run` drains the write before `buffers` or `parts` end.
             let status = unsafe {
                 ffi::uv_write_sync(req, stream, buffers.as_ptr(), chunk.len() as u32, None)
             };
             if status != 0 {
                 on_error(status);
             }
-            ffi::uv_run_typed(loop_, RUN_DEFAULT);
+            write_loop.run(RUN_DEFAULT);
         }
     }
 
     fn close_inner(&mut self) -> i32 {
-        let Some(write_loop) = self.write_loop.take() else {
+        let Some(mut write_loop) = self.write_loop.take() else {
             return 0;
         };
         if let Some(handle) = self.handle.take() {
-            handle.close_on(write_loop.as_loop(), RUN_DEFAULT);
+            handle.close_on(&mut write_loop, RUN_DEFAULT);
         }
         write_loop.close()
     }

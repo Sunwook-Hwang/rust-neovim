@@ -169,7 +169,7 @@ fn mb_case(c: i32, upper: bool) -> i32 {
         if upper {
             retired::mbyte_hf::ascii_upper(c as u8)
         } else {
-            retired::mbyte_hf::ascii_lower(c)
+            retired::mbyte_hf::ascii_lower(c as u8)
         }
     } else if c < 0 {
         c

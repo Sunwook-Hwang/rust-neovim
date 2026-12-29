@@ -1,21 +1,15 @@
 //! Writes bytes through libuv's synchronous filesystem requests.
 
-use super::{FsRequest, ffi};
+use super::ffi;
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 
 pub fn write(fd: i32, bytes: &[u8], offset: i64) -> UvResult<usize> {
     let buf = ffi::ReadSlice::try_new(bytes).ok_or(super::handles::INVALID)?;
-    let mut req = FsRequest::new();
-    ffi::uv_fs_write_sync(
-        ffi::SYNC_NULL,
-        req.raw_mut(),
-        fd,
-        &buf,
-        ffi::ONE_BUF,
-        offset,
-        ffi::SYNC_NULL,
+    let (null, one) = (ffi::SYNC_NULL, ffi::ONE_BUF);
+    let status = ffi::fs_call(
+        |req| ffi::uv_fs_write_sync(null, req, fd, &buf, one, offset, null),
+        |_, answer| ffi::uv_fs_get_result(answer),
     );
-    let status = req.result();
     usize::try_from(status).map_err(|_| UvError(status as i32))
 }
 

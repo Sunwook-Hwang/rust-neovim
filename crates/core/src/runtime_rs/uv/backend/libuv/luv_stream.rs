@@ -13,6 +13,13 @@ pub struct Buffer {
 }
 
 impl Buffer {
+    const fn none() -> Self {
+        Self {
+            base: core::ptr::null_mut(),
+            len: 0,
+        }
+    }
+
     pub fn new(base: *mut u8, len: usize) -> Self {
         Self {
             base,
@@ -29,6 +36,24 @@ impl Buffer {
         #[cfg(not(windows))]
         let size = self.len;
         size
+    }
+}
+
+/// The space that a stream gets for its next bytes. libuv writes into it until it calls back with what it read, so
+/// this is no [`Buffer`], which anybody can make of any address.
+#[repr(transparent)]
+pub struct ReadSpace(Buffer);
+
+impl ReadSpace {
+    /// No space: the read ends with `UV_ENOBUFS`.
+    pub const fn none() -> Self {
+        Self(Buffer::none())
+    }
+
+    /// # Safety
+    /// The bytes of `space` stay where they are, and nothing reads or writes them, until libuv calls back with them.
+    pub const unsafe fn lend(space: Buffer) -> Self {
+        Self(space)
     }
 }
 

@@ -1149,7 +1149,7 @@ unsafe extern "C" {
     )]
     safe fn fstat(fd: i32, stat: &mut StatBuf) -> i32;
     pub fn time(tloc: *mut i64) -> i64;
-    pub safe fn tolower(c: i32) -> i32;
+    pub safe fn tolower(c: UnsignedChar) -> i32;
     pub safe fn toupper(c: UnsignedChar) -> i32;
     pub safe fn towlower(c: u32) -> u32;
     pub safe fn towupper(c: u32) -> u32;

@@ -9,8 +9,8 @@ pub(in crate::runtime_rs::uv) mod wakeup;
 
 use super::{
     ffi::{
-        self, ClosedHandle, ClosingHandle, Idle, Loop, Native, Open, OpenHandle, Pipe, Process,
-        Signal, Stream, Tcp, Timer, Tty,
+        self, ClosedHandle, ClosingHandle, Idle, Loop, Native, OpenHandle, Pipe, Process, Signal,
+        Stream, Tcp, Timer, Tty,
     },
     raw_main_loop,
 };
@@ -189,15 +189,6 @@ impl LiveHandle {
             Self::Pipe(h) => Some(h.as_stream()),
             Self::Tcp(h) => Some(h.as_stream()),
             Self::Tty(h) => Some(h.as_stream()),
-            _ => None,
-        }
-    }
-
-    fn as_open_stream(&self) -> Option<Open<'_, Stream>> {
-        match self {
-            Self::Pipe(h) => Some(h.as_open_stream()),
-            Self::Tcp(h) => Some(h.as_open_stream()),
-            Self::Tty(h) => Some(h.as_open_stream()),
             _ => None,
         }
     }
@@ -447,20 +438,6 @@ pub(in crate::runtime_rs::uv) fn with_active_native<K: HandleMeta, T>(
     })
 }
 
-pub(in crate::runtime_rs::uv) fn with_active_open<K: HandleMeta, T>(
-    id: HandleId,
-    call: impl FnOnce(Open<'_, K>) -> T,
-) -> UvResult<T> {
-    with_active(id, K::KIND, |entry| {
-        let handle = entry
-            .handle
-            .as_ref()
-            .and_then(K::borrow_live)
-            .expect("active handle matches kind");
-        call(handle.as_open())
-    })
-}
-
 pub(in crate::runtime_rs::uv) fn with_active_stream<T>(
     id: HandleId,
     kind: HandleKind,
@@ -483,7 +460,7 @@ pub(in crate::runtime_rs::uv) fn with_active_accept<T>(
     server_id: HandleId,
     client_id: HandleId,
     kind: HandleKind,
-    call: impl FnOnce(Native<'_, Stream>, Open<'_, Stream>) -> T,
+    call: impl FnOnce(Native<'_, Stream>, Native<'_, Stream>) -> T,
 ) -> UvResult<T> {
     if !matches!(kind, HandleKind::Pipe | HandleKind::Tcp) {
         return Err(INVALID);
@@ -509,7 +486,7 @@ pub(in crate::runtime_rs::uv) fn with_active_accept<T>(
                 entry
                     .handle
                     .as_ref()
-                    .and_then(LiveHandle::as_open_stream)
+                    .and_then(LiveHandle::as_stream)
                     .ok_or(INVALID)?
             }
             _ => return Err(INVALID),

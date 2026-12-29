@@ -1,12 +1,12 @@
 // Neovim's STRICMP and STRNICMP use the platform C runtime.
-use crate::ffi::libc_ext::tolower;
+use crate::ffi::libc_ext::{UnsignedChar, tolower};
 pub use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 
 /// `strcasecmp` of two byte slices, with the C library's `tolower` of the current locale: on macOS it
 /// also folds the bytes of a UTF-8 character, which decides the order of words that differ in one.
 #[inline]
 pub fn strcasecmp_bytes(left: &[u8], right: &[u8]) -> i32 {
-    let fold = |byte: Option<&u8>| tolower(byte.map_or(0, |&byte| i32::from(byte)));
+    let fold = |byte: Option<&u8>| tolower(UnsignedChar::from_u8(byte.map_or(0, |&byte| byte)));
     let same = left.iter().zip(right).take_while(|(a, b)| a == b).count();
     for at in same..left.len().max(right.len()) {
         let diff = fold(left.get(at)) - fold(right.get(at));
