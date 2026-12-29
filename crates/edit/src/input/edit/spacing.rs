@@ -45,7 +45,8 @@ fn put_tabs(
     }
     let mut spaces = 0;
     if changed_from.is_some() {
-        let mut blanks = LineCells::new(window, 0, text, at);
+        // nvim measures the rest as a line of its own: the wrap indent is that of these blanks.
+        let mut blanks = LineCells::new(window, 0, &text[at..], 0);
         while vcol < wanted && blanks.byte() == b' ' {
             vcol += blanks.width(vcol);
             blanks.advance_byte();
@@ -184,15 +185,20 @@ pub fn reovim_ins_tab() -> bool {
                 reovim_base::editor_globals::INSSTART.update(|p| p.col = change_column);
             }
             first.col = run.end as i32;
+            // Below zero when more tabs fit before `wanted` than there are blanks before the cursor:
+            // the wrap indent of a lone tab is less than that of the line. The tabs then go on over
+            // the blanks after the cursor, and nothing goes away.
             let removed = target.col - first.col;
             if virtual_replace {
-                copy.drain(first.col as usize..target.col as usize);
+                if removed > 0 {
+                    copy.drain(first.col as usize..target.col as usize);
+                }
             } else {
                 // The blanks that go away are not counted as deleted, as in nvim.
                 crate::storage::memline::replace_in_line(
                     &mut crate::value::indent::current_buffer_mut(),
                     first.line,
-                    change_column as usize..target.col as usize,
+                    change_column as usize..target.col.max(first.col) as usize,
                     &copy[change_column as usize..first.col as usize],
                 );
                 if removed > 0 {

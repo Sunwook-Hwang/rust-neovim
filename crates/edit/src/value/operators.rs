@@ -984,11 +984,22 @@ fn shift_block_left(line: &[u8], span: &BlockSpan, start_column: i32, total: i32
     if span.startspaces != 0 {
         verbatim_width -= span.start_char_vcols;
     }
+    let old_len = line.len() - 1;
     let mut cells = LineCells::new(win, 0, text, 0);
-    while verbatim_width < destination_col && cells.byte() != 0 {
+    while verbatim_width < destination_col {
         let width = cells.width(verbatim_width);
         if verbatim_width + width > destination_col {
             break;
+        }
+        if cells.byte() == 0 {
+            // The text alone is narrower than it is in the line, by its wrap indents. nvim goes on
+            // behind the end, and the line that it copies ends where it did.
+            return ShiftedLine {
+                startcol: old_len as i32,
+                oldlen: 0,
+                newlen: 0,
+                line: build_shift_left_line(&line[..old_len], old_len, 0, old_len),
+            };
         }
         verbatim_width += width;
         cells.advance();
@@ -999,7 +1010,7 @@ fn shift_block_left(line: &[u8], span: &BlockSpan, start_column: i32, total: i32
     // part of the line that will be copied, it means we encountered a tab
     // character, which we will have to partly replace with spaces.
     let fill = (destination_col - verbatim_width) as usize;
-    let old = &line[..line.len() - 1];
+    let old = &line[..old_len];
     ShiftedLine {
         startcol: startcol as i32,
         oldlen: non_white as i32 - startcol as i32,
