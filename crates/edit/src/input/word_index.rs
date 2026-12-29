@@ -417,7 +417,7 @@ struct Cache {
     total_bytes: usize,
     by_buf: HashMap<usize, BufferWordIndex, FnvBuildHasher>,
     inflight: HashSet<(usize, i32, i64, u64)>,
-    /// Buffer states whose index is over `MAX_ENTRY_BYTES`:
+    /// Buffer states whose index is over `MAX_ENTRY_BYTES` or that have a line it cannot decide on:
     /// later scan steps fall back to the regex scan in O(1) instead of rebuilding.
     unindexable: HashSet<(usize, i32, i64, u64)>,
 }
@@ -534,7 +534,7 @@ fn fnv64(bytes: &[u8]) -> u64 {
 }
 
 /// Builds a compact `BufferWordIndex` (zero per-word heap allocations) by scanning `buf`'s
-/// `memline` `DataBlock`s directly.
+/// `memline` `DataBlock`s directly. `None` when it has a line that only the search can decide on.
 fn build_index(
     buf: reovim_state::typed_refs::BufferRef,
     curbuf: reovim_state::typed_refs::LiveBuffer<'_>,
@@ -589,6 +589,11 @@ fn build_index(
                 continue;
             }
 
+            // An overlong form is the same character for one regex engine and other bytes for the
+            // other one, and a broken sequence depends on what is around it.
+            if core::str::from_utf8(line).is_err() {
+                return None;
+            }
             has_non_ascii = true;
             // Non-ASCII line: tokenize by grapheme clusters (`utfc_ptr2len`) and
             // Vim's `utf_class` word-class boundaries (splitting Latin/ASCII class 2
@@ -860,8 +865,8 @@ pub(crate) fn next_match(
                     return None;
                 }
             }
-            let new_idx = build_index(buf.raw(), curbuf, fnum, changedtick, chartab)?;
-            if !cache.insert_bounded(key, new_idx) {
+            let built = build_index(buf.raw(), curbuf, fnum, changedtick, chartab);
+            if !built.is_some_and(|index| cache.insert_bounded(key, index)) {
                 cache.mark_unindexable(job_key);
                 return None;
             }
