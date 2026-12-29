@@ -133,7 +133,7 @@ impl Steps {
 
     /// Drops the step `id` of `buf`, which nothing links to any more (`u_freeentries()`).
     fn free_unlinked(&mut self, buf: &mut LiveBufferMut<'_>, id: UndoStepId) {
-        for head in [buf::U_CURHEAD, buf::U_NEWHEAD] {
+        for head in [buf::U_CURHEAD, buf::U_NEWHEAD, buf::U_OLDHEAD] {
             if buf.read(head) == Some(id) {
                 buf.write(head, None);
             }
@@ -144,7 +144,7 @@ impl Steps {
         }
     }
 
-    /// Takes the step `id` out of the tree of `buf`, with the steps that are only reached over it
+    /// Takes the first step `id` out of the tree of `buf`, with the steps that are only reached over it
     /// (`u_freeheader()`).
     pub(crate) fn free_step(&mut self, buf: &mut LiveBufferMut<'_>, id: UndoStepId) {
         // Nothing gets to the other steps from the same text any more.
@@ -167,11 +167,17 @@ impl Steps {
         if let Some(header) = self.get_mut(alternate_previous) {
             header.alternate = None;
         }
-        match self.get_mut(next) {
-            Some(header) => header.previous = previous,
-            None => buf.write(buf::U_OLDHEAD, previous),
+        // After `:undo!` forgot the first step and kept another one from the same text, the buffer has
+        // no first step, and the next one becomes it with that one before it. nvim frees the step here
+        // and goes on with it.
+        let before = core::iter::successors(next, |&at| self.get(Some(at))?.next)
+            .filter(|&at| self.get(Some(at)).is_some())
+            .last();
+        buf.write(buf::U_OLDHEAD, before.or(previous));
+        if let Some(header) = self.get_mut(next) {
+            header.previous = previous;
         }
-        if previous.is_none() {
+        if buf.read(buf::U_NEWHEAD) == Some(id) {
             buf.write(buf::U_NEWHEAD, next);
         }
         let mut at = previous;
