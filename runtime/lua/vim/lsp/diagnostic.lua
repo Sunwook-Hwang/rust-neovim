@@ -582,6 +582,8 @@ function quick.set(namespace, bufnr, diagnostics, client_id)
   if
     not (original and vim.diagnostic._set_lsp)
     or vim.diagnostic.set ~= original['vim.diagnostic.set']
+    or vim.str_byteindex ~= original['vim.str_byteindex']
+    or vim.tbl_map ~= original['vim.tbl_map']
   then
     return false
   end
