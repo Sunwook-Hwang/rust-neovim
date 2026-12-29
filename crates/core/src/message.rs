@@ -1605,9 +1605,9 @@ fn use_grid() -> bool {
     default_grid().has_cells() && !host::ui_ext_messages()
 }
 /// Where the message grid begins without scrolled messages. Without a full screen (`-es`, `-l`)
-/// 'lines' can be less than 'cmdheight'.
+/// 'lines' can be less than 'cmdheight', and the grid begins above the screen.
 fn first_command_row() -> i32 {
-    (host::rows_val() - host::command_height_val() as i32).max(0)
+    host::rows_val() - host::command_height_val() as i32
 }
 fn validate_grid() {
     let g = message_grid();
