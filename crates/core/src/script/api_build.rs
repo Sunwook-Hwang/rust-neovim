@@ -317,7 +317,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "an element without a slot")]
     fn an_element_beyond_the_capacity_is_refused() {
-        Slots::<ApiObject>::EMPTY.push(nil());
+        let mut slots = Slots::<ApiObject>::EMPTY;
+        slots.push(nil());
     }
 
     #[test]
