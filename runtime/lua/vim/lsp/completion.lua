@@ -33,7 +33,7 @@
 
 local M = {}
 
-local api, quick = vim.api, {} -- rvim: `quick` is filled at the end, so that nvim's lines keep their numbers
+local api = vim.api
 local lsp = vim.lsp
 local protocol = lsp.protocol
 local isnil = require('vim._core.util').isnil
@@ -373,7 +373,7 @@ function M._lsp_to_complete_items(
   if vim.tbl_isempty(items) then
     return {}
   end
-  local match_item_by_value = quick.matcher(prefix) -- rvim: with the options and the scorer looked up once
+
   ---@type fun(item: lsp.CompletionItem):boolean
   local matches
   if not prefix:find('%w') then
@@ -1302,39 +1302,6 @@ function M._omnifunc(findstart, base)
   -- Return -2 to signal that we should continue completion so that we can
   -- async complete.
   return -2
-end
-
---- `match_item_by_value()` for the items of one result. Nothing between two items can change an
---- option, unless there is a `convert` function: then each item asks for them again.
----
----@param prefix string
----@return fun(value: string, prefix: string): boolean, integer?
-function quick.matcher(prefix)
-  local score = vim.rvim and vim.rvim.fuzzy_score
-  if
-    type(prefix) ~= 'string'
-    or prefix == ''
-    or not score
-    or vim.tbl_get(buf_handles, api.nvim_get_current_buf(), 'convert')
-  then
-    return match_item_by_value
-  end
-
-  local fuzzy = has_completeopt('fuzzy')
-  local ignorecase = vim.o.ignorecase and (not vim.o.smartcase or not prefix:find('%u'))
-  local start = ignorecase and prefix:lower() or prefix
-  return function(value, _)
-    if type(value) ~= 'string' then
-      return match_item_by_value(value, prefix)
-    elseif not fuzzy then
-      return (ignorecase and value:lower() or value):sub(1, #start) == start, nil
-    end
-    local found = score(value, prefix)
-    if found == nil then
-      return match_item_by_value(value, prefix)
-    end
-    return found ~= false, found or nil
-  end
 end
 
 return M
