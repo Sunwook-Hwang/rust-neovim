@@ -1363,7 +1363,7 @@ fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
 fn literal_atom(mut c: i32, start: usize) -> i32 {
     let arabic = arabic_enabled();
     let len = regparse_with_slice_from(start, |tail| cluster_slice(tail, arabic));
-    if char_bytes(c) != len || legacy_composing(c) {
+    if reovim_base::text_scan::is_combined(c, char_bytes(c), len) {
         let mut offset = 0;
         loop {
             emit(c);

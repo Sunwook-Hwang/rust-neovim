@@ -69,25 +69,12 @@ fn is_vim_regex_meta(b: u8) -> bool {
     )
 }
 
-/// Whether a line holds a match for `text` exactly where it holds the bytes of `text`.
-///
-/// Two kinds of characters break that: one that continues the character before it, a composing one or
-/// a joiner, matches in any order after its base and never at the start of a line, and a character
-/// from U+0080 to U+00FF also matches the single byte of that value, which is how an invalid byte in
-/// the line reads.
+/// Whether a line holds a match for `text` exactly where it holds the bytes of `text`. The line can be
+/// broken: a character from U+0080 to U+00FF also matches the single byte of that value, which is how an
+/// invalid byte reads.
 fn bytes_stand_for_text(text: &str) -> bool {
-    let alone = |at: usize, c: char| {
-        reovim_base::grapheme::cluster_len_slice::<false>(
-            &text.as_bytes()[at..],
-            true,
-            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
-        ) == c.len_utf8()
-    };
-    text.char_indices().all(|(at, c)| {
-        !('\u{80}'..='\u{ff}').contains(&c)
-            && !reovim_base::grapheme::utf_iscomposing_legacy(c as i32)
-            && alone(at, c)
-    })
+    !text.chars().any(|c| ('\u{80}'..='\u{ff}').contains(&c))
+        && reovim_base::text_scan::is_compared_bytewise(text, true)
 }
 
 /// Parses a raw Vim search pattern into a `SimplePattern` if it is a pure literal

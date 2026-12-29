@@ -772,16 +772,13 @@ fn scanned_before(hit: &QueryHit, from: (i32, i32), q: &ScanQuery<'_>) -> bool {
     }
 }
 
-/// Whether the keyword search for `pattern` finds the words that start with its very bytes. What a
-/// broken sequence matches depends on the bytes around it, and composing characters match in any
-/// order and among others: both are left to the search.
+/// Whether the keyword search for `pattern` finds the words that start with its very bytes. The lines of
+/// the index have no broken sequence.
 fn matches_bytewise(pattern: &[u8]) -> bool {
-    pattern.is_ascii()
-        || core::str::from_utf8(pattern).is_ok_and(|text| {
-            !text
-                .chars()
-                .any(|c| reovim_base::grapheme::utf_iscomposing_legacy(c as i32))
-        })
+    core::str::from_utf8(pattern).is_ok_and(|text| {
+        let arabic = reovim_base::live_state::arabic_shaping();
+        reovim_base::text_scan::is_compared_bytewise(text, arabic)
+    })
 }
 
 /// One step of the completion scan of another buffer, answered from its word index: the first

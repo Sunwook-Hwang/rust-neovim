@@ -4,7 +4,7 @@
 //! U+212A folds to a "k". The loops over one step have a fixed length: they compile to vector
 //! instructions.
 use crate::{
-    grapheme::{utf_iscomposing_first, utf_iscomposing_legacy},
+    grapheme::{cluster_len_slice, stateful_break, utf_iscomposing_first, utf_iscomposing_legacy},
     option_values, utf8,
 };
 
@@ -59,6 +59,24 @@ impl Engine {
         let end = overlong.and_then(|first| (first..line.len()).find(is_nul));
         &line[..end.unwrap_or(line.len())]
     }
+}
+
+/// Whether the engines compare the character `c` of a pattern together with others: `whole` is the
+/// length of the grapheme cluster that it starts there, `own` that of itself. What is combined matches in
+/// any order and among others, so the bytes of the pattern do not show where it matches.
+#[inline]
+pub fn is_combined(c: i32, own: usize, whole: usize) -> bool {
+    own != whole || c >= 0x300 && utf_iscomposing_legacy(c)
+}
+
+/// Whether the engines find `text`, as a pattern, in valid UTF-8 exactly where its bytes are. Every quick
+/// way that compares the bytes of a pattern asks this. `arabic` is `'arabicshape'`.
+pub fn is_compared_bytewise(text: &str, arabic: bool) -> bool {
+    text.is_ascii()
+        || text.char_indices().all(|(at, c)| {
+            let whole = cluster_len_slice::<false>(&text.as_bytes()[at..], arabic, stateful_break);
+            !is_combined(c as i32, c.len_utf8(), whole)
+        })
 }
 
 const STEP: usize = 256;
