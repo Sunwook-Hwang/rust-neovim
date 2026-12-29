@@ -61,79 +61,13 @@ const EDIT_STDIN: i32 = 2;
 const EDIT_QF: i32 = 4;
 const NO_BUFFERS: i32 = 1;
 
-/// Conservative argv pre-scan for RS-021: returns `true` only when the
-/// invocation is guaranteed to run as a builtin TUI client (so the server can
-/// be spawned before `early_init` and client-side Lua init skipped).
-/// Any non-TUI, remote, early-exit, or unrecognized flag returns `false` and
-/// falls back to the standard serial `command_line_scan` path.
-fn can_prespawn_tui_server(args: &[&[u8]]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i];
-        if arg == b"--" {
-            return true;
-        }
-        if !arg.starts_with(b"-") || arg.starts_with(b"+") || arg == b"-" {
-            i += 1;
-            continue;
-        }
-        if let Some(long) = arg.strip_prefix(b"--") {
-            if matches!(long, b"clean" | b"noplugin" | b"literal") {
-                i += 1;
-                continue;
-            }
-            if matches!(long, b"cmd" | b"listen" | b"startuptime") {
-                if i + 1 >= args.len() {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if long.starts_with(b"cmd=")
-                || long.starts_with(b"listen=")
-                || long.starts_with(b"startuptime=")
-            {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        // Short option cluster starting with single '-'.
-        let bytes = &arg[1..];
-        let mut j = 0;
-        let mut consumed_next = false;
-        while j < bytes.len() {
-            match bytes[j] {
-                b'u' | b'i' | b'c' | b'S' | b's' | b'w' | b'W' | b't' | b'q' | b'U' => {
-                    if j + 1 != bytes.len() || i + 1 >= args.len() {
-                        return false;
-                    }
-                    consumed_next = true;
-                    break;
-                }
-                b'n' | b'R' | b'M' | b'm' | b'b' | b'd' | b'Z' | b'A' | b'H' => {
-                    j += 1;
-                }
-                b'o' | b'O' | b'p' | b'V' => {
-                    j += 1;
-                    while j < bytes.len() && bytes[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                }
-                _ => return false,
-            }
-        }
-        i += if consumed_next { 2 } else { 1 };
-    }
-    true
-}
-
-fn prespawn_tui_server(args: &[CString]) -> bool {
-    let Some((name, rest)) = args.split_first() else {
+/// Starts the server of a plain TUI client before the slow part of the startup, which such a client needs only
+/// in part. False if it did not start.
+fn prespawn_tui_server(args: &[CString], line: &scan::CommandLine) -> bool {
+    let Some(name) = args.first() else {
         return false;
     };
-    let options: Vec<&[u8]> = rest.iter().map(|arg| arg.to_bytes()).collect();
-    if !host::entry_has_terminal() || !can_prespawn_tui_server(&options) {
+    if !host::entry_has_terminal() || !line.is_plain_tui_client() {
         return false;
     }
     let exepath = early::resolve_exepath(name);
@@ -173,10 +107,11 @@ fn initialize(params: &mut Params) {
         .any(|arg| arg.to_bytes().eq_ignore_ascii_case(b"--clean"));
     host::event_init();
     super::check_and_set_isatty();
-    let prespawned = prespawn_tui_server(&args);
+    let line = scan::parse(&args);
+    let prespawned = prespawn_tui_server(&args, &line);
     host::early_init(Some(params));
     set_argv_var(&args);
-    scan::command_line_scan(params);
+    scan::command_line_scan(params, line);
     early::set_argf_var();
     if !prespawned {
         reovim_lua_init(&match params.lua_script {
@@ -413,51 +348,4 @@ pub(super) fn main_entry(args: Rc<[CString]>) {
     configure(&mut params, has_fname);
     open_buffers(&mut params);
     enter(params.lua_script.as_ref().map(|(file, _)| &**file), remote);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::can_prespawn_tui_server;
-
-    #[test]
-    fn prespawn_accepts_safe_tui_invocations() {
-        assert!(can_prespawn_tui_server(&[]));
-        assert!(can_prespawn_tui_server(&[b"--clean", b"+qa!"]));
-        assert!(can_prespawn_tui_server(&[
-            b"--clean",
-            b"--startuptime",
-            b"/tmp/st.log",
-            b"foo.rs",
-        ]));
-        assert!(can_prespawn_tui_server(&[
-            b"-u", b"NONE", b"-i", b"NONE", b"-nR", b"-o2", b"a.txt"
-        ]));
-        assert!(can_prespawn_tui_server(&[b"--", b"--headless"]));
-        assert!(can_prespawn_tui_server(&[b"-"]));
-    }
-
-    #[test]
-    fn prespawn_rejects_non_tui_remote_or_unknown_flags() {
-        for bad in [
-            &[b"--headless" as &[u8]][..],
-            &[b"--embed"],
-            &[b"--version"],
-            &[b"--help"],
-            &[b"--api-info"],
-            &[b"--server", b"/tmp/sock"],
-            &[b"--remote", b"foo.txt"],
-            &[b"--remote-ui"],
-            &[b"-es"],
-            &[b"-Es"],
-            &[b"-l", b"script.lua"],
-            &[b"-v"],
-            &[b"-h"],
-            &[b"-r"],
-            &[b"--unknown-flag"],
-            &[b"-u"],
-            &[b"--startuptime"],
-        ] {
-            assert!(!can_prespawn_tui_server(bad), "should reject {bad:?}");
-        }
-    }
 }
