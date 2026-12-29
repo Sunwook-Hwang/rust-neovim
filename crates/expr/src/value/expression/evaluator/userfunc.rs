@@ -2849,7 +2849,8 @@ fn call_user_func(
             args[index as usize].counted()
         };
         if local {
-            add_argument(locals, key_slice, value);
+            // Here nvim copies the value, for the first time.
+            add_argument(locals, key_slice, value.known());
         } else if add_argument(arguments, key_slice, value) && is_default {
             if defaults.is_empty() {
                 defaults.start = index as usize;

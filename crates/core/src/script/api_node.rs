@@ -111,6 +111,23 @@ impl NodeStack {
         })
     }
 
+    /// What a walk that ended in the middle has made: the outermost container with the elements that were
+    /// complete, or nil. nvim gives up the memory of what was begun inside of it as well.
+    pub fn unfinished(mut self) -> ApiObject {
+        while self.depth() > 1 {
+            self.pop();
+        }
+        if self.depth() == 0 {
+            return nil();
+        }
+        let mut outermost = self.pop();
+        if let Node::Dict(pairs) = &mut outermost {
+            // A key without its value.
+            pairs.give_up_last();
+        }
+        outermost.finish()
+    }
+
     #[inline]
     pub fn last_mut(&mut self) -> &mut Node {
         match self.deep.last_mut() {
@@ -182,6 +199,31 @@ mod tests {
             };
             let numbers: Vec<_> = array_items(array).iter().filter_map(integer).collect();
             assert_eq!(numbers, [7, 8]);
+        });
+    }
+
+    #[test]
+    fn an_unfinished_walk_leaves_what_was_complete() {
+        assert!(matches!(
+            ApiValue::decode(&NodeStack::default().unfinished()),
+            Some(ApiValue::Nil)
+        ));
+        with_scratch_arena(|arena| {
+            let mut stack = NodeStack::default();
+            stack.push(Node::Dict(Slots::pairs(Some(arena), 2)));
+            stack.last_mut().push_key(arena_bytes(Some(arena), b"a"));
+            stack.last_mut().set_value(number(1).finish(), false);
+            stack.last_mut().push_key(arena_bytes(Some(arena), b"b"));
+            stack.push(Node::Array(Slots::objects(Some(arena), 1)));
+            let object = stack.unfinished();
+            let Some(ApiValue::Dict(dict)) = ApiValue::decode(&object) else {
+                panic!("not a dict");
+            };
+            let [pair] = dict_pairs(dict) else {
+                panic!("not one pair");
+            };
+            assert_eq!(string_bytes(&pair.key), b"a");
+            assert_eq!(integer(&pair.value), Some(1));
         });
     }
 

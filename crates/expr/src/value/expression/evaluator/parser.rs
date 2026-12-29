@@ -941,8 +941,8 @@ fn follow_subscripts(
     verbose: bool,
 ) -> bool {
     let evaluate = is_evaluating(context.as_deref());
-    // A counted reference to the Dictionary that the last subscript was taken from.
-    let mut dict = Value::unknown();
+    // The Dictionary that the last subscript was taken from. It ends as `tv_dict_unref()` ends it, not as a value.
+    let mut dict: Option<OwnedDict> = None;
     let mut lua_name = None;
     if is_lua_callable(ret) {
         if !evaluate {
@@ -971,7 +971,7 @@ fn follow_subscripts(
         match action {
             SubscriptAction::Call => {
                 let site = CallSite {
-                    selfdict: dict.as_dict().cloned(),
+                    selfdict: dict.take(),
                     base: None,
                     lua_name,
                 };
@@ -982,15 +982,11 @@ fn follow_subscripts(
                     }
                     ok = false;
                 }
-                dict = Value::unknown();
             }
             SubscriptAction::Lambda => ok = eval_lambda(e, cursor, ret, context, verbose),
             SubscriptAction::Method => ok = eval_method(e, cursor, ret, context, verbose),
             SubscriptAction::Index => {
-                dict = match ret.kind() {
-                    DICT => Value::duplicate(ret),
-                    _ => Value::unknown(),
-                };
+                dict = ret.as_dict().cloned();
                 ok = eval_index(e, cursor, ret, context, verbose);
                 if !ok {
                     safe_tv::clear_val(ret);
@@ -998,10 +994,10 @@ fn follow_subscripts(
             }
         }
     }
-    if let Some(dict) = dict.as_dict()
+    if let Some(dict) = dict
         && matches!(ret.kind(), FUNC | PARTIAL)
     {
-        set_selfdict(ret, dict);
+        set_selfdict(ret, &dict);
     }
     ok
 }
@@ -1439,7 +1435,7 @@ pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
                 return true;
             };
             if let Some(Some(name)) = name {
-                notify_watchers(dict, &name, &watcher_change(None, Some(&old)));
+                notify_watchers(dict, &name, watcher_change(None, Some(&old)));
             }
             old.clear();
             true
@@ -1483,7 +1479,7 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
     if watched {
         let change = watcher_change(None, Some(&old));
         let key = &name[bytes.len() - key.len()..];
-        scope.with(|dict| notify_watchers(dict, key, &change));
+        scope.with(|dict| notify_watchers(dict, key, change));
     }
     old.clear();
     true

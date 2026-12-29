@@ -86,7 +86,8 @@ impl Dict {
         if self.refuses_function(item) {
             return Taken::Refused;
         }
-        let old = watched.then_some(self.replace_at(at, item.value.counted()));
+        let old = self.replace_at(at, item.value.counted());
+        let old = watched.then(|| old.known());
         item.value.tell_unknown();
         Taken::Changed(old)
     }

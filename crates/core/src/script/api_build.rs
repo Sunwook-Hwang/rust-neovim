@@ -251,6 +251,11 @@ impl<T: Copy> Slots<T> {
         self.all().get_mut(last)
     }
 
+    /// Forgets the last element.
+    pub const fn give_up_last(&mut self) {
+        self.len = self.len.saturating_sub(1);
+    }
+
     pub const fn count(&self) -> usize {
         self.len
     }

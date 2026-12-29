@@ -1622,12 +1622,13 @@ pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedD
     }
     change
 }
-/// `tv_dict_watcher_notify()`: calls the watchers of `dict` for `key`, whose value changed.
-pub(crate) fn notify_watchers(dict: &OwnedDict, key: &CStr, change: &OwnedDict) {
+/// `tv_dict_watcher_notify()`: calls the watchers of `dict` for `key`, whose value changed, and releases
+/// `change` as the value that it was for them.
+pub(crate) fn notify_watchers(dict: &OwnedDict, key: &CStr, change: OwnedDict) {
     let mut args = [
         dict.clone().into(),
         key.into(),
-        change.clone().into(),
+        change.into(),
         empty_value(),
     ];
     let mut any_ended = false;
@@ -1660,7 +1661,7 @@ pub(crate) fn notify_watchers(dict: &OwnedDict, key: &CStr, change: &OwnedDict) 
 /// value, which was `old`. Both are copied before the first callback runs.
 pub fn tell_watchers(dict: &OwnedDict, key: &CStr, new: Option<&Value>, old: Option<&Value>) {
     let change = watcher_change(new, old);
-    notify_watchers(dict, key, &change);
+    notify_watchers(dict, key, change);
 }
 fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
     if args.get(2).is_some_and(|v| v.kind() != UNKNOWN) {

@@ -399,7 +399,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
         let change = watcher_change(Some(&new), Some(&old));
         place
             .scope
-            .with(|dict| notify_watchers(dict, place.key, &change));
+            .with(|dict| notify_watchers(dict, place.key, change));
     }
     if constant {
         // A watcher can have removed the variable.

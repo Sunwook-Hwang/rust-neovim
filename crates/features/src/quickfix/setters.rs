@@ -397,8 +397,7 @@ pub(super) fn reovim_qf_set_properties(
     ] {
         // Autocommands can change the dictionary: each key is looked up when its turn comes, and
         // its value is a copy.
-        let given = what.find_value(key.as_bytes());
-        let Some(given) = given.map(|given| given.duplicate()) else {
+        let Some(given) = what.find_value(key.as_bytes()) else {
             continue;
         };
         // Autocommands of an earlier key may have made the stack smaller: the place of the list

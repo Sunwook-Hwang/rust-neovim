@@ -621,7 +621,7 @@ pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
-    let first_win = match args.first() {
+    let first_win = match args.first().filter(|tab| tab.kind() != UNKNOWN) {
         Some(arg0) => {
             let Some(tp) = find_tab_live(safe_tv::number_or_zero(arg0) as i32) else {
                 return;

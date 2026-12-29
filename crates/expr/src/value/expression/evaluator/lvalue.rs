@@ -947,7 +947,7 @@ fn assign_slot(
         && let Some(new) = slot.value()
     {
         let change = watcher_change(Some(&new), old.as_ref());
-        notify_watchers(&dict, &key, &change);
+        notify_watchers(&dict, &key, change);
     }
 }
 
@@ -1066,7 +1066,7 @@ fn add_item(
         && dict.is_watched()
     {
         let change = watcher_change(dict.find_value(key.to_bytes()).as_ref(), None);
-        notify_watchers(dict, key, &change);
+        notify_watchers(dict, key, change);
     }
 }
 

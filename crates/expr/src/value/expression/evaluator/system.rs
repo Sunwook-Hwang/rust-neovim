@@ -139,6 +139,12 @@ pub(crate) fn reovim_system_save_string(tv: &Value, endnl: bool, crlf: bool) -> 
     if lref.is_empty() {
         return SystemInput::None;
     }
+    // nvim asks for the length of all texts first, and gives the messages for those that are none twice.
+    for item in lref.iter().map(|item| item.as_raw()) {
+        if !matches!(item.kind(), STRING | NUMBER) {
+            let _ = ValueRef::from_value(item).str_bytes(&mut buf);
+        }
+    }
     let mut out = Vec::new();
     let last_idx = (lref.len() as usize).saturating_sub(1);
     for (idx, item_tv) in lref.iter().enumerate() {

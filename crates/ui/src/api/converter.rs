@@ -209,7 +209,7 @@ impl Sink for Context<'_> {
     }
 
     fn unknown(&self) -> Fault {
-        std::process::abort()
+        Fault::Unknown(c"_typval_encode_object_convert_one_value()")
     }
 }
 #[inline]
@@ -261,7 +261,10 @@ fn container_to_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Ob
         arena,
         reuse,
     };
-    assert!(encode::write_value(tv, &mut context).is_ok());
+    if let Err(failure) = encode::write_value(tv, &mut context) {
+        failure.report(c"");
+        return context.stack.unfinished();
+    }
     assert_eq!(context.stack.depth(), 1);
     context.stack.pop().finish()
 }
