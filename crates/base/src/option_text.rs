@@ -228,6 +228,12 @@ mod table {
         entry(word, |entry| entry.text.clone()).flatten()
     }
 
+    #[inline(never)]
+    pub fn byte_at(word: u64, index: usize) -> Option<u8> {
+        let byte = |entry: &Entry| entry.text.as_ref()?.to_bytes().get(index).copied();
+        entry(word, byte).flatten()
+    }
+
     /// Whether the text is `text`.
     #[inline(never)]
     pub fn is(word: u64, text: &[u8]) -> bool {
@@ -717,11 +723,11 @@ impl StringOption {
     }
 
     /// Byte `index` of the value, `None` behind its end.
-    #[inline]
+    #[inline(always)]
     pub fn byte_at(&self, index: usize) -> Option<u8> {
         let word = self.word();
         if word::is_long(word) {
-            self.read().to_bytes().get(index).copied()
+            table::byte_at(word, index)
         } else {
             word::byte_at(word, index)
         }
