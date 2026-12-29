@@ -1,5 +1,6 @@
 //! Screen cell deltas, including the continuation cell of wide glyphs.
 use std::ffi::c_int;
+use std::iter::zip;
 pub mod upcall_exports;
 
 #[repr(C)]
@@ -43,6 +44,21 @@ pub(crate) fn update_cells(
     )
 }
 
+/// Cells that are compared at once.
+const BLOCK: usize = 16;
+
+type Block<'a> = (&'a [u32; BLOCK], &'a [i32; BLOCK]);
+
+/// The whole blocks of a row from its start on.
+fn blocks<'a>(chars: &'a [u32], attrs: &'a [i32]) -> impl Iterator<Item = Block<'a>> {
+    zip(chars.as_chunks().0, attrs.as_chunks().0)
+}
+
+/// The whole blocks of a row from its end back.
+fn blocks_from_end<'a>(chars: &'a [u32], attrs: &'a [i32]) -> impl Iterator<Item = Block<'a>> {
+    zip(chars.as_rchunks().1, attrs.as_rchunks().1).rev()
+}
+
 /// Writes the cells that differ (all of them with `force`) and tells which columns they cover.
 /// Every slice begins at column `start`; `chars` goes on to the end of the row, the others stop where
 /// `next_chars` stops.
@@ -65,8 +81,19 @@ fn write_cells(
     // Without the second half of a wide character each cell is on its own.
     if !force && !next_chars.contains(&0) {
         let differs = |at: usize| next_chars[at] != chars[at] || next_attrs[at] != attrs[at];
-        if let Some(first) = (0..cells).find(|&at| differs(at))
-            && let Some(last) = (first..cells).rfind(|&at| differs(at))
+        let before = zip(blocks(next_chars, next_attrs), blocks(chars, attrs))
+            .take_while(|(next, old)| next == old)
+            .count()
+            * BLOCK;
+        let behind = zip(
+            blocks_from_end(next_chars, next_attrs),
+            blocks_from_end(chars, attrs),
+        )
+        .take_while(|(next, old)| next == old)
+        .count()
+            * BLOCK;
+        if let Some(first) = (before..cells).find(|&at| differs(at))
+            && let Some(last) = (first..cells - behind).rfind(|&at| differs(at))
         {
             chars[first..=last].copy_from_slice(&next_chars[first..=last]);
             attrs[first..=last].copy_from_slice(&next_attrs[first..=last]);
@@ -165,6 +192,24 @@ mod tests {
             assert_eq!(delta.start, differs[0] as c_int);
             assert_eq!(delta.end, *differs.last().unwrap() as c_int + 1);
             assert!(!delta.clear_next);
+        }
+    }
+
+    #[test]
+    fn a_long_row_changes_from_its_first_to_its_last_difference() {
+        for cells in [15, 16, 17, 40, 48] {
+            for (first, last) in (0..cells).flat_map(|a| (a..cells).map(move |b| (a, b))) {
+                let (mut chars, mut attrs) = (vec![32; cells], vec![0; cells]);
+                let (mut next, mut next_attrs) = (chars.clone(), attrs.clone());
+                next[first] = 65;
+                next_attrs[last] = 3;
+                let delta = write_cells(&mut chars, &mut attrs, &next, &next_attrs, 5, false);
+                assert_eq!((&chars, &attrs), (&next, &next_attrs));
+                assert_eq!(
+                    (delta.start, delta.end),
+                    (first as c_int + 5, last as c_int + 6)
+                );
+            }
         }
     }
 
