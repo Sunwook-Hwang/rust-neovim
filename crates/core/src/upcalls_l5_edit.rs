@@ -57,16 +57,7 @@ unsafe extern "Rust" {
         lnum: N,
         is_del: B,
     ) -> BlockSpan;
-    pub safe fn reovim_upcall_l5e_m_adjust_buf(
-        a: LiveBuffer<'_>,
-        b: N,
-        c: N,
-        d: N,
-        e: N,
-        f: B,
-        g: N,
-        h: N,
-    );
+    pub safe fn reovim_upcall_l5e_m_adjust_cleared(buffer: LiveBuffer<'_>, count: N);
     pub safe fn reovim_upcall_l5e_m_set_last_cursor(a: LiveWindow<'_>);
     pub safe fn reovim_upcall_l5e_m_clrallmarks(a: LiveBuffer<'_>, b: u64);
     pub safe fn reovim_upcall_l5e_m_cleanup_jumplist(window: LiveWindow<'_>, load: B);
@@ -218,7 +209,7 @@ mod link_test_stubs {
         reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
         reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
         reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
-        reovim_upcall_l5e_m_adjust_buf(LiveBuffer<'_>, N, N, N, N, B, N, N);
+        reovim_upcall_l5e_m_adjust_cleared(LiveBuffer<'_>, N);
         reovim_upcall_l5e_m_cleanup_jumplist(LiveWindow<'_>, B);
         reovim_upcall_l5e_m_clrallmarks(LiveBuffer<'_>, u64);
         reovim_upcall_l5e_m_fmarks_check_names(LiveBuffer<'_>);

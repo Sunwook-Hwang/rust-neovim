@@ -44,8 +44,8 @@ c!(reovim_upcall_l5e_m_free_all, ());
 c!(reovim_upcall_l5e_m_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_adjust_nofold, (N, N, N, N, N));
 c!(
-    reovim_upcall_l5e_m_adjust_buf,
-    rust(reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N, B, N, N)
+    reovim_upcall_l5e_m_adjust_cleared,
+    rust(reovim_base::typed_refs::LiveBuffer<'_>, N)
 );
 c!(reovim_upcall_l5e_m_col_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_setpcmark, ());

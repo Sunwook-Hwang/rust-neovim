@@ -14,7 +14,6 @@ use crate::options::ids::{
     K_OPT_TITLESTRING, K_OPT_WINDOW,
 };
 const FIND_IDENT: i32 = 1;
-const MAXLNUM: i32 = 0x7fff_ffff;
 const UV_FS_COPYFILE_FICLONE: i32 = 2;
 const RE_MAGIC: i32 = 1;
 
@@ -1109,9 +1108,7 @@ pub mod host_fns {
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
         count: i32,
     ) {
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_buf(
-            buffer, 1, count, MAXLNUM, -count, false, 0, 2,
-        );
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_cleared(buffer, count);
     }
     #[inline]
     pub(crate) fn empty_edit(force: i32, window: reovim_base::typed_refs::LiveWindow<'_>) -> i32 {

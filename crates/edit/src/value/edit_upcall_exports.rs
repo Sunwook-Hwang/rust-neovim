@@ -71,7 +71,8 @@ by_value!(reovim_upcall_l5e_m_move_to, (mark: Option<Mark>, flags: N) -> N, m::m
 e!(safe reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
 e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_adjust_nofold, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust_nofold(a, b, c, d, e));
-e!(rust reovim_upcall_l5e_m_adjust_buf, (a: LiveBuffer<'_>, b: N, c: N, d: N, e: N, f: B, g: N, h: N), m::reovim_mark_adjust_buf(a, b, c, d, e, f, g, h));
+// The marks of a buffer whose `count` lines are all gone.
+e!(rust reovim_upcall_l5e_m_adjust_cleared, (buffer: LiveBuffer<'_>, count: N), m::reovim_mark_adjust_buf(buffer, 1, count, i32::MAX, -count, false, 0, 2));
 e!(safe reovim_upcall_l5e_m_col_adjust, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_col_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_setpcmark, (), m::direct::setpcmark());
 e!(safe reovim_upcall_l5e_m_checkpcmark, (), crate::value::marks::reovim_checkpcmark());
