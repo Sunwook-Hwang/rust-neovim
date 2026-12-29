@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::ValueView;
 use crate::value::shared::{OwnedDict, OwnedList};
+use reovim_base::heap_text::HeapText;
 /// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
 pub(crate) const MP_INTEGER: i32 = 2;
 pub(crate) const MP_MAP: i32 = 6;
@@ -43,22 +44,18 @@ pub(crate) fn wrap_special_map(list: OwnedList) -> Value {
 pub fn decode_map(out: &mut Value, length: isize) {
     *out = wrap_special_map(OwnedList::with_capacity(length));
 }
-fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
-    force_blob || bytes.is_some_and(|slice| slice.contains(&0))
-}
-
 /// A string value, or a blob when `bytes` holds a NUL or `force_blob` is set.
 pub fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
-    let mut result = Value::unknown();
-    if should_decode_as_blob(bytes, force_blob) {
-        result.set_blob_bytes(bytes.unwrap_or_default().to_vec());
-    } else {
-        match bytes {
-            Some(slice) => result.set_bytes(slice),
-            None => result.set_empty_string(),
-        }
+    let blob = || {
+        let mut blob = Value::unknown();
+        blob.set_blob_bytes(bytes.unwrap_or_default().to_vec());
+        blob
+    };
+    match bytes {
+        _ if force_blob => blob(),
+        Some(bytes) => HeapText::without_nul(bytes).map_or_else(blob, |text| Some(text).into()),
+        None => None.into(),
     }
-    result
 }
 
 #[path = "decode/json.rs"]
@@ -72,12 +69,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn should_decode_as_blob_detects_forced_blob_and_embedded_nuls() {
-        assert!(should_decode_as_blob(None, true));
-        assert!(!should_decode_as_blob(None, false));
-        assert!(!should_decode_as_blob(Some(b"plain utf8"), false));
-        assert!(should_decode_as_blob(Some(b"has\0nul"), false));
-        assert!(should_decode_as_blob(Some(b""), true));
-        assert!(!should_decode_as_blob(Some(b""), false));
+    fn bytes_with_a_nul_are_a_blob() {
+        fn kind(bytes: Option<&[u8]>, force_blob: bool) -> i32 {
+            decode_bytes(bytes, force_blob).kind()
+        }
+        assert_eq!(kind(None, true), BLOB);
+        assert_eq!(kind(None, false), STRING);
+        assert_eq!(kind(Some(b"plain utf8"), false), STRING);
+        assert_eq!(kind(Some(b"has\0nul"), false), BLOB);
+        assert_eq!(kind(Some(&[[b'x'; 99], [0; 99]].concat()), false), BLOB);
+        assert_eq!(kind(Some(b""), true), BLOB);
+        assert_eq!(kind(Some(b""), false), STRING);
     }
 }

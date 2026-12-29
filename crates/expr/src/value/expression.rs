@@ -1270,9 +1270,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
                 return;
             };
             reovim_base::allocation::check_size(len);
-            let mut out = vec![0u8; len];
-            fill_repeated_bytes(src_bytes, count, &mut out);
-            safe_tv::set_string_bytes(ret, &out);
+            ValueMut::from_value(ret).set_owned_string(Some(HeapText::repeated(src_bytes, count)));
         }
     }
 }
@@ -1541,12 +1539,6 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
         _ => unreachable!(),
     }
 }
-/// Flat byte buffer and spans of echo-formatted list elements.
-struct JoinParts {
-    buf: Vec<u8>,
-    spans: Vec<(usize, usize)>,
-}
-
 /// A Funcref or Partial that refers to what `cb` does. `None` for other callback kinds.
 pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
     match cb {
@@ -1710,39 +1702,26 @@ pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
         ),
     }
 }
-fn collect_join_parts(list_val: &Value, sep_len: usize) -> (JoinParts, usize) {
-    let cap = safe_tv::value_len(list_val).unwrap_or(0).max(0) as usize;
-    let mut parts = JoinParts {
-        buf: Vec::new(),
-        spans: Vec::with_capacity(cap),
-    };
-    let mut sum = 0usize;
-    for item_val in list_values(list_val).iter() {
-        if reovim_base::editor_globals::got_int() {
-            break;
+/// The values of the List `values` as text, with `separator` between them. Nothing after an interrupt.
+fn joined_values(values: &Value, separator: &[u8]) -> Vec<u8> {
+    let mut joined = Vec::new();
+    for (at, value) in list_values(values).iter().enumerate() {
+        if at != 0 {
+            joined.extend_from_slice(separator);
         }
         // A String is joined as it is; other values are as `:echo` shows them.
-        if let Some(text) =
-            reovim_features::safe_facade::TypvalRef::from_ref(item_val).as_str_bytes()
+        if let Some(text) = reovim_features::safe_facade::TypvalRef::from_ref(value).as_str_bytes()
         {
-            let start = parts.buf.len();
-            parts.buf.extend_from_slice(text);
-            parts.spans.push((start, parts.buf.len()));
-            sum = sum.wrapping_add(text.len());
-            safe_tv::fast_breakcheck();
-            continue;
+            joined.extend_from_slice(text);
+        } else {
+            encode::append_echo(value, &mut joined);
         }
-        let start = parts.buf.len();
-        encode::append_echo(item_val, &mut parts.buf);
-        let end = parts.buf.len();
-        parts.spans.push((start, end));
-        sum = sum.wrapping_add(end - start);
         safe_tv::fast_breakcheck();
+        if reovim_base::editor_globals::got_int() {
+            return Vec::new();
+        }
     }
-    if parts.spans.len() >= 2 {
-        sum = sum.wrapping_add(sep_len.wrapping_mul(parts.spans.len() - 1));
-    }
-    (parts, sum)
+    joined
 }
 pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
     if args[0].kind() != LIST {
@@ -1762,20 +1741,7 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
         safe_tv::set_string_bytes(ret, &[]);
         return;
     }
-    let sep_bytes = sep.to_bytes();
-    let (parts, sum) = collect_join_parts(&args[0], sep_bytes.len());
-    let mut out = Vec::with_capacity(sum);
-    for (i, &(start, end)) in parts.spans.iter().enumerate() {
-        if reovim_base::editor_globals::got_int() {
-            break;
-        }
-        if i != 0 {
-            out.extend_from_slice(sep_bytes);
-        }
-        out.extend_from_slice(&parts.buf[start..end]);
-        safe_tv::fast_breakcheck();
-    }
-    safe_tv::set_string_bytes(ret, &out);
+    safe_tv::set_string_bytes(ret, &joined_values(&args[0], sep.to_bytes()));
 }
 #[inline(always)]
 fn filter_map_one_str<const MODE: i32>(

@@ -7,7 +7,7 @@
 //! What a C program frees or gave to us is in [`c_memory`](crate::c_memory).
 
 use crate::text_scan::until_nul;
-use core::{ffi::CStr, fmt, ops::Deref};
+use core::{ffi::CStr, fmt, num::NonZeroU8, ops::Deref};
 use std::{ffi::CString, rc::Rc};
 
 /// The longest text that lies beside its count, without memory of its own.
@@ -16,15 +16,28 @@ const SHORT: usize = 29;
 /// Memory of this size stays with a text that gets a much shorter one.
 const KEPT: usize = 1024;
 
+/// `parts` one after the other, which are `length` bytes; `None` when a NUL is in them. Each byte is
+/// looked at while it is copied, many at a time: a text of a megabyte is not read again for its NUL.
+fn without_nul(parts: &[&[u8]], length: usize) -> Option<CString> {
+    // With the room for its NUL the memory becomes that of the `CString`.
+    let mut bytes = Vec::with_capacity(length + 1);
+    let mut least = u8::MAX;
+    for part in parts {
+        bytes.extend(part.iter().map(|&byte| {
+            least = least.min(byte);
+            NonZeroU8::new(byte).unwrap_or(NonZeroU8::MIN)
+        }));
+    }
+    (least != 0).then(|| CString::from(bytes))
+}
+
 /// A copy of `text` up to its first NUL that has one owner.
 #[must_use]
 pub fn c_string(text: &[u8]) -> CString {
-    let mut bytes = Vec::with_capacity(text.len() + 1);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
-    // This looks for a NUL once, as `CString::new` does, but it has less to do besides.
-    CString::from_vec_with_nul(bytes)
-        .unwrap_or_else(|_| CString::new(until_nul(text)).unwrap_or_default())
+    without_nul(&[text], text.len()).unwrap_or_else(|| {
+        let text = until_nul(text);
+        without_nul(&[text], text.len()).unwrap_or_default()
+    })
 }
 
 /// The bytes of a text and a NUL behind them. No other NUL is in them: whoever makes a body looks for it.
@@ -53,20 +66,18 @@ impl Body {
             let len = length as u8;
             return Self::Short { len, bytes };
         }
-        Self::Long(match parts {
-            [text] => c_string(text),
-            parts => c_string(&parts.concat()),
-        })
+        Self::long(parts, length)
     }
 
-    /// A copy up to the first NUL, which is looked for once.
-    fn copy_of_long(text: &[u8]) -> Self {
-        let text = c_string(text);
-        if text.count_bytes() > SHORT {
-            Self::Long(text)
+    /// `parts` one after the other, up to the first NUL, when they have more than [`SHORT`] bytes.
+    fn long(parts: &[&[u8]], length: usize) -> Self {
+        // Many small parts are copied faster twice than looked at one by one.
+        let text = if length / parts.len() < 64 && parts.len() > 1 {
+            without_nul(&[&parts.concat()], length)
         } else {
-            Self::joined(&[text.to_bytes()])
-        }
+            without_nul(parts, length)
+        };
+        text.map_or_else(|| Self::joined(&[until_nul(&parts.concat())]), Self::Long)
     }
 
     const EMPTY: Self = Self::Short {
@@ -114,19 +125,46 @@ impl HeapText {
     #[must_use]
     pub fn copy_of(text: &[u8]) -> Self {
         Self(Rc::new(if text.len() > SHORT {
-            Body::copy_of_long(text)
+            Body::long(&[text], text.len())
         } else {
             Body::joined(&[until_nul(text)])
         }))
     }
 
+    /// A copy of `text`; `None` when a NUL is in it.
+    #[must_use]
+    pub fn without_nul(text: &[u8]) -> Option<Self> {
+        let body = if text.len() > SHORT {
+            Body::Long(without_nul(&[text], text.len())?)
+        } else if text.contains(&0) {
+            return None;
+        } else {
+            Body::joined(&[text])
+        };
+        Some(Self(Rc::new(body)))
+    }
+
     /// `parts` one after the other, up to the first NUL: C `concat_str()`.
     #[must_use]
     pub fn concat(parts: &[&[u8]]) -> Self {
+        let length = parts.iter().fold(0, |sum, part| sum + part.len());
+        if length > SHORT {
+            return Self(Rc::new(Body::long(parts, length)));
+        }
         if parts.iter().any(|part| part.contains(&0)) {
             return Self::copy_of(&parts.concat());
         }
         Self(Rc::new(Body::joined(parts)))
+    }
+
+    /// `text` `count` times, up to the first NUL.
+    #[must_use]
+    pub fn repeated(text: &[u8], count: usize) -> Self {
+        if text.len() < 64 {
+            Self::copy_of(&text.repeat(count))
+        } else {
+            Self::concat(&vec![text; count])
+        }
     }
 
     /// Adds `tail` up to its first NUL. The text grows in place when nobody else has it, in all in
@@ -265,10 +303,40 @@ mod tests {
         assert_eq!(HeapText::concat(&[b"one\0", b"two"]).to_bytes(), b"one");
         let long = [&[b'x'; 50][..], b"\0", &[b'y'; 50]].concat();
         assert_eq!(HeapText::copy_of(&long).to_bytes(), [b'x'; 50]);
+        assert_eq!(HeapText::concat(&[&long, &long]).to_bytes(), [b'x'; 50]);
+        assert_eq!(HeapText::copy_of(&long[45..]).to_bytes(), [b'x'; 5]);
+        assert_eq!(&*c_string(&long[45..]), c"xxxxx");
         let mut text = HeapText::copy_of(b"a");
         text.append(b"b\0c");
         text.append(b"d");
         assert_eq!(text.to_bytes(), b"abd");
+    }
+
+    #[test]
+    fn a_nul_is_seen_in_every_place() {
+        for length in (0..=140).chain([1000]) {
+            let mut bytes = vec![0xff; length];
+            let text = HeapText::without_nul(&bytes).expect("no NUL is in it");
+            assert_eq!(text.to_bytes(), bytes);
+            for at in 0..length {
+                bytes[at] = 0;
+                assert!(HeapText::without_nul(&bytes).is_none());
+                assert_eq!(HeapText::copy_of(&bytes).to_bytes(), &bytes[..at]);
+                assert_eq!(HeapText::concat(&[&bytes, b"x"]).to_bytes(), &bytes[..at]);
+                bytes[at] = 0xff;
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_repeated() {
+        for length in [0, 1, 7, 63, 64, 200] {
+            let text = vec![b'r'; length];
+            for count in [0, 1, 2, 30, 100] {
+                let repeated = HeapText::repeated(&text, count);
+                assert_eq!(repeated.to_bytes(), vec![b'r'; length * count]);
+            }
+        }
     }
 
     #[test]

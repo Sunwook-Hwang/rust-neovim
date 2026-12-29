@@ -967,9 +967,13 @@ fn read_blob(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Vec<u8>
     if len < 0 {
         return Err(());
     }
-    let mut bytes = vec![0; len as usize];
-    std::io::Read::read_exact(file, &mut bytes).map_err(|_| ())?;
-    Ok(bytes)
+    // Not `read_exact`, which wants memory that was written before.
+    let mut bytes = Vec::with_capacity(len as usize);
+    let mut file = std::io::Read::take(file, len as u64);
+    let read = std::io::Read::read_to_end(&mut file, &mut bytes);
+    read.is_ok_and(|read| read == len as usize)
+        .then_some(bytes)
+        .ok_or(())
 }
 
 fn read_file_or_blob(args: &[Value], result: &mut Value, always_blob: bool) {
