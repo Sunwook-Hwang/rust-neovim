@@ -109,6 +109,12 @@ pub fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
     let mut text = Vec::new();
+    // nvim formats twice, first for the length. A value without a kind is a missing argument to both.
+    if args[0].kind() == UNKNOWN {
+        let mut nothing = PrintfValues(&mut []);
+        nothing.missing();
+        nothing.missing();
+    }
     append_printf(&mut text, c"%p", &mut args[..1]);
     ValueMut::from_value(ret).set_bytes(&text);
 }

@@ -337,7 +337,8 @@ pub(crate) fn check_opt_bool_arg(args: &[Value], idx: usize) -> bool {
     }
 }
 
-/// Safe deep-copy into `dst`, allocating a fresh copy ID when `use_copy_id` is true.
+/// Safe deep-copy into `dst`, allocating a fresh copy ID when `use_copy_id` is true. A value without a kind
+/// has no copy: `dst` stays.
 #[inline]
 pub(crate) fn deep_copy_into(src: &Value, dst: &mut Value, ref_copy: bool, use_copy_id: bool) {
     let id = if use_copy_id {
@@ -346,7 +347,9 @@ pub(crate) fn deep_copy_into(src: &Value, dst: &mut Value, ref_copy: bool, use_c
         0
     };
     let copy = crate::value::copy::Copying::new(None, ref_copy, id).value(src);
-    *dst = copy.unwrap_or(Value::empty(src.kind()));
+    if src.kind() != UNKNOWN {
+        *dst = copy.unwrap_or(Value::empty(src.kind()));
+    }
 }
 
 /// Safe wrapper over `char2bytes_slice` returning the encoded UTF-8 byte slice.
