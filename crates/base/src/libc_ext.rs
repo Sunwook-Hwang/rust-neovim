@@ -9,6 +9,14 @@ pub struct Iovec {
     pub len: usize,
 }
 
+/// The one way to call `msync` that changes nothing: Linux starts no write for it.
+#[cfg(target_os = "linux")]
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum SyncMode {
+    Async = 1,
+}
+
 /// `struct rlimit` of 64-bit macOS and Linux.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,6 +630,11 @@ impl<'a> LiveThread<'a> {
             _life: core::marker::PhantomData,
         }
     }
+
+    /// Whether this is the thread `tid`.
+    pub const fn is(self, tid: usize) -> bool {
+        self.tid == tid
+    }
 }
 
 /// The calling thread's `pthread_t`; `!Send + !Sync` so it is always live on the thread
@@ -1199,6 +1212,9 @@ unsafe extern "C" {
     pub safe fn setsid() -> i32;
     pub safe fn getrlimit(resource: i32, limit: &mut Limit) -> i32;
     pub safe fn setrlimit(resource: i32, limit: &Limit) -> i32;
+    /// The addresses are only looked up by the kernel, which answers ENOMEM where nothing is mapped.
+    #[cfg(target_os = "linux")]
+    pub safe fn msync(start: usize, length: usize, flags: SyncMode) -> i32;
     #[cfg(unix)]
     pub fn fork() -> i32;
     #[cfg(unix)]

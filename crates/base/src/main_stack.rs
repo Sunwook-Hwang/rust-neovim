@@ -14,6 +14,8 @@ use std::sync::OnceLock;
 const WANTED: u64 = 64 << 20;
 /// Kept free for what runs below the innermost check: an error message, a redraw, a regexp.
 const RESERVE: usize = 2 << 20;
+/// More than Linux maps below the stack pointer of a new program (128 KB).
+const PROBE: u64 = 1 << 20;
 const RLIMIT_STACK: i32 = 3;
 
 /// The lowest address a nested evaluation may start at; 0 until [`begin`].
@@ -63,13 +65,46 @@ fn grow() -> u64 {
     wanted.soft
 }
 
+/// How much of `size` a stack has that was mapped in one piece when the program started, `None` for
+/// one that grows. Linux itself maps some pages below the stack pointer and adds more on demand; an
+/// emulator (Rosetta, QEMU) maps the limit of the start, and a raised limit changes nothing there.
+fn mapped_at_start(size: u64, is_mapped: impl Fn(u64) -> bool) -> Option<u64> {
+    if !is_mapped(PROBE) {
+        return None;
+    }
+    let mut size = size;
+    while size > PROBE && !is_mapped(size) {
+        size /= 2;
+    }
+    Some(size)
+}
+
+/// Whether every page of the `length` bytes below the stack pointer is mapped.
+#[cfg(target_os = "linux")]
+fn is_mapped_below(length: u64) -> bool {
+    const PAGE: usize = 4096;
+    let end = stack_pointer() & !(PAGE - 1);
+    usize::try_from(length)
+        .ok()
+        .and_then(|length| Some((end.checked_sub(length)?, length)))
+        .is_some_and(|(start, length)| {
+            libc_ext::msync(start, length, libc_ext::SyncMode::Async) == 0
+        })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_mapped_below(_: u64) -> bool {
+    false
+}
+
 /// Call once, first thing in `main`.
 pub fn begin() {
     IS_MAIN.set(true);
     let size = if cfg!(target_os = "macos") {
         WANTED
     } else if cfg!(target_os = "linux") {
-        grow().min(WANTED)
+        let size = grow().min(WANTED);
+        mapped_at_start(size, is_mapped_below).unwrap_or(size)
     } else {
         return;
     };
@@ -119,6 +154,16 @@ mod tests {
         assert_eq!(raise(8 << 20, 16 << 20), 16 << 20);
         assert_eq!(raise(u64::MAX, u64::MAX), u64::MAX);
         assert_eq!(raise(128 << 20, 256 << 20), 128 << 20);
+    }
+
+    #[test]
+    fn a_stack_mapped_at_the_start_has_its_own_size() {
+        let mapped = |bytes: u64| move |length: u64| length <= bytes;
+        assert_eq!(mapped_at_start(WANTED, mapped(128 << 10)), None);
+        assert_eq!(mapped_at_start(WANTED, mapped(8 << 20)), Some(8 << 20));
+        assert_eq!(mapped_at_start(WANTED, mapped(7 << 20)), Some(4 << 20));
+        assert_eq!(mapped_at_start(WANTED, mapped(WANTED)), Some(WANTED));
+        assert_eq!(mapped_at_start(8 << 20, mapped(WANTED)), Some(8 << 20));
     }
 
     #[test]
