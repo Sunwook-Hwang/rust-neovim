@@ -5448,7 +5448,7 @@ fn get_syn_options(
                     if name == b"NONE" {
                         *sync_idx = NONE_IDX;
                     } else {
-                        let id = crate::highlight_group::lookup_slice(name);
+                        let id = crate::highlight_group::id_of_name(name);
                         let found_idx = with_patterns(window_key(), |patterns| {
                             find_sync_region_pattern_idx(patterns, id)
                         });

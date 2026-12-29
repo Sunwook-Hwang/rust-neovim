@@ -215,7 +215,7 @@ fn hl_id(id: i64, rgb: bool, a: Option<&mut Arena>, e: &mut Error) -> Dict {
 }
 fn hl_name(name: String, rgb: bool, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     let name_bytes = helpers::text_bytes(&name);
-    let id = highlight_group::lookup_slice(name_bytes);
+    let id = highlight_group::id_of_name(name_bytes);
     if id == 0 {
         invalid(e, c"highlight name", Some(name_bytes), 0, true);
         return Dict {

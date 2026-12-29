@@ -56,24 +56,14 @@ pub(crate) fn syn_id2name_api_string(id: i32) -> crate::decoration::ApiString {
 pub use super::apply_init_cmdline as reovim_group_syn_init_cmdline_highlight;
 /// The attributes of the highlight group `name`, 0 when there is none.
 pub fn syn_name_attr(name: &[u8]) -> i32 {
-    let id = if name.first() == Some(&b'@') {
-        check_group(name)
-    } else {
-        lookup_slice(name)
-    };
+    let id = id_of_name(name);
     if id == 0 {
         return 0;
     }
     syn_ns_id2attr_ref(-1, id, &mut false)
 }
-/// The highlight group `name`; the lookup of a name with an `@` can add its parent groups.
 pub fn reovim_group_syn_name2id(name: &core::ffi::CStr) -> i32 {
-    let bytes = name.to_bytes();
-    if bytes.first() == Some(&b'@') {
-        check_group(bytes)
-    } else {
-        lookup_slice(bytes)
-    }
+    id_of_name(name.to_bytes())
 }
 
 pub use self::{reovim_group_syn_id2attr as syn_id2attr, reovim_group_syn_name2id as syn_name2id};

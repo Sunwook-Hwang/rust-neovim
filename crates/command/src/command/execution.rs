@@ -358,7 +358,7 @@ fn take_argument(e: &mut ExCommand<'_>, ni: bool) -> Result<(), Refused> {
     }
     if e.argt & 0x20000 != 0 {
         while e.first_of_arg() == b'+' && e.arg().starts_with(b"++") {
-            if !reovim_cmd_getargopt(e) && !ni {
+            if reovim_cmd_getargopt(e).is_err() && !ni {
                 return Err(refused(c"E474: Invalid argument"));
             }
         }

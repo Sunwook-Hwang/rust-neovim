@@ -1379,11 +1379,12 @@ fn execute(
         build(&mut ea, &info, args);
         if ea.argt & EXTRA_FLAGS[1] != 0 {
             while ea.argument().to_bytes().starts_with(b"++") {
-                let old = ea.argument().to_bytes().to_vec();
-                let known =
+                let taken =
                     arguments::reovim_cmd_getargopt(&mut ExCommand::new(&mut ea, None, None));
-                if !known && !lookup::reovim_cmd_is_ni(ea.cmdidx) {
-                    helpers::invalid_cstr(e, c"argument ", Some(&old), 0, true);
+                if let Err(refused) = taken
+                    && !lookup::reovim_cmd_is_ni(ea.cmdidx)
+                {
+                    helpers::invalid_cstr(e, c"argument ", Some(refused.to_bytes()), 0, true);
                     break 'command;
                 }
             }

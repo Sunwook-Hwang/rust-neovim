@@ -195,7 +195,17 @@ fn existing_group(link: i32) -> i32 {
         0
     }
 }
-/// Highlight group id for `name` (case-insensitive, at most 200 bytes), or 0.
+/// The highlight group `name` (`syn_name2id`), 0 when there is none. The look-up of a name with an `@`
+/// adds the group: `@a.b` has the attributes of `@a`.
+pub fn id_of_name(name: &[u8]) -> i32 {
+    if name.first() == Some(&b'@') {
+        check_group(name)
+    } else {
+        lookup_slice(name)
+    }
+}
+
+/// Highlight group id for `name` (case-insensitive, at most 200 bytes), or 0 (`syn_name2id_len`).
 pub fn lookup_slice(name: &[u8]) -> i32 {
     if name.is_empty() || name.len() > 200 {
         return 0;

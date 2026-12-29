@@ -4542,7 +4542,7 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
         adjust_exclusive_linewise_end(oap, cap.result);
 
         let beep_cancel = || {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(4096);
+            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(retired::K_OPT_BO_FLAG_OPERATOR);
             crate::input::buffer::reovim_cancel_redo();
         };
         match oap.operation {

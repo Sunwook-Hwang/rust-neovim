@@ -5,6 +5,7 @@ use core::{
     ptr,
 };
 use reovim_features::ex_command::{ExCommand, FileOption};
+use std::ffi::CString;
 
 #[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {
@@ -406,16 +407,18 @@ pub fn reovim_cmd_get_argopt_name(
     take(name);
     true
 }
-/// Takes the `++opt` at the start of the argument; whether it is a valid one.
-pub fn reovim_cmd_getargopt(e: &mut ExCommand<'_>) -> bool {
+/// Takes the `++opt` at the start of the argument. One that is not valid is returned: up to the end
+/// of its value when it has a name that is known, else with all that is behind it.
+pub fn reovim_cmd_getargopt(e: &mut ExCommand<'_>) -> Result<(), CString> {
     let option = e.edit_arg(|text| {
         let (option, next) = parse_argopt_with(&mut text[2..]);
+        let option = option.ok_or_else(|| {
+            CStr::from_bytes_until_nul(text).map_or_else(|_| CString::default(), CStr::to_owned)
+        });
         (option, if next == 0 { 0 } else { next + 2 })
-    });
-    if let Some(option) = option {
-        e.set_file_option(option);
-    }
-    option.is_some()
+    })?;
+    e.set_file_option(option);
+    Ok(())
 }
 
 #[cfg(test)]
