@@ -626,7 +626,6 @@ pub(crate) fn seq_first(
     Ok(acc)
 }
 
-/// The first byte of the UTF-8 encoding of `c`.
 /// The code points that a range matches, if any. The ends are C ints, and LPeg's instruction has room for
 /// the lower 24 bits of the upper one, with their sign.
 pub(crate) fn utf_bounds(low: u32, high: u32) -> Option<(u32, u32)> {
@@ -634,6 +633,7 @@ pub(crate) fn utf_bounds(low: u32, high: u32) -> Option<(u32, u32)> {
     (low <= high).then_some((low as u32, high as u32))
 }
 
+/// The first byte of the UTF-8 encoding of `c`.
 fn utf8_first_byte(c: u32) -> u8 {
     let (lead, shift) = match c {
         0..=0x7f => (0, 0),

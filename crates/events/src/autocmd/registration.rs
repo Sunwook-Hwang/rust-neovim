@@ -58,9 +58,6 @@ fn next_intern_tick() -> u64 {
     })
 }
 
-/// The compiled form of a file pattern, shared with earlier autocmds that have the same one, and
-/// whether it is for whole paths.
-#[inline(never)]
 /// The program of the fast pattern `text`, that was defined while `'regexpengine'` was `engine`.
 pub(super) fn compile_late(text: &[u8], engine: i64) -> Option<SharedRegex> {
     if engine == regexpengine() {
@@ -72,6 +69,9 @@ pub(super) fn compile_late(text: &[u8], engine: i64) -> Option<SharedRegex> {
     SharedRegex::compile(&CString::new(with_engine).ok()?, 1)
 }
 
+/// The compiled form of a file pattern, shared with earlier autocmds that have the same one, and
+/// whether it is for whole paths.
+#[inline(never)]
 pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(SharedRegex, bool)> {
     let compile_opts = regex_compile_options_key();
     if let Some(hit) = INTERNED_REGEX.with_borrow_mut(|cache| {
