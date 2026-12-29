@@ -1,6 +1,8 @@
 //! Centralized `libuv` external C bindings and typed handle/loop/request wrappers.
 
-use crate::runtime_rs::uv::backend::libuv::handles::stream::SocketStorage;
+use crate::runtime_rs::uv::backend::libuv::handles::{
+    process::SpawnOptions, stream::SocketStorage,
+};
 use crate::runtime_rs::uv::luv_stream::Buffer;
 use core::{
     any::Any,
@@ -104,6 +106,18 @@ impl<'h, K> Native<'h, K> {
     #[inline]
     pub fn open(self) -> Option<Open<'h, K>> {
         (uv_is_closing_typed(self.any()) == 0).then_some(Open(self))
+    }
+
+    /// Starts to close this handle, and tells whether it was open: a handle is closed once. `done` runs from its loop
+    /// when libuv has let go of its memory, which the owner of the handle frees no earlier.
+    pub(crate) fn close(self, done: Option<OnClose>) -> bool {
+        let Some(open) = self.any().open() else {
+            return false;
+        };
+        // SAFETY: the handle is not closing yet. Its owner is an `OpenHandle`, which frees the memory only for the
+        // `ClosedHandle` that `done` gets, or when its loop has no handle left; else it leaks it.
+        unsafe { uv_close_typed(open, done) };
+        true
     }
 }
 
@@ -235,10 +249,7 @@ impl<K> OpenHandle<K> {
             .storage
             .take()
             .expect("OpenHandle is live until closed");
-        let open = Open(Native(storage.non_null(), PhantomData, PhantomData));
-        // SAFETY: `self` was initialized and not closing; `ClosingHandle` keeps `storage` pinned
-        // until `cb` passes the matching `ClosedHandle` to `ClosingHandle::reclaim`.
-        unsafe { uv_close_typed(open, Some(cb)) };
+        Native::<Handle>(storage.non_null(), PhantomData, PhantomData).close(Some(cb));
         ClosingHandle(Some(storage))
     }
 
@@ -253,9 +264,8 @@ impl<K> OpenHandle<K> {
             core::mem::forget(storage);
             panic!("OpenHandle closed on a different loop");
         }
-        // SAFETY: `self` is open on `loop_`; we only drop `storage` once `uv_run` returns `0`
-        // (no active or closing handles left on `loop_`).
-        unsafe { uv_close_typed(Open(native), None) };
+        native.close(None);
+        // No handle of the loop is left, open or closing, once `uv_run` returns 0.
         if uv_run_typed(loop_, run_mode) != 0 && uv_run_typed(loop_, RUN_DEFAULT) != 0 {
             core::mem::forget(storage);
         }
@@ -397,17 +407,12 @@ impl OpenHandle<Signal> {
 }
 
 impl OpenHandle<Process> {
-    /// Allocates `uv_process_t` storage and runs `spawn` (`uv_spawn`). Libuv links the handle into
-    /// `loop_` even when `uv_spawn` returns an error, so the returned `OpenHandle` must be closed.
-    ///
-    /// # Safety
-    /// `spawn` must invoke `uv_spawn` on `loop_` and `fresh`.
-    pub unsafe fn init_process(
-        loop_: Loop<'_>,
-        spawn: impl FnOnce(Loop<'_>, Fresh<'_, Process>) -> i32,
-    ) -> (Self, i32) {
+    /// Starts a process and gives its handle with the status. Libuv links the handle into `loop_` even when the
+    /// process does not start, so it must be closed in both cases.
+    pub(crate) fn spawn(loop_: Loop<'_>, options: &SpawnOptions<'_>) -> (Self, i32) {
         let storage = Storage::new(uv_handle_size(UV_PROCESS));
-        let code = spawn(loop_, Fresh(storage.non_null(), PhantomData, PhantomData));
+        let fresh = Fresh(storage.non_null(), PhantomData, PhantomData);
+        let code = uv_spawn(loop_, fresh, options);
         (
             Self {
                 storage: Some(storage),
@@ -1299,7 +1304,7 @@ unsafe extern "C" {
     #[link_name = "uv_async_send"]
     pub safe fn uv_async_send_typed(handle: Native<'_, Async>) -> i32;
     #[link_name = "uv_close"]
-    pub fn uv_close_typed(handle: Open<'_>, cb: Option<OnClose>);
+    fn uv_close_typed(handle: Open<'_>, cb: Option<OnClose>);
     #[link_name = "uv_is_closing"]
     pub safe fn uv_is_closing_typed(handle: Native<'_>) -> i32;
     #[link_name = "uv_loop_init"]
@@ -1409,12 +1414,7 @@ unsafe extern "C" {
     pub fn uv_loop_close(loop_: *mut c_void) -> i32;
     pub fn uv_loop_init(loop_: *mut c_void) -> i32;
     pub safe fn uv_loop_size() -> usize;
-    pub fn uv_pipe_bind2(
-        handle: Native<'_, Pipe>,
-        name: *const u8,
-        namelen: usize,
-        flags: u32,
-    ) -> i32;
+    pub safe fn uv_pipe_bind(handle: Native<'_, Pipe>, name: CStrArg<'_>) -> i32;
     pub safe fn uv_pipe_connect(
         req: ReadyReq<'_, ConnectReq>,
         handle: Open<'_, Pipe>,
@@ -1433,7 +1433,11 @@ unsafe extern "C" {
     -> i32;
     pub safe fn uv_signal_stop(handle: Open<'_, Signal>) -> i32;
     pub safe fn uv_process_get_pid(handle: Native<'_, Process>) -> i32;
-    pub fn uv_spawn(loop_: *mut c_void, handle: *mut c_void, options: *const c_void) -> i32;
+    safe fn uv_spawn(
+        loop_: Loop<'_>,
+        handle: Fresh<'_, Process>,
+        options: &SpawnOptions<'_>,
+    ) -> i32;
     pub safe fn uv_stop(loop_: Loop<'_>);
     pub safe fn uv_stream_get_write_queue_size(handle: Native<'_, Stream>) -> usize;
     #[link_name = "uv_stream_set_blocking"]

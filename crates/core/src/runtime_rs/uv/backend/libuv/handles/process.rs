@@ -9,10 +9,8 @@ use crate::runtime_rs::uv::{
     error::UvResult,
     registry::HandleId,
 };
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use core::{ffi::CStr, marker::PhantomData, ptr};
+use reovim_base::cstr_arg::CStrArray;
 use std::ffi::CString;
 
 const KIND: HandleKind = HandleKind::Process;
@@ -57,10 +55,38 @@ pub struct Command<'a> {
     pub stdio: &'a [ChildIo],
 }
 
-/// The texts as C reads them: their addresses, and a null at the end.
-pub fn text_addresses(texts: &[CString]) -> Vec<*const c_char> {
-    let texts = texts.iter().map(|text| text.as_ptr());
-    texts.chain([ptr::null()]).collect()
+fn text_array(texts: &[CString]) -> CStrArray<'_> {
+    CStrArray::new(texts.iter().map(CString::as_c_str))
+}
+
+/// What `uv_spawn` reads, with all that it names alive for `'a`. libuv keeps nothing of it.
+#[repr(transparent)]
+pub(crate) struct SpawnOptions<'a>(
+    Options<extern "C" fn(Native<'_, Process>, i64, i32)>,
+    PhantomData<&'a CStr>,
+);
+
+impl<'a> SpawnOptions<'a> {
+    fn new(
+        command: &Command<'a>,
+        args: &'a CStrArray<'_>,
+        env: Option<&'a CStrArray<'_>>,
+        stdio: &'a mut [Stdio],
+    ) -> Self {
+        let options = Options::<extern "C" fn(Native<'_, Process>, i64, i32)> {
+            exit: process_exited,
+            file: command.file.as_ptr(),
+            args: args.as_arg().as_ptr(),
+            env: env.map_or(ptr::null(), |env| env.as_arg().as_ptr()),
+            cwd: command.cwd.map_or(ptr::null(), CStr::as_ptr),
+            flags: command.flags,
+            stdio_count: stdio.len() as i32,
+            stdio: stdio.as_mut_ptr(),
+            uid: 0,
+            gid: 0,
+        };
+        Self(options, PhantomData)
+    }
 }
 
 impl ProcessHandle {
@@ -69,32 +95,15 @@ impl ProcessHandle {
         command: &Command<'_>,
         exited: impl FnOnce(i64, i32) + 'static,
     ) -> UvResult<(Self, i32)> {
-        let args = text_addresses(command.args);
-        let env = command.env.map(text_addresses);
+        let args = text_array(command.args);
+        let env = command.env.map(text_array);
         let mut stdio: Vec<Stdio> = command.stdio.iter().map(|io| io.native()).collect();
-        let options = Options::<extern "C" fn(Native<'_, Process>, i64, i32)> {
-            exit: process_exited,
-            file: command.file.as_ptr(),
-            args: args.as_ptr(),
-            env: env.as_ref().map_or(ptr::null(), Vec::as_ptr),
-            cwd: command.cwd.map_or(ptr::null(), CStr::as_ptr),
-            flags: command.flags,
-            stdio_count: stdio.len() as i32,
-            stdio: stdio.as_mut_ptr(),
-            uid: 0,
-            gid: 0,
-        };
+        let options = SpawnOptions::new(command, &args, env.as_ref(), &mut stdio);
         let mut spawned = 0;
         // libuv has the handle in its loop also when the process does not start, so it is registered in both
         // cases and closed.
         let id = register_handle::<Process>(|loop_| {
-            // SAFETY: `init_process` gives a live loop and the storage of a process; the options
-            // and all that they name live until `uv_spawn` returns, and libuv keeps nothing of them.
-            let (handle, code) = unsafe {
-                OpenHandle::init_process(loop_, |loop_, handle| {
-                    ffi::uv_spawn(loop_.as_ptr(), handle.as_ptr(), (&raw const options).cast())
-                })
-            };
+            let (handle, code) = OpenHandle::spawn(loop_, &options);
             spawned = code;
             Ok(handle)
         })?;
@@ -128,19 +137,4 @@ extern "C" fn process_exited(handle: Native<'_, Process>, status: i64, signal: i
             exited(status, signal);
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn addresses_of_texts_end_with_a_null() {
-        let texts = [c"a".to_owned(), c"".to_owned()];
-        let addresses = text_addresses(&texts);
-        assert_eq!(addresses.len(), 3);
-        assert_eq!(addresses[0], texts[0].as_ptr());
-        assert!(addresses[2].is_null());
-        assert!(text_addresses(&[])[0].is_null());
-    }
 }

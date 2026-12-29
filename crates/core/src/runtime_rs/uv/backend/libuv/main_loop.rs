@@ -91,10 +91,7 @@ pub fn close_handles() {
 }
 
 extern "C" fn close_walked(handle: Native<'_>, _: *mut c_void) {
-    if let Some(open) = handle.open() {
-        // SAFETY: `uv_walk` passes live handles of the main loop during shutdown.
-        unsafe { ffi::uv_close_typed(open, None) };
-    }
+    handle.close(None);
 }
 
 /// Closes the loop and tells whether it could: a loop with handles is busy and stays.

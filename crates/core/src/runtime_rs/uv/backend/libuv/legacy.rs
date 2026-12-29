@@ -17,7 +17,7 @@ pub use io::*;
 
 // Loop and wakeup.
 
-pub use super::handles::process::{ChildIo, Command, ProcessHandle, text_addresses};
+pub use super::handles::process::{ChildIo, Command, ProcessHandle};
 pub use super::terminal_output::TerminalOutput;
 pub use ffi::{
     uv_close as close_handle, uv_is_closing as handle_is_closing, uv_loop_init as init_loop,

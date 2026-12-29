@@ -1,7 +1,7 @@
 //! Owned libuv handles and requests. The legacy editor loop drives completion.
 
 pub(in crate::runtime_rs::uv) mod pipe;
-pub(in crate::runtime_rs::uv) mod process;
+pub(crate) mod process;
 pub(in crate::runtime_rs::uv) mod signal;
 pub(crate) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;

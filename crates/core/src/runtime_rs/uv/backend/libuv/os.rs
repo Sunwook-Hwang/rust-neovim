@@ -8,7 +8,7 @@ use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::{
     cell::Cell,
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
+    marker::PhantomData,
     ptr,
 };
 use reovim_base::cstr_arg::CStrArg;
@@ -192,36 +192,68 @@ pub struct CpuInfo {
     pub times: CpuTimes,
 }
 
-struct NativeCpuList {
-    entries: *mut c_void,
-    count: i32,
+/// What a function of libuv makes a list of.
+trait Listed {
+    /// The layout of an entry, whose texts live as long as the list.
+    type Entry<'a>;
+    const LIST: extern "C" fn(&mut *mut c_void, &mut i32) -> i32;
+    const FREE: unsafe extern "C" fn(*mut c_void, i32);
 }
 
-impl Drop for NativeCpuList {
+struct Cpus;
+impl Listed for Cpus {
+    type Entry<'a> = NativeCpuInfo<'a>;
+    const LIST: extern "C" fn(&mut *mut c_void, &mut i32) -> i32 = ffi::uv_cpu_info;
+    const FREE: unsafe extern "C" fn(*mut c_void, i32) = ffi::uv_free_cpu_info;
+}
+
+struct Interfaces;
+impl Listed for Interfaces {
+    type Entry<'a> = NativeInterface<'a>;
+    const LIST: extern "C" fn(&mut *mut c_void, &mut i32) -> i32 = ffi::uv_interface_addresses;
+    const FREE: unsafe extern "C" fn(*mut c_void, i32) = ffi::uv_free_interface_addresses;
+}
+
+/// A list that libuv made, until it is dropped.
+struct NativeList<T: Listed> {
+    first: *mut c_void,
+    count: i32,
+    _of: PhantomData<T>,
+}
+
+impl<T: Listed> NativeList<T> {
+    fn read() -> UvResult<Self> {
+        let (mut first, mut count) = (ptr::null_mut(), 0);
+        UvError::from_status(T::LIST(&mut first, &mut count))?;
+        Ok(Self {
+            first,
+            count,
+            _of: PhantomData,
+        })
+    }
+
+    fn entries(&self) -> &[T::Entry<'_>] {
+        if self.count <= 0 || self.first.is_null() {
+            return &[];
+        }
+        // SAFETY: libuv made `count` entries of this layout, and they stay until `self` is dropped.
+        unsafe { core::slice::from_raw_parts(self.first.cast(), self.count as usize) }
+    }
+}
+
+impl<T: Listed> Drop for NativeList<T> {
     fn drop(&mut self) {
-        // SAFETY: Libuv's outputs are initially null/zero and freeable even on failure.
-        unsafe { ffi::uv_free_cpu_info(self.entries, self.count) };
+        if !self.first.is_null() {
+            // SAFETY: the function that made the list has this one to free it, and nothing borrows it any more.
+            unsafe { T::FREE(self.first, self.count) };
+        }
     }
 }
 
 pub fn cpu_info() -> UvResult<Vec<CpuInfo>> {
-    let mut list = NativeCpuList {
-        entries: ptr::null_mut(),
-        count: 0,
-    };
-    UvError::from_status(ffi::uv_cpu_info(&mut list.entries, &mut list.count))?;
-    if list.count <= 0 || list.entries.is_null() {
-        return Ok(Vec::new());
-    }
-    // SAFETY: A successful call returned count initialized uv_cpu_info_t entries.
-    // NativeCpuInfo has the C layout, and list frees the array after conversion.
-    let native = unsafe {
-        core::slice::from_raw_parts(
-            list.entries.cast::<NativeCpuInfo<'_>>(),
-            list.count as usize,
-        )
-    };
-    Ok(native
+    let list = NativeList::<Cpus>::read()?;
+    Ok(list
+        .entries()
         .iter()
         .map(|cpu| CpuInfo {
             model: cpu.model.map(|model| model.text().to_owned()),
@@ -293,8 +325,17 @@ struct NativeInterface<'a> {
     mac: [u8; 6],
     internal: i32,
     // Each is a union of sockaddr_in and sockaddr_in6.
-    address: MaybeUninit<[u32; 7]>,
-    netmask: MaybeUninit<[u32; 7]>,
+    address: [u32; 7],
+    netmask: [u32; 7],
+}
+
+/// The address in such a union.
+fn socket_address(words: &[u32; 7]) -> Option<SocketAddr> {
+    let mut bytes = [0; 28];
+    for (part, word) in bytes.chunks_exact_mut(4).zip(words) {
+        part.copy_from_slice(&word.to_ne_bytes());
+    }
+    decode_sockaddr_bytes(&bytes)
 }
 
 pub struct InterfaceAddr {
@@ -307,44 +348,27 @@ pub struct InterfaceAddr {
 }
 
 pub fn interface_addresses() -> UvResult<Vec<InterfaceAddr>> {
-    let mut entries = ptr::null_mut();
-    let mut count = 0;
-    UvError::from_status(ffi::uv_interface_addresses(&mut entries, &mut count))?;
-    // SAFETY: libuv returns an owned buffer of count entries via these two outputs.
-    unsafe {
-        if count <= 0 || entries.is_null() {
-            ffi::uv_free_interface_addresses(entries, count);
-            return Ok(Vec::new());
-        }
-        let native =
-            core::slice::from_raw_parts(entries.cast::<NativeInterface<'_>>(), count as usize);
-        let addresses = native
-            .iter()
-            .filter_map(|entry| {
-                let address = decode_sockaddr_bytes(core::slice::from_raw_parts(
-                    entry.address.as_ptr().cast::<u8>(),
-                    size_of_val(&entry.address),
-                ))?;
-                let netmask = decode_sockaddr_bytes(core::slice::from_raw_parts(
-                    entry.netmask.as_ptr().cast::<u8>(),
-                    size_of_val(&entry.netmask),
-                ))?;
-                Some(InterfaceAddr {
-                    name: CStrArg::text_or_empty(entry.name).to_owned(),
-                    mac: entry.mac,
-                    internal: entry.internal != 0,
-                    address: address.ip(),
-                    netmask: netmask.ip(),
-                    scope_id: match address {
-                        SocketAddr::V4(_) => 0,
-                        SocketAddr::V6(ip) => ip.scope_id(),
-                    },
-                })
+    // libuv clears the list before it fills it, so also the bytes that an address of IPv4 leaves are written.
+    let list = NativeList::<Interfaces>::read()?;
+    Ok(list
+        .entries()
+        .iter()
+        .filter_map(|entry| {
+            let address = socket_address(&entry.address)?;
+            let netmask = socket_address(&entry.netmask)?;
+            Some(InterfaceAddr {
+                name: CStrArg::text_or_empty(entry.name).to_owned(),
+                mac: entry.mac,
+                internal: entry.internal != 0,
+                address: address.ip(),
+                netmask: netmask.ip(),
+                scope_id: match address {
+                    SocketAddr::V4(_) => 0,
+                    SocketAddr::V6(ip) => ip.scope_id(),
+                },
             })
-            .collect();
-        ffi::uv_free_interface_addresses(entries, count);
-        Ok(addresses)
-    }
+        })
+        .collect())
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -468,4 +492,24 @@ fn dns_complete(mut completion: DnsCompletion, status: i32, addresses: ffi::Owne
             callback(result);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_of_libuv_are_read_and_given_back() {
+        let cpus = cpu_info().unwrap();
+        assert!(!cpus.is_empty());
+        let addresses = interface_addresses().unwrap();
+        let loopback = addresses.iter().find(|address| address.internal);
+        assert!(loopback.is_none_or(|it| it.address.is_loopback() || it.address.is_ipv6()));
+        assert!(addresses.iter().all(|it| !it.name.is_empty()));
+    }
+
+    #[test]
+    fn an_address_of_the_union_is_read_by_its_family() {
+        assert_eq!(socket_address(&[0; 7]), None);
+    }
 }

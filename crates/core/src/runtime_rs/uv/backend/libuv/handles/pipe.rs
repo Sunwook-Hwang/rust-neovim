@@ -284,13 +284,19 @@ impl StreamHandle {
 
     /// Gives a pipe its name. One that is too long is refused and not cut.
     pub fn bind_pipe(self, name: &CStr) -> i32 {
-        const NO_TRUNCATE: u32 = 1;
-        let bytes = name.to_bytes();
-        with_active_native::<Pipe, _>(self.id, |pipe| {
-            // SAFETY: an active pipe; libuv copies the name before it returns.
-            unsafe { ffi::uv_pipe_bind2(pipe, bytes.as_ptr(), bytes.len(), NO_TRUNCATE) }
-        })
-        .unwrap_or(INVALID.0)
+        /// `sizeof(sockaddr_un.sun_path)`, and what a pipe of Windows can be named with.
+        const LONGEST: usize = if cfg!(windows) {
+            256
+        } else if cfg!(target_os = "linux") {
+            108
+        } else {
+            104
+        };
+        if name.count_bytes() > LONGEST {
+            return UvError::INVALID.0;
+        }
+        with_active_native::<Pipe, _>(self.id, |pipe| ffi::uv_pipe_bind(pipe, CStrArg::new(name)))
+            .unwrap_or(INVALID.0)
     }
 
     /// Waits for clients of a pipe or socket that has its address. `clients` runs from the loop for each of
