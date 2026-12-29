@@ -205,18 +205,6 @@ fn resolve_lsp_cols(
     Some(cols)
 }
 
-/// Fuzzy-matches a NUL-terminated Lua string slice against `pattern`.
-/// Returns `None` when `vslice` contains an interior NUL (caller falls back to Lua),
-/// `Some(None)` on no match (`i32::MIN`), or `Some(Some(score))` on match.
-fn fuzzy_score_lua_string(vslice: &[u8], pattern: &std::ffi::CStr) -> Option<Option<i32>> {
-    if vslice.contains(&0) {
-        return None;
-    }
-    Some(
-        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(vslice, pattern.to_bytes()),
-    )
-}
-
 pub(super) struct DiagHookGuard<'l> {
     prev: Option<DiagHookState>,
     lua: Option<LuaStack<'l>>,
@@ -334,7 +322,7 @@ pub(super) fn register(lua: LuaStack) {
         (c"lsp_poll_json", lsp_poll_json),
         (c"lsp_take_parsed_json", lsp_take_parsed_json),
         (c"lsp_drop_parsed_json", lsp_drop_parsed_json),
-        (c"fuzzy_score_lsp_items", fuzzy_score_lsp_items),
+        (c"fuzzy_score", fuzzy_score),
     ];
     for &(name, func) in funcs {
         lua.push_cclosure(func, 0);
@@ -1762,133 +1750,24 @@ extern "C-unwind" fn lsp_take_parsed_json(lua: LuaStack) -> i32 {
     1
 }
 
-/// `vim.rvim.fuzzy_score_lsp_items(items: table, prefix: string) -> (indices, scores)?`
+/// `vim.rvim.fuzzy_score(value: string, prefix: string) -> integer|false|nil`
 ///
-/// Batch fuzzy-scores LSP `CompletionItem` tables in Rust using `reovim_upcall_l4d_fuzzy_score`
-/// (exact same scorer as `vim.fn.matchfuzzypos({ value }, prefix)[3][1]` when `prefix` has no
-/// ASCII whitespace). Returns `nil` to fall back to Lua when `prefix` contains whitespace or NUL.
-extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
-    if !is_plain_table_lua(lua, 1) || lua.type_at(2) != LUA_TSTRING {
-        lua.push_nil();
-        return 1;
+/// The score of `vim.fn.matchfuzzypos({ value }, prefix)`, false without a match. Nil for what that
+/// function takes in another way: several words, a NUL.
+extern "C-unwind" fn fuzzy_score(lua: LuaStack) -> i32 {
+    if lua.type_at(1) != LUA_TSTRING || lua.type_at(2) != LUA_TSTRING {
+        return 0;
     }
-    let base = lua.get_top();
-    let pslice = lua.bytes_at(2);
-    if pslice.is_empty() || pslice.iter().any(|&b| b == 0 || b.is_ascii_whitespace()) {
-        lua.push_nil();
-        return 1;
+    let (value, prefix) = (lua.bytes_at(1), lua.bytes_at(2));
+    if prefix.is_empty()
+        || prefix.iter().any(|b| *b == 0 || b.is_ascii_whitespace())
+        || value.contains(&0)
+    {
+        return 0;
     }
-    let Ok(pattern) = std::ffi::CString::new(pslice) else {
-        lua.push_nil();
-        return 1;
-    };
-
-    let n = lua.obj_len(1);
-    lua.check_stack(16);
-    lua.push_bytes(b"filterText");
-    let k_filter = lua.get_top();
-    lua.push_bytes(b"textEdit");
-    let k_textedit = lua.get_top();
-    lua.push_bytes(b"newText");
-    let k_newtext = lua.get_top();
-    lua.push_bytes(b"label");
-    let k_label = lua.get_top();
-
-    let mut matched_idx: Vec<i32> = Vec::with_capacity(n.min(256));
-    let mut matched_score: Vec<Option<i32>> = Vec::with_capacity(n.min(256));
-
-    for i in 1..=n {
-        lua.raw_geti(1, i as i32);
-        let item_slot = lua.get_top();
-        if !is_plain_table_lua(lua, item_slot) {
-            lua.set_top(base);
-            lua.push_nil();
-            return 1;
-        }
-
-        // 1) filterText (fall back to Lua on truthy non-string or embedded NUL)
-        lua.push_value(k_filter);
-        lua.raw_get(item_slot);
-        let ft_type = lua.type_at(-1);
-        let ft_truthy = ft_type != LUA_TNIL && !(ft_type == LUA_TBOOLEAN && !lua.to_bool(-1));
-        if ft_truthy {
-            if ft_type != LUA_TSTRING {
-                lua.set_top(base);
-                lua.push_nil();
-                return 1;
-            }
-            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), &pattern) else {
-                lua.set_top(base);
-                lua.push_nil();
-                return 1;
-            };
-            if let Some(score) = maybe_score {
-                matched_idx.push(i as i32);
-                matched_score.push(Some(score));
-            }
-            lua.set_top(k_label);
-            continue;
-        }
-        lua.set_top(item_slot);
-
-        // 2) textEdit without newText -> server took care of filtering
-        // Fall back to Lua on truthy non-table or metatable textEdit.
-        lua.push_value(k_textedit);
-        lua.raw_get(item_slot);
-        let te_type = lua.type_at(-1);
-        let te_truthy = te_type != LUA_TNIL && !(te_type == LUA_TBOOLEAN && !lua.to_bool(-1));
-        if te_truthy {
-            if !is_plain_table_lua(lua, -1) {
-                lua.set_top(base);
-                lua.push_nil();
-                return 1;
-            }
-            lua.push_value(k_newtext);
-            lua.raw_get(-2);
-            let no_new_text = lua.type_at(-1) == LUA_TNIL
-                || (lua.type_at(-1) == LUA_TBOOLEAN && !lua.to_bool(-1));
-            if no_new_text {
-                matched_idx.push(i as i32);
-                matched_score.push(None);
-                lua.set_top(k_label);
-                continue;
-            }
-        }
-        lua.set_top(item_slot);
-
-        // 3) label (fall back to Lua on non-string or embedded NUL)
-        lua.push_value(k_label);
-        lua.raw_get(item_slot);
-        let scored = (lua.type_at(-1) == LUA_TSTRING)
-            .then(|| fuzzy_score_lua_string(lua.bytes_at(-1), &pattern))
-            .flatten();
-        let Some(maybe_score) = scored else {
-            lua.set_top(base);
-            lua.push_nil();
-            return 1;
-        };
-        if let Some(score) = maybe_score {
-            matched_idx.push(i as i32);
-            matched_score.push(Some(score));
-        }
-        lua.set_top(k_label);
+    match reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(value, prefix) {
+        Some(score) => lua.push_integer(score as isize),
+        None => lua.push_bool(false),
     }
-
-    let m = matched_idx.len();
-    lua.create_table(m.min(i32::MAX as usize) as i32, 0);
-    let idx_tbl = lua.get_top();
-    lua.create_table(m.min(i32::MAX as usize) as i32, 0);
-    let score_tbl = lua.get_top();
-    for (k, (&idx_val, &sc_opt)) in matched_idx.iter().zip(matched_score.iter()).enumerate() {
-        let pos = (k + 1) as i32;
-        lua.push_integer(idx_val as isize);
-        lua.raw_seti(idx_tbl, pos);
-        if let Some(sc) = sc_opt {
-            lua.push_integer(sc as isize);
-        } else {
-            lua.push_bool(false);
-        }
-        lua.raw_seti(score_tbl, pos);
-    }
-    2
+    1
 }
