@@ -14,6 +14,7 @@ use core::{
     ptr,
 };
 use reovim_base::command_text::EnteredText;
+use reovim_base::heap_text::HeapText;
 use reovim_base::{
     registers::{self, Slot},
     yank_register::RegisterLine,
@@ -51,10 +52,19 @@ fn missing_bytes(line: &[u8]) -> usize {
 
 /// The register `lines` as one text: a `\n` between them, and after the last one when `linewise`.
 fn joined_register_lines<'a>(
-    lines: impl Iterator<Item = &'a [u8]> + Clone,
+    lines: impl ExactSizeIterator<Item = &'a [u8]> + Clone,
     linewise: bool,
-) -> Vec<u8> {
+) -> HeapText {
+    let count = lines.len();
     let length: usize = lines.clone().map(|line| line.len() + 1).sum();
+    if length > 128 * count {
+        // Long lines are copied and looked at for a NUL in one pass.
+        let mut parts: Vec<&[u8]> = lines.flat_map(|line| [line, b"\n"]).collect();
+        if !linewise {
+            parts.pop();
+        }
+        return HeapText::concat(&parts);
+    }
     // And a place for the NUL behind it.
     let mut text = Vec::with_capacity(length + 1);
     for line in lines {
@@ -64,7 +74,7 @@ fn joined_register_lines<'a>(
     if !linewise {
         text.pop();
     }
-    text
+    text.into()
 }
 
 const MAX_EXPR_EVAL_DEPTH: i32 = 10;
@@ -855,11 +865,8 @@ pub(super) fn register_contents(
     let linewise = register.motion == 1;
     let lines = register.lines();
     let text = match lines {
-        [line] if !linewise => reovim_base::heap_text::HeapText::copy_of(line.as_bytes()),
-        _ => reovim_base::heap_text::HeapText::from(joined_register_lines(
-            lines.iter().map(RegisterLine::as_bytes),
-            linewise,
-        )),
+        [line] if !linewise => HeapText::copy_of(line.as_bytes()),
+        _ => joined_register_lines(lines.iter().map(RegisterLine::as_bytes), linewise),
     };
     RegisterContents::Text(Some(text))
 }
@@ -1408,9 +1415,20 @@ mod tests {
 
         let lines: [&[u8]; 3] = [b"one", b"two", b"three"];
         let charwise = joined_register_lines(lines.into_iter(), false);
-        assert_eq!(charwise, b"one\ntwo\nthree");
+        assert_eq!(charwise.to_bytes(), b"one\ntwo\nthree");
 
         let linewise = joined_register_lines(lines.into_iter(), true);
-        assert_eq!(linewise, b"one\ntwo\nthree\n");
+        assert_eq!(linewise.to_bytes(), b"one\ntwo\nthree\n");
+
+        for length in [0, 126, 127, 128, 129, 5000] {
+            for count in [1, 2, 9] {
+                let line = vec![b'x'; length];
+                let mut text = [&line[..], b"\n"].concat().repeat(count);
+                let lines = std::iter::repeat_n(&line[..], count);
+                assert_eq!(joined_register_lines(lines.clone(), true).to_bytes(), text);
+                text.pop();
+                assert_eq!(joined_register_lines(lines, false).to_bytes(), text);
+            }
+        }
     }
 }
