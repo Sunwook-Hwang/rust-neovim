@@ -21,6 +21,7 @@ mod swap_image;
 
 use core::ffi::c_void;
 use reovim_base::{deleted_text::DeletedText, typed_refs::LiveBuffer};
+use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::Seek;
@@ -31,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::memfile::Page;
 use crate::memline::{LineBuffer, TerminatedLines};
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
 pub use blocks::Replacements;
@@ -172,9 +174,9 @@ fn next_page_version() -> u64 {
 ///
 /// Eliminates per-line `Box<[u8]>` `malloc`/`free` churn, bounds descriptor shifts to <= 2 KiB,
 /// and maintains `byte_len` in O(1) so the total of a span never iterates inner lines.
-#[derive(Clone, Default)]
-pub(crate) struct OwnedPage {
-    data: Vec<u8>,
+#[derive(Default)]
+pub(crate) struct LinesPage<D> {
+    data: D,
     /// `(start, len_with_nul)` inside `data`; every entry ends with NUL (`0`).
     lines: Vec<(u32, u32)>,
     /// Exact sum of `len_with_nul` across all live lines in `lines`.
@@ -183,16 +185,19 @@ pub(crate) struct OwnedPage {
     version: u64,
 }
 
-impl OwnedPage {
-    fn from_single_line(bytes_with_nul: &[u8]) -> Self {
-        let mut page = Self {
-            data: Vec::with_capacity(bytes_with_nul.len().max(64) + 1),
-            lines: Vec::with_capacity(8),
-            byte_len: 0,
-            version: next_page_version(),
-        };
-        page.push_line(bytes_with_nul);
-        page
+/// A page of the store. A line of it in the cache of the buffer, and its readers, hold the text.
+pub(crate) type OwnedPage = LinesPage<Page>;
+/// A copy for another thread.
+pub(crate) type PageCopy = LinesPage<Vec<u8>>;
+
+impl<D: Borrow<Vec<u8>>> LinesPage<D> {
+    fn to_copy(&self) -> PageCopy {
+        PageCopy {
+            data: self.data.borrow().clone(),
+            lines: self.lines.clone(),
+            byte_len: self.byte_len,
+            version: self.version,
+        }
     }
 
     #[inline]
@@ -213,31 +218,76 @@ impl OwnedPage {
     /// The text of all lines, perhaps with text that is not in a line any more.
     #[inline]
     pub(crate) fn text(&self) -> &[u8] {
-        &self.data
+        self.data.borrow()
     }
 
     #[inline]
     pub(crate) fn line_slice(&self, idx: usize) -> &[u8] {
         let (start, len) = self.lines[idx];
         let s = start as usize;
-        &self.data[s..s + len as usize]
+        &self.data.borrow()[s..s + len as usize]
     }
 
+    fn slice_clone(&self, lo: usize, hi: usize) -> PageCopy {
+        let slice = &self.lines[lo..hi];
+        let mut bytes = 0u64;
+        for &(_, l) in slice {
+            bytes += u64::from(l);
+        }
+        let mut data = Vec::with_capacity(bytes as usize);
+        let mut lines = Vec::with_capacity(slice.len());
+        for &(s, l) in slice {
+            let ns = data.len() as u32;
+            data.extend_from_slice(&self.data.borrow()[s as usize..s as usize + l as usize]);
+            lines.push((ns, l));
+        }
+        PageCopy {
+            data,
+            lines,
+            byte_len: bytes,
+            version: next_page_version(),
+        }
+    }
+}
+
+impl OwnedPage {
+    fn from_copy(copy: PageCopy) -> Self {
+        Self {
+            data: Page::new(copy.data),
+            lines: copy.lines,
+            byte_len: copy.byte_len,
+            version: copy.version,
+        }
+    }
+
+    fn from_single_line(bytes_with_nul: &[u8]) -> Self {
+        let mut page = Self {
+            data: Page::new(Vec::with_capacity(bytes_with_nul.len().max(64) + 1)),
+            lines: Vec::with_capacity(8),
+            byte_len: 0,
+            version: next_page_version(),
+        };
+        page.push_line(bytes_with_nul);
+        page
+    }
+
+    /// The text of all lines, and where line `idx` is in it, with its NUL.
     #[inline]
-    fn line_ptr_len(&mut self, idx: usize) -> (*mut u8, usize) {
+    fn held_line(&self, idx: usize) -> (Page, Range<usize>) {
         let (start, len) = self.lines[idx];
-        let ptr = self.data[start as usize..].as_mut_ptr();
-        (ptr, len as usize)
+        let start = start as usize;
+        (Page::clone(&self.data), start..start + len as usize)
     }
 
     #[inline]
     fn append_bytes_nul(&mut self, bytes_with_nul: &[u8]) -> (u32, u32) {
-        let start = self.data.len() as u32;
-        self.data.extend_from_slice(bytes_with_nul);
+        let data = Page::make_mut(&mut self.data);
+        let start = data.len() as u32;
+        data.extend_from_slice(bytes_with_nul);
         let len = if bytes_with_nul.last() == Some(&0) {
             bytes_with_nul.len() as u32
         } else {
-            self.data.push(0);
+            data.push(0);
             (bytes_with_nul.len() + 1) as u32
         };
         (start, len)
@@ -294,9 +344,10 @@ impl OwnedPage {
         let new_len = bytes_with_nul.len() + usize::from(needs_nul);
         if new_len <= old_len as usize {
             let s = old_start as usize;
-            self.data[s..s + bytes_with_nul.len()].copy_from_slice(bytes_with_nul);
+            let data = Page::make_mut(&mut self.data);
+            data[s..s + bytes_with_nul.len()].copy_from_slice(bytes_with_nul);
             if needs_nul {
-                self.data[s + bytes_with_nul.len()] = 0;
+                data[s + bytes_with_nul.len()] = 0;
             }
             self.lines[idx] = (old_start, new_len as u32);
         } else {
@@ -331,7 +382,7 @@ impl OwnedPage {
                 new_data.extend_from_slice(&self.data[s..s + l]);
                 slot.0 = new_start;
             }
-            self.data = new_data;
+            self.data = Page::new(new_data);
         }
     }
 
@@ -358,7 +409,7 @@ impl OwnedPage {
         self.byte_len -= right_bytes;
         self.maybe_compact();
         OwnedPage {
-            data: right_data,
+            data: Page::new(right_data),
             lines: right_lines,
             byte_len: right_bytes,
             version: next_page_version(),
@@ -367,36 +418,15 @@ impl OwnedPage {
 
     fn extend_from_page(&mut self, other: &OwnedPage) {
         self.version = next_page_version();
-        self.data.reserve(other.byte_len as usize);
+        let data = Page::make_mut(&mut self.data);
+        data.reserve(other.byte_len as usize);
         self.lines.reserve(other.lines.len());
         for &(s, l) in &other.lines {
-            let ns = self.data.len() as u32;
-            self.data
-                .extend_from_slice(&other.data[s as usize..s as usize + l as usize]);
+            let ns = data.len() as u32;
+            data.extend_from_slice(&other.data[s as usize..s as usize + l as usize]);
             self.lines.push((ns, l));
         }
         self.byte_len += other.byte_len;
-    }
-
-    fn slice_clone(&self, lo: usize, hi: usize) -> OwnedPage {
-        let slice = &self.lines[lo..hi];
-        let mut bytes = 0u64;
-        for &(_, l) in slice {
-            bytes += u64::from(l);
-        }
-        let mut data = Vec::with_capacity(bytes as usize);
-        let mut lines = Vec::with_capacity(slice.len());
-        for &(s, l) in slice {
-            let ns = data.len() as u32;
-            data.extend_from_slice(&self.data[s as usize..s as usize + l as usize]);
-            lines.push((ns, l));
-        }
-        OwnedPage {
-            data,
-            lines,
-            byte_len: bytes,
-            version: next_page_version(),
-        }
     }
 }
 
@@ -543,8 +573,8 @@ struct CacheSlot {
     first_block: u32,
     last_used: u64,
     /// Packed NUL-terminated lines of one block or of `BLOCKS_AHEAD` blocks (capacity reused on
-    /// eviction unless it exceeds `CACHE_SLOT_SHRINK_THRESHOLD`).
-    data: Vec<u8>,
+    /// eviction unless it exceeds `CACHE_SLOT_SHRINK_THRESHOLD` or somebody still reads a line of it).
+    data: Page,
     /// `(start, len_with_nul)` inside `data` for each line of the blocks.
     lines: Vec<(u32, u32)>,
 }
@@ -882,8 +912,6 @@ pub struct LargeFileStore {
     pages: Pages,
     cache: Vec<CacheSlot>,
     clock: u64,
-    /// Scratch empty NUL-terminated line returned for a line number that is out of range.
-    empty_line: Box<[u8]>,
     /// A block could not be read in full, so some lines were served as empty ones.
     read_failed: bool,
     /// Marked 1-based line numbers for `:global` / `:vglobal`.
@@ -928,7 +956,6 @@ impl LargeFileStore {
             pages,
             cache: Vec::with_capacity(CACHE_SLOTS),
             clock: 0,
-            empty_line: Box::from(&[0u8][..]),
             read_failed: false,
             marked: MarkedLines::default(),
             recent: RecentSpans::default(),
@@ -1003,7 +1030,7 @@ impl LargeFileStore {
             self.cache.push(CacheSlot {
                 first_block: first,
                 last_used: 0,
-                data: Vec::new(),
+                data: Page::default(),
                 lines: Vec::with_capacity((BLOCK_LINES * BLOCKS_AHEAD) as usize),
             });
             self.cache.len() - 1
@@ -1022,34 +1049,36 @@ impl LargeFileStore {
         };
 
         let raw_len = stop.saturating_sub(start) as usize;
-        if slot.data.capacity() > CACHE_SLOT_SHRINK_THRESHOLD {
-            slot.data = Vec::new();
+        if slot.data.capacity() > CACHE_SLOT_SHRINK_THRESHOLD || Page::strong_count(&slot.data) > 1
+        {
+            slot.data = Page::default();
         }
+        let data = Page::make_mut(&mut slot.data);
         // The old text is overwritten, it need not be cleared.
-        slot.data.resize(raw_len, 0);
-        let got = read_at_exact_or_eof(&self.file, &mut slot.data, start).unwrap_or(0);
-        slot.data.truncate(got);
+        data.resize(raw_len, 0);
+        let got = read_at_exact_or_eof(&self.file, data, start).unwrap_or(0);
+        data.truncate(got);
         self.read_failed |= got < raw_len;
 
         let mut pos = 0usize;
-        for nl in memchr::memchr_iter(b'\n', &slot.data) {
+        for nl in memchr::memchr_iter(b'\n', data) {
             let mut end = nl;
-            if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
+            if self.is_dos && end > pos && data[end - 1] == b'\r' {
                 end -= 1;
             }
             slot.lines.push((pos as u32, (end - pos + 1) as u32));
             pos = nl + 1;
         }
         for &(s, l) in &slot.lines {
-            slot.data[(s + l - 1) as usize] = 0;
+            data[(s + l - 1) as usize] = 0;
         }
         if pos < got {
             let mut end = got;
-            if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
+            if self.is_dos && end > pos && data[end - 1] == b'\r' {
                 end -= 1;
-                slot.data[end] = 0;
+                data[end] = 0;
             } else {
-                slot.data.push(0);
+                data.push(0);
             }
             slot.lines.push((pos as u32, (end - pos + 1) as u32));
         }
@@ -1069,21 +1098,20 @@ impl LargeFileStore {
         Some((span.text(), line))
     }
 
+    /// The page with a line, and where the line is in it, with its NUL. `None` if there is no such line or
+    /// it cannot be read.
     #[inline]
-    fn get_line(&mut self, lnum: i32) -> (*mut u8, usize) {
-        let Some((text, off)) = self.text_at(lnum) else {
-            return (self.empty_line.as_mut_ptr(), 1);
-        };
+    fn get_line(&mut self, lnum: i32) -> Option<(Page, Range<usize>)> {
+        let (text, off) = self.text_at(lnum)?;
         let orig_line = match text {
-            SpanText::Page(page) => return self.pages.get_mut(page).line_ptr_len(off),
+            SpanText::Page(page) => return Some(self.pages.get(page).held_line(off)),
             SpanText::File(orig_start) => orig_start + off as u32,
         };
-        let Some((at, index)) = self.load(orig_line) else {
-            return (self.empty_line.as_mut_ptr(), 1);
-        };
-        let slot = &mut self.cache[at];
+        let (at, index) = self.load(orig_line)?;
+        let slot = &self.cache[at];
         let (start, len) = slot.lines[index];
-        (slot.data[start as usize..].as_mut_ptr(), len as usize)
+        let start = start as usize;
+        Some((Page::clone(&slot.data), start..start + len as usize))
     }
 
     /// The text of a line without its NUL. Empty if there is no such line or it cannot be read.
@@ -1367,12 +1395,12 @@ impl LargeFileStore {
         let mut page = OwnedPage::default();
         while !lines.is_empty() {
             page.drain_range(0, page.len());
-            page.data.clear();
+            Page::make_mut(&mut page.data).clear();
             let count = page.fill(0, &mut lines);
             let Some((path, _)) = self.locate(last) else {
                 break;
             };
-            self.insert_page(&path.behind(), page.clone());
+            self.insert_page(&path.behind(), OwnedPage::from_copy(page.to_copy()));
             last += count as i32;
         }
         self.marked
@@ -1962,7 +1990,7 @@ impl LargeFileStore {
                 &LineSpan::Owned { page, .. } => {
                     let page = self.pages.get(page);
                     let cloned = if sub_lo == 0 && sub_hi as usize == page.len() {
-                        page.clone()
+                        page.to_copy()
                     } else {
                         page.slice_clone(sub_lo as usize, sub_hi as usize)
                     };
@@ -2001,7 +2029,7 @@ pub(crate) enum SearchUnit {
     },
     Owned {
         first_lnum: i32,
-        page: OwnedPage,
+        page: PageCopy,
     },
 }
 
@@ -2165,16 +2193,20 @@ pub fn attach(buf: LiveBuffer<'_>, idx: IndexedFile) -> i32 {
     line_count
 }
 
-/// Fetches 1-based line `lnum` from `buf`'s `LargeFileStore`.
+/// The page with line `lnum` of a buffer with a `LargeFileStore`, and where the line is in it, with its
+/// NUL. A line that is out of range or cannot be read is an empty one.
 #[inline]
-pub fn get_line(buf: LiveBuffer<'_>, lnum: i32) -> Option<(*mut u8, usize)> {
+pub fn get_line(buf: LiveBuffer<'_>, lnum: i32) -> Option<(Page, Range<usize>)> {
     if !has_active() {
         return None;
     }
     let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
         let s = reg.get_mut(buf.as_ptr() as usize, fnum)?;
-        Some(s.get_line(lnum))
+        Some(
+            s.get_line(lnum)
+                .unwrap_or_else(|| (Page::new(vec![0]), 0..1)),
+        )
     })
 }
 

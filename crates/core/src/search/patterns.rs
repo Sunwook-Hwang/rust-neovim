@@ -1215,8 +1215,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
                     crate::value::window::host::curwin_live().and_then(|w| w.buffer())
                 {
                     pos.line = buf.read(reovim_base::typed_refs::buf::LINES);
-                    pos.col =
-                        crate::storage::memline::with_buf_line(buf, pos.line, |s| s.len() as i32);
+                    pos.col = crate::storage::memline::buf_line_len(buf, pos.line);
                 } else {
                     pos.line = 0;
                     pos.col = 0;
@@ -2652,9 +2651,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     }
     if pos.line > lines() {
         pos.line = lines();
-        pos.col = live_buf.map_or(0, |b| {
-            crate::storage::memline::with_buf_line(b, pos.line, |line| line.len() as i32)
-        });
+        pos.col = live_buf.map_or(0, |b| crate::storage::memline::buf_line_len(b, pos.line));
         if pos.col > 0 {
             pos.col -= 1;
         }

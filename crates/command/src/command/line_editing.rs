@@ -66,7 +66,8 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
     for line in first..=last {
         let mut current = buffer.to_mut();
         let text = crate::storage::memline::ml_get_line_bytes(&mut current, line + extra);
-        let copied = crate::storage::memline::line_text(text).to_vec();
+        let copied = crate::storage::memline::line_text(&text).to_vec();
+        drop(text);
         crate::storage::memline::append_current_line(dest + line - first, &copied);
         if dest < first {
             extra += 1;
@@ -443,10 +444,8 @@ pub fn reovim_do_ascii() {
     let data = {
         let at = window_cursor::cursor();
         let mut buffer = super::ranges::live_buffer_mut();
-        let line = crate::storage::memline::line_text(crate::storage::memline::ml_get_line_bytes(
-            &mut buffer,
-            at.line,
-        ));
+        let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, at.line);
+        let line = crate::storage::memline::line_text(&line);
         let rest = &line[(at.col.max(0) as usize).min(line.len())..];
         rest[..reovim_base::mbyte::cluster_len(rest)].to_vec()
     };

@@ -5,7 +5,7 @@ use super::{
     hunk::{self, Hunk},
     listed_buffers,
 };
-use crate::storage::memline::{buffer_file, with_buf_text};
+use crate::storage::memline::with_buf_text;
 use reovim_base::diff_store::Change;
 use reovim_base::diff_text::{Token, WORD, is_only_separators, tokenize};
 
@@ -174,7 +174,7 @@ pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffe
         let Some(buf) = listed_buffers(&buffers)[i] else {
             continue;
         };
-        if buffer_file(&buf).is_none() {
+        if !buf.is_loaded() {
             continue;
         }
         if block.count[i] == 0 {

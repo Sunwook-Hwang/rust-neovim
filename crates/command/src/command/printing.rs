@@ -651,7 +651,7 @@ pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
         scratch.clear();
         if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
             let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, cursor.first);
-            scratch.extend_from_slice(crate::storage::memline::line_text(line));
+            scratch.extend_from_slice(crate::storage::memline::line_text(&line));
         }
         scratch.push(0);
         crate::storage::memline::append_current_terminated(cursor.cur_line, &scratch);

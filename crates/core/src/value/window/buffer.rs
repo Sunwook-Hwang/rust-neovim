@@ -2486,10 +2486,8 @@ pub fn open_buffer(
         }
         return 0;
     }
-    if let Some(mut cur_buf) = super::host::curbuf_live_mut()
-        && let Some(file) = &mut memline::lines_mut(&mut cur_buf).file
-    {
-        file.set_dirty(Dirty::NoSync);
+    if let Some(cur_buf) = super::host::curbuf_live() {
+        memline::with_buffer_file(cur_buf, |file| file.set_dirty(Dirty::NoSync));
     }
     let reference =
         reovim_base::buffer_store::BufferNumber::of(super::host::curbuf_live().expect("live curbuf"));

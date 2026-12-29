@@ -3,7 +3,7 @@ use super::{selection::select_swap, *};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail;
 use crate::value::abi_types::VIM_VERSION;
 use core::ffi::CStr;
-use memfile::{BlockNr, Dirty, MemFile, MemFileId, OpenMode, SwapError, SwapNames};
+use memfile::{BlockNr, Dirty, MemFile, MemFileId, OpenMode, SwapError};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::text::option_parts;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
@@ -145,10 +145,10 @@ pub(super) fn reovim_storage_add_encoding(zero: &mut ZeroBlock, buf_ref: LiveBuf
     );
 }
 pub(super) fn reovim_storage_directory_flag(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
-    let swap = buffer_file(&buf_ref).and_then(MemFile::name);
+    let swap = swap_file_name(buf_ref);
     let same_dir = swap
         .zip(buf_ref.read_cstr(buf::FULL_NAME))
-        .is_some_and(|(swap, file)| super::native::same_directory(swap, &file));
+        .is_some_and(|(swap, file)| super::native::same_directory(&swap, &file));
     set_directory_flag(&mut zero.filename, same_dir);
 }
 pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut LiveBufferMut<'_>) {
@@ -216,11 +216,11 @@ impl BufferSweepMode {
 
 /// A copy of the name of the swap file, for calls that can change or close the swap file.
 pub(super) fn swap_file_name(buf_ref: LiveBuffer<'_>) -> Option<CString> {
-    Some(buffer_file(&buf_ref)?.name()?.to_owned())
+    with_buffer_file(buf_ref, |file| file.name().map(CStr::to_owned))?
 }
 
 fn has_open_swap_file(buf_mut: &LiveBufferMut<'_>) -> bool {
-    buffer_file(&buf_mut.as_ref()).is_some_and(MemFile::is_open)
+    with_buffer_file(buf_mut.as_ref(), |file| file.is_open()).unwrap_or(false)
 }
 
 /// `:noswapfile` is in effect.
@@ -233,9 +233,11 @@ pub(crate) fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateK
         return;
     };
     // The updates run editor code, so they work on a copy; block 0 stays locked meanwhile.
-    let zero = buffer_file(&buf_mut.as_ref())
-        .and_then(|file| ZeroBlock::read(file.block(id).data()))
-        .filter(zero_block_has_valid_id);
+    let zero = with_buffer_file(buf_mut.as_ref(), |file| {
+        ZeroBlock::read(file.block(id).data())
+    })
+    .flatten()
+    .filter(zero_block_has_valid_id);
     if let Some(mut zero) = zero {
         match what {
             HeaderUpdateKind::HeaderName => reovim_storage_header_name(&mut zero, buf_mut),
@@ -243,9 +245,7 @@ pub(crate) fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateK
                 reovim_storage_directory_flag(&mut zero, buf_mut.as_ref());
             }
         }
-        if let Some(file) = &mut lines_mut(buf_mut).file {
-            zero.write(file.block_mut(id).data_mut());
-        }
+        lines(buf_mut).with_file(|file| zero.write(file.block_mut(id).data_mut()));
     } else {
         super::native::storage_error(super::native::StorageError::Block0Missing);
     }
@@ -278,40 +278,30 @@ fn new_zero_block(buf_mut: &mut LiveBufferMut<'_>, page_size: u32) -> ZeroBlock 
 
 /// Adds the first blocks to the empty memfile of `buf_mut`. The error is the block that is missing.
 fn add_blocks(buf_mut: &mut LiveBufferMut<'_>) -> Result<(), FirstBlock> {
-    let file = lines_mut(buf_mut)
-        .file
-        .as_deref_mut()
-        .ok_or(FirstBlock::Header)?;
-    let page_size = file.page_size();
-    let header = file.new_block(false, 1);
-    if file.block(header).number() != BlockNr(0) {
-        return Err(FirstBlock::Header);
-    }
+    let lines = lines(buf_mut);
+    let header = lines.with_file(|file| {
+        let header = file.new_block(false, 1);
+        (file.block(header).number() == BlockNr(0)).then_some((header, file.page_size()))
+    });
+    let (header, page_size) = header.flatten().ok_or(FirstBlock::Header)?;
     let zero = new_zero_block(buf_mut, page_size);
-    let file = lines_mut(buf_mut)
-        .file
-        .as_deref_mut()
+    lines
+        .with_file(|file| zero.write(file.block_mut(header).data_mut()))
         .ok_or(FirstBlock::Header)?;
-    zero.write(file.block_mut(header).data_mut());
     put_block(buf_mut, header, true, false);
     if !buf_mut.read(buf::HELP) && !buf_mut.read(buf::SPELL) {
         memfile::sync(buf_mut, 0);
     }
-    let file = lines_mut(buf_mut)
-        .file
-        .as_deref_mut()
-        .ok_or(FirstBlock::Pointer)?;
-    add_first_blocks(file)
+    lines
+        .with_file(add_first_blocks)
+        .unwrap_or(Err(FirstBlock::Pointer))
 }
 
 pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
-    let l = lines_mut(buf_mut);
-    l.stack = None;
-    l.top = 0;
-    l.locked = None;
-    l.set_number(0);
-    l.chunks = None;
-    l.enable_chunks();
+    let lines = lines(buf_mut);
+    lines.replace_file(None);
+    lines.drop_indexes();
+    lines.enable_chunks();
     if is_swap_forbidden() {
         buf_mut.write(buf::SWAPFILE, 0);
     }
@@ -320,16 +310,15 @@ pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
         && buf_mut.read(buf::SWAPFILE) != 0;
     buf_mut.write(buf::MAY_SWAP, may_swap);
     let file = MemFile::open(None, OpenMode::Create).ok().map(Box::new);
-    let l = lines_mut(buf_mut);
-    l.file = file;
-    if l.file.is_none() {
+    lines.replace_file(file);
+    if !lines.is_open() {
         return false;
     }
-    l.open_without_lines();
+    lines.open_without_lines();
     let added = add_blocks(buf_mut);
     if let Err(missing) = added {
         super::native::storage_error(super::native::StorageError::BlockMissing(missing));
-        if let Some(Err(error)) = take_memfile(buf_mut).map(|file| file.close(true)) {
+        if let Some(Err(error)) = take_memfile(buf_mut).map(|file| memfile::close(*file, true)) {
             error.report();
         }
     }
@@ -345,11 +334,10 @@ pub extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
 /// Gives the memfile of `buf_mut`, which is in memory only, the new swap file `name`. An error was
 /// shown already.
 fn create_swap_file(buf_mut: &mut LiveBufferMut<'_>, name: CString) -> Result<(), SwapError> {
-    let names = SwapNames::new(name);
-    let Some(file) = &mut lines_mut(buf_mut).file else {
-        return Err(SwapError::NoFile);
-    };
-    let created = file.open_file(names);
+    let names = memfile::swap_names(name);
+    let created = lines(buf_mut)
+        .with_file(|file| file.open_file(names))
+        .ok_or(SwapError::NoFile)?;
     if let Err(error) = &created {
         error.report();
     }
@@ -364,13 +352,13 @@ const SWAP_RACES: u32 = 100;
 fn with_memfile<'a>(buffer: BufferNumber, memfile: MemFileId) -> Option<LiveBufferMut<'a>> {
     buffer
         .get_mut()
-        .filter(|live| buffer_file(&live.as_ref()).is_some_and(|file| file.id() == memfile))
+        .filter(|live| with_buffer_file(live.as_ref(), |file| file.id()) == Some(memfile))
 }
 
 /// Gives `buf_mut` a swap file if it can have one and has none yet. Do not use `buf_mut` after this,
 /// see [`with_memfile`]; ask for the buffer again.
 pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
-    let Some(memfile) = buffer_file(&buf_mut.as_ref()).map(MemFile::id) else {
+    let Some(memfile) = with_buffer_file(buf_mut.as_ref(), |file| file.id()) else {
         return;
     };
     if has_open_swap_file(buf_mut)
@@ -414,14 +402,10 @@ pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         }
         if created.is_ok() {
             reovim_storage::large_file::reset_swap(buf_mut.as_ref());
-            if let Some(file) = &mut lines_mut(&mut buf_mut).file {
-                file.set_dirty(Dirty::NoSync);
-            }
+            lines(&buf_mut).with_file(|file| file.set_dirty(Dirty::NoSync));
             update_header(&mut buf_mut, HeaderUpdateKind::DirectoryFlag);
             if memfile::sync(&mut buf_mut, 8) {
-                if let Some(file) = &mut lines_mut(&mut buf_mut).file {
-                    file.set_dirty_all();
-                }
+                lines(&buf_mut).with_file(|file| file.set_dirty_all());
                 break;
             }
             memfile::close_file(&mut buf_mut, false);
@@ -453,7 +437,7 @@ pub(crate) fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
         return;
     }
     let buffer = BufferNumber::of(buf_mut.as_ref());
-    let Some(memfile) = buffer_file(&buf_mut.as_ref()).map(MemFile::id) else {
+    let Some(memfile) = with_buffer_file(buf_mut.as_ref(), |file| file.id()) else {
         return;
     };
     let mut success = false;
@@ -464,7 +448,7 @@ pub(crate) fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
         let old = buffer.get().and_then(swap_file_name);
         let name = select_swap(buffer, &mut directories, old.as_deref(), &mut found);
         // The swap file went away with the memfile.
-        let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
+        let Some(buf_mut) = with_memfile(buffer, memfile) else {
             return;
         };
         let (Some(name), Some(old)) = (name, old) else {
@@ -474,10 +458,8 @@ pub(crate) fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
             success = true;
             break;
         }
-        if let Some(file) = &mut lines_mut(&mut buf_mut).file {
-            // As in nvim an error here is not shown.
-            let _ = file.close_descriptor();
-        }
+        // As in nvim an error here is not shown.
+        let _ = lines(&buf_mut).with_file(memfile::close_descriptor);
         let renamed = crate::fileio::retired::vim_rename_cstr(&old, &name, false, false) == 0;
         // An error message of the rename can wait for a key.
         let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
@@ -485,21 +467,17 @@ pub(crate) fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
         };
         if renamed {
             success = true;
-            let names = SwapNames::new(name);
-            if let Some(file) = &mut lines_mut(&mut buf_mut).file {
-                file.set_names(names);
-            }
+            let names = memfile::swap_names(name);
+            lines(&buf_mut).with_file(|file| file.set_names(names));
             update_header(&mut buf_mut, HeaderUpdateKind::DirectoryFlag);
             break;
         }
     }
-    let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
+    let Some(buf_mut) = with_memfile(buffer, memfile) else {
         return;
     };
-    if let Some(file) = &mut lines_mut(&mut buf_mut).file
-        && !file.is_open()
-        && !file.reopen_existing()
-    {
+    let lost = lines(&buf_mut).with_file(|file| !file.is_open() && !file.reopen_existing());
+    if lost == Some(true) {
         super::native::storage_error(super::native::StorageError::LostSwapFile);
         return;
     }
@@ -509,11 +487,11 @@ pub(crate) fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
 }
 
 pub(crate) fn close(buf_mut: &mut LiveBufferMut<'_>, delete: bool) {
-    if lines_mut(buf_mut).file.is_none() {
+    if !lines(buf_mut).is_open() {
         return;
     }
     reovim_storage::large_file::detach(buf_mut.as_ptr());
-    let closed = take_memfile(buf_mut).map(|file| file.close(delete));
+    let closed = take_memfile(buf_mut).map(|file| memfile::close(*file, delete));
     let flags = buf_mut.read(buf::FLAGS);
     buf_mut.write(buf::FLAGS, flags & !1);
     if let Some(Err(error)) = closed {
@@ -586,7 +564,7 @@ fn sync_large_file(
     mut stop: impl FnMut() -> bool,
 ) -> Option<i64> {
     use reovim_storage::large_file::{SwapStep, sync_swap_step};
-    let page = buffer_file(&buf_mut.as_ref())?.page_size() as usize;
+    let page = with_buffer_file(buf_mut.as_ref(), |file| file.page_size())? as usize;
     let interrupted = reovim_base::editor_globals::got_int();
     reovim_base::editor_globals::set_got_int(false);
     let step = loop {
@@ -616,14 +594,12 @@ fn sync_large_file(
 
 /// Writes the blocks of the memline after a `LargeFileStore` wrote the first `pages` pages.
 fn sync_behind(buf_mut: &mut LiveBufferMut<'_>, pages: i64, flags: i32) -> bool {
-    if let Some(file) = &mut lines_mut(buf_mut).file {
-        file.raise_infile(pages);
-    }
+    lines(buf_mut).with_file(|file| file.raise_infile(pages));
     memfile::sync(buf_mut, flags)
 }
 
 fn needs_translation(buf_mut: &LiveBufferMut<'_>) -> bool {
-    buffer_file(&buf_mut.as_ref()).is_some_and(MemFile::need_translation)
+    with_buffer_file(buf_mut.as_ref(), |file| file.need_translation()).unwrap_or(false)
 }
 
 fn preserve(buf_mut: &mut LiveBufferMut<'_>, message: bool, fsync: bool, before_write: bool) {
@@ -661,10 +637,10 @@ fn preserve_blocks(buf_mut: &mut LiveBufferMut<'_>, fsync: bool, before_write: b
     ml_find_live(buf_mut, 0, 2);
     // The target file flush can cover a swap barrier only along the write path.
     let has_negative =
-        buffer_file(&buf_mut.as_ref()).is_some_and(|file| file.negative_count() != 0);
+        with_buffer_file(buf_mut.as_ref(), |file| file.negative_count() != 0).unwrap_or(false);
     let (pass1_flags, pass2_flags) = preserve_sync_flags(before_write, fsync, has_negative);
     let done = memfile::sync(buf_mut, pass1_flags);
-    lines_mut(buf_mut).top = 0;
+    lines(buf_mut).top.set(0);
     if !needs_translation(buf_mut) || reovim_base::editor_globals::got_int() {
         return done;
     }
@@ -673,11 +649,11 @@ fn preserve_blocks(buf_mut: &mut LiveBufferMut<'_>, fsync: bool, before_write: b
         if ml_find_live(buf_mut, n, 0x13).is_none() {
             return false;
         }
-        n = lines_mut(buf_mut).high + 1;
+        n = lines(buf_mut).high.get() + 1;
     }
     ml_find_live(buf_mut, 0, 2);
     let translated = memfile::sync(buf_mut, pass2_flags);
-    lines_mut(buf_mut).top = 0;
+    lines(buf_mut).top.set(0);
     done && translated
 }
 pub(crate) fn close_all(delete_files: bool) {
@@ -727,7 +703,7 @@ fn sync_buffer(
     check_char: bool,
     fsync: bool,
 ) -> bool {
-    if buffer_file(&buf_mut.as_ref()).is_none_or(|file| file.name().is_none()) {
+    if with_buffer_file(buf_mut.as_ref(), |file| file.name().is_none()).unwrap_or(true) {
         return true;
     }
     ml_flush_live(buf_mut, false);
@@ -743,7 +719,7 @@ fn sync_buffer(
         reovim_base::editor_globals::set_did_check_timestamps(false);
         reovim_base::editor_globals::set_need_check_timestamps(true);
     }
-    if buffer_file(&buf_mut.as_ref()).is_none_or(|file| file.dirty() != Dirty::Yes) {
+    if with_buffer_file(buf_mut.as_ref(), |file| file.dirty() != Dirty::Yes).unwrap_or(true) {
         return true;
     }
     let changed = crate::value::window::host::is_buffer_changed(buf_mut.as_ref());
@@ -768,21 +744,21 @@ fn sync_buffer(
 /// Writes the "changed" flag, 'fileformat' and 'fileencoding' to block 0, which is not locked for it.
 pub(crate) fn set_flags(buf_mut: &mut LiveBufferMut<'_>) {
     let fileformat = fileformat(buf_mut.as_ref());
-    let zero = buffer_file(&buf_mut.as_ref()).and_then(|file| {
+    let zero = with_buffer_file(buf_mut.as_ref(), |file| {
         let id = file.find(BlockNr(0))?;
         Some((id, ZeroBlock::read(file.block(id).data())?))
     });
-    let Some((id, mut zero)) = zero else {
+    let Some((id, mut zero)) = zero.flatten() else {
         return;
     };
     let changed = buf_mut.read(buf::CHANGED) != 0;
     set_dirty_and_fileformat(&mut zero.filename, changed, fileformat, true);
     reovim_storage_add_encoding(&mut zero, buf_mut.as_ref());
-    if let Some(file) = &mut lines_mut(buf_mut).file {
+    lines(buf_mut).with_file(|file| {
         let block = file.block_mut(id);
         zero.write(block.data_mut());
         block.mark_dirty();
-    }
+    });
     memfile::sync(buf_mut, 8);
 }
 

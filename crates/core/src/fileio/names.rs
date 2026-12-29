@@ -2,7 +2,7 @@
 use super::retired;
 use crate::{
     paths::{HOST_PATH_FLAGS, is_absolute_bytes, with_url_bytes},
-    storage::memline::{lifecycle, lines_mut},
+    storage::memline::{lifecycle, with_buffer_file},
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
 };
@@ -87,9 +87,7 @@ pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
     let dir = crate::runtime_rs::uv::os::current_dir(dir).unwrap_or_else(|why| why.text());
     for buffer in crate::value::window::host::buffers_live_iter() {
         shorten(buffer, dir, force);
-        if let Some(file) = &mut lines_mut(&mut buffer.to_mut()).file {
-            file.use_full_name();
-        }
+        with_buffer_file(buffer, |file| file.use_full_name());
     }
     reovim_upcall_l6s_status_redraw_all();
     reovim_base::editor_globals::set_redraw_tabline(true);

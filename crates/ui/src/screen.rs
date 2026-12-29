@@ -1662,8 +1662,7 @@ pub fn reovim_show_cursor_info_later(force: bool) {
     let position = curwin.read(win::CURSOR);
     let buffer = curwin.buffer().expect("live w_buffer");
     let inserting = reovim_base::live_state::mode_state() & 0x10 != 0;
-    let empty = !inserting
-        && crate::storage::memline::with_buf_line(buffer, position.line, <[u8]>::is_empty);
+    let empty = !inserting && crate::storage::memline::buf_line_len(buffer, position.line) == 0;
     crate::cursor::viewport::validate_vcol(curwin);
     let Some(mut curwin) = host::curwin_live_mut() else {
         return;

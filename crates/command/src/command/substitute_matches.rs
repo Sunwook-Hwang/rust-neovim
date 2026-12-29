@@ -12,7 +12,7 @@ use super::{
 use crate::{
     decoration::MarkPos,
     storage::{
-        memline::{replace_current_line, with_buf_line},
+        memline::{buf_line_len, replace_current_line, with_buf_line},
         undo::reovim_undo_save_range,
     },
     upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
@@ -397,7 +397,7 @@ impl Matches<'_> {
         let first = edit.line;
         self.advance(edit);
         let old_bytes = (first..first + edit.touched - 1)
-            .map(|line| with_buf_line(live_buffer(), line, <[u8]>::len) as isize + 1)
+            .map(|line| buf_line_len(live_buffer(), line) as isize + 1)
             .sum::<isize>()
             + (end.col - start.col) as isize;
         let asks = self.flags.do_ask;

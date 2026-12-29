@@ -471,7 +471,7 @@ fn set_buffer_lines(
         }
         if !append && line_number <= curbuf_lines() {
             let old_length = crate::value::window::host::curbuf_live().map_or(0, |cb| {
-                crate::storage::memline::with_buf_line(cb, line_number, |bytes| bytes.len() as i32)
+                crate::storage::memline::buf_line_len(cb, line_number)
             });
             if retired::u_savesub(line_number) != 0
                 && crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(

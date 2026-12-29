@@ -289,7 +289,7 @@ pub fn reovim_upcall_l3_sugcmd_cursor_line() -> CString {
     reovim_base::live_state::current_buffer_mut()
         .and_then(|mut buffer| {
             let text = crate::storage::memline::ml_get_line_bytes(&mut buffer, line);
-            CString::new(crate::storage::memline::line_text(text)).ok()
+            CString::new(crate::storage::memline::line_text(&text)).ok()
         })
         .unwrap_or_default()
 }

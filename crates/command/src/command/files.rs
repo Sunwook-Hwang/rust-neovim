@@ -158,9 +158,10 @@ pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
 }
 pub(crate) fn reovim_ex_swapname(_e: &mut ExCommand<'_>) {
     // A copy: the message may run editor code, which may close the memfile.
-    let name = crate::storage::memline::buffer_file(&live_buffer())
-        .and_then(|file| file.name())
-        .map(CStr::to_owned);
+    let name = crate::storage::memline::with_buffer_file(live_buffer(), |file| {
+        file.name().map(CStr::to_owned)
+    })
+    .flatten();
     match name {
         Some(name) => {
             crate::message::msg_cstr(&name, 0);

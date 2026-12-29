@@ -1056,7 +1056,7 @@ impl<'a> LiveBuffer<'a> {
     /// Whether the cached line was changed and is not written to its block yet.
     #[inline(always)]
     pub fn cached_line_changed(self) -> bool {
-        self.cell(buf::MEMLINE).cached_line_changed()
+        self.cell(buf::MEMLINE).is_edited()
     }
 
     #[inline(always)]
@@ -1099,7 +1099,7 @@ impl<'a> LiveBuffer<'a> {
 
     #[inline(always)]
     pub fn is_loaded(self) -> bool {
-        self.cell(buf::MEMLINE).is_loaded()
+        self.cell(buf::MEMLINE).is_open()
     }
 
     #[inline(always)]

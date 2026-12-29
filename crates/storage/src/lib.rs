@@ -9,7 +9,7 @@ pub use reovim_base::marktree;
 pub(crate) use reovim_base::{unicode, utf8};
 
 pub mod change;
-pub mod chunk_index;
+pub use reovim_base::chunk_index;
 pub mod diff_engine;
 pub mod fileio_encoding;
 pub mod fileio_patterns;

@@ -1600,8 +1600,8 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
         }
         if scratch {
             debug_assert!(
-                crate::storage::memline::buffer_file(&bref.as_ref())
-                    .is_some_and(|file| !file.is_open())
+                crate::storage::memline::with_buffer_file(bref.as_ref(), |file| !file.is_open())
+                    == Some(true)
             );
             bref.write(buf::SWAPFILE, 0);
             bref.write(buf::MODELINE, 0);

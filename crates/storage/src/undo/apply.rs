@@ -110,7 +110,7 @@ fn apply_entry(
     } else if top < new_cursor.line {
         let same = (top + 1..bottom)
             .zip(entry.lines.iter())
-            .take_while(|&(line, text)| memline::ml_get_line_bytes(buf, line) == text.to_bytes())
+            .take_while(|&(line, text)| *memline::ml_get_line_bytes(buf, line) == *text.to_bytes())
             .count() as i32;
         if (same == new_size && new_cursor.line == i32::MAX && is_last) || same < new_size {
             new_cursor.line = top + if same < new_size { same } else { 0 };

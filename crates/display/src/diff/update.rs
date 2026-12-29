@@ -10,9 +10,7 @@ use super::{
     update_current_diff,
 };
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
-use crate::{
-    filesystem::tempdir::next_name, storage::memline::buffer_file, value::window::reovim_buf_valid,
-};
+use crate::{filesystem::tempdir::next_name, value::window::reovim_buf_valid};
 use reovim_base::diff_blocks::join_section;
 use reovim_base::diff_store::{Buffers, TabDiff};
 use reovim_base::typed_refs::BufferRef;
@@ -103,7 +101,7 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
             let Some(buf) = current_buffers()[slot].map(BufferRef::as_live) else {
                 continue;
             };
-            if buffer_file(&buf).is_none() {
+            if !buf.is_loaded() {
                 continue;
             }
             let (start, end) = section(row, index, count);

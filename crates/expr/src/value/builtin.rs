@@ -426,9 +426,10 @@ pub fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     if let Some(buf_ref) = bfr::reovim_builtin_find_buffer(&mut args[0], false)
         // A copy: the allocation of the result may release blocks of the memfile.
-        && let Some(name) = crate::storage::memline::buffer_file(&buf_ref)
-            .and_then(|file| file.name())
-            .map(CStr::to_owned)
+        && let Some(name) = crate::storage::memline::with_buffer_file(buf_ref, |file| {
+            file.name().map(CStr::to_owned)
+        })
+        .flatten()
     {
         safe_tv::set_string_bytes(ret, name.to_bytes());
     }

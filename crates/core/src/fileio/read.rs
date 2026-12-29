@@ -330,10 +330,10 @@ impl Reader<'_> {
             }
             #[cfg(unix)]
             if swap_mode > 0 {
-                let buffer = crate::value::window::host::curbuf_live();
-                if let Some(file) = buffer.as_ref().and_then(memline::buffer_file)
-                    && let Some(name) = file.name()
-                {
+                let set_mode = |file: &mut crate::storage::memfile::MemFile| {
+                    let Some(name) = file.name() else {
+                        return;
+                    };
                     if swap_mode & 0o44 == 0o40
                         && fileinfo(name).is_some_and(|swap| info.gid != swap.gid)
                         && file.set_group(info.gid as u32).is_err()
@@ -341,6 +341,9 @@ impl Reader<'_> {
                         swap_mode &= 0o600;
                     }
                     let _ = crate::runtime_rs::uv::fs::chmod(name, swap_mode);
+                };
+                if let Some(buffer) = crate::value::window::host::curbuf_live() {
+                    memline::with_buffer_file(buffer, set_mode);
                 }
             }
         }

@@ -1,21 +1,18 @@
 //! The text of whole data blocks, for scans that are faster than one line after the other.
 //!
-//! A block leaves memory in one place only, `mf_release_all`, which the editor's allocator calls
-//! when it runs out of memory and which drops every block that is not locked once the buffer has a
-//! swap file. It is reached from any editor code: a callback, an upcall, an error message. So:
-//!
-//! **While a [`BlockView`] is alive, only code runs that gets nothing but views.** The views of a
-//! [`Batch`] borrow the buffer mutably, and [`interrupted`], the one thing a scan asks the editor,
-//! takes the buffer mutably too: a scan that polls while it holds a view does not compile. Worker
-//! threads get the views and allocate with Rust's allocator, which never calls the editor.
+//! A scan holds the pages of its blocks ([`HeldBlocks`]) and looks at them through views. A change of the
+//! buffer, or `mf_release_all`, which gives blocks back, does not touch a page that is held: the scan
+//! goes on with the text as it was. A block that is changed meanwhile would be copied, so nothing that
+//! edits runs while a batch is alive; the scans here ask the editor only between two batches
+//! ([`interrupted`]). Worker threads get the views.
 //!
 //! What a scan keeps between two batches is a line number ([`BlockCursor`]), never a block. The next
 //! batch goes down the tree again, and a block that left memory meanwhile is read from the swap file
 //! as for any other line. A batch has [`BATCH_BYTES`] at most, so a scan answers `CTRL-C` in the time
 //! that many bytes take. A block that cannot be read ends the scan without a message: the caller
 //! goes on line by line and reports it when, and only if, it gets there.
-use super::{BlockNr, DATA_HEADER_BYTES, DataHeader, MASK, find_block_quietly, lines_mut};
-use crate::memfile::BlockId;
+use super::{DATA_HEADER_BYTES, DataHeader, MASK, find_page_quietly, lines};
+use crate::memfile::Page;
 use core::ops::{Range, RangeInclusive};
 use reovim_base::typed_refs::LiveBufferMut;
 
@@ -25,8 +22,7 @@ const BATCH_BYTES: usize = 16 << 20;
 /// batch: its cost follows the distance to the match.
 const BATCH_GROWTH: usize = 4;
 
-/// Lets the editor read what was typed, and tells whether that was `CTRL-C`. No view of a block of
-/// `_buf` can be alive here.
+/// Lets the editor read what was typed, and tells whether that was `CTRL-C`.
 #[inline]
 pub(crate) fn interrupted(_buf: &mut LiveBufferMut<'_>) -> bool {
     crate::upcalls::reovim_upcall_l5i_os_breakcheck();
@@ -99,7 +95,31 @@ impl<'a> BlockView<'a> {
     }
 }
 
-/// Blocks next to each other, in the order of their lines.
+/// Blocks next to each other, in the order of their lines, and which of the lines a scan wants.
+pub(crate) struct HeldBlocks {
+    blocks: Vec<(Page, RangeInclusive<i32>)>,
+    wanted: RangeInclusive<i32>,
+}
+
+impl HeldBlocks {
+    /// The views of the blocks. `Lost` if one of them is not what the tree says.
+    pub(crate) fn batch(&self) -> Result<Batch<'_>, NoBatch> {
+        let mut bytes = 0;
+        let blocks = self.blocks.iter().map(|(page, lines)| {
+            let view = BlockView::new(page, lines.clone(), &self.wanted).ok_or(NoBatch::Lost)?;
+            bytes += view.byte_len();
+            Ok(view)
+        });
+        let blocks = blocks.collect::<Result<_, _>>()?;
+        Ok(Batch {
+            blocks,
+            bytes,
+            lines: self.wanted.end() - self.wanted.start() + 1,
+        })
+    }
+}
+
+/// The views of [`HeldBlocks`].
 pub(crate) struct Batch<'a> {
     pub(crate) blocks: Vec<BlockView<'a>>,
     /// Bytes of text in them.
@@ -115,14 +135,6 @@ pub(crate) enum NoBatch {
     End,
     /// A block could not be read, or is not what the tree says.
     Lost,
-}
-
-/// A data block found in the tree. It is looked up by both the name and the number, so one that was
-/// released since is not taken for the block that has its place now.
-struct Found {
-    id: BlockId,
-    number: BlockNr,
-    lines: RangeInclusive<i32>,
 }
 
 /// The lines that a scan still has to look at.
@@ -159,13 +171,13 @@ impl BlockCursor {
     }
 
     /// The next blocks of `buf`, whose lines are in blocks (not in a `LargeFileStore`).
-    pub(crate) fn next_batch<'a>(
+    pub(crate) fn next_batch(
         &mut self,
-        buf: &'a mut LiveBufferMut<'_>,
-    ) -> Result<Batch<'a>, NoBatch> {
+        buf: &mut LiveBufferMut<'_>,
+    ) -> Result<HeldBlocks, NoBatch> {
         let (lo, hi) = self.rest.take().ok_or(NoBatch::End)?.into_inner();
-        let l = lines_mut(buf);
-        if l.file.is_none() {
+        let l = lines(buf);
+        if !l.is_open() {
             return Err(NoBatch::Lost);
         }
         let hi = hi.min(l.count());
@@ -175,25 +187,19 @@ impl BlockCursor {
         // Puts a changed line that is in the cache into its block.
         super::ml_flush_live(buf, false);
 
-        let mut found =
+        let mut blocks =
             Vec::with_capacity(((hi - lo) as usize / 64).clamp(1, self.limit.div_ceil(4096)));
         let mut held = 0;
         let (mut first, mut last) = (lo, hi);
         while first <= last && held < self.limit {
             let lnum = if self.forward { first } else { last };
-            let id = find_block_quietly(buf, lnum).ok_or(NoBatch::Lost)?;
-            let l = lines_mut(buf);
-            let (low, high) = (l.low, l.high);
+            let page = find_page_quietly(buf, lnum).ok_or(NoBatch::Lost)?;
+            let (low, high) = (l.low.get(), l.high.get());
             if !(low..=high).contains(&lnum) {
                 return Err(NoBatch::Lost);
             }
-            let block = l.file.as_deref().ok_or(NoBatch::Lost)?.block(id);
-            held += block.data().len();
-            found.push(Found {
-                id,
-                number: block.number(),
-                lines: low..=high,
-            });
+            held += page.len();
+            blocks.push((page, low..=high));
             if self.forward {
                 first = high.saturating_add(1);
             } else {
@@ -203,27 +209,13 @@ impl BlockCursor {
         let wanted = if self.forward {
             lo..=hi.min(first - 1)
         } else {
-            found.reverse();
+            blocks.reverse();
             lo.max(last + 1)..=hi
         };
 
-        // From here on the file is only read, also by the worker threads.
-        let file = lines_mut(buf).file.as_deref().ok_or(NoBatch::Lost)?;
-        let mut blocks = Vec::with_capacity(found.len());
-        let mut bytes = 0;
-        for Found { id, number, lines } in found {
-            let block = file.resident(id, number).ok_or(NoBatch::Lost)?;
-            let view = BlockView::new(block.data(), lines, &wanted).ok_or(NoBatch::Lost)?;
-            bytes += view.byte_len();
-            blocks.push(view);
-        }
         self.rest = (first <= last).then_some(first..=last);
         self.limit = held.saturating_mul(BATCH_GROWTH).min(BATCH_BYTES);
-        Ok(Batch {
-            blocks,
-            bytes,
-            lines: wanted.end() - wanted.start() + 1,
-        })
+        Ok(HeldBlocks { blocks, wanted })
     }
 }
 

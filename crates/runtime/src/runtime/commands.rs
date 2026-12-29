@@ -148,7 +148,7 @@ pub(super) fn reovim_do_source_buffer_init(
     let mut buffer = curbuf.to_mut();
     let lines = (e.line1..=e.line2).map(|n| {
         let line = ml_get_line_bytes(&mut buffer, n);
-        let end = memchr::memchr(0, line).unwrap_or(line.len());
+        let end = memchr::memchr(0, &line).unwrap_or(line.len());
         CString::new(&line[..end]).expect("the NUL is cut off")
     });
     let lines = lines.collect();

@@ -3,7 +3,7 @@ use super::Stack;
 use crate::{
     autocmd::{context, dispatch},
     options,
-    storage::memline::buffer_file,
+    storage::memline::with_buffer_file,
     value::abi_types::Exarg,
     value::{abi_types::AutoCommandSave, window},
 };
@@ -137,11 +137,13 @@ pub(crate) fn load(name: &CStr, start: &CStr, now: &mut [u8]) -> Option<BufferNu
     loaded
 }
 pub(super) fn swap(b: BufferNumber) -> bool {
+    let needs_unload = |file: &mut crate::storage::memfile::MemFile| {
+        file.name()
+            .is_some_and(|name| swap_name_needs_unload(name.to_bytes()))
+    };
     b.get()
-        .as_ref()
-        .and_then(buffer_file)
-        .and_then(|file| file.name())
-        .is_some_and(|name| swap_name_needs_unload(name.to_bytes()))
+        .and_then(|buffer| with_buffer_file(buffer, needs_unload))
+        .unwrap_or(false)
 }
 /// Wipes out the buffer that shows the stack, unless a window has it.
 pub(super) fn wipe_stack(s: &Stack) {

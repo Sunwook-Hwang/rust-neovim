@@ -547,7 +547,8 @@ pub(crate) fn exit_set_quit_reason() {
 }
 
 pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {
-    reovim_storage::memline::buffer_file(&buf_ref).is_some_and(|file| file.name().is_some())
+    reovim_storage::memline::with_buffer_file(buf_ref, |file| file.name().is_some())
+        .unwrap_or(false)
 }
 
 pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {

@@ -46,7 +46,7 @@ fn line_length(buffer: LiveBuffer<'_>, line: i32, charcol: bool) -> i32 {
     if charcol {
         characters(buffer, line)
     } else {
-        crate::storage::memline::with_buf_line(buffer, line, |bytes| bytes.len() as i32)
+        crate::storage::memline::buf_line_len(buffer, line)
     }
 }
 

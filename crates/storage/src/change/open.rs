@@ -277,7 +277,7 @@ fn current_indent(buf: LiveBuffer<'_>) -> i32 {
 
 /// A copy of the cursor line.
 fn cursor_text() -> Vec<u8> {
-    memline::line_text(memline::ml_get_line_bytes(
+    memline::line_text(&memline::ml_get_line_bytes(
         &mut super::curbuf_mut(),
         cursor().line,
     ))
@@ -581,7 +581,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
     if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
         let line = cursor().line;
         next = Some(if line < reovim_base::editor_globals::orig_line_count() {
-            memline::line_text(memline::ml_get_line_bytes(
+            memline::line_text(&memline::ml_get_line_bytes(
                 &mut super::curbuf_mut(),
                 line + 1,
             ))
@@ -667,10 +667,13 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                 let prompt = curbuf.read_cstr(buf::PROMPT_TEXT);
                 let prefix = prompt.as_deref().unwrap_or(c"% ").to_bytes();
                 let mut buffer = super::curbuf_mut();
-                let line = memline::ml_line_mut(&mut buffer, cursor().line);
-                if let Some(line) = line.filter(|line| line.starts_with(prefix)) {
-                    line.copy_within(prefix.len().., 0);
-                    let without = memline::line_text(line).to_vec();
+                let without = memline::change_line_bytes(&mut buffer, cursor().line, |line| {
+                    line.starts_with(prefix).then(|| {
+                        line.copy_within(prefix.len().., 0);
+                        memline::line_text(line).to_vec()
+                    })
+                });
+                if let Some(without) = without.flatten() {
                     reovim_base::live_state::set_command_modifiers(
                         reovim_base::live_state::command_modifiers() | 2048,
                     );

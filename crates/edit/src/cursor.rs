@@ -451,10 +451,8 @@ pub(crate) fn buf_line_count(b: LiveBuffer<'_>) -> i32 {
 /// Lets `f` change line `line` of the current buffer in place, with the NUL that ends it.
 #[inline]
 pub(crate) fn with_curbuf_line_cstr_mut(line: i32, f: impl FnOnce(&mut [u8])) {
-    if let Some(mut b) = crate::value::window::host::curbuf_live_mut()
-        && let Some(line_cstr) = crate::storage::memline::ml_line_mut(&mut b, line)
-    {
-        f(line_cstr);
+    if let Some(mut b) = crate::value::window::host::curbuf_live_mut() {
+        crate::storage::memline::change_line_bytes(&mut b, line, f);
     }
 }
 

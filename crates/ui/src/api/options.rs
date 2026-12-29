@@ -162,7 +162,7 @@ fn ft_buffer(
             crate::options::NO_SCRIPT_ID,
         );
     }
-    debug_assert!(memline::buffer_file(&b.as_live()).is_some_and(|file| !file.is_open()));
+    debug_assert!(memline::with_buffer_file(b.as_live(), |file| !file.is_open()) == Some(true));
     b.write(buf_fields::SWAPFILE, 0);
     b.write(buf_fields::MODELINE, 0);
     b.as_live_mut()

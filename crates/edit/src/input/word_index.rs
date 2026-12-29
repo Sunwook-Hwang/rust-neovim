@@ -380,18 +380,21 @@ fn snapshot_ascii_lines(
 ) -> Option<Vec<u8>> {
     use crate::storage::memline;
     let mut buf = buf.live_mut()?;
-    memline::lines_mut(&mut buf).file.as_ref()?;
+    let lines = memline::lines(&buf);
+    if !lines.is_open() {
+        return None;
+    }
     memline::ml_flush_live(&mut buf, false);
     let mut packed = Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
     let mut cur_lnum = 1i32;
     while cur_lnum <= line_count {
         let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
-        let lines = memline::lines_mut(&mut buf);
-        let (low, high) = (lines.low, lines.high);
+        let (low, high) = (lines.low.get(), lines.high.get());
         if high < cur_lnum || low > cur_lnum {
             return None;
         }
-        let block = lines.data_block(id)?;
+        let page = memline::data_page(lines, id)?;
+        let block = memline::DataBlockRef::new(&page)?;
         for lnum in cur_lnum..=high.min(line_count) {
             if let [line @ .., _] = block.line_bytes((lnum - low) as usize)
                 && line.first().is_some_and(|&b| b != 0)
@@ -541,8 +544,11 @@ fn build_index(
     use crate::storage::memline;
     let arabic = reovim_base::live_state::arabic_shaping();
     let mut buf = buf.live_mut()?;
-    memline::lines_mut(&mut buf).file.as_ref()?;
-    let line_count = memline::lines_mut(&mut buf).count();
+    let lines = memline::lines(&buf);
+    if !lines.is_open() {
+        return None;
+    }
+    let line_count = lines.count();
     memline::ml_flush_live(&mut buf, false);
 
     let mut builder = IndexBuilder::new(line_count);
@@ -553,10 +559,10 @@ fn build_index(
     let mut cur_lnum = 1i32;
     while cur_lnum <= line_count {
         let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
-        let lines = memline::lines_mut(&mut buf);
-        let low = lines.low;
-        let high = lines.high.min(line_count);
-        let block = lines.data_block(id)?;
+        let low = lines.low.get();
+        let high = lines.high.get().min(line_count);
+        let page = memline::data_page(lines, id)?;
+        let block = memline::DataBlockRef::new(&page)?;
 
         for lnum in cur_lnum..=high {
             let text = block.line_bytes((lnum - low) as usize);

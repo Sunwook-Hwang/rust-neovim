@@ -123,7 +123,7 @@ pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_emp
     if ignore_empty
         && flags & 16 != 0
         && buf_ref.line_count() == 1
-        && memline::with_buf_line(buf_ref, 1, <[u8]>::is_empty)
+        && memline::buf_line_len(buf_ref, 1) == 0
     {
         return false;
     }
@@ -291,7 +291,7 @@ pub fn insert_text(text: &[u8]) {
     let line = window_cursor::cursor().line;
     visual();
     let col = window_cursor::cursor().col;
-    let len = memline::ml_get_line_bytes(&mut curbuf_mut(), line).len();
+    let len = memline::buf_line_len(curbuf_mut().as_ref(), line) as usize;
     let at = column_in(len, col);
     put_in_line(line, at..at, text, 0);
     inserted_bytes(line, col, 0, text.len() as i32);
@@ -302,22 +302,47 @@ pub fn insert_text(text: &[u8]) {
 /// cursor moves back onto the last character when `fix` is set. With 'delcombine' and `combine`
 /// only the last composing character goes away. False when the cursor is behind the line, or `count`
 /// is negative. Bound: that of [`memline::replace_in_line`].
-pub fn delete_bytes(mut count: i32, mut fix: bool, combine: bool) -> bool {
-    let Position { line, mut col, .. } = window_cursor::cursor();
+pub fn delete_bytes(count: i32, fix: bool, combine: bool) -> bool {
+    let Position { line, col, .. } = window_cursor::cursor();
     let mut buffer = curbuf_mut();
-    let old = memline::ml_get_line_with_nul(&mut buffer, line);
+    let deleted = memline::with_buf_line_cstr(buffer.as_ref(), line, |old| {
+        if col >= old.len() as i32 - 1 {
+            return Err(false);
+        }
+        if count == 0 {
+            return Err(true);
+        }
+        if count < 1 {
+            let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
+            reovim_base::upcalls::siemsg(msg.as_bytes());
+            return Err(false);
+        }
+        Ok(begin_delete(old, col, count, fix, combine))
+    });
+    let (col, count) = match deleted {
+        Ok(bytes) => bytes,
+        Err(done) => return done,
+    };
+    let range = col as usize..(col + count) as usize;
+    if memline::count_edited_line(&mut buffer) {
+        memline::replace_in_line(&mut buffer, line, range, b"");
+    } else {
+        memline::splice_line(&mut buffer, line, range, b"");
+    }
+    inserted_bytes(line, col, count, 0);
+    true
+}
+
+/// The column and the number of the bytes that [`delete_bytes`] deletes of the line `old`; moves the
+/// cursor to where it is afterwards.
+fn begin_delete(
+    old: &[u8],
+    mut col: i32,
+    mut count: i32,
+    mut fix: bool,
+    combine: bool,
+) -> (i32, i32) {
     let old_len = old.len() as i32 - 1;
-    if col >= old_len {
-        return false;
-    }
-    if count == 0 {
-        return true;
-    }
-    if count < 1 {
-        let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
-        reovim_base::upcalls::siemsg(msg.as_bytes());
-        return false;
-    }
     let char_len = |at: usize| crate::utf8::decode_with_length_slice(&old[at..]).0;
     let first = col as usize;
     if reovim_base::live_state::delcombine()
@@ -354,31 +379,25 @@ pub fn delete_bytes(mut count: i32, mut fix: bool, combine: bool) -> bool {
             pos.col -= reovim_base::mbyte::head_off(old, pos.col as usize) as i32;
         });
     }
-    let range = col as usize..(col + count) as usize;
-    if memline::count_edited_line(&mut buffer) {
-        memline::replace_in_line(&mut buffer, line, range, b"");
-    } else {
-        memline::splice_line(&mut buffer, line, range, b"");
-    }
-    inserted_bytes(line, col, count, 0);
-    true
+    (col, count)
 }
 
 /// Deletes `count` characters under and behind the cursor (`del_chars()`), as [`delete_bytes`].
 pub fn delete_characters(count: i32, fix: bool) -> bool {
     let Position { line, col, .. } = window_cursor::cursor();
-    let mut buffer = curbuf_mut();
-    let text = memline::ml_get_line_bytes(&mut buffer, line);
-    let mut rest = text.get(col as usize..).unwrap_or_default();
-    let mut bytes = 0;
-    for _ in 0..count {
-        if rest.is_empty() {
-            break;
+    let bytes = memline::with_buf_line(curbuf_mut().as_ref(), line, |text| {
+        let mut rest = text.get(col as usize..).unwrap_or_default();
+        let mut bytes = 0;
+        for _ in 0..count {
+            if rest.is_empty() {
+                break;
+            }
+            let len = cluster_len(rest);
+            bytes += len;
+            rest = &rest[len..];
         }
-        let len = cluster_len(rest);
-        bytes += len;
-        rest = &rest[len..];
-    }
+        bytes
+    });
     delete_bytes(bytes as i32, fix, true)
 }
 
@@ -387,9 +406,9 @@ pub fn delete_character(fix: bool) -> bool {
     retired::mb_adjust_cursor();
     let Position { line, col, .. } = window_cursor::cursor();
     // A NUL in the line ends the text: bytes that a conversion dropped are behind it.
-    let under_cursor = memline::ml_get_line_bytes(&mut curbuf_mut(), line)
-        .get(col as usize)
-        .copied();
+    let under_cursor = memline::with_buf_line(curbuf_mut().as_ref(), line, |text| {
+        text.get(col as usize).copied()
+    });
     under_cursor.is_some_and(|byte| byte != 0) && delete_characters(1, fix)
 }
 
@@ -398,11 +417,11 @@ pub fn delete_character(fix: bool) -> bool {
 pub fn truncate_line(fix: bool) {
     let Position { line, col, .. } = window_cursor::cursor();
     let mut buffer = curbuf_mut();
-    let text = memline::ml_get_line_bytes(&mut buffer, line);
-    let deleted = text.len() as i32 - col;
-    // What is kept ends at its first NUL.
-    let kept = memchr::memchr(0, &text[..text.len().min(col as usize)]);
-    let end = kept.unwrap_or(col as usize);
+    let (deleted, end) = memline::with_buf_line(buffer.as_ref(), line, |text| {
+        // What is kept ends at its first NUL.
+        let kept = memchr::memchr(0, &text[..text.len().min(col as usize)]);
+        (text.len() as i32 - col, kept.unwrap_or(col as usize))
+    });
     memline::splice_line(&mut buffer, line, end..usize::MAX, b"");
     inserted_bytes(line, col, deleted, 0);
     if fix {
@@ -449,7 +468,8 @@ fn virtually_replaced(at: usize, text: &[u8]) -> (usize, usize) {
     let target = column + cells_at(text, column);
     let (mut bytes, mut padding) = (0, 0);
     let mut buffer = curbuf_mut();
-    let tail = &memline::ml_line_again(&mut buffer, pos.line)[at..];
+    let line = memline::ml_line_again(&mut buffer, pos.line);
+    let tail = &line.with_nul()[at..];
     while bytes + 1 < tail.len() && column < target {
         let rest = &tail[bytes..];
         column += cells_at(rest, column);
@@ -480,14 +500,15 @@ pub fn insert_char_bytes(text: &[u8]) {
     let mode = reovim_base::live_state::mode_state();
     let Position { line, col, .. } = window_cursor::cursor();
     let mut buffer = curbuf_mut();
-    let len = memline::ml_get_line_bytes(&mut buffer, line).len();
+    let len = memline::buf_line_len(buffer.as_ref(), line) as usize;
     let at = column_in(len, col);
     let (mut replaced, mut padding) = (0, 0);
     if mode & MODE_REPLACE_FLAG != 0 {
         if mode & MODE_VREPLACE_FLAG != 0 {
             (replaced, padding) = virtually_replaced(at, text);
         }
-        let old = &memline::ml_line_again(&mut buffer, line)[at..];
+        let old_line = memline::ml_line_again(&mut buffer, line);
+        let old = &old_line.with_nul()[at..];
         if mode & MODE_VREPLACE_FLAG == 0 {
             replaced = cluster_len(old);
         }

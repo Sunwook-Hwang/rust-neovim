@@ -6,7 +6,7 @@ use super::{
 };
 use crate::storage::{buffer, change};
 use core::ffi::CStr;
-use memfile::{BlockId, BlockNr, MemFile, OpenMode, SwapNames};
+use memfile::{BlockId, BlockNr, MemFile, OpenMode};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 use std::ffi::CString;
@@ -125,7 +125,10 @@ fn get_block(file: &mut MemFile, number: i64, pages: u32) -> Option<BlockId> {
 }
 
 fn open_swap_file(name: &CStr) -> Option<MemFile> {
-    let file = MemFile::open(Some(SwapNames::new(name.to_owned())), OpenMode::Recover);
+    let file = MemFile::open(
+        Some(crate::storage::memfile::swap_names(name.to_owned())),
+        OpenMode::Recover,
+    );
     if file.is_err() {
         native::recovery_message(RecoveryMessage::CannotOpen(name));
     }
@@ -429,8 +432,8 @@ fn differs_from_original(lines: i32) -> bool {
     let mut recovered = Vec::new();
     (1..=lines).any(|n| {
         recovered.clear();
-        recovered.extend_from_slice(line_text(ml_get_line_bytes(&mut buf, n)));
-        recovered != line_text(ml_get_line_bytes(&mut buf, n + lines))
+        recovered.extend_from_slice(line_text(&ml_get_line_bytes(&mut buf, n)));
+        recovered != line_text(&ml_get_line_bytes(&mut buf, n + lines))
     })
 }
 
@@ -469,13 +472,13 @@ fn recover(check_extension: bool) -> bool {
     let Some(SwapChoice { name: swap, direct }) = choose_swap_file(check_extension) else {
         return false;
     };
-    let open_buffer = buffer_file(&current_buffer()).is_none();
+    let open_buffer = !current_buffer().is_loaded();
     if open_buffer && !lifecycle::open(&mut current_buffer_mut()) {
         native::getout(1);
     }
     let recovered = open_swap_file(&swap).is_some_and(|mut file| {
         let recovered = recover_from(&mut file, &swap, direct);
-        if let Err(error) = file.close(false) {
+        if let Err(error) = crate::storage::memfile::close(file, false) {
             error.report();
         }
         recovered
@@ -552,7 +555,7 @@ fn recover_from(file: &mut MemFile, swap: &CStr, direct: bool) -> bool {
 
 pub(crate) fn reovim_storage_recover(check_extension: bool) {
     reovim_base::editor_globals::set_recoverymode(true);
-    let had_text = buffer_file(&current_buffer()).is_some();
+    let had_text = current_buffer().is_loaded();
     let recovered = recover(check_extension);
     reovim_base::editor_globals::set_msg_ext_skip_flush(false);
     reovim_base::editor_globals::set_recoverymode(false);

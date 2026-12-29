@@ -896,10 +896,13 @@ pub fn scan_matching_lines(
         if text_blocks::interrupted(buf) {
             return ScanOutcome::Interrupted;
         }
-        let batch = match cursor.next_batch(buf) {
-            Ok(batch) => batch,
+        let held = match cursor.next_batch(buf) {
+            Ok(held) => held,
             Err(NoBatch::End) => break,
             Err(NoBatch::Lost) => return ScanOutcome::Fallback,
+        };
+        let Ok(batch) = held.batch() else {
+            return ScanOutcome::Fallback;
         };
         match scan_batch_all(&batch, &matcher, deadline) {
             ScanOutcome::Done(hits) if all.is_empty() => all = hits,
@@ -1025,10 +1028,13 @@ pub fn find_first_matching_line(
         if passed() || text_blocks::interrupted(buf) {
             return ScanOutcome::Interrupted;
         }
-        let batch = match cursor.next_batch(buf) {
-            Ok(batch) => batch,
+        let held = match cursor.next_batch(buf) {
+            Ok(held) => held,
             Err(NoBatch::End) => break,
             Err(NoBatch::Lost) => return ScanOutcome::Fallback,
+        };
+        let Ok(batch) = held.batch() else {
+            return ScanOutcome::Fallback;
         };
         match find_first_in_batch(&batch, forward, &matcher, deadline) {
             ScanOutcome::Done(None) => {}
