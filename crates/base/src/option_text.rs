@@ -89,6 +89,13 @@ mod word {
         zero_where_equal.wrapping_sub(ONES) & !zero_where_equal & (ONES << 6) != 0
     }
 
+    /// Character `index` of a word that is not long.
+    #[inline(always)]
+    pub fn byte_at(word: u64, index: usize) -> Option<u8> {
+        let len = (word.max(EMPTY) >> 56) as usize - 1;
+        (index < len).then(|| (word >> (7 * index)) as u8 & 127)
+    }
+
     /// Whether the word, which is not long, is the text `text`.
     #[inline(always)]
     pub fn is(word: u64, text: &[u8]) -> bool {
@@ -706,7 +713,12 @@ impl StringOption {
     /// Byte `index` of the value, `None` behind its end.
     #[inline]
     pub fn byte_at(&self, index: usize) -> Option<u8> {
-        self.read().to_bytes().get(index).copied()
+        let word = self.word();
+        if word::is_long(word) {
+            self.read().to_bytes().get(index).copied()
+        } else {
+            word::byte_at(word, index)
+        }
     }
 
     /// Store a copy of `text` without running the `did_set` callback.
@@ -816,6 +828,30 @@ impl Drop for OverriddenOption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_character_is_found_by_its_place() {
+        for text in [
+            "",
+            "a",
+            "marker",
+            "aABceFs_",
+            "aABceFs_I",
+            "é",
+            "/a/longer/text/of/an/option",
+        ] {
+            let option = StringOption::new();
+            assert_eq!(option.byte_at(0), None);
+            option.set(text.as_bytes());
+            for at in 0..40 {
+                assert_eq!(
+                    option.byte_at(at),
+                    text.as_bytes().get(at).copied(),
+                    "{text} {at}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_first_character_outside_the_allowed_ones() {

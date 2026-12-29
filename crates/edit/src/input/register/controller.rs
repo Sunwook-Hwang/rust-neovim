@@ -218,10 +218,7 @@ fn append_yanked(target: &mut YankRegister, mut lines: Vec<RegisterLine>, motion
     }
     if target.motion == 0
         && !lines.is_empty()
-        && !contains(
-            reovim_base::option_values::CPOPTIONS.read().to_bytes(),
-            b'>',
-        )
+        && !reovim_base::option_values::CPOPTIONS.has_flag(b'>')
         && let Some(last) = target.lines_mut().last_mut()
     {
         last.push(lines.remove(0).as_bytes());

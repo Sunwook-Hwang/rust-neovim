@@ -148,11 +148,7 @@ fn smsg_bytes_safe(attr: i32, bytes: &[u8]) {
 
 #[inline]
 fn is_dos_fileformat(b: LiveBuffer<'_>) -> bool {
-    b.read(buf::BINARY) == 0
-        && !matches!(
-            b.read_cstr_bytes(buf::FORMAT).first().copied(),
-            Some(b'u' | b'm')
-        )
+    b.read(buf::BINARY) == 0 && !matches!(b.first_byte(buf::FORMAT), b'u' | b'm')
 }
 
 #[inline]

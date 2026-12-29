@@ -124,7 +124,7 @@ fn finish() {
     crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
     if current_diff(|diff| diff.blocks.is_empty()) {
         for window in reovim_base::live_state::windows() {
-            let is_diff_fold = window.read_cstr_bytes(win::FOLDMETHOD).first() == Some(&b'd');
+            let is_diff_fold = window.first_byte(win::FOLDMETHOD) == b'd';
             if window.read(win::DIFF) != 0 && is_diff_fold && window.read(win::FOLDENABLE) != 0 {
                 fold::update_all(&mut window.to_mut());
             }

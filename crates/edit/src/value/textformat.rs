@@ -105,8 +105,11 @@ pub(crate) fn has_format_option(x: i32) -> bool {
     if reovim_base::option_values::PASTE.get() {
         return false;
     }
-    let fo = curbuf_live().read_cstr_bytes(buf::FORMATOPTIONS);
-    format_option_in_bytes(&fo, x)
+    let buffer = curbuf_live();
+    match u8::try_from(x) {
+        Ok(flag) if flag < 128 => buffer.cell(buf::FORMATOPTIONS).has_flag(flag),
+        _ => format_option_in_bytes(&buffer.read_cstr_bytes(buf::FORMATOPTIONS), x),
+    }
 }
 export!(safe reovim_has_format_option,has_format_option,(x:i32) -> bool);
 fn has(x: u8) -> bool {

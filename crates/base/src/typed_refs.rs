@@ -1107,14 +1107,15 @@ pub enum BufferTypeKind {
 
 impl BufferTypeKind {
     /// Whether the value `buftype` of 'buftype' names this type; help is not a value of it.
-    fn matches(self, buftype: &[u8]) -> bool {
+    fn matches(self, buftype: &StringOption) -> bool {
+        let first = buftype.first_byte();
         match self {
             Self::Help => false,
-            Self::Normal => buftype.is_empty(),
-            Self::Quickfix => buftype.starts_with(b"q"),
-            Self::Terminal => buftype.starts_with(b"t"),
-            Self::Prompt => buftype.starts_with(b"p"),
-            Self::Nofile => buftype.starts_with(b"nof"),
+            Self::Normal => first == 0,
+            Self::Quickfix => first == b'q',
+            Self::Terminal => first == b't',
+            Self::Prompt => first == b'p',
+            Self::Nofile => first == b'n' && buftype.byte_at(2) == Some(b'f'),
         }
     }
 }
@@ -1219,7 +1220,7 @@ impl<'a> LiveBuffer<'a> {
     pub fn has_type(self, kind: BufferTypeKind) -> bool {
         match kind {
             BufferTypeKind::Help => self.is_help(),
-            _ => kind.matches(&self.read_cstr_bytes(buf::BUFTYPE)),
+            _ => kind.matches(self.cell(buf::BUFTYPE)),
         }
     }
 
@@ -2632,9 +2633,11 @@ mod tests {
             (b"n", None),
         ];
         for (value, name) in values {
+            let buftype = StringOption::new();
+            buftype.set(value);
             for kind in [Help, Normal, Quickfix, Terminal, Prompt, Nofile] {
                 assert_eq!(
-                    kind.matches(value),
+                    kind.matches(&buftype),
                     name == Some(kind),
                     "{value:?} {kind:?}"
                 );
