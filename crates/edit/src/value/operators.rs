@@ -1044,7 +1044,7 @@ fn shift_block(oap: &OperatorArguments, amount: i32) {
     });
     let change_col = if left { span.textcol } else { shifted.startcol };
     ml_replace_line(line, shifted.line);
-    crate::storage::change::views::changed_bytes(line, change_col);
+    crate::storage::change::views::changed_bytes(CurrentView::get(), line, change_col);
     ops_hf::splice_cols(line - 1, shifted.startcol, shifted.oldlen, shifted.newlen);
     reovim_base::live_state::replace_mode_state(oldstate);
     set_cursor_col(col);
@@ -1475,14 +1475,14 @@ pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
 
 /// When the cursor is on the NUL past the end of the line and it should not be
 /// there move it left.
-pub(crate) fn adjust_cursor_eol() {
+pub(crate) fn adjust_cursor_eol(view: CurrentView<'_>) {
     // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
-    let ve = retired::encode_ve_state(reovim_base::window_cursor::current().virtual_edit_flags());
-    let cur = cursor();
+    let ve = retired::encode_ve_state(view.window.virtual_edit_flags());
+    let cur = view.window.cursor();
     let state: i32 = reovim_base::live_state::mode_state();
 
     let adj_cursor = cur.col > 0
-        && crate::cursor::reovim_gchar_cursor() == 0
+        && crate::cursor::gchar_cursor_in(view) == 0
         && (ve & 1) == 0
         && (ve & 2) == 0
         && !(reovim_base::editor_globals::restart_edit() != 0 || (state & MODE_INSERT) != 0);
@@ -1491,12 +1491,12 @@ pub(crate) fn adjust_cursor_eol() {
     }
 
     // Put the cursor on the last character in the line.
-    let _ = crate::cursor::reovim_dec_cursor();
+    let _ = crate::cursor::dec_cursor_in(view);
 
     if (ve & 4) != 0 {
         // In virtual edit mode keep the cursor past the end of the line.
-        let w = crate::cursor::curwin();
-        update_cursor(|cur| {
+        let w = view.window;
+        crate::cursor::with_cursor_mut(view.window, |cur| {
             let mut scol = 0i32;
             let mut ecol = 0i32;
             crate::cursor::plines::vcol(w, cur, Some(&mut scol), None, Some(&mut ecol));

@@ -321,7 +321,11 @@ pub fn reovim_replace_do_bs(limit: i32) {
             }
             update_cursor(|pos| pos.col -= inserted_length);
         }
-        crate::storage::change::views::changed_bytes(cursor().line, cursor().col);
+        crate::storage::change::views::changed_bytes(
+            reovim_base::live_state::CurrentView::get(),
+            cursor().line,
+            cursor().col,
+        );
     } else if character == 0 {
         reovim_del_char_after_col(limit);
     }

@@ -145,7 +145,7 @@ pub fn lines_changed(
     {
         diff_redraw(line, end);
     }
-    common::change_common(buffer, line, col, end, extra);
+    common::change_common(buffer, curwin, line, col, end, extra);
     if event {
         let lines = i64::from(end + extra - line);
         retired::update_changes(buffer.as_ptr(), line, lines, i64::from(end - line));
@@ -166,25 +166,23 @@ pub extern "C-unwind" fn reovim_change_lines(
     }
 }
 
-/// Marks line `line` of the current buffer as changed from column `col` on: windows, diffs, the
+/// Marks line `line` of the current buffer, that of `view`, as changed from column `col` on: windows, diffs, the
 /// change list and listeners.
-pub fn changed_bytes(line: i32, col: i32) {
-    let buffer = super::curbuf();
-    redraw_range(buffer, line, line + 1, 0);
-    common::change_common(buffer, line, col, line + 1, 0);
-    let window = reovim_base::live_state::current_window_ptr();
+pub fn changed_bytes(view: CurrentView<'_>, line: i32, col: i32) {
+    redraw_range(view.buffer, line, line + 1, 0);
+    common::change_common(view.buffer, view.window, line, col, line + 1, 0);
+    // Code that ran for the first change of the buffer can have gone to another one.
+    let view = view.again();
+    let window = view.window.as_ptr();
+    if retired::spell_check_window(window)
+        && line < view.buffer.line_count()
+        && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
     {
-        // Code that ran for the first change of the buffer can have gone to another one.
-        let buffer = super::curbuf();
-        if retired::spell_check_window(window)
-            && line < buffer.line_count()
-            && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
-        {
-            retired::window_redraw_line(window, line + 1);
-        }
-        retired::update_changes(buffer.as_ptr(), line, 1, 1);
+        retired::window_redraw_line(window, line + 1);
     }
-    if super::curwin().read(win::DIFF) != 0 {
+    retired::update_changes(view.buffer.as_ptr(), line, 1, 1);
+    // A listener can go to another window too.
+    if view.window.or_current().read(win::DIFF) != 0 {
         diff_redraw(line, line + 1);
     }
 }

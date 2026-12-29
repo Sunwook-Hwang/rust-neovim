@@ -1,5 +1,5 @@
 //! Character, line and block puts own their mutation sequence in Rust.
-use crate::cursor::{plines::LineCells, with_buf_line_cstr};
+use crate::cursor::{plines::LineCells, with_buf_line_cstr, with_cursor_mut};
 use crate::storage::memline::TerminatedLines as _;
 use crate::{
     input::{buffer, edit, edit::lifecycle::cursor_character as character},
@@ -12,6 +12,7 @@ use crate::{
 };
 use core::{ops::Range, ptr};
 use reovim_base::{
+    live_state::CurrentView,
     registers,
     window_cursor::{cursor, set_cursor, set_cursor_line, update_cursor},
     yank_register::{RegisterLine, YankRegister},
@@ -149,34 +150,35 @@ fn cluster_len(bytes: &[u8]) -> usize {
 /// Puts `with` in the place of the bytes `range` of line `n` of the current buffer. The line cache
 /// takes the change: only `with` is copied into a line that was edited before. A line ends at its
 /// first NUL, which a register from a ShaDa file can hold.
-fn splice(n: i32, mut range: Range<usize>, with: &[u8]) {
+fn splice(buffer: LiveBuffer<'_>, n: i32, mut range: Range<usize>, with: &[u8]) {
     let text = memline::line_text(with);
     if text.len() < with.len() {
         range.end = usize::MAX;
     }
-    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
-        memline::splice_line(&mut buffer, n, range, text);
-    }
+    memline::splice_line(&mut buffer.to_mut(), n, range, text);
 }
 
 #[inline]
-fn save(a: i32, b: i32) -> bool {
-    undo::reovim_undo_save_current(a, b) != 0
+fn save(buffer: LiveBuffer<'_>, a: i32, b: i32) -> bool {
+    undo::undo_save(&mut buffer.to_mut(), a, b) != 0
 }
 
 #[inline]
-fn save_cursor() -> bool {
-    let line = cursor().line;
-    save(if line > 0 { line - 1 } else { 0 }, line + 1)
+fn save_cursor(view: CurrentView<'_>) -> bool {
+    let line = view.window.cursor().line;
+    save(view.buffer, if line > 0 { line - 1 } else { 0 }, line + 1)
 }
 
 #[inline]
-fn splice_columns(line: i32, col: i32, old: i32, new: i32) {
-    if let Some(mut buf) = reovim_base::live_state::current_buffer_mut() {
-        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
-            &mut buf, line, col, old, new, 1,
-        );
-    }
+fn splice_columns(buffer: LiveBuffer<'_>, line: i32, col: i32, old: i32, new: i32) {
+    crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
+        &mut buffer.to_mut(),
+        line,
+        col,
+        old,
+        new,
+        1,
+    );
 }
 
 #[inline]
@@ -428,13 +430,11 @@ fn build_block_put_text(spec: BlockPutSpec<'_>) -> Vec<u8> {
 
 /// How far the last byte of `text`, which ends at byte `end` of line `n`, is from the start of its
 /// character. That is mostly an ASCII character, for which the line is not read.
-fn last_head_offset(n: i32, text: &[u8], end: usize) -> i32 {
+fn last_head_offset(buffer: LiveBuffer<'_>, n: i32, text: &[u8], end: usize) -> i32 {
     if text.last().is_none_or(u8::is_ascii) {
         return 0;
     }
-    crate::cursor::with_buf_line(curbuf_ref(), n, |line| {
-        utf_head_off_slice(line, end - 1) as i32
-    })
+    crate::cursor::with_buf_line(buffer, n, |line| utf_head_off_slice(line, end - 1) as i32)
 }
 
 /// Pure Safe Rust builder for the appended tail line of a multi-line charwise put; like the
@@ -583,7 +583,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
     }
     if command == 97 {
         let line = cursor().line;
-        save(line, line + 1);
+        save(curbuf_live(), line, line + 1);
     }
 }
 
@@ -707,8 +707,19 @@ fn put_blockwise(
         });
         total = inserted.len();
         let at = text_col as usize;
-        splice(cur_line, at..at + deleted as usize, &inserted);
-        splice_columns(cur_line - 1, text_col, deleted, total as i32 + appended);
+        splice(
+            curbuf_live(),
+            cur_line,
+            at..at + deleted as usize,
+            &inserted,
+        );
+        splice_columns(
+            curbuf_live(),
+            cur_line - 1,
+            text_col,
+            deleted,
+            total as i32 + appended,
+        );
         update_cursor(|c| {
             c.line += 1;
             if index == 0 {
@@ -744,13 +755,14 @@ fn put_blockwise(
 
 /// Single-line charwise (`motion == 0 && entries.len() == 1`) put in Safe Rust.
 fn put_charwise_single(
+    mut view: CurrentView<'_>,
     entries: PutLines<'_>,
     mut number: i32,
     mut col: i32,
     count: i32,
     flags: i32,
 ) {
-    let win = curwin_ref();
+    let mut win = view.window;
     let yank_length = entries.bytes(0).len() as i32;
     let starting = number;
     let mut last = 0;
@@ -759,7 +771,7 @@ fn put_charwise_single(
     let mut head_offset = 0;
 
     if reovim_base::editor_globals::visual_active() {
-        let b = curbuf_live();
+        let b = view.buffer;
         last = b
             .read(buf::VISUAL_END)
             .line
@@ -784,7 +796,7 @@ fn put_charwise_single(
             _ => Cow::Owned(entries.bytes(0).repeat(count.max(0) as usize)),
         };
         loop {
-            let old_length = line_len(number);
+            let old_length = crate::cursor::buf_line_len(view.buffer, number);
             if number > starting {
                 let mut pos = Position {
                     line: number,
@@ -805,14 +817,17 @@ fn put_charwise_single(
                 break;
             }
             let at = col.max(0) as usize;
-            splice(number, at..at, &text);
-            head_offset = last_head_offset(number, &text, at + total);
-            if number == cursor().line {
+            splice(view.buffer, number, at..at, &text);
+            head_offset = last_head_offset(view.buffer, number, &text, at + total);
+            if number == view.window.cursor().line {
                 crate::cursor::win_flags_and_not(win, VIEWPORT_CLEAR_MASK);
-                update_cursor(|c| c.col += total as i32 - 1);
+                with_cursor_mut(view.window, |c| c.col += total as i32 - 1);
             }
-            changed_bytes(number, col);
-            splice_columns(number - 1, col, 0, total as i32);
+            changed_bytes(view, number, col);
+            // The change can have told a script.
+            view = view.again();
+            win = view.window;
+            splice_columns(view.buffer, number - 1, col, 0, total as i32);
             if reovim_base::editor_globals::visual_active() {
                 number += 1;
             }
@@ -822,13 +837,13 @@ fn put_charwise_single(
         }
     }
 
-    let mut end_pos = cursor();
+    let mut end_pos = view.window.cursor();
     end_pos.col -= head_offset;
-    set_op_end(end_pos);
+    view.buffer.to_mut().write(buf::OP_END, end_pos);
     if total != 0 && (reovim_base::editor_globals::restart_edit() != 0 || flags & 2 != 0) {
-        update_cursor(|c| c.col += 1);
+        with_cursor_mut(view.window, |c| c.col += 1);
     } else {
-        update_cursor(|c| c.col -= head_offset);
+        with_cursor_mut(view.window, |c| c.col -= head_offset);
     }
 }
 
@@ -879,7 +894,7 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
             });
             memline::append_current_terminated(number, tail_line.to_bytes_with_nul());
             new_line += 1;
-            splice(number, split_col..usize::MAX, first_yank);
+            splice(curbuf_live(), number, split_col..usize::MAX, first_yank);
             set_cursor_line(number);
             index = 1;
         }
@@ -1087,7 +1102,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
     };
 
     let cur_line = cursor().line;
-    if !is_terminal() && !save(cur_line, cur_line + 1) {
+    if !is_terminal() && !save(curbuf_live(), cur_line, cur_line + 1) {
         return;
     }
 
@@ -1118,7 +1133,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
         }
         if motion == 1 {
             if flags & 16 != 0 {
-                if !save_cursor() {
+                if !save_cursor(CurrentView::get()) {
                     break 'body;
                 }
                 let pos = cursor();
@@ -1137,7 +1152,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                     });
                 split = split_idx as i32;
                 memline::append_current_terminated(pos.line, tail_buf.to_bytes_with_nul());
-                splice(pos.line, split_idx..usize::MAX, b"");
+                splice(curbuf_live(), pos.line, split_idx..usize::MAX, b"");
                 added += 1;
                 direction = 1;
                 update_changes(pos.line, 1, 1);
@@ -1165,7 +1180,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
         if motion == 2 {
             let cur = cursor();
             let bottom = (cur.line + entries.len() as i32 + 1).min(line_count() + 1);
-            if !save(cur.line - 1, bottom) {
+            if !save(curbuf_live(), cur.line - 1, bottom) {
                 break 'body;
             }
         } else if motion == 1 {
@@ -1177,9 +1192,9 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                 number += 1;
             }
             let saved = if is_buffer_empty() {
-                save(0, 2)
+                save(curbuf_live(), 0, 2)
             } else {
-                save(number - 1, number)
+                save(curbuf_live(), number - 1, number)
             };
             if !saved {
                 break 'body;
@@ -1187,7 +1202,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             let target_line = if direction == 1 { number - 1 } else { number };
             set_cursor_line(target_line);
             set_op_start(cursor());
-        } else if !save_cursor() {
+        } else if !save_cursor(CurrentView::get()) {
             break 'body;
         }
 
@@ -1245,7 +1260,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             }
             let new_cursor = cursor();
             if motion == 0 && entries.len() == 1 {
-                put_charwise_single(entries, number, col, count, flags);
+                put_charwise_single(CurrentView::get(), entries, number, col, count, flags);
             } else {
                 added = put_multiline_or_linewise(
                     entries,
@@ -1286,7 +1301,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
     if !is_terminal() {
         reovim_base::editor_globals::set_visual_active(false);
     }
-    adjust_eol();
+    adjust_eol(CurrentView::get());
 }
 
 #[cfg(test)]

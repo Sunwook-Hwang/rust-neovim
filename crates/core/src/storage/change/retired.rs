@@ -72,7 +72,7 @@ safe_entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::re
 safe_entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
 safe_entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
 safe_entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),if let Some(buf)=LiveBuffer::find(buf) { views::invalidate_buffer(buf,lnum,col,lnume,xtra); });
-safe_entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::changed_bytes(lnum,col));
+safe_entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::changed_bytes(reovim_base::live_state::CurrentView::get(), lnum,col));
 safe_entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::inserted_bytes(lnum,start_col,old_col,new_col));
 safe_entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
 safe_entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(curbuf_ptr(),lnum,count));

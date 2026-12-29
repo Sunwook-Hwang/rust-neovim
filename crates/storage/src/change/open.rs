@@ -702,7 +702,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                 );
             }
             memline::replace_current_line(cursor().line, &text);
-            views::changed_bytes(cursor().line, 0);
+            views::changed_bytes(CurrentView::get(), cursor().line, 0);
             set_cursor_line(cursor().line - 1);
             appended = false;
         }
@@ -800,7 +800,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                         );
                     }
                 } else {
-                    views::changed_bytes(cursor().line, cursor().col);
+                    views::changed_bytes(CurrentView::get(), cursor().line, cursor().col);
                 }
             }
             set_cursor_line(old.line + 1);

@@ -276,7 +276,8 @@ fn undo_save_common(
     save::save_common(buf, top, bottom, new_bottom, force_header)
 }
 
-fn undo_save(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32) -> i32 {
+/// Saves the lines between `top` and `bottom` of `buf`. 1 when they may be changed.
+pub fn undo_save(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32) -> i32 {
     if !validate_save_bounds(top, bottom, buf.as_ref().line_count()) {
         return 0;
     }
@@ -487,7 +488,7 @@ pub fn reovim_undo_line() {
         saved.count_bytes() as i32,
         1,
     );
-    retired::change_bytes(line, 0);
+    retired::change_bytes(reovim_base::live_state::CurrentView::get(), line, 0);
     buf.set_text(buf::U_LINE_PTR, Some(old));
     let col = buf.as_ref().read(buf::U_LINE_COLNR);
     if let Some(mut win) = current_window_mut() {

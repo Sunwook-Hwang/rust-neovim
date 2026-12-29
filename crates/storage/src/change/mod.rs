@@ -22,7 +22,7 @@ pub(super) const MODE_REPLACE_FLAG: i32 = 256;
 pub(super) const MODE_VREPLACE_FLAG: i32 = 512;
 pub(super) const MODE_INSERT: i32 = 16;
 
-use reovim_base::live_state::current_buffer_ptr as current;
+use reovim_base::live_state::{CurrentView, current_buffer_ptr as current};
 
 /// The current window; every caller runs after startup created one.
 pub(crate) fn curwin<'a>() -> LiveWindow<'a> {
@@ -180,10 +180,11 @@ pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: boo
 /// Tells marks, extmarks, windows and listeners that `new` bytes took the place of `old` bytes at
 /// column `col` of line `line` of the current buffer.
 pub fn inserted_bytes(line: i32, col: i32, old: i32, new: i32) {
+    let view = CurrentView::get();
     if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
-        retired::extmark_splice_cols(&mut curbuf_mut(), line - 1, col, old, new, 1);
+        retired::extmark_splice_cols(&mut view.buffer.to_mut(), line - 1, col, old, new, 1);
     }
-    views::changed_bytes(line, col);
+    views::changed_bytes(view.again(), line, col);
 }
 
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.

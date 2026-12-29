@@ -369,7 +369,7 @@ pub fn reovim_end_visual_mode() {
 
     may_clear_cmdline();
 
-    retired::adjust_cursor_eol();
+    retired::adjust_cursor_eol(reovim_base::live_state::CurrentView::get());
     crate::input::state::reovim_may_trigger_modechanged();
 }
 use reovim_end_visual_mode as end_visual_mode;

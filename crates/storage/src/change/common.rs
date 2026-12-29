@@ -24,11 +24,20 @@ fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i
 
 /// Records a change of `line..end` (shifting later lines by `extra`) in `buf_ref`'s changelist
 /// and invalidates every window that shows it.
-pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i32, extra: i32) {
+///
+/// `current` is the current window before the change.
+pub fn change_common(
+    buf_ref: LiveBuffer<'_>,
+    current: LiveWindow<'_>,
+    mut line: i32,
+    column: i32,
+    end: i32,
+    extra: i32,
+) {
     let buffer = buf_ref.as_ptr();
     notify::reovim_change_modified(buffer);
-    // Nothing from here on can switch windows.
-    let current = super::curwin();
+    // The warning about a readonly file and the swap file run other code; nothing below does.
+    let current = current.or_current();
     let is_current = current.read(win::BUFFER) == buffer;
     let mut in_diff_mode = false;
     buf_ref.for_each_window(|win| in_diff_mode |= win.read(win::DIFF) != 0);

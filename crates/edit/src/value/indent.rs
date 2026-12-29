@@ -1041,7 +1041,11 @@ fn set_indent(size: i32, flags: i32) -> bool {
             );
         }
         if flags & SIN_CHANGED != 0 {
-            crate::input::register::put::changed_bytes(lnum, 0);
+            crate::input::register::put::changed_bytes(
+                reovim_base::live_state::CurrentView::get(),
+                lnum,
+                0,
+            );
         }
         reovim_base::editor_globals::SAVED_CURSOR.update(|saved| {
             if saved.line == lnum {

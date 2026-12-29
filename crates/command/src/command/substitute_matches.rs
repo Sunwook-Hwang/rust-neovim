@@ -21,7 +21,7 @@ use reovim_base::{
     editor_globals, grapheme, live_state::arabic_shaping, text::stored_text, utf8proc,
 };
 use reovim_features::ex_eval::reovim_aborting;
-use reovim_state::typed_refs::win;
+use reovim_state::typed_refs::{LiveBuffer, win};
 use std::ffi::{CStr, CString};
 
 /// The replacements found for 'inccommand'.
@@ -135,9 +135,9 @@ impl LineEdit {
         };
     }
 
-    fn load(&mut self) {
+    fn load(&mut self, buffer: LiveBuffer<'_>) {
         let text = &mut self.text;
-        with_buf_line(live_buffer(), self.source, |line| {
+        with_buf_line(buffer, self.source, |line| {
             text.clear();
             text.extend_from_slice(stored_text(line));
         });
@@ -238,13 +238,18 @@ impl Matches<'_> {
                 edit.loaded = false;
             }
             found.start.row = edit.source;
-            if edit.line > lines() {
+            let view = self.pattern.view();
+            if edit.line > view.buffer.line_count() {
                 return;
             }
             if !edit.loaded {
-                edit.load();
+                edit.load(view.buffer);
             }
-            move_cursor(|cursor| cursor.line = edit.line);
+            let mut window = view.window.to_mut();
+            window.set_cursor(reovim_base::Position {
+                line: edit.line,
+                ..view.window.cursor()
+            });
             edit.again = false;
             self.replace_match(edit, &mut found);
 
@@ -437,7 +442,7 @@ impl Matches<'_> {
     fn advance(&mut self, edit: &mut LineEdit) {
         if edit.touched > 1 {
             edit.source += edit.touched - 1;
-            edit.load();
+            edit.load(self.pattern.view().buffer);
             if edit.source <= self.last {
                 edit.again = true;
             } else {

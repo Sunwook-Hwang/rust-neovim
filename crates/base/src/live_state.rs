@@ -152,6 +152,17 @@ impl LiveWindow<'_> {
     pub fn is_current(self) -> bool {
         self.as_ptr() == current_window_ptr()
     }
+
+    /// The current window after code that can have gone to another one: this one while it is it.
+    #[inline]
+    #[track_caller]
+    pub fn or_current(self) -> Self {
+        if self.is_current() {
+            self
+        } else {
+            CurrentView::changed().window
+        }
+    }
 }
 
 impl LiveBuffer<'_> {

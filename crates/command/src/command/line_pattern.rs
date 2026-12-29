@@ -1,11 +1,12 @@
 //! The compiled pattern of a command that works on whole lines: `:global` and `:substitute`.
-use super::ranges::{live_buffer, live_buffer_mut, live_window};
+use super::ranges::live_buffer_mut;
 use crate::{
     regex::{Matched, MultiMatch, Place, Pos, Replacement, SubOptions, append_replacement},
     search::patterns::{SharedText, compile_line_pattern},
     storage::parallel_search::{ScanOutcome, parse_simple_pattern, scan_matching_lines},
 };
 use core::ffi::CStr;
+use reovim_base::live_state::CurrentView;
 
 /// The remembered pattern an empty pattern stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +92,7 @@ pub(crate) struct LinePattern {
     state: MultiMatch,
     text: SharedText,
     multiline: bool,
+    view: CurrentView<'static>,
 }
 
 impl LinePattern {
@@ -110,6 +112,7 @@ impl LinePattern {
             state,
             text,
             multiline,
+            view: CurrentView::get(),
         })
     }
 
@@ -131,6 +134,12 @@ impl LinePattern {
         self.multiline
     }
 
+    /// The current window and buffer, which are searched.
+    pub(crate) fn view(&mut self) -> CurrentView<'static> {
+        self.view = self.view.again();
+        self.view
+    }
+
     /// Where the last match starts and ends, in lines from the one it was searched in.
     pub(crate) fn span(&self) -> (Pos, Pos) {
         (self.state.start[0], self.state.end[0])
@@ -149,9 +158,10 @@ impl LinePattern {
         if self.state.prog.is_none() {
             return 0;
         }
+        let view = self.view();
         let place = Place {
-            win: Some(live_window()),
-            buf: live_buffer(),
+            win: Some(view.window),
+            buf: view.buffer,
             line,
             col: column,
         };
