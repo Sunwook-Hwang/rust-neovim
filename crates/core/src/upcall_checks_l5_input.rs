@@ -202,12 +202,16 @@ c!(reovim_upcall_l5i_os_input_start, ());
 mod b6 {
     use super::{B, N, P};
     use crate::upcalls_l5_input as decls;
+    use reovim_base::expand::{Expand, TakeName};
     use reovim_edit::upcall_exports as defs;
     c!(reovim_upcall_l5i_nm_op_pending, () -> B);
     c!(reovim_upcall_l5i_st_virtual_active, (reovim_base::typed_refs::LiveWindow<'_>) -> B);
     c!(reovim_upcall_l5i_st_get_mode, (&mut [u8; 4]));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
-    c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);
+    c!(
+        reovim_upcall_l5i_h_get_history_arg,
+        rust(&Expand, N, &mut TakeName<'_>) -> bool
+    );
     c!(reovim_upcall_l5i_h_add, rust (N, &core::ffi::CStr, usize, B, u8) -> ());
     c!(reovim_upcall_l5i_h_step, rust (N, N, N, P, B) -> N);
     c!(reovim_upcall_l5i_h_line, rust (N, N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)>);

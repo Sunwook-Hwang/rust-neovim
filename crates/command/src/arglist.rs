@@ -221,11 +221,14 @@ pub mod retired {
             reovim_base::editor_globals::set_arg_had_last(false);
         }
     }
-    pub fn get_arglist_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-        let name = |argument: &Argument| argument.shown_name().as_ptr().cast_mut().cast();
+    pub fn get_arglist_name(
+        _xp: &reovim_base::expand::Expand,
+        idx: i32,
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
         current_args()
-            .and_then(|args| args.at(idx, name))
-            .unwrap_or(ptr::null_mut())
+            .and_then(|args| args.at(idx, |argument| take(&argument.shown_name())))
+            .is_some()
     }
     pub fn get_arglist_exp(text: &CStr, wildignore: bool) -> Option<FoundNames> {
         edit::reovim_arglist_expand(text, wildignore)

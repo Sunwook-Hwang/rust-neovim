@@ -97,7 +97,11 @@ unsafe extern "Rust" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
-    pub safe fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
+    pub safe fn reovim_upcall_l4d_hg_get_name(
+        xp: &reovim_base::expand::Expand,
+        idx: N,
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     /// How well `text` matches `pattern`; `None` when it does not.
     pub safe fn reovim_upcall_l4d_fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<N>;
     /// Whether each word of `pattern` matches `text`; the places go to `positions`.
@@ -116,8 +120,12 @@ mod link_test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4d_hg_get_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l4d_hg_get_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4d_fuzzy_score(_: &[u8], _: &[u8]) -> Option<N> {

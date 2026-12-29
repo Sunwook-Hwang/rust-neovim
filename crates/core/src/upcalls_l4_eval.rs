@@ -500,27 +500,33 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_cmd_get_arglist_name(
         a: &reovim_base::expand::Expand,
         b: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l4e_cmd_get_command_name(
         a: &reovim_base::expand::Expand,
         b: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l4e_x_get_user_func_name(
         ctx: &reovim_base::expand::Expand,
         idx: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l4e_x_get_user_var_name(
         expand: &reovim_base::expand::Expand,
         idx: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l4e_x_get_expr_name(
         xp: &reovim_base::expand::Expand,
         idx: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l4e_x_get_function_name(
         xp: &reovim_base::expand::Expand,
         idx: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -587,39 +593,54 @@ mod link_test_stubs {
     pub fn reovim_upcall_l4e_cmd_get_arglist_name(
         _: &reovim_base::expand::Expand,
         _: N,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_cmd_get_command_name(
         _: &reovim_base::expand::Expand,
         _: N,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_x_get_user_func_name(
         _: &reovim_base::expand::Expand,
         _: N,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_x_get_user_var_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l4e_x_get_user_var_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_x_get_expr_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l4e_x_get_expr_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_x_get_function_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l4e_x_get_function_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[allow(unused_imports)]

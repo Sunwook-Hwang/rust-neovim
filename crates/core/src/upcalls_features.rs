@@ -160,7 +160,7 @@ unsafe extern "Rust" {
         pattern: &core::ffi::CStr,
         xp: &reovim_base::expand::Expand,
         matches: &mut reovim_base::found_names::NameMatches<'_>,
-        getter: &dyn Fn(&reovim_base::expand::Expand, i32) -> *mut u8,
+        getter: &reovim_base::expand::NameSource<'_>,
         escaped: bool,
     ) -> reovim_base::found_names::FoundNames;
 }
@@ -376,7 +376,7 @@ mod test_stubs {
         _: &core::ffi::CStr,
         _: &reovim_base::expand::Expand,
         _: &mut reovim_base::found_names::NameMatches<'_>,
-        _: &dyn Fn(&reovim_base::expand::Expand, i32) -> *mut u8,
+        _: &reovim_base::expand::NameSource<'_>,
         _: bool,
     ) -> reovim_base::found_names::FoundNames {
         Default::default()

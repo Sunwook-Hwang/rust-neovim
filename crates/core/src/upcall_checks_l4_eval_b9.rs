@@ -72,16 +72,16 @@ r!(
     reovim_upcall_l4e_x_append_lines,
     (&mut crate::value::List, &[u8])
 );
-r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
-r!(reovim_upcall_l4e_x_get_user_var_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l4e_x_get_user_var_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
 r!(
     reovim_upcall_l4e_x_ex_breakadd,
     (&mut reovim_state::value::ex_command::ExCommand<'_>)
 );
 r!(reovim_upcall_l4e_x_dbg_check_skipped, (&mut reovim_state::value::ex_command::ExCommand<'_>) -> B);
-r!(reovim_upcall_l4e_x_get_expr_name, (&reovim_base::expand::Expand, N) -> *mut u8);
-r!(reovim_upcall_l4e_x_get_function_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l4e_x_get_expr_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
+r!(reovim_upcall_l4e_x_get_function_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
 
 // Moved from `upcall_exports_l4.rs` (state) with `value::expression`.
 c!(reovim_upcall_l4e_t_vim_isprintc, (N) -> B);

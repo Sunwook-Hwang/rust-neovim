@@ -3276,16 +3276,16 @@ pub struct CompletionCursor {
     next: usize,
 }
 std::thread_local! {
-    /// The text of the last function name that was asked for with its parentheses.
+    /// The room for the name of a function with its parentheses.
     static COMPLETION_NAME: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-/// Command line completion: the user functions one after the other, from `index` 0 on,
-/// passing the formatted name and its raw pointer (valid until the next call) to `map`.
-pub(super) fn with_user_func_name(
+/// `get_user_func_name()`, for command line completion: the user functions one after the other, from
+/// `index` 0 on.
+pub fn reovim_user_get_user_func_name(
     context: &reovim_base::expand::Expand,
     index: i32,
-    map: impl FnOnce(&CStr, *mut u8) -> *mut u8,
-) -> *mut u8 {
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let mut cursor = fn_host::completion_get();
     if index == 0 {
         cursor = CompletionCursor {
@@ -3299,17 +3299,19 @@ pub(super) fn with_user_func_name(
         .flatten();
     let Some((function, next)) = next else {
         fn_host::completion_set(cursor);
-        return ptr::null_mut();
+        return false;
     };
     cursor.done += 1;
     cursor.next = next;
     fn_host::completion_set(cursor);
     let name = function.name.to_bytes();
     if function.flags.get() & FC_DICT != 0 || name.starts_with(b"<lambda>") {
-        return map(c"", c"".as_ptr().cast_mut().cast());
+        take(c"");
+        return true;
     }
     if name.len() + 4 >= retired::IOSIZE {
-        return map(&function.name, function.name.as_ptr().cast_mut().cast());
+        take(&function.name);
+        return true;
     }
     let mut shown = COMPLETION_NAME.take();
     shown.resize(retired::IOSIZE, 0);
@@ -3319,20 +3321,9 @@ pub(super) fn with_user_func_name(
         !function.varargs && function.args.is_empty(),
         &mut shown,
     );
-    let start = shown.as_mut_ptr();
-    let text = CStr::from_bytes_until_nul(&shown).unwrap_or(c"");
-    let out = map(text, start);
+    take(CStr::from_bytes_until_nul(&shown).unwrap_or(c""));
     COMPLETION_NAME.set(shown);
-    out
-}
-
-/// Command line completion: the user functions one after the other, from `index` 0 on.
-/// `get_user_func_name()`: the name stays valid until the next one is asked for.
-pub fn reovim_user_get_user_func_name(
-    context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
-    with_user_func_name(context, index, |_, raw| raw)
+    true
 }
 /// Lists the local variables of the running function.
 pub(super) fn list_func_vars(first: &mut i32) {

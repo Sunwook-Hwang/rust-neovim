@@ -21,7 +21,7 @@ use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::command_text::EnteredText;
 use reovim_base::command_window;
-use reovim_base::expand::{self, Expand};
+use reovim_base::expand::{self, Expand, NameGetter, NameSource, TakeName};
 use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::menu_items::MenuItems;
 use reovim_base::option_text::OptionText;
@@ -140,51 +140,41 @@ pub(crate) fn reovim_expand_showtail(xp: &Expand) -> bool {
     }
     true
 }
-pub(crate) fn reovim_get_filetypecmd_arg(_xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    if index < 0 {
-        return ptr::null_mut();
-    }
-    let all = [
-        c"indent".as_ptr(),
-        c"plugin".as_ptr(),
-        c"on".as_ptr(),
-        c"off".as_ptr(),
-    ];
-    let entries: &[*const core::ffi::c_char] =
-        match crate::completion::retired::completion_selector(0) {
-            0 => &all,
-            1 => &all[1..],
-            2 => &[all[0], all[2], all[3]],
-            3 => &all[2..],
-            _ => return ptr::null_mut(),
-        };
-    entries
-        .get(index as usize)
-        .copied()
-        .unwrap_or(ptr::null())
-        .cast_mut()
-        .cast()
+/// Gives name `index` of the fixed list `names`.
+pub(crate) fn listed(names: &[&CStr], index: i32, take: &mut TakeName<'_>) -> bool {
+    let name = usize::try_from(index)
+        .ok()
+        .and_then(|index| names.get(index).copied());
+    expand::give(name, take)
+}
+pub(crate) fn reovim_get_filetypecmd_arg(
+    _xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let all = [c"indent", c"plugin", c"on", c"off"];
+    let entries: &[&CStr] = match crate::completion::retired::completion_selector(0) {
+        0 => &all,
+        1 => &all[1..],
+        2 => &[all[0], all[2], all[3]],
+        3 => &all[2..],
+        _ => return false,
+    };
+    listed(entries, index, take)
 }
 
-pub(crate) fn reovim_get_breakadd_arg(_xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    if !(0..=3).contains(&index) {
-        return ptr::null_mut();
-    }
-    let values = [
-        c"expr".as_ptr(),
-        c"file".as_ptr(),
-        c"func".as_ptr(),
-        c"here".as_ptr(),
-    ];
-    let selector = crate::completion::retired::completion_selector(1);
-    let position = if selector == 0 {
-        index
-    } else if (selector == 1 && index <= 2) || (selector != 1 && index <= 1) {
-        index + 1
-    } else {
-        return ptr::null_mut();
+pub(crate) fn reovim_get_breakadd_arg(
+    _xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let values = [c"expr", c"file", c"func", c"here"];
+    let entries = match crate::completion::retired::completion_selector(1) {
+        0 => &values[..],
+        1 => &values[1..],
+        _ => &values[1..3],
     };
-    values[position as usize].cast_mut().cast()
+    listed(entries, index, take)
 }
 
 pub(crate) extern "C" fn reovim_map_wildopts_to_ewflags(options: i32) -> i32 {
@@ -1355,31 +1345,20 @@ pub(crate) fn reovim_set_context_in_set_cmd(xp: &Expand, argument: &CStr, option
     }
 }
 
+#[derive(Default)]
 struct LuaNameCache {
-    health_names: Vec<CString>,
+    health_names: Rc<[CString]>,
     health_generation: u32,
-    lsp_names: Vec<CString>,
+    lsp_names: Rc<[CString]>,
     lsp_generation: u32,
     lsp_line: Vec<u8>,
-}
-
-impl LuaNameCache {
-    const fn new() -> Self {
-        Self {
-            health_names: Vec::new(),
-            health_generation: 0,
-            lsp_names: Vec::new(),
-            lsp_generation: 0,
-            lsp_line: Vec::new(),
-        }
-    }
 }
 
 thread_local! {
     /// The popup menu of command-line completion, `None` while there is none. A menu can have
     /// no entries: an external UI is shown an empty one, which must be removed like any other.
     static CMDLINE_PUM: RefCell<Option<Rc<MenuItems>>> = const { RefCell::new(None) };
-    static LUA_NAME_CACHE: RefCell<LuaNameCache> = const { RefCell::new(LuaNameCache::new()) };
+    static LUA_NAME_CACHE: RefCell<LuaNameCache> = RefCell::default();
 }
 
 /// Pure Safe Rust comparator for completion match byte slices (`<...>` sorts last when `function_sort`).
@@ -1473,24 +1452,18 @@ pub fn expand_generic(
     pattern: &CStr,
     xp: &Expand,
     matches: &mut NameMatches<'_>,
-    getter: &dyn Fn(&Expand, i32) -> *mut u8,
+    getter: &NameSource<'_>,
     escaped: bool,
 ) -> FoundNames {
-    named(pattern, xp, getter, escaped, |name, all| {
-        // SAFETY: a getter gives a C string that stays until the next name is asked for.
-        let name = unsafe { CStr::from_ptr(name.cast()) };
-        (!name.is_empty() && (all || matches(name))).then_some(name)
-    })
+    named(pattern, xp, getter, escaped, matches)
 }
-/// `expand_generic`, with a test that takes the C string a getter gave and gives it back when it
-/// is not empty and matches, or when all names are wanted. A test that looks at the name before
-/// its length saves the length of every other name.
-fn named<'n>(
+/// `expand_generic` for any kind of getter and test.
+fn named(
     pattern: &CStr,
     xp: &Expand,
-    getter: impl Fn(&Expand, i32) -> *mut u8,
+    getter: impl Fn(&Expand, i32, &mut TakeName<'_>) -> bool,
     escaped: bool,
-    mut test: impl FnMut(*const u8, bool) -> Option<&'n CStr>,
+    mut matches: impl FnMut(&CStr) -> bool,
 ) -> FoundNames {
     let fuzzy = fuzzy_complete(pattern);
     let current = xp.context.get();
@@ -1500,24 +1473,19 @@ fn named<'n>(
     let mut found = FoundNames::with_room(32);
     // Of each found name: whether it sorts last, and its score.
     let mut ranks: Vec<(bool, i32)> = Vec::new();
-    for index in 0.. {
-        let name = getter(xp, index);
-        if name.is_null() {
-            break;
-        }
-        let Some(name) = test(name, fuzzy || !has_pattern) else {
-            continue;
-        };
+    let all = fuzzy || !has_pattern;
+    let mut look_at = |name: &CStr| {
         let bytes = name.to_bytes();
+        if bytes.is_empty() || !(all || matches(name)) {
+            return;
+        }
         if fuzzy {
             let score = if has_pattern {
                 crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(bytes, pattern.to_bytes())
             } else {
                 Some(0)
             };
-            let Some(score) = score else {
-                continue;
-            };
+            let Some(score) = score else { return };
             ranks.push((bytes[0] == b'<', score));
         }
         if escaped {
@@ -1532,6 +1500,10 @@ fn named<'n>(
         {
             *last = b'.';
         }
+    };
+    let mut index = 0;
+    while getter(xp, index, &mut look_at) {
+        index += 1;
     }
     if found.is_empty() {
         return found;
@@ -2443,11 +2415,11 @@ fn expand_user_lua(xp: &Expand) -> Option<FoundNames> {
     value.clear();
     names
 }
-fn cached_name(names: &[CString], index: i32) -> *mut u8 {
-    usize::try_from(index)
+fn cached_name(names: &[CString], index: i32, take: &mut TakeName<'_>) -> bool {
+    let name = usize::try_from(index)
         .ok()
-        .and_then(|index| names.get(index))
-        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+        .and_then(|index| names.get(index));
+    expand::give(name.map(CString::as_c_str), take)
 }
 /// The names the Lua code `source` gives for `argument`; an error is dropped.
 fn lua_names(source: &CStr, argument: Option<&CStr>) -> Vec<CString> {
@@ -2470,7 +2442,11 @@ fn lua_names(source: &CStr, argument: Option<&CStr>) -> Vec<CString> {
         })
         .collect()
 }
-fn reovim_get_healthcheck_names(_xp: &Expand, index: i32) -> *mut u8 {
+fn reovim_get_healthcheck_names(
+    _xp: &Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let generation = crate::options::host::prompt_generation();
     let needs_refresh = LUA_NAME_CACHE
         .with_borrow(|c| c.health_generation != generation || c.health_generation == 0);
@@ -2478,12 +2454,17 @@ fn reovim_get_healthcheck_names(_xp: &Expand, index: i32) -> *mut u8 {
         let names = lua_names(c"return vim.health._complete()", None);
         LUA_NAME_CACHE.with_borrow_mut(|c| {
             c.health_generation = generation;
-            c.health_names = names;
+            c.health_names = names.into();
         });
     }
-    LUA_NAME_CACHE.with_borrow(|c| cached_name(&c.health_names, index))
+    let names = LUA_NAME_CACHE.with_borrow(|c| c.health_names.clone());
+    cached_name(&names, index, take)
 }
-fn reovim_get_lsp_arg(xp: &Expand, index: i32) -> *mut u8 {
+fn reovim_get_lsp_arg(
+    xp: &Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let text = xp.text();
     let line = text.as_deref().map_or(c"", |text| text);
     let generation = crate::options::host::prompt_generation();
@@ -2501,10 +2482,11 @@ fn reovim_get_lsp_arg(xp: &Expand, index: i32) -> *mut u8 {
             c.lsp_line.clear();
             c.lsp_line.extend_from_slice(line.to_bytes());
             c.lsp_generation = generation;
-            c.lsp_names = names;
+            c.lsp_names = names.into();
         });
     }
-    LUA_NAME_CACHE.with_borrow(|c| cached_name(&c.lsp_names, index))
+    let names = LUA_NAME_CACHE.with_borrow(|c| c.lsp_names.clone());
+    cached_name(&names, index, take)
 }
 
 /// Offset of the command that `:filter /pattern/` runs.
@@ -2742,18 +2724,13 @@ fn concat_pattern_with_buffer_match(
 /// One entry of generic completion: where the names of a context come from.
 pub struct GenericCompletion {
     pub context: i32,
-    pub callback: crate::options::OptionGetter,
+    pub callback: NameGetter,
     pub ignore_case: bool,
     pub escaped: bool,
 }
 impl GenericCompletion {
     /// The names that `callback` lists complete `context`.
-    pub const fn new(
-        context: i32,
-        callback: crate::options::OptionGetter,
-        ignore_case: bool,
-        escaped: bool,
-    ) -> Self {
+    pub const fn new(context: i32, callback: NameGetter, ignore_case: bool, escaped: bool) -> Self {
         Self {
             context,
             callback,
@@ -2871,22 +2848,10 @@ fn expand_from_context(xp: &Expand, pattern: &CStr, options: i32) -> Option<Foun
         if entry.ignore_case {
             expression.ic = true;
         }
-        Some(named(
-            pattern,
-            xp,
-            entry.callback,
-            entry.escaped,
-            |name, all| {
-                // SAFETY: a getter gives a NUL-terminated C string valid until the next call.
-                let first = unsafe { *name };
-                if first == 0 || !all && expression.excludes_start(first) {
-                    return None;
-                }
-                // SAFETY: non-empty NUL-terminated C string returned by `entry.callback`.
-                let name = unsafe { CStr::from_ptr(name.cast()) };
-                (all || expression.is_match(name)).then_some(name)
-            },
-        ))
+        Some(named(pattern, xp, entry.callback, entry.escaped, |name| {
+            let first = name.to_bytes().first().copied().unwrap_or(0);
+            !expression.excludes_start(first) && expression.is_match(name)
+        }))
     } else {
         let mut is_match = |name: &CStr| expression.is_match(name);
         if current == expand::SETTINGS || current == expand::BOOL_SETTINGS {
@@ -6625,13 +6590,13 @@ pub(crate) fn reovim_get_user_input(
 }
 
 // Script-name lookup remains migrated support rather than a new logic body.
-fn reovim_get_scriptnames_arg(_xp: &Expand, index: i32) -> *mut u8 {
-    std::thread_local! {
-        /// The name that was asked for last.
-        static SHOWN: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
-    }
+fn reovim_get_scriptnames_arg(
+    _xp: &Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let Some(script) = crate::value::script_table::find(index.saturating_add(1)) else {
-        return ptr::null_mut();
+        return false;
     };
     let mut shown = crate::environment::home::shown_buffer_name(
         None,
@@ -6639,9 +6604,8 @@ fn reovim_get_scriptnames_arg(_xp: &Expand, index: i32) -> *mut u8 {
         crate::options::PATH_CAPACITY,
     );
     shown.push(0);
-    let start = shown.as_mut_ptr();
-    SHOWN.set(shown);
-    start
+    take(CStr::from_bytes_until_nul(&shown).unwrap_or_default());
+    true
 }
 
 pub use crate::value::abi_types::CommandContextRule;

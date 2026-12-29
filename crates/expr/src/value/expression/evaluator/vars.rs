@@ -1578,7 +1578,11 @@ pub fn spell_expr(word: &CStr, expression: &CStr) -> Option<OwnedList> {
 
 /// `get_user_var_name()`: the name of the next variable to complete, null after the last one. It is
 /// valid until the next call.
-pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+pub fn variable_completion(
+    expand: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let mut state = retired::completion_state();
     if index == 0 {
         state = VarCompletion::default();
@@ -1617,12 +1621,14 @@ pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> 
     retired::set_completion_state(state);
     let Some((prefix, key)) = found else {
         retired::drop_prefixed_name();
-        return ptr::null_mut();
+        return false;
     };
     if prefix == b'g' && expand.pattern_head() != *b"g:" {
-        return key.as_ptr().cast_mut().cast();
+        take(key);
+    } else {
+        retired::give_prefixed_name(prefix, key, take);
     }
-    retired::prefixed_name(prefix, key)
+    true
 }
 /// `del_menutrans_vars()`: removes the `g:menutrans_` variables.
 pub fn delete_menu_translations() {

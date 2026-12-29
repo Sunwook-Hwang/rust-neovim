@@ -229,11 +229,13 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_ev_ac_expand_get_augroup_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_ev_ac_expand_get_event_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     /// The name of event `index` without the groups; with `window` only the events of a window.
     pub safe fn reovim_upcall_ev_ac_get_event_name_no_group(
         index: i32,
@@ -360,16 +362,18 @@ mod test_stubs {
     pub fn reovim_upcall_ev_ac_expand_get_augroup_name(
         _: &reovim_base::expand::Expand,
         _: i32,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_expand_get_event_name(
         _: &reovim_base::expand::Expand,
         _: i32,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]

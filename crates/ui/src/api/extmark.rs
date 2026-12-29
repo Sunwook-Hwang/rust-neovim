@@ -94,8 +94,10 @@ impl NamespaceTable {
         i64::from(id)
     }
 
-    fn describe_ptr(&self, ns: i32) -> Option<*const u8> {
-        self.name_bytes(ns).map(<[u8]>::as_ptr)
+    fn name_text(&self, ns: i32) -> Option<&CStr> {
+        let &idx = self.by_id.get(&ns)?;
+        let (name_nul, _) = &self.entries[idx];
+        CStr::from_bytes_until_nul(name_nul).ok()
     }
 
     /// Name of namespace `ns` without its NUL; `None` when unknown or anonymous.
@@ -355,8 +357,9 @@ fn namespaces(arena: Option<&mut Arena>) -> Dict {
     })
 }
 
-pub(crate) fn describe(ns: i32, unknown: *const u8) -> *const u8 {
-    NAMESPACES.with(|table| table.borrow().describe_ptr(ns).unwrap_or(unknown))
+/// Gives the name of namespace `ns` to `take`; an empty one when it is unknown or anonymous.
+pub(crate) fn with_namespace_name(ns: i32, take: &mut dyn FnMut(&CStr)) {
+    NAMESPACES.with_borrow(|table| take(table.name_text(ns).unwrap_or_default()));
 }
 
 /// Copy of the name of namespace `ns`; `None` when it is unknown or anonymous.
@@ -2554,8 +2557,8 @@ mod tests {
         assert_eq!(anon2, 3);
         assert!(table.is_valid(2));
         assert!(table.is_valid(3));
-        assert_eq!(table.describe_ptr(2), None);
-        assert_eq!(table.describe_ptr(3), None);
+        assert_eq!(table.name_text(2), None);
+        assert_eq!(table.name_text(3), None);
 
         let id4 = table.create(b"diag");
         assert_eq!(id4, 4);
@@ -2577,21 +2580,20 @@ mod tests {
     }
 
     #[test]
-    fn namespace_table_describe_ptr_stability_and_clear() {
+    fn namespace_table_name_after_growth_and_clear() {
         let mut table = NamespaceTable::new();
         let id = table.create(b"stable_ns") as i32;
-        let ptr_before = table.describe_ptr(id).expect("named namespace has ptr");
+        assert_eq!(table.name_text(id), Some(c"stable_ns"));
         for i in 0..64 {
             let name = format!("ns_{i}");
             table.create(name.as_bytes());
         }
-        let ptr_after = table.describe_ptr(id).expect("still present after growth");
-        assert_eq!(ptr_before, ptr_after);
+        assert_eq!(table.name_text(id), Some(c"stable_ns"));
 
         table.clear();
         assert!(table.entries().is_empty());
         assert_eq!(table.lookup_by_name(b"stable_ns"), None);
-        assert_eq!(table.describe_ptr(id), None);
+        assert_eq!(table.name_text(id), None);
     }
 
     #[test]

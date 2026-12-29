@@ -505,20 +505,6 @@ pub extern "C" fn reovim_profile_reset() {
     }
     set_profile_fname(None);
 }
-/// Returns the `:profile` subcommand completion name at `index` when completing subcommands.
-pub(crate) fn reovim_profile_completion_name(
-    index: i32,
-    mode: i32,
-    names: &[*const u8],
-) -> *mut u8 {
-    if mode != 0 {
-        return core::ptr::null_mut();
-    }
-    usize::try_from(index)
-        .ok()
-        .and_then(|i| names.get(i))
-        .map_or(core::ptr::null_mut(), |&p| p.cast_mut())
-}
 /// Parses `:profile <subcmd> <arg>` completion input into `(context_index, pattern_offset)`.
 ///
 /// Context indices: `0` = profile subcommand, `1` = files, `2` = user function, `3` = nothing.

@@ -127,24 +127,24 @@ pub(crate) fn reovim_cmdline_compl_use_pum(need_menu: bool) -> bool {
         || (crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)
             && ex_getln_retired::reovim_command_popup_ui())
 }
-pub fn reovim_get_mapclear_arg(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    if index == 0 {
-        c"<buffer>".as_ptr().cast_mut().cast()
-    } else {
-        ptr::null_mut()
-    }
+pub fn reovim_get_mapclear_arg(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    super::listed(&[c"<buffer>"], index, take)
 }
-pub fn reovim_get_messages_arg(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    if index == 0 {
-        c"clear".as_ptr().cast_mut().cast()
-    } else {
-        ptr::null_mut()
-    }
+pub fn reovim_get_messages_arg(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    super::listed(&[c"clear"], index, take)
 }
-pub fn reovim_get_retab_arg(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    if index == 0 {
-        c"-indentonly".as_ptr().cast_mut().cast()
-    } else {
-        ptr::null_mut()
-    }
+pub fn reovim_get_retab_arg(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    super::listed(&[c"-indentonly"], index, take)
 }

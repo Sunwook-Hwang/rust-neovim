@@ -284,6 +284,7 @@ pub fn reovim_upcall_opt_was_set_insecurely(
 pub fn reovim_upcall_opt_ret_get_fileformat_name(
     context: &reovim_base::expand::Expand,
     index: i32,
-) -> *mut u8 {
-    crate::options::retired::get_fileformat_name(context, index)
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::options::retired::get_fileformat_name(context, index, take)
 }

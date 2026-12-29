@@ -1,6 +1,12 @@
 //! Account lookup, enumeration and cached username completion.
-use core::{ffi::CStr, ptr};
-use std::{ffi::CString, io::Write, sync::Mutex};
+use core::ffi::CStr;
+#[cfg(windows)]
+use core::ptr;
+use std::{
+    ffi::CString,
+    io::Write,
+    sync::{Arc, Mutex},
+};
 
 #[cfg(unix)]
 #[repr(C)]
@@ -46,7 +52,7 @@ use crate::libc_ext::{endpwent, getpwent, getpwnam, getpwuid, getuid, setpwent};
 
 enum UserCache {
     Uninit,
-    Loaded(Vec<CString>),
+    Loaded(Arc<[CString]>),
     Freed,
 }
 
@@ -250,7 +256,7 @@ fn reovim_init_users() {
     let collected = collect_usernames();
     let mut guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if matches!(*guard, UserCache::Uninit) {
-        *guard = UserCache::Loaded(collected);
+        *guard = UserCache::Loaded(collected.into());
     }
 }
 
@@ -263,17 +269,13 @@ fn reovim_free_users() {
     drop(old);
 }
 
-fn reovim_get_users(index: i32) -> *mut u8 {
+/// The names of the users; none once they were released.
+fn users() -> Option<Arc<[CString]>> {
     reovim_init_users();
-    let Ok(idx) = usize::try_from(index) else {
-        return ptr::null_mut();
-    };
     let guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     match &*guard {
-        UserCache::Loaded(entries) => entries
-            .get(idx)
-            .map_or(ptr::null_mut(), |s| s.as_ptr().cast::<u8>().cast_mut()),
-        UserCache::Uninit | UserCache::Freed => ptr::null_mut(),
+        UserCache::Loaded(entries) => Some(entries.clone()),
+        UserCache::Uninit | UserCache::Freed => None,
     }
 }
 
@@ -282,7 +284,7 @@ fn match_user_prefix(prefix: &[u8]) -> i32 {
     let mut result = 0;
     let guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let UserCache::Loaded(entries) = &*guard {
-        for entry in entries {
+        for entry in entries.iter() {
             let bytes = entry.as_bytes();
             if bytes == prefix {
                 return 2;
@@ -301,8 +303,14 @@ pub fn entry_free_users() {
     reovim_free_users();
 }
 
-pub fn entry_get_users(_xp: &crate::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_users(idx)
+pub fn entry_get_users(
+    _xp: &crate::expand::Expand,
+    idx: i32,
+    take: &mut crate::expand::TakeName<'_>,
+) -> bool {
+    let users = users().unwrap_or_default();
+    let name = usize::try_from(idx).ok().and_then(|idx| users.get(idx));
+    crate::expand::give(name.map(CString::as_c_str), take)
 }
 
 /// `match_user()`: 2 when `name` is a user, 1 when the name of a user begins with it.

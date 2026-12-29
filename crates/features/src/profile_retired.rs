@@ -8,7 +8,7 @@ use crate::value::abi_types::ScriptContext;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::{
     cell::{Cell, RefCell},
-    ffi::c_void,
+    ffi::{CStr, c_void},
     ptr,
 };
 use reovim_base::SyncCell;
@@ -121,20 +121,15 @@ pub(crate) fn sub_g_prev_time(delta: u64) {
 }
 
 /// `static char *pexpand_cmds[]`.
-#[repr(transparent)]
-pub struct Commands([*const u8; 8]);
-// SAFETY: the array and the literals it points to are never written.
-unsafe impl Sync for Commands {}
-static pexpand_cmds: Commands = Commands([
-    c"continue".as_ptr().cast(),
-    c"dump".as_ptr().cast(),
-    c"file".as_ptr().cast(),
-    c"func".as_ptr().cast(),
-    c"pause".as_ptr().cast(),
-    c"start".as_ptr().cast(),
-    c"stop".as_ptr().cast(),
-    ptr::null(),
-]);
+static pexpand_cmds: [&CStr; 7] = [
+    c"continue",
+    c"dump",
+    c"file",
+    c"func",
+    c"pause",
+    c"start",
+    c"stop",
+];
 
 // `static` C callbacks of the retired file, ported one to one. `reovim_profile_translate`
 // was `_(message)`, so the startup table names `reovim_text_gettext`.
@@ -230,12 +225,17 @@ pub fn ex_profile(command: &mut crate::ex_command::ExCommand<'_>) {
     PAUSE_TIME.set(pause);
 }
 #[unsafe(export_name = "get_profile_name")]
-pub fn get_profile_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    owner::reovim_profile_completion_name(
-        idx,
-        with_profile_state(|s| s.pexpand_what),
-        &pexpand_cmds.0,
-    )
+pub fn get_profile_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
+    reovim_base::expand::name_address(profile_name, xp, idx)
+}
+/// The subcommands of `:profile`, for the completion.
+pub(crate) fn profile_name(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    with_profile_state(|s| s.pexpand_what) == 0
+        && crate::completion::listed(&pexpand_cmds, idx, take)
 }
 /// Sets what the argument of `:profile` completes to.
 pub(crate) fn set_context_in_profile_cmd(

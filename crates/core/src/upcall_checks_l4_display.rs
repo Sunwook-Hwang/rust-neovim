@@ -96,8 +96,8 @@ const _: () = {
     let _: Parser = decls::reovim_upcall_l4d_hg_set_context_cmd;
     let _: Parser = defs::reovim_upcall_l4d_hg_set_context_cmd;
 };
-const _: fn(&reovim_base::expand::Expand, N) -> *mut u8 = decls::reovim_upcall_l4d_hg_get_name;
-const _: fn(&reovim_base::expand::Expand, N) -> *mut u8 = defs::reovim_upcall_l4d_hg_get_name;
+const _: reovim_base::expand::NameGetter = decls::reovim_upcall_l4d_hg_get_name;
+const _: reovim_base::expand::NameGetter = defs::reovim_upcall_l4d_hg_get_name;
 const _: fn(&[u8], &[u8]) -> Option<N> = decls::reovim_upcall_l4d_fuzzy_score;
 const _: fn(&[u8], &[u8]) -> Option<N> = defs::reovim_upcall_l4d_fuzzy_score;
 const _: fn(&[u8], &[u8], &mut [u32]) -> bool = decls::reovim_upcall_l4d_fuzzy_match_words;

@@ -143,8 +143,8 @@ r!(
 c!(reovim_upcall_l6u_syn_get_stack_item, (i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_sub_char, () -> i32);
 r!(reovim_upcall_l6u_syn_present, (reovim_base::typed_refs::LiveWindow<'_>) -> bool);
-r!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
-r!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
+r!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
 c!(reovim_upcall_l6u_syn_maybe_enable, ());
 const _: extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
     reovim_text::upcalls::reovim_upcall_l3_syn_can_spell;
@@ -164,12 +164,12 @@ const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> Option<crate::value::Lis
 const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> Option<crate::value::ListMut<'static>> =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs;
 r!(reovim_upcall_l6u_sign_describe_text, (&mut [u8], &[u32; 2]) -> usize);
-r!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
 c!(reovim_upcall_l6u_sign_free_all, ());
 
 c!(reovim_upcall_l6u_menu_show_popupmenu, (N, B, B, B));
-r!(reovim_upcall_l6u_menu_get_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
-r!(reovim_upcall_l6u_menu_get_names, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(reovim_upcall_l6u_menu_get_name, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
+r!(reovim_upcall_l6u_menu_get_names, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
 r!(
     reovim_upcall_l6u_menu_set_context,
     (

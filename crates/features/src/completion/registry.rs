@@ -218,45 +218,43 @@ pub(crate) fn reovim_ex_comclear() {
     Table::current().clear();
 }
 
-/// A name as the name providers of the completion hand it out: it stays until the command is
-/// deleted, and they copy it at once.
-pub(super) fn lent(name: &CStr) -> *mut u8 {
-    name.as_ptr().cast_mut().cast()
-}
-
 /// The names of the commands of the buffer and then the global ones. A global one that the buffer
-/// has too is empty; null after the last.
-pub(crate) fn reovim_get_user_commands(index: i32) -> *mut u8 {
+/// has too is empty; false after the last.
+pub(crate) fn reovim_get_user_commands(index: i32, take: &mut TakeName<'_>) -> bool {
     let Ok(index) = usize::try_from(index) else {
-        return ptr::null_mut();
+        return false;
     };
-    Table::local().read(|local| {
+    let found = Table::local().read(|local| {
         if let Some(command) = local.get(index) {
-            return lent(&command.name);
+            return Some((command.clone(), false));
         }
         Table::Global.read(|global| {
-            let Some(command) = global.get(index - local.len()) else {
-                return ptr::null_mut();
-            };
+            let command = global.get(index - local.len())?;
             let hidden = local
                 .binary_search_by(|entry| entry.name.cmp(&command.name))
                 .is_ok();
-            lent(if hidden { c"" } else { &command.name })
+            Some((command.clone(), hidden))
         })
-    })
+    });
+    let Some((command, hidden)) = found else {
+        return false;
+    };
+    take(if hidden { c"" } else { &command.name });
+    true
 }
-pub fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
-    reovim_get_user_commands(index - retired::CMD_SIZE)
+pub fn reovim_expand_user_command_name(index: i32, take: &mut TakeName<'_>) -> bool {
+    reovim_get_user_commands(index - retired::CMD_SIZE, take)
 }
 /// The user command that a command number and its index mean.
 pub fn user_command(index: i32, kind: i32) -> Option<Rc<Command>> {
     Table::of_command(kind)?.get(usize::try_from(index).ok()?)
 }
-pub(crate) fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
+pub(crate) fn reovim_get_user_cmd_addr_type(index: i32, take: &mut TakeName<'_>) -> bool {
     usize::try_from(index)
         .ok()
         .and_then(|index| retired::addr_type_complete.get(index))
-        .map_or(ptr::null_mut(), |item| lent(item.name))
+        .map(|item| take(item.name))
+        .is_some()
 }
 
 /// `:delcommand`

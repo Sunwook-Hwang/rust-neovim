@@ -8,10 +8,9 @@ pub extern "C" fn reovim_group_free_highlight() {
 pub fn reovim_group_get_highlight_name(
     _expand: &reovim_base::expand::Expand,
     index: i32,
-) -> *mut u8 {
-    highlight_name_ext(index, true).map_or(core::ptr::null_mut(), |name| {
-        name.as_ptr().cast_mut().cast()
-    })
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_base::expand::give(highlight_name_ext(index, true), take)
 }
 pub extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
     super::group_link(index)

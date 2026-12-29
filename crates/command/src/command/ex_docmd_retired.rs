@@ -676,7 +676,7 @@ const fn build_skip_flags() -> [u8; CMD_SIZE as usize] {
 static reovim_parser_skip_flags: [u8; CMD_SIZE as usize] = build_skip_flags();
 
 /// The values of `++ff=`, `++enc=` and `++bad=`, and the names of the `++opt` arguments.
-pub(super) const ARGOPT_GETTERS: [crate::options::OptionGetter; 4] = [
+pub(super) const ARGOPT_GETTERS: [reovim_base::expand::NameGetter; 4] = [
     get_fileformat_name,
     get_encoding_name,
     reovim_cmd_get_bad_name,

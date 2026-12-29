@@ -187,7 +187,6 @@ pub mod upcall_exports {
         self as co, boundary as cob, ex_getln_retired as cog, retired as cor, user as cou,
         user_context::usercmd_retired as couc,
     };
-    use crate::options::OptionGetter;
     use crate::value::abi_types::EvalFuncData;
     use crate::value::{Callback, Value};
 
@@ -333,7 +332,7 @@ pub mod upcall_exports {
         pattern: &core::ffi::CStr,
         xp: &reovim_base::expand::Expand,
         matches: &mut reovim_base::found_names::NameMatches<'_>,
-        getter: &dyn Fn(&reovim_base::expand::Expand, i32) -> *mut u8,
+        getter: &reovim_base::expand::NameSource<'_>,
         escaped: bool,
     ) -> reovim_base::found_names::FoundNames {
         cor::expand_generic(pattern, xp, matches, getter, escaped)

@@ -2269,7 +2269,7 @@ pub(crate) fn reovim_expand_set_opt_string(
 /// What `getter` names, after the value the option has.
 pub(crate) fn reovim_expand_set_opt_generic(
     args: &mut OptionExpand<'_>,
-    getter: OptionGetter,
+    getter: reovim_base::expand::NameGetter,
 ) -> Option<FoundNames> {
     let original = if args.include_original {
         args.value
@@ -2282,9 +2282,12 @@ pub(crate) fn reovim_expand_set_opt_generic(
             c"",
             args.context,
             args.matches,
-            &|context, index| match index {
-                0 => original.as_ptr().cast_mut().cast(),
-                _ => getter(context, index - 1),
+            &|context, index, take| match index {
+                0 => {
+                    take(&original);
+                    true
+                }
+                _ => getter(context, index - 1, take),
             },
             false,
         ),
@@ -2354,21 +2357,24 @@ pub(crate) fn reovim_expand_set_diffopt(args: &mut OptionExpand<'_>) -> Option<F
 pub(crate) fn reovim_get_eventignore_name(
     context: &reovim_base::expand::Expand,
     index: i32,
-) -> *mut u8 {
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let subtract = context.pattern_head()[0] == b'-';
     if !subtract && index == 0 {
-        return c"all".as_ptr().cast_mut().cast();
+        take(c"all");
+        return true;
     }
     let window = retired::WINDOW_EVENTS.get();
     let index = index - 1 + i32::from(subtract);
     let Some(name) = crate::autocmd::groups::reovim_autocmd_event_no_group(index, window) else {
-        return ptr::null_mut();
+        return false;
     };
     if subtract {
-        context.write_name([b"-", name.to_bytes()])
+        context.give_name([b"-", name.to_bytes()], take);
     } else {
-        name.as_ptr().cast_mut().cast()
+        take(name);
     }
+    true
 }
 fn parse_rulerformat_width(text: &[u8]) -> Option<i32> {
     let mut rest = text.strip_prefix(b"%")?;

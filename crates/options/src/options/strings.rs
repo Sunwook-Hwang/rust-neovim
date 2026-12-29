@@ -97,33 +97,40 @@ pub(crate) fn reovim_expand_set_str_generic(args: &mut OptionExpand<'_>) -> Opti
     reovim_expand_set_opt_string(args, option.values)
 }
 /// `get_fileformat_name`: the `index`th 'fileformat' value for command-line completion,
-/// NULL past the end.
-pub fn reovim_get_fileformat_name(context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+/// false past the end.
+pub fn reovim_get_fileformat_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let _ = context;
     usize::try_from(index)
         .ok()
         .and_then(|index| super::option_retired::table::OPT_FF_VALUES.get(index))
-        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+        .map(|name| take(name))
+        .is_some()
 }
 /// Name of the `index`th field of 'fillchars' for command-line completion.
 pub(crate) fn reovim_get_fillchars_name(
     _context: &reovim_base::expand::Expand,
     index: i32,
-) -> *mut u8 {
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     usize::try_from(index)
         .ok()
         .and_then(|index| reovim_base::char_options::FILL_FIELDS.get(index))
-        .map_or(ptr::null_mut(), |field| {
-            field.name.as_ptr().cast_mut().cast()
-        })
+        .map(|field| take(field.name))
+        .is_some()
 }
 /// Name of the `index`th field of 'listchars' for command-line completion.
 pub(crate) fn reovim_get_listchars_name(
     _context: &reovim_base::expand::Expand,
     index: i32,
-) -> *mut u8 {
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     usize::try_from(index)
         .ok()
         .and_then(|index| reovim_base::char_options::LIST_NAMES.get(index))
-        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+        .map(|name| take(name))
+        .is_some()
 }

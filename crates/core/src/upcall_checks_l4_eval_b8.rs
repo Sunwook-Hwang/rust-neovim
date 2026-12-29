@@ -21,8 +21,8 @@ macro_rules! r {
     };
 }
 
-r!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
-r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
+r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
 r!(reovim_upcall_l4e_cmd_exists, (&[u8]) -> N);
 r!(reovim_upcall_l4e_full_command_name, (&[u8]) -> Option<Vec<u8>>);

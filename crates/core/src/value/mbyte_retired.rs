@@ -13,7 +13,7 @@ use crate::{
     unicode::{CellInterval, reovim_utf_printable},
     utf8::{byte_length_slice, lead_length},
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::typed_refs::{buf, win};
 
 use crate::ffi::libc_ext::{towlower, towupper};
@@ -368,11 +368,15 @@ pub fn f_setcellwidths(eval_args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     mbyte_hf::redraw();
 }
 
-pub fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    usize::try_from(idx)
+pub fn get_encoding_name(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let name = usize::try_from(idx)
         .ok()
-        .and_then(reovim_base::encoding::name_at)
-        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+        .and_then(reovim_base::encoding::name_at);
+    reovim_base::expand::give(name, take)
 }
 
 #[cfg(test)]

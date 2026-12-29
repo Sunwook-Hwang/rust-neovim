@@ -309,12 +309,17 @@ pub(crate) fn full_command_name(text: &[u8]) -> Option<Vec<u8>> {
     let command = user_command(user.index, found.index)?;
     Some(command.name.to_bytes().to_vec())
 }
-/// Returns the command name for built-in or user command `index` during completion.
-pub fn reovim_cmd_get_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+/// Gives the command name for built-in or user command `index` during completion.
+pub fn reovim_cmd_get_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     if index >= self::count() {
-        reovim_expand_user_command_name(index)
+        reovim_expand_user_command_name(index, take)
     } else {
-        commands()[index as usize].name.as_ptr().cast_mut().cast()
+        take(commands()[index as usize].name);
+        true
     }
 }
 

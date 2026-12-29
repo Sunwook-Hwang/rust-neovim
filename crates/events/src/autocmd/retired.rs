@@ -510,12 +510,12 @@ entry_fn!(
     groups::reovim_autocmd_group_name(group, NO_HOST)
 );
 entry_fn!(
-    safe expand_get_augroup_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
-    groups::reovim_autocmd_expand_group(idx)
+    safe expand_get_augroup_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
+    reovim_base::expand::name_address(groups::reovim_autocmd_expand_group, xp, idx)
 );
 entry_fn!(
-    safe expand_get_event_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
-    groups::reovim_autocmd_expand_event(idx)
+    safe expand_get_event_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
+    reovim_base::expand::name_address(groups::reovim_autocmd_expand_event, xp, idx)
 );
 entry_fn!(safe autocmd_init() -> (), commands::reovim_autocmd_queue_init());
 entry_fn!(safe autocmd_free_all_mem() -> (), commands::reovim_autocmd_queue_free());

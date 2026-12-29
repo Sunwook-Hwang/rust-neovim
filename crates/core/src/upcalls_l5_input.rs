@@ -318,7 +318,8 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5i_h_get_history_arg(
         a: &reovim_base::expand::Expand,
         b: N,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -431,8 +432,12 @@ mod link_test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l5i_h_get_history_arg(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l5i_h_get_history_arg(
+        _: &reovim_base::expand::Expand,
+        _: N,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[allow(unused_imports)]

@@ -3147,19 +3147,22 @@ thread_local! {
     static VARIABLE_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
 }
 
-pub fn reovim_get_expr_name(expand: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+pub fn reovim_get_expr_name(
+    expand: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     if index == 0 {
         VARIABLE_INDEX.set(-1);
     }
     if VARIABLE_INDEX.get() < 0 {
-        let name = vars::retired::reovim_evaluator_function_completion(expand, index);
-        if !name.is_null() {
-            return name;
+        if vars::retired::reovim_evaluator_function_completion(expand, index, take) {
+            return true;
         }
     }
     let next = VARIABLE_INDEX.get().wrapping_add(1);
     VARIABLE_INDEX.set(next);
-    vars::variable_completion(expand, next)
+    vars::variable_completion(expand, next, take)
 }
 #[inline]
 fn is_valid_rand_seed(arg: &Value) -> bool {

@@ -24,7 +24,6 @@ use super::{
 pub(crate) use super::{expand_generic, globpath};
 use crate::environment::get_env_name;
 use crate::environment::locale::{get_lang_arg, get_locales};
-use crate::options::OptionGetter;
 use crate::startup::globals_retired;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{Value, mbyte::Position};
@@ -32,7 +31,7 @@ use core::cell::{Cell, RefCell};
 use core::{ffi::c_void, ptr};
 use std::ffi::CString;
 
-use crate::profile_retired::get_profile_name;
+use crate::profile_retired::profile_name;
 
 use crate::environment::users::entry_get_users as get_users;
 
@@ -104,7 +103,7 @@ static GENERICS: [GenericCompletion; 18] = [
     GenericCompletion::new(EXPAND_USER_CMD_FLAGS, get_user_cmd_flags, false, true),
     GenericCompletion::new(EXPAND_USER_NARGS, get_user_cmd_nargs, false, true),
     GenericCompletion::new(EXPAND_USER_COMPLETE, get_user_cmd_complete, false, true),
-    GenericCompletion::new(EXPAND_PROFILE, get_profile_name, true, true),
+    GenericCompletion::new(EXPAND_PROFILE, profile_name, true, true),
     GenericCompletion::new(EXPAND_LANGUAGE, get_lang_arg, true, false),
     GenericCompletion::new(EXPAND_LOCALES, get_locales, true, false),
     GenericCompletion::new(EXPAND_ENV_VARS, get_env_name, true, true),
@@ -364,8 +363,15 @@ mod context_tests {
 
         assert!(crate::completion::user::completion_name(-1).is_none());
         assert!(crate::completion::user::completion_name(999).is_none());
-        assert!(crate::completion::user::reovim_get_user_cmd_complete(999).is_null());
-        assert!(crate::completion::registry::reovim_get_user_cmd_addr_type(-1).is_null());
-        assert!(crate::completion::registry::reovim_get_user_cmd_addr_type(999).is_null());
+        let mut none = |name: &core::ffi::CStr| panic!("{name:?}");
+        assert!(!crate::completion::user::reovim_get_user_cmd_complete(
+            999, &mut none
+        ));
+        assert!(!crate::completion::registry::reovim_get_user_cmd_addr_type(
+            -1, &mut none
+        ));
+        assert!(!crate::completion::registry::reovim_get_user_cmd_addr_type(
+            999, &mut none
+        ));
     }
 }

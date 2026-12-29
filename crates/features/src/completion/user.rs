@@ -5,13 +5,8 @@ pub use reovim_base::text::{
     split_user_cmd_arg, uc_nargs_upper_bound_bytes, validate_user_cmd_name,
 };
 pub use reovim_state::completion_facade::user::reovim_ends_excmd;
-fn choice(names: &[&core::ffi::CStr], index: i32) -> *mut u8 {
-    names
-        .get(index as usize)
-        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
-}
-pub extern "C" fn reovim_get_user_cmd_flags(index: i32) -> *mut u8 {
-    choice(
+pub(crate) fn reovim_get_user_cmd_flags(index: i32, take: &mut TakeName<'_>) -> bool {
+    listed(
         &[
             c"addr",
             c"bang",
@@ -25,10 +20,11 @@ pub extern "C" fn reovim_get_user_cmd_flags(index: i32) -> *mut u8 {
             c"keepscript",
         ],
         index,
+        take,
     )
 }
-pub extern "C" fn reovim_get_user_cmd_nargs(index: i32) -> *mut u8 {
-    choice(&[c"0", c"1", c"*", c"?", c"+"], index)
+pub(crate) fn reovim_get_user_cmd_nargs(index: i32, take: &mut TakeName<'_>) -> bool {
+    listed(&[c"0", c"1", c"*", c"?", c"+"], index, take)
 }
 /// The name of a kind of completion, `None` for one that `-complete=` does not know.
 pub(in crate::completion) fn completion_name(kind: i32) -> Option<&'static CStr> {
@@ -41,12 +37,13 @@ pub(super) fn completion_kind(name: &[u8]) -> Option<i32> {
         .position(|candidate| candidate.is_some_and(|candidate| candidate.to_bytes() == name))
         .map(|kind| kind as i32)
 }
-pub(crate) fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
+pub(crate) fn reovim_get_user_cmd_complete(index: i32, take: &mut TakeName<'_>) -> bool {
     if index >= retired::command_complete.len() as i32 {
-        return ptr::null_mut();
+        return false;
     }
     let name = completion_name(index).filter(|_| index != retired::EXPAND_USER_LUA);
-    super::registry::lent(name.unwrap_or(c""))
+    take(name.unwrap_or(c""));
+    true
 }
 /// The value of `-complete=` for `kind` with the function `argument`; `None` for a kind without a
 /// name and for a Lua function.

@@ -408,15 +408,17 @@ pub fn reovim_upcall_l6u_syn_present(window: reovim_base::typed_refs::LiveWindow
 pub fn reovim_upcall_l6u_syn_get_syntax_name(
     xp: &reovim_base::expand::Expand,
     idx: i32,
-) -> *mut u8 {
-    crate::syntax::reovim_get_syntax_name(xp, idx)
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::syntax::reovim_get_syntax_name(xp, idx, take)
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_syn_get_syntime_arg(
     xp: &reovim_base::expand::Expand,
     idx: i32,
-) -> *mut u8 {
-    crate::syntax::reovim_get_syntime_arg(xp, idx)
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::syntax::reovim_get_syntime_arg(xp, idx, take)
 }
 syn_upcall!(
     safe reovim_upcall_l6u_syn_maybe_enable,
@@ -468,8 +470,12 @@ pub fn reovim_upcall_l6u_sign_describe_text(buffer: &mut [u8], text: &[u32; 2]) 
 
 /// Returns the `idx`-th defined sign name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_sign_get_name")]
-pub fn reovim_upcall_l6u_sign_get_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    crate::signs::commands::get_sign_name(xp, idx)
+pub fn reovim_upcall_l6u_sign_get_name(
+    xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::signs::commands::get_sign_name(xp, idx, take)
 }
 
 /// Frees all sign definitions during shutdown.
@@ -490,14 +496,22 @@ pub extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(
 
 /// Returns the `idx`-th menu name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_get_name")]
-pub fn reovim_upcall_l6u_menu_get_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    crate::menu::retired::get_menu_name(xp, idx)
+pub fn reovim_upcall_l6u_menu_get_name(
+    xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::menu::retired::get_menu_name(xp, idx, take)
 }
 
 /// Returns the `idx`-th menu entry name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_get_names")]
-pub fn reovim_upcall_l6u_menu_get_names(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    crate::menu::retired::get_menu_names(xp, idx)
+pub fn reovim_upcall_l6u_menu_get_names(
+    xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::menu::retired::get_menu_names(xp, idx, take)
 }
 
 /// Sets what the argument of the menu command `command` completes to.

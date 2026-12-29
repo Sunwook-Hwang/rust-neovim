@@ -74,20 +74,21 @@ fn should_prefix_global_user_func(name: &[u8], pattern: &[u8]) -> bool {
 pub(crate) fn reovim_remaining_function_name(
     context: &reovim_base::expand::Expand,
     index: i32,
-) -> *mut u8 {
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     if index == 0 {
         remaining_builtins_funcs_retired::set_name_index(-1);
     }
     if remaining_builtins_funcs_retired::get_name_index() < 0 {
-        let name = userfunc::with_user_func_name(context, index, |text, raw| {
+        let given = userfunc::reovim_user_get_user_func_name(context, index, &mut |text| {
             if should_prefix_global_user_func(text.to_bytes(), &context.pattern_head()) {
-                vars::retired::prefixed_name(b'g', text)
+                vars::retired::give_prefixed_name(b'g', text, take);
             } else {
-                raw
+                take(text);
             }
         });
-        if !name.is_null() {
-            return name;
+        if given {
+            return true;
         }
     }
     let next = remaining_builtins_funcs_retired::get_name_index().wrapping_add(1);
@@ -96,10 +97,11 @@ pub(crate) fn reovim_remaining_function_name(
         .ok()
         .and_then(|next| DEFINITIONS.get(next))
     else {
-        return ptr::null_mut();
+        return false;
     };
     let arguments: &[u8] = if definition.max == 0 { b"()" } else { b"(" };
-    context.write_name([definition.name.to_bytes(), arguments])
+    context.give_name([definition.name.to_bytes(), arguments], take);
+    true
 }
 
 pub fn reovim_remaining_tagfiles(result: &mut Value) {

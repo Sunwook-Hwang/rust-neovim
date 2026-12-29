@@ -2,7 +2,7 @@
 use super::access;
 use crate::value::window::reovim_maketitle;
 use core::{ffi::CStr, ptr};
-use std::ffi::CString;
+use std::{ffi::CString, rc::Rc};
 
 #[cfg(any(
     target_vendor = "apple",
@@ -279,35 +279,21 @@ pub fn ex_language(command: &crate::value::abi_types::Exarg) {
 struct LocaleCache {
     #[cfg(not(windows))]
     checked: bool,
-    /// NUL-terminated locale names returned to `ExpandGeneric()`.
-    entries: Vec<Vec<u8>>,
+    /// The locale names that `ExpandGeneric()` goes through.
+    entries: Rc<[CString]>,
 }
 
 impl LocaleCache {
-    fn parse_output(output: &[u8]) -> Vec<Vec<u8>> {
+    fn parse_output(output: &[u8]) -> Rc<[CString]> {
         output
             .split(|&b| b == b'\n')
             .filter(|s| !s.is_empty())
-            .map(|line| {
-                let mut v = Vec::with_capacity(line.len() + 1);
-                v.extend_from_slice(line);
-                v.push(0);
-                v
-            })
+            .filter_map(|line| CString::new(line).ok())
             .collect()
     }
 
-    fn get_ptr(&self, index: i32) -> *mut u8 {
-        let Ok(idx) = usize::try_from(index) else {
-            return ptr::null_mut();
-        };
-        self.entries
-            .get(idx)
-            .map_or(ptr::null_mut(), |entry| entry.as_ptr().cast_mut())
-    }
-
     fn clear(&mut self) {
-        self.entries.clear();
+        self.entries = Rc::default();
     }
 }
 
@@ -317,9 +303,9 @@ thread_local! {
 }
 
 #[cfg(not(windows))]
-fn find_locales() -> Vec<Vec<u8>> {
+fn find_locales() -> Rc<[CString]> {
     crate::os_shell::command_output(c"locale -a", SHELL_OPT_SILENT)
-        .map_or_else(Vec::new, |output| LocaleCache::parse_output(&output))
+        .map_or_else(Rc::default, |output| LocaleCache::parse_output(&output))
 }
 
 fn init_locales() {
@@ -348,19 +334,30 @@ pub fn reovim_free_locales() {
 #[allow(dead_code)]
 pub use reovim_free_locales as free_locales;
 
-pub fn get_locales(_xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+pub fn get_locales(
+    _xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     init_locales();
-    LOCALES.with(|l| l.borrow().get_ptr(index))
+    let names = LOCALES.with_borrow(|cache| cache.entries.clone());
+    let name = usize::try_from(index)
+        .ok()
+        .and_then(|index| names.get(index));
+    reovim_base::expand::give(name.map(CString::as_c_str), take)
 }
 
 /// Callback for `ExpandGeneric()` per Neovim's `get_lang_arg`.
-pub fn get_lang_arg(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+pub fn get_lang_arg(
+    xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
-        name.as_ptr().cast_mut().cast()
-    } else if index >= 4 {
-        get_locales(xp, index - 4)
+        take(name);
+        true
     } else {
-        ptr::null_mut()
+        index >= 4 && get_locales(xp, index - 4, take)
     }
 }
 
@@ -423,17 +420,12 @@ mod tests {
             ..LocaleCache::default()
         };
         assert_eq!(cache.entries.len(), 3);
-        assert_eq!(cache.entries[0], b"C\0");
-        assert_eq!(cache.entries[1], b"en_US.UTF-8\0");
-        assert_eq!(cache.entries[2], b"ko_KR.UTF-8\0");
-        assert!(!cache.get_ptr(0).is_null());
-        assert!(!cache.get_ptr(2).is_null());
-        assert!(cache.get_ptr(-1).is_null());
-        assert!(cache.get_ptr(3).is_null());
+        assert_eq!(cache.entries[0].as_c_str(), c"C");
+        assert_eq!(cache.entries[1].as_c_str(), c"en_US.UTF-8");
+        assert_eq!(cache.entries[2].as_c_str(), c"ko_KR.UTF-8");
 
         cache.clear();
         assert!(cache.entries.is_empty());
-        assert!(cache.get_ptr(0).is_null());
     }
 
     #[test]

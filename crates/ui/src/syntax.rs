@@ -3274,12 +3274,6 @@ static SYNTAX_SUBCOMMAND_NAMES: [&core::ffi::CStr; 19] = [
     c"",
 ];
 
-fn reovim_syntax_subcommand_count() -> usize {
-    SYNTAX_SUBCOMMAND_NAMES.len()
-}
-fn reovim_syntax_subcommand_name(i: usize) -> *mut u8 {
-    SYNTAX_SUBCOMMAND_NAMES[i].as_ptr().cast_mut().cast()
-}
 fn reovim_syntax_subcommand_call(i: usize, line: CmdArg<'_>, syncing: i32) {
     match i {
         0 => syn_cmd_toggle(line, SynToggleCmd::Case),
@@ -3578,10 +3572,18 @@ fn syntime_arg_name(index: i32) -> Option<&'static core::ffi::CStr> {
         _ => None,
     }
 }
-fn get_syntime_arg(_xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    syntime_arg_name(index).map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+/// The names that `:syntime` completes to.
+pub fn reovim_get_syntime_arg(
+    _xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_base::expand::give(syntime_arg_name(index), take)
 }
-export!(safe_entry "get_syntime_arg", entry_get_syntime_arg, reovim_get_syntime_arg, get_syntime_arg,(_xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
+#[unsafe(export_name = "get_syntime_arg")]
+pub extern "C" fn entry_get_syntime_arg(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+    reovim_base::expand::name_address(reovim_get_syntime_arg, xp, index)
+}
 fn syn_get_sub_char() -> i32 {
     with_rt(|rt| rt.current_sub_char)
 }
@@ -4787,61 +4789,47 @@ pub(crate) fn set_context_in_syntax_cmd(xp: &reovim_base::expand::Expand, arg: &
         }
     }
 }
-fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    match syn_hf::expand_what() {
-        0 => {
-            if index < 0 || index >= reovim_syntax_subcommand_count() as i32 {
-                ptr::null_mut()
-            } else {
-                reovim_syntax_subcommand_name(index as usize)
-            }
+/// The names that `:syntax` completes to.
+pub fn reovim_get_syntax_name(
+    xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let Ok(index) = usize::try_from(index) else {
+        return false;
+    };
+    let names: &[&core::ffi::CStr] = match syn_hf::expand_what() {
+        0 => &SYNTAX_SUBCOMMAND_NAMES,
+        1 => &[c"match", c"ignore"],
+        2 => &[c"toplevel", c"notoplevel", c"default"],
+        3 => &[
+            c"ccomment",
+            c"clear",
+            c"fromstart",
+            c"linebreaks=",
+            c"linecont",
+            c"lines=",
+            c"match",
+            c"maxlines=",
+            c"minlines=",
+            c"region",
+        ],
+        4 => {
+            return with_clusters(window_key(), |clusters| {
+                clusters
+                    .get(index)
+                    .map(|cluster| xp.give_name([b"@", cluster.name.as_bytes()], take))
+                    .is_some()
+            });
         }
-        1 => [c"match".as_ptr(), c"ignore".as_ptr(), ptr::null()]
-            .get(index as usize)
-            .copied()
-            .unwrap_or(ptr::null())
-            .cast_mut()
-            .cast(),
-        2 => [
-            c"toplevel".as_ptr(),
-            c"notoplevel".as_ptr(),
-            c"default".as_ptr(),
-            ptr::null(),
-        ]
-        .get(index as usize)
-        .copied()
-        .unwrap_or(ptr::null())
-        .cast_mut()
-        .cast(),
-        3 => [
-            c"ccomment".as_ptr(),
-            c"clear".as_ptr(),
-            c"fromstart".as_ptr(),
-            c"linebreaks=".as_ptr(),
-            c"linecont".as_ptr(),
-            c"lines=".as_ptr(),
-            c"match".as_ptr(),
-            c"maxlines=".as_ptr(),
-            c"minlines=".as_ptr(),
-            c"region".as_ptr(),
-            ptr::null(),
-        ]
-        .get(index as usize)
-        .copied()
-        .unwrap_or(ptr::null())
-        .cast_mut()
-        .cast(),
-        4 => with_clusters(window_key(), |clusters| {
-            clusters
-                .get(index as usize)
-                .map_or(ptr::null_mut(), |cluster| {
-                    xp.write_name([b"@", cluster.name.as_bytes()])
-                })
-        }),
-        _ => ptr::null_mut(),
-    }
+        _ => &[],
+    };
+    reovim_base::expand::give(names.get(index).copied(), take)
 }
-export!(safe_entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
+#[unsafe(export_name = "get_syntax_name")]
+pub extern "C" fn entry_get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+    reovim_base::expand::name_address(reovim_get_syntax_name, xp, index)
+}
 fn parse_syn_offset_int(bytes: &[u8]) -> (i32, usize) {
     let mut idx = 0;
     while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {

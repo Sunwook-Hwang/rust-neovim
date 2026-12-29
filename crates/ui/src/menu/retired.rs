@@ -83,12 +83,20 @@ impl MenuTreeError<'_> {
 // C entry points of the retired file; each calls the Rust kernel with the tables above.
 
 /// `char *get_menu_name(expand_T *xp, int idx)`
-pub fn get_menu_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_menu_completion(idx, true)
+pub fn get_menu_name(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_menu_completion(idx, true, take)
 }
 /// `char *get_menu_names(expand_T *xp, int idx)`
-pub fn get_menu_names(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_menu_completion(idx, false)
+pub fn get_menu_names(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_menu_completion(idx, false, take)
 }
 /// `int get_menu_mode_flag(void)`
 pub fn get_menu_mode_flag() -> i32 {

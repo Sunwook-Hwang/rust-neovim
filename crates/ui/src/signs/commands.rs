@@ -655,13 +655,16 @@ fn sign_expand_static_entry(state: i32, index: i32) -> Option<&'static CStr> {
         .and_then(|i| table.get(i).copied())
 }
 
-pub fn get_sign_name(_expand: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+pub fn get_sign_name(
+    _expand: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     match sign_expand_state() {
-        state @ 0..=4 => sign_expand_static_entry(state, index)
-            .map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast()),
-        5 => get_nth_sign_name(index),
-        6 => get_nth_sign_group_name(index),
-        _ => ptr::null_mut(),
+        state @ 0..=4 => reovim_base::expand::give(sign_expand_static_entry(state, index), take),
+        5 => give_nth_sign_name(index, take),
+        6 => give_nth_sign_group_name(index, take),
+        _ => false,
     }
 }
 

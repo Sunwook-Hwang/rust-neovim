@@ -13,8 +13,6 @@ pub use reovim_base::environment_users as users;
 pub use runtime::{exepath_prefix, vim_getenv};
 pub use stdpaths::appname_bytes;
 
-use core::ptr;
-
 fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
     #[cfg(unix)]
     {
@@ -32,10 +30,14 @@ fn env_name(index: i32) -> Option<std::ffi::OsString> {
     Some(name)
 }
 
-pub fn get_env_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    env_name(index).map_or(ptr::null_mut(), |name| {
-        xp.write_name([&os_str_bytes(&name), b""])
-    })
+pub fn get_env_name(
+    xp: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    env_name(index)
+        .map(|name| xp.give_name([&os_str_bytes(&name), b""], take))
+        .is_some()
 }
 
 #[cfg(test)]

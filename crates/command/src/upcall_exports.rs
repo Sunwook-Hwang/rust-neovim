@@ -262,12 +262,20 @@ e_safe!(reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reov
 e_safe!(reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
 
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_cmd_get_arglist_name(a: &reovim_base::expand::Expand, b: N) -> *mut u8 {
-    crate::arglist::retired::get_arglist_name(a, b)
+pub fn reovim_upcall_l4e_cmd_get_arglist_name(
+    a: &reovim_base::expand::Expand,
+    b: N,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::arglist::retired::get_arglist_name(a, b, take)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_cmd_get_command_name(a: &reovim_base::expand::Expand, b: N) -> *mut u8 {
-    cm::ex_docmd_retired::get_command_name(a, b)
+pub fn reovim_upcall_l4e_cmd_get_command_name(
+    a: &reovim_base::expand::Expand,
+    b: N,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    cm::ex_docmd_retired::get_command_name(a, b, take)
 }
 e_safe!(
     reovim_upcall_l4e_cmd_handle_did_throw,

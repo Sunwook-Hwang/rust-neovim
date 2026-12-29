@@ -223,24 +223,29 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6u_syn_get_syntax_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l6u_syn_get_syntime_arg(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l6u_sign_describe_text(buffer: &mut [u8], text: &[u32; 2]) -> usize;
     pub safe fn reovim_upcall_l6u_sign_get_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l6u_menu_get_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l6u_menu_get_names(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
 }
 
 #[cfg(test)]
@@ -282,16 +287,18 @@ mod ui_client_test_stubs {
     pub fn reovim_upcall_l6u_syn_get_syntax_name(
         _: &reovim_base::expand::Expand,
         _: i32,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6u_syn_get_syntime_arg(
         _: &reovim_base::expand::Expand,
         _: i32,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
@@ -300,18 +307,30 @@ mod ui_client_test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l6u_sign_get_name(_: &reovim_base::expand::Expand, _: i32) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l6u_sign_get_name(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l6u_menu_get_name(_: &reovim_base::expand::Expand, _: i32) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l6u_menu_get_name(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l6u_menu_get_names(_: &reovim_base::expand::Expand, _: i32) -> *mut u8 {
-        core::ptr::null_mut()
+    pub fn reovim_upcall_l6u_menu_get_names(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {}

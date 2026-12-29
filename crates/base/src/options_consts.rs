@@ -214,7 +214,6 @@ pub struct ListChars {
 pub struct FillChars {
     pub characters: [u32; 21],
 }
-pub type OptionGetter = fn(&crate::expand::Expand, i32) -> *mut u8;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct OptionContext {

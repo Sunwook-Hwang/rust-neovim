@@ -689,15 +689,23 @@ fn newest_number(kind: HistoryKind) -> i32 {
     })
 }
 
-/// Name `index` for the completion of a history name.
-pub fn reovim_get_history_arg(expansion: &Expand, index: i32) -> *mut u8 {
+/// Gives name `index` for the completion of a history name.
+pub fn reovim_get_history_arg(
+    expansion: &Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
     let name = match index {
-        0..6 => return expansion.write_name([&[b":=@>?/"[index as usize]], b""]),
+        0..6 => {
+            expansion.give_name([&[b":=@>?/"[index as usize]], b""], take);
+            return true;
+        }
         6..11 => NAMES[index as usize - 6],
         11 => c"all",
-        _ => return ptr::null_mut(),
+        _ => return false,
     };
-    name.as_ptr().cast_mut().cast()
+    take(name);
+    true
 }
 
 /// The text of a function argument; an error message for a wrong type.

@@ -14,6 +14,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::expand::{self, TakeName};
 use reovim_state::typed_refs::BufferRef;
 use reovim_state::typed_refs::LiveBuffer;
 
@@ -141,11 +142,9 @@ impl SignDefinitionRegistry {
         self.index.clear();
     }
 
-    fn nth_name_ptr(&self, index: i32) -> *mut u8 {
-        usize::try_from(index)
-            .ok()
-            .and_then(|i| self.entries.get(i))
-            .map_or(ptr::null_mut(), |e| e.def.name)
+    fn nth_name(&self, index: i32) -> Option<&CStr> {
+        let entry = self.entries.get(usize::try_from(index).ok()?)?;
+        Some(CStr::from_bytes_until_nul(&entry.name).unwrap_or_default())
     }
 
     /// Copies the sign called `name`, or every sign in definition order.
@@ -562,8 +561,8 @@ pub fn free_signs() {
     SIGN_DEFINITIONS.with(|reg| reg.borrow_mut().clear());
 }
 
-pub fn get_nth_sign_name(index: i32) -> *mut u8 {
-    SIGN_DEFINITIONS.with(|reg| reg.borrow().nth_name_ptr(index))
+pub fn give_nth_sign_name(index: i32, take: &mut TakeName<'_>) -> bool {
+    SIGN_DEFINITIONS.with_borrow(|registry| expand::give(registry.nth_name(index), take))
 }
 
 /// Copy of the name of highlight group `id`, `NONE` when it has none.
@@ -1087,12 +1086,11 @@ pub(crate) fn sign_get_placed(
     }
 }
 
-pub fn get_nth_sign_group_name(index: i32) -> *mut u8 {
-    if let Some(ns_id) = SIGN_NAMESPACES.with(|reg| reg.borrow().get(index)) {
-        crate::api::extmark::describe(ns_id, c"".as_ptr().cast()).cast_mut()
-    } else {
-        ptr::null_mut()
-    }
+pub fn give_nth_sign_group_name(index: i32, take: &mut TakeName<'_>) -> bool {
+    SIGN_NAMESPACES
+        .with_borrow(|registry| registry.get(index))
+        .map(|ns_id| crate::api::extmark::with_namespace_name(ns_id, take))
+        .is_some()
 }
 
 /// Pure Safe Rust formatter for `:sign jump` buffer switch (`"e +<line> <raw-name>\0"`).
@@ -1396,8 +1394,8 @@ mod signs_safe_tests {
                 .collect()
         };
         assert!(!reg.contains(b"err"));
-        assert!(reg.nth_name_ptr(0).is_null());
-        assert!(reg.nth_name_ptr(-1).is_null());
+        assert!(reg.nth_name(0).is_none());
+        assert!(reg.nth_name(-1).is_none());
 
         let (err_ptr, err_new) = {
             let (entry, is_new) = reg.get_or_insert(b"err");
@@ -1421,9 +1419,9 @@ mod signs_safe_tests {
         assert_eq!(names(&reg), vec![b"err".to_vec(), b"warn".to_vec()]);
         assert!(reg.snapshot(Some(b"warn"))[0].icon.is_none());
         assert!(reg.snapshot(Some(b"missing")).is_empty());
-        assert!(!reg.nth_name_ptr(0).is_null());
-        assert!(!reg.nth_name_ptr(1).is_null());
-        assert!(reg.nth_name_ptr(2).is_null());
+        assert!(reg.nth_name(0).is_some());
+        assert!(reg.nth_name(1).is_some());
+        assert!(reg.nth_name(2).is_none());
 
         // Re-inserting existing name updates in place without changing pointer or count.
         let (err_ptr_again, is_new_again) = {

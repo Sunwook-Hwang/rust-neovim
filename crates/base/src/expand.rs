@@ -92,6 +92,31 @@ impl Deref for Pattern {
     }
 }
 
+/// Where the name of a getter goes.
+pub type TakeName<'a> = dyn FnMut(&CStr) + 'a;
+
+/// `CompleteListItemGetter`: gives the name at an index to the third argument, once. False behind
+/// the last name; an empty name is one to pass over.
+pub type NameGetter = fn(&Expand, i32, &mut TakeName<'_>) -> bool;
+
+/// A [`NameGetter`] that holds something of its own.
+pub type NameSource<'a> = dyn Fn(&Expand, i32, &mut TakeName<'_>) -> bool + 'a;
+
+/// Gives `name` to `take`; false when there is none.
+pub fn give(name: Option<&CStr>, take: &mut TakeName<'_>) -> bool {
+    name.map(take).is_some()
+}
+
+/// What a C entry returns for the name of `getter` at `index`: where it is, null behind the last.
+/// The owner of the name decides how long it stays there.
+pub fn name_address(getter: NameGetter, xp: &Expand, index: i32) -> *mut u8 {
+    let mut address = core::ptr::null_mut();
+    getter(xp, index, &mut |name| {
+        address = name.as_ptr().cast_mut().cast()
+    });
+    address
+}
+
 /// `expand_T`: the state of one completion. It owns a copy of the text being completed, and the
 /// pattern is an offset into it. A command line that changes after the copy was made is read by
 /// its owner from that offset on.
@@ -131,7 +156,7 @@ pub struct Expand {
     matches: RefCell<Option<Rc<FoundNames>>>,
     /// The last search found names, also when they were dropped since.
     found: Cell<bool>,
-    /// The name a getter made up last; see `write_name`.
+    /// The name a getter made up last; see `give_name`.
     pub buffer: RefCell<[u8; 256]>,
     pub search_direction: Cell<i32>,
     pub pre_incsearch_position: Cell<Position>,
@@ -295,9 +320,9 @@ impl Expand {
         }
     }
 
-    /// Writes `parts`, one after the other, as the name a getter gives; it stays until the next
-    /// one is written. What does not fit is cut off.
-    pub fn write_name(&self, parts: [&[u8]; 2]) -> *mut u8 {
+    /// Gives the name that `parts` make, one after the other, to `take`. What does not fit into
+    /// the buffer of the names is cut off.
+    pub fn give_name(&self, parts: [&[u8]; 2], take: &mut TakeName<'_>) {
         let mut buffer = self.buffer.borrow_mut();
         let mut length = 0;
         for part in parts {
@@ -306,7 +331,7 @@ impl Expand {
             length += part.len();
         }
         buffer[length] = 0;
-        self.buffer.as_ptr().cast()
+        take(CStr::from_bytes_until_nul(&buffer[..=length]).unwrap_or_default());
     }
 
     /// The text being completed.
@@ -389,13 +414,15 @@ mod tests {
     #[test]
     fn a_written_name_is_cut_to_the_room() {
         let xp = Expand::empty();
-        let name = |length: usize| xp.buffer.borrow()[..length].to_vec();
-        xp.write_name([b"-", b"BufRead"]);
-        assert_eq!(name(9), b"-BufRead\0");
-        xp.write_name([b"@", b""]);
-        assert_eq!(name(3), b"@\0u");
-        xp.write_name([&[b'x'; 200], &[b'y'; 200]]);
-        assert_eq!((name(256)[254], name(256)[255]), (b'y', 0));
+        let name = |parts: [&[u8]; 2]| {
+            let mut given = Vec::new();
+            xp.give_name(parts, &mut |name| given.extend_from_slice(name.to_bytes()));
+            given
+        };
+        assert_eq!(name([b"-", b"BufRead"]), b"-BufRead");
+        assert_eq!(name([b"@", b""]), b"@");
+        let long = name([&[b'x'; 200], &[b'y'; 200]]);
+        assert_eq!((long.len(), long[199], long[254]), (255, b'x', b'y'));
     }
 
     #[test]

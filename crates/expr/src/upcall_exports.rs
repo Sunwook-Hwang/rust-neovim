@@ -135,16 +135,18 @@ pub fn reovim_upcall_l4e_x_do_return(
 pub fn reovim_upcall_l4e_x_get_user_func_name(
     ctx: &reovim_base::expand::Expand,
     idx: N,
-) -> *mut u8 {
-    eu::reovim_user_get_user_func_name(ctx, idx)
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    eu::reovim_user_get_user_func_name(ctx, idx, take)
 }
 e!(safe reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_get_user_var_name(
     expand: &reovim_base::expand::Expand,
     idx: N,
-) -> *mut u8 {
-    evv::variable_completion(expand, idx)
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    evv::variable_completion(expand, idx, take)
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_ex_breakadd(command: &mut ExCommand<'_>) {
@@ -155,12 +157,20 @@ pub fn reovim_upcall_l4e_x_dbg_check_skipped(command: &mut ExCommand<'_>) -> boo
     ee::debugger::reovim_debug_check_skipped(command)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_x_get_expr_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
-    ee::funcs_retired::get_expr_name(xp, idx)
+pub fn reovim_upcall_l4e_x_get_expr_name(
+    xp: &reovim_base::expand::Expand,
+    idx: N,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    ee::funcs_retired::get_expr_name(xp, idx, take)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_x_get_function_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
-    ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx)
+pub fn reovim_upcall_l4e_x_get_function_name(
+    xp: &reovim_base::expand::Expand,
+    idx: N,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx, take)
 }
 
 /// `vim_is_fname_char()` for the spell checker.

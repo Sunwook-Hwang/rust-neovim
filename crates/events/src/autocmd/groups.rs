@@ -5,6 +5,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
+use reovim_base::expand::{self, Expand, TakeName};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -443,30 +444,27 @@ pub(crate) fn exists(query: &CStr) -> bool {
     })
 }
 
-pub fn reovim_autocmd_expand_group(index: i32) -> *mut u8 {
-    name(index + 1)
+/// The names of the groups, for the completion.
+pub fn reovim_autocmd_expand_group(_xp: &Expand, index: i32, take: &mut TakeName<'_>) -> bool {
+    with_name(index + 1, |name| expand::give(name, take))
 }
 
-pub fn reovim_autocmd_expand_event(index: i32) -> *mut u8 {
-    let shown = with_name(index + 1, |name| {
-        name.map(|name| {
-            if !include_groups() || core::ptr::eq(name.as_ptr(), DELETED_NAME.as_ptr()) {
-                name_address(Some(c""))
-            } else {
-                name_address(Some(name))
-            }
-        })
+/// The names of the groups, when they are wanted, and then of the events, for the completion.
+pub fn reovim_autocmd_expand_event(_xp: &Expand, index: i32, take: &mut TakeName<'_>) -> bool {
+    let given = with_name(index + 1, |name| {
+        let hidden =
+            |name: &CStr| !include_groups() || core::ptr::eq(name.as_ptr(), DELETED_NAME.as_ptr());
+        expand::give(name.map(|name| if hidden(name) { c"" } else { name }), take)
     });
-    if let Some(shown) = shown {
-        return shown;
+    if given {
+        return true;
     }
     let next = REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).next_id();
     let i = index - next;
-    if !(0..super::COUNT).contains(&i) {
-        ptr::null_mut()
-    } else {
-        super::retired::EVENT_NAMES[i as usize].name.cast_mut()
-    }
+    let name = usize::try_from(i)
+        .ok()
+        .and_then(|i| super::retired::EVENT_NAME_TEXT.get(i).copied());
+    expand::give(name, take)
 }
 
 pub fn reovim_autocmd_event_no_group(index: i32, window: bool) -> Option<&'static core::ffi::CStr> {

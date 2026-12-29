@@ -372,31 +372,39 @@ pub(crate) fn reovim_cmd_parse_register(e: &mut ExCommand<'_>) {
     }
     e.advance_arg(parsed.advance);
 }
-/// Returns the completion candidate name for `++bad=` at `index`, or null when out of range.
-pub fn reovim_cmd_get_bad_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    match index {
-        0 => c"?".as_ptr(),
-        1 => c"keep".as_ptr(),
-        2 => c"drop".as_ptr(),
-        _ => return ptr::null_mut(),
-    }
-    .cast_mut()
-    .cast()
+/// Gives the completion candidate name for `++bad=` at `index` to `take`; false when out of range.
+pub fn reovim_cmd_get_bad_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let name = match index {
+        0 => c"?",
+        1 => c"keep",
+        2 => c"drop",
+        _ => return false,
+    };
+    take(name);
+    true
 }
-/// Returns the completion candidate name for `++` option arguments at `index`, or null when out of range.
-pub fn reovim_cmd_get_argopt_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    match index {
-        0 => c"fileformat=".as_ptr(),
-        1 => c"encoding=".as_ptr(),
-        2 => c"binary".as_ptr(),
-        3 => c"nobinary".as_ptr(),
-        4 => c"bad=".as_ptr(),
-        5 => c"edit".as_ptr(),
-        6 => c"p".as_ptr(),
-        _ => return ptr::null_mut(),
-    }
-    .cast_mut()
-    .cast()
+/// Gives the completion candidate name for `++` option arguments at `index` to `take`; false when out of range.
+pub fn reovim_cmd_get_argopt_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let name = match index {
+        0 => c"fileformat=",
+        1 => c"encoding=",
+        2 => c"binary",
+        3 => c"nobinary",
+        4 => c"bad=",
+        5 => c"edit",
+        6 => c"p",
+        _ => return false,
+    };
+    take(name);
+    true
 }
 /// Takes the `++opt` at the start of the argument; whether it is a valid one.
 pub fn reovim_cmd_getargopt(e: &mut ExCommand<'_>) -> bool {

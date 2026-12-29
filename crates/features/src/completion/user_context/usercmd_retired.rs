@@ -348,28 +348,48 @@ fn current_modifiers() -> CommandModifiers {
 }
 
 /// `char *get_user_commands(expand_T *xp, int idx)`
-pub fn get_user_commands(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_user_commands(idx)
+pub fn get_user_commands(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_user_commands(idx, take)
 }
 
 /// `char *get_user_cmd_addr_type(expand_T *xp, int idx)`
-pub fn get_user_cmd_addr_type(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_user_cmd_addr_type(idx)
+pub fn get_user_cmd_addr_type(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_user_cmd_addr_type(idx, take)
 }
 
 /// `char *get_user_cmd_flags(expand_T *xp, int idx)`
-pub fn get_user_cmd_flags(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_user_cmd_flags(idx)
+pub fn get_user_cmd_flags(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_user_cmd_flags(idx, take)
 }
 
 /// `char *get_user_cmd_nargs(expand_T *xp, int idx)`
-pub fn get_user_cmd_nargs(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_user_cmd_nargs(idx)
+pub fn get_user_cmd_nargs(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_user_cmd_nargs(idx, take)
 }
 
 /// `char *get_user_cmd_complete(expand_T *xp, int idx)`
-pub fn get_user_cmd_complete(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_user_cmd_complete(idx)
+pub fn get_user_cmd_complete(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    reovim_get_user_cmd_complete(idx, take)
 }
 
 /// `:command`

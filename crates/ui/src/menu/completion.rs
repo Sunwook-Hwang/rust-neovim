@@ -1,7 +1,10 @@
 //! Menu completion preserves the two independent Native iteration cursors.
 use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
-use core::{cell::RefCell, ffi::CStr, ptr};
-use reovim_base::expand::{self, Expand};
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+};
+use reovim_base::expand::{self, Expand, TakeName};
 use std::rc::Rc;
 
 /// What the last menu command on the command line completes to.
@@ -21,8 +24,7 @@ std::thread_local! {
         })
     };
     /// For the names of submenus and for those of all entries.
-    static MENU_COMPLETION_CURSORS: [RefCell<CompletionCursor>; 2] =
-        const { [const { RefCell::new(CompletionCursor::new()) }; 2] };
+    static MENU_COMPLETION_CURSORS: [Cell<CompletionCursor>; 2] = Default::default();
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,23 +80,14 @@ fn parse_menu_cmd_context(command: &[u8], arg: &[u8]) -> MenuCmdContext {
         at_end,
     }
 }
+#[derive(Clone, Copy, Default)]
 struct CompletionCursor {
     /// The place of the next menu in the completed level.
     place: usize,
     /// The menu gave its displayed text; the English one comes next, if it has one.
     advance: bool,
-    buffer: [u8; 257],
 }
 
-impl CompletionCursor {
-    const fn new() -> Self {
-        Self {
-            place: 0,
-            advance: false,
-            buffer: [0; 257],
-        }
-    }
-}
 fn white(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
 }
@@ -163,24 +156,57 @@ pub(crate) fn set_context_in_menu_cmd(xp: &Expand, command: &CStr, argument: &CS
     xp.complete(context, argument, parsed.after_dot);
     MENU_EXPAND_STATE.with_borrow_mut(|st| st.menus = menus);
 }
-/// The name of entry `index` for the completion, null behind the last one. It stays readable until the
-/// next call or the next command that is completed. The extra byte of the buffer holds the terminator after a truncated name and
-/// its magic separator; the original 256-byte copy limit remains unchanged.
-pub(crate) fn reovim_get_menu_completion(index: i32, names_only: bool) -> *mut u8 {
-    MENU_COMPLETION_CURSORS.with(|cursors| {
-        let cursor = &mut *cursors[usize::from(names_only)].borrow_mut();
-        if index == 0 {
-            cursor.place = 0;
-            cursor.advance = false;
+/// Gives the name of entry `index` for the completion to `take`; false behind the last one. The extra
+/// byte of the buffer holds the terminator after a truncated name and its magic separator; the original
+/// 256-byte copy limit remains unchanged.
+pub(crate) fn reovim_get_menu_completion(
+    index: i32,
+    names_only: bool,
+    take: &mut TakeName<'_>,
+) -> bool {
+    let kind = usize::from(names_only);
+    let mut cursor = if index == 0 {
+        CompletionCursor::default()
+    } else {
+        MENU_COMPLETION_CURSORS.with(|cursors| cursors[kind].get())
+    };
+    let found = MENU_EXPAND_STATE.with_borrow(|state| {
+        let menu = next_shown(state, &mut cursor, names_only)?;
+        let in_mode = menu.modes.get() & state.modes != 0;
+        Some((menu, in_mode))
+    });
+    let mut text = c"";
+    if let Some((menu, true)) = &found {
+        if cursor.advance {
+            text = menu.english_displayed().unwrap_or_default();
+        } else {
+            text = menu.displayed();
+            cursor.advance = menu.english_displayed().is_none();
         }
-        MENU_EXPAND_STATE.with_borrow(|state| next_completion(state, cursor, names_only))
-    })
+    }
+    if found.is_some() {
+        cursor.place += usize::from(cursor.advance);
+        cursor.advance = !cursor.advance;
+    }
+    MENU_COMPLETION_CURSORS.with(|cursors| cursors[kind].set(cursor));
+    let Some((menu, in_mode)) = &found else {
+        return false;
+    };
+    if !names_only && *in_mode && menu.has_children() {
+        let mut label = [0; 257];
+        format_submenu_label(&mut label, text.to_bytes());
+        take(CStr::from_bytes_until_nul(&label).unwrap_or_default());
+    } else {
+        take(text);
+    }
+    true
 }
-fn next_completion(
+/// The next entry from `cursor` on that the completion shows; the cursor goes to it, or to the end.
+fn next_shown(
     state: &MenuExpandState,
     cursor: &mut CompletionCursor,
     names_only: bool,
-) -> *mut u8 {
+) -> Option<Rc<Menu>> {
     let left = state.menus.get(cursor.place..).unwrap_or_default();
     let shown = left.iter().position(|menu| {
         let displayed = menu.displayed().to_bytes();
@@ -194,31 +220,8 @@ fn next_completion(
                 && !displayed.ends_with(b".")
         }
     });
-    let Some(skipped) = shown else {
-        cursor.place = state.menus.len();
-        return ptr::null_mut();
-    };
-    cursor.place += skipped;
-    let menu = &left[skipped];
-    let mut text = c"";
-    if menu.modes.get() & state.modes != 0 {
-        if cursor.advance {
-            text = menu.english_displayed().unwrap_or_default();
-        } else {
-            text = menu.displayed();
-            cursor.advance = menu.english_displayed().is_none();
-        }
-    }
-    let marked = !names_only && menu.modes.get() & state.modes != 0 && menu.has_children();
-    if cursor.advance {
-        cursor.place += 1;
-    }
-    cursor.advance = !cursor.advance;
-    if marked {
-        format_submenu_label(&mut cursor.buffer, text.to_bytes());
-        return cursor.buffer.as_mut_ptr();
-    }
-    text.as_ptr().cast_mut().cast()
+    cursor.place = shown.map_or(state.menus.len(), |skipped| cursor.place + skipped);
+    left.get(shown?).cloned()
 }
 
 #[cfg(test)]

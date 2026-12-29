@@ -68,10 +68,8 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_fileformat, (i32, i32));
 check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));
 
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
-const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
-    decls::reovim_upcall_opt_ret_get_fileformat_name;
-const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
-    defs::reovim_upcall_opt_ret_get_fileformat_name;
+const _: reovim_base::expand::NameGetter = decls::reovim_upcall_opt_ret_get_fileformat_name;
+const _: reovim_base::expand::NameGetter = defs::reovim_upcall_opt_ret_get_fileformat_name;
 
 macro_rules! check_rust_upcall_opt {
     ($name:ident, $($type:tt)+) => {

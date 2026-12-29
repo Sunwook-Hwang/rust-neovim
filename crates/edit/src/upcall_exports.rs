@@ -61,8 +61,12 @@ e!(
 e!(
     rust
     reovim_upcall_l5i_h_get_history_arg,
-    (xp: &reovim_base::expand::Expand, index: N) -> *mut u8,
-    crate::input::history::reovim_get_history_arg(xp, index)
+    (
+        xp: &reovim_base::expand::Expand,
+        index: N,
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool,
+    crate::input::history::reovim_get_history_arg(xp, index, take)
 );
 
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`).

@@ -162,7 +162,8 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_opt_ret_get_fileformat_name(
         context: &reovim_base::expand::Expand,
         index: i32,
-    ) -> *mut u8;
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
@@ -202,8 +203,9 @@ mod link_test_stubs_split {
     pub fn reovim_upcall_opt_ret_get_fileformat_name(
         _: &reovim_base::expand::Expand,
         _: i32,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+        _: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        false
     }
 
     #[allow(unused_imports)]

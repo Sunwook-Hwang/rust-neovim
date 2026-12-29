@@ -56,7 +56,7 @@ thread_local! {
     static VIM_VARIABLES: ManuallyDrop<OwnedDict> = new_editor_scope(1);
     static REOVIM_VARS_COMPLETION: core::cell::Cell<VarCompletion> =
         core::cell::Cell::new(VarCompletion::default());
-    /// The last name that [`prefixed_name`] made.
+    /// The room in which [`give_prefixed_name`] makes its names.
     static PREFIXED_NAME: core::cell::Cell<Vec<u8>> = const { core::cell::Cell::new(Vec::new()) };
 }
 
@@ -66,14 +66,17 @@ pub(super) fn completion_state() -> VarCompletion {
 pub(super) fn set_completion_state(state: VarCompletion) {
     REOVIM_VARS_COMPLETION.set(state);
 }
-/// `cat_prefix_varname()`: `name` in the scope `prefix`, valid until the next call.
-pub(in crate::value::expression) fn prefixed_name(prefix: u8, name: &CStr) -> *mut u8 {
+/// `cat_prefix_varname()`: gives `name` with the scope `prefix` in front to `take`.
+pub(in crate::value::expression) fn give_prefixed_name(
+    prefix: u8,
+    name: &CStr,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) {
     let mut text = PREFIXED_NAME.take();
     text.resize(name.count_bytes() + 3, 0);
     parser::write_prefixed_varname(prefix, name.to_bytes(), &mut text);
-    let start = text.as_mut_ptr();
+    take(CStr::from_bytes_until_nul(&text).unwrap_or_default());
     PREFIXED_NAME.set(text);
-    start
 }
 pub(super) fn drop_prefixed_name() {
     PREFIXED_NAME.take();

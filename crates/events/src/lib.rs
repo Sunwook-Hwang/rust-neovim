@@ -190,8 +190,9 @@ mod upcall_exports {
     pub fn reovim_upcall_ev_ac_expand_get_augroup_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8 {
-        ar::expand_get_augroup_name(xp, idx)
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        crate::autocmd::groups::reovim_autocmd_expand_group(xp, idx, take)
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_set_context_in_autocmd(
@@ -205,8 +206,9 @@ mod upcall_exports {
     pub fn reovim_upcall_ev_ac_expand_get_event_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
-    ) -> *mut u8 {
-        ar::expand_get_event_name(xp, idx)
+        take: &mut reovim_base::expand::TakeName<'_>,
+    ) -> bool {
+        crate::autocmd::groups::reovim_autocmd_expand_event(xp, idx, take)
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_get_event_name_no_group(
