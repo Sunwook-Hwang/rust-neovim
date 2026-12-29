@@ -114,14 +114,11 @@ fn tv_op_string(a: &mut Value, b: &Value) -> i32 {
         return 0;
     }
     let mut buf = [0u8; 65];
-    let tail = safe_tv::get_string_buf(b, &mut buf).unwrap_or(c"");
-    if !safe_tv::append_string(a, tail) {
+    let tail = b.str_bytes(&mut buf).unwrap_or_default();
+    if !a.append_text(tail) {
         let mut head = [0u8; 65];
-        let mut joined = safe_tv::get_string_buf(a, &mut head)
-            .unwrap_or(c"")
-            .to_bytes()
-            .to_vec();
-        joined.extend_from_slice(tail.to_bytes());
+        let mut joined = a.str_bytes(&mut head).unwrap_or_default().to_vec();
+        joined.extend_from_slice(tail);
         safe_tv::clear_val(a);
         safe_tv::set_string_bytes(a, &joined);
     }

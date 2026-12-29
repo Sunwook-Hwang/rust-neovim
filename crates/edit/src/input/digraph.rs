@@ -499,7 +499,7 @@ fn append_pair(entry: &Digraph, list: &List) {
 pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
     let user_entries = DIGRAPH_STATE.with_borrow(|s| s.user.clone());
     let length = size_of::<[Digraph; retired::DEFAULT_COUNT]>() + user_entries.len();
-    let Some(mut list) = result.alloc_list(length as isize) else {
+    let Some(list) = result.alloc_list(length as isize) else {
         return;
     };
     if all {
@@ -516,7 +516,7 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
                 &retired::DIGRAPHDEFAULT,
             );
             if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
-                append_pair(&temporary, &mut list);
+                append_pair(&temporary, list);
             }
         }
     }
@@ -524,7 +524,7 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
         if is_interrupted() {
             break;
         }
-        append_pair(entry, &mut list);
+        append_pair(entry, list);
     }
 }
 

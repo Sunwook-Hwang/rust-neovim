@@ -144,7 +144,7 @@ pub fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let until =
         i64::from(crate::value::expression::evaluator::funcs_retired::native::last_csearch_until());
     crate::search::patterns::state::with_last_character(|ch| {
-        safe_tv::dict_add_cstr(&dict, b"char", ch);
+        safe_tv::dict_add_cstr(dict, b"char", ch);
     });
     dict.add_number(b"forward", forward);
     dict.add_number(b"until", until);
@@ -185,11 +185,11 @@ pub fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
     }
     let filename = args.get(1).map(safe_tv::get_string);
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut list) = ret_val.alloc_list(-1) else {
+    let Some(list) = ret_val.alloc_list(-1) else {
         return;
     };
     crate::value::expression::evaluator::funcs_retired::native::get_tags(
-        &mut list,
+        list,
         &pattern,
         filename.as_deref(),
     );
@@ -295,10 +295,10 @@ pub fn reovim_builtin_wordcount(ret: &mut Value) {
 
 pub fn reovim_builtin_pum_getpos(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut dict) = ret_val.alloc_dict() else {
+    let Some(dict) = ret_val.alloc_dict() else {
         return;
     };
-    crate::value::expression::evaluator::funcs_retired::native::pum_set_event_info(Some(&mut dict));
+    crate::value::expression::evaluator::funcs_retired::native::pum_set_event_info(Some(dict));
 }
 
 pub fn reovim_builtin_swapfilelist(ret: &mut Value) {
@@ -338,15 +338,15 @@ fn append_mark_dict(
 
 pub fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut list) = ret_val.alloc_list(-3) else {
+    let Some(list) = ret_val.alloc_list(-3) else {
         return;
     };
     let Some(arg0) = args.first_mut() else {
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_global_marks(&mut list);
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_global_marks(list);
         return;
     };
     if let Some(buffer) = bfr::reovim_builtin_find_buffer(arg0, false) {
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_buf_local_marks(buffer, &mut list);
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_buf_local_marks(buffer, list);
     }
 }
 

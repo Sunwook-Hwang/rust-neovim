@@ -3,7 +3,7 @@ use super::*;
 use crate::value::arg_check::ArgType;
 use crate::value::execution_stack::{self, SourceName};
 use crate::value::expression::evaluator::{encode, pattern_match};
-use crate::value::shared::{Arguments, OwnedDict};
+use crate::value::shared::OwnedDict;
 use core::ffi::CStr;
 use reovim_base::heap_text::HeapText;
 use std::ffi::CString;
@@ -554,8 +554,8 @@ pub fn f_assert_exception(args: &mut [Value], ret: &mut Value) {
 }
 
 /// A copy of `text`, as the messages want a value.
-fn text_value(text: Option<&CStr>) -> Arguments<1> {
-    Arguments::from([text.map(HeapText::from).into()])
+fn text_value(text: Option<&CStr>) -> [Value; 1] {
+    [text.map(HeapText::from).into()]
 }
 
 /// What `assert_fails()` wanted and did not get: one of its arguments, or a pattern out of the list.
@@ -674,7 +674,7 @@ pub fn f_assert_fails(args: &mut [Value], ret: &mut Value) {
             Ok(Some((wanted, actual))) => {
                 let actual = match &actual {
                     Actual::Message(text) => text_value(Some(text)),
-                    Actual::Line(line) => Arguments::from([Value::from(*line)]),
+                    Actual::Line(line) => [Value::from(*line)],
                     Actual::Context(text) => text_value(text.as_deref()),
                 };
                 let wanted = match &wanted {

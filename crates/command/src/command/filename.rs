@@ -7,10 +7,7 @@ use crate::option_callbacks::{self, CallbackOwner, CallbackUse, HeldCallback};
 use crate::{
     message::emsg_cstr,
     paths::{native::path_tail_slice, retired::has_wildcard},
-    value::{
-        BOOL, Callback, LIST, List, STRING, Value, ValueView,
-        shared::{Arguments, OwnedList},
-    },
+    value::{BOOL, Callback, LIST, List, STRING, Value, ValueView, shared::OwnedList},
 };
 use crate::{
     upcalls_runtime::reovim_upcall_rt_estack_sfile,
@@ -716,11 +713,11 @@ fn find_callback() -> HeldCallback {
     option_callbacks::callback(owner, CallbackUse::Find)
 }
 fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
-    let mut args = Arguments::from([
+    let mut args = [
         Value::from(pattern),
         Value::boolean(complete),
         Value::unknown(),
-    ]);
+    ];
     let lock = reovim_base::live_state::TextLock::enter();
     let option = super::ex_docmd_retired::get_option(id(35));
     let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(option.context.get());

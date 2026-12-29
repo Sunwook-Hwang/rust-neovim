@@ -25,8 +25,7 @@
 
 use crate::message::{FormatArg, semsg_fmt};
 use crate::value::list_walk::ListWalk;
-use crate::value::shared::Arguments;
-use crate::value::{Callback, Value, ValueRef, ValueView};
+use crate::value::{Callback, DICT, Value, ValueRef, ValueView};
 use core::ffi::CStr;
 use reovim_base::errors;
 const MAX: usize = 1024;
@@ -735,12 +734,12 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf, li
             }
             continue;
         }
-        let Value::Dict(_, dict) = &value else {
+        if value.kind() != DICT {
             continue;
-        };
+        }
         match text_of {
             TextOf::Key(key) => {
-                let text = dict.as_ref().and_then(|dict| dict.find_value(key));
+                let text = value.as_dict().and_then(|dict| dict.find_value(key));
                 let matched = text.and_then(|text| {
                     matcher.score(text.str_bytes(&mut [0; 65]).unwrap_or_default())
                 });

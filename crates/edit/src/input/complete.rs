@@ -3,7 +3,7 @@
 #![allow(clippy::while_immutable_condition)]
 use crate::value::ValueView;
 use crate::value::event::EventScope;
-use crate::value::shared::{Arguments, OwnedDict};
+use crate::value::shared::OwnedDict;
 use crate::{
     cursor::{
         buf_line_count, buf_line_len, check_cursor, curbuf, cursor_pos, curwin, win_flags_and_not,
@@ -3474,9 +3474,9 @@ fn trigger_complete_changed_event(current: i32) {
         Some(curr) => ins_compl_dict_alloc(curr),
         None => OwnedDict::new(),
     };
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     event.add_dict(b"completed_item", item);
-    host::popup_event_info(Some(&mut event));
+    host::popup_event_info(Some(&event));
     event.set_keys_readonly();
     let _lock = reovim_base::live_state::TextLock::enter();
     host::completion_event(true);
@@ -4667,8 +4667,8 @@ fn get_complete_info(what: Option<ValueRef<'_>>, dict: &OwnedDict) {
             && completed
             && let Some(curr) = curr_match()
         {
-            let mut item = OwnedDict::new();
-            populate_match_dict(&mut item, curr, None);
+            let item = OwnedDict::new();
+            populate_match_dict(&item, curr, None);
             dict.add_dict(b"completed", item);
         }
     }
@@ -5201,11 +5201,11 @@ fn expand_by_function(kind: i32, base: StateText, callback: Option<CompleteWith>
         None if get_complete_funcname_nonempty(kind) => get_insert_callback(kind),
         None => return,
     };
-    let mut arguments = Arguments::from([
+    let mut arguments = [
         Value::from(0),
         Value::from(base.as_cstr()),
         Value::unknown(),
-    ]);
+    ];
     let position = cursor_pos(curwin());
     let lock = reovim_base::live_state::TextLock::enter();
     let mut result = Value::unknown();
@@ -5867,7 +5867,7 @@ fn get_userdefined_compl_info(
         }
         get_insert_callback(cmode)
     };
-    let mut arguments = Arguments::from([Value::from(1), Value::from(c""), Value::unknown()]);
+    let mut arguments = [Value::from(1), Value::from(c""), Value::unknown()];
     let position = cursor_pos(curwin());
     let lock = reovim_base::live_state::TextLock::enter();
     let held = callback.callback();

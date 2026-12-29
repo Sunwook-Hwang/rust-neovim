@@ -553,8 +553,8 @@ pub fn f_tabpagewinnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(n));
 }
 pub fn f_win_findbuf(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    if let Some(mut list) = ret.alloc_list(-2) {
-        win_findbuf_live(args.get(0), &mut list);
+    if let Some(list) = ret.alloc_list(-2) {
+        win_findbuf_live(args.get(0), list);
     }
 }
 pub fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
@@ -736,7 +736,7 @@ pub fn f_winnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(n));
 }
 pub fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut l) = ret.alloc_list(2) else {
+    let Some(l) = ret.alloc_list(2) else {
         return;
     };
     let tp = match args.get(0) {
@@ -744,7 +744,7 @@ pub fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         Some(arg) => find_tabpage(arg.number_or_zero() as i32),
     };
     if let Some(fr) = tp.and_then(|t| t.frame()) {
-        get_framelayout_live(fr, &mut l, true);
+        get_framelayout_live(fr, l, true);
     }
 }
 /// Pure Safe Rust formatter for `winrestcmd()`, duplicating the command sequence as Neovim does.

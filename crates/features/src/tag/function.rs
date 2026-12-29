@@ -122,12 +122,12 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     if flags & 4 != 0 {
         flags_string[n] = b'r';
     }
-    let mut args = value::shared::Arguments::from([
+    let mut args = [
         search.pattern.into(),
         crate::value::Value::string(Some(&flags_string)),
         dict.into(),
         empty_value(),
-    ]);
+    ];
     let saved = crate::value::window::host::curwin_live().map(|window| window.read(win::CURSOR));
     let mut returned = empty_value();
     let called =

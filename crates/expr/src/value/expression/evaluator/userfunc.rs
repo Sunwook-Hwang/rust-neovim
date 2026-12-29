@@ -14,7 +14,7 @@ use crate::value::expression::safe_tv;
 use crate::value::function::{
     self as functions, FunctionName, FunctionRef, PartialFunction, is_counted_name,
 };
-use crate::value::shared::OwnedDict;
+use crate::value::shared::{CallValues, OwnedDict, release_arguments};
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
@@ -774,7 +774,7 @@ impl Drop for ExposedArguments {
     fn drop(&mut self) {
         // The end of a value can end a function, which runs code: the list is free by then.
         let mut own = EXPOSED_ARGUMENTS.with_borrow_mut(|listed| listed.split_off(self.before));
-        clear_values_rev(&mut own);
+        release_arguments(&mut own);
     }
 }
 
@@ -782,13 +782,6 @@ impl Drop for ExposedArguments {
 pub(super) fn set_ref_in_named_func(name: &CStr, id: i32) {
     if let Some(function) = find_translated(name) {
         set_ref_in_func_scoped(&function, id);
-    }
-}
-
-/// Clears `Value` slots in reverse order (matching Vimscript frame teardown order).
-fn clear_values_rev(values: &mut [Value]) {
-    for slot in values.iter_mut().rev() {
-        TypvalMut::from_mut(slot).clear();
     }
 }
 
@@ -833,7 +826,7 @@ fn run_deferred(fc: &Call) {
         );
         state.restore();
         TypvalMut::from_mut(&mut result).clear();
-        clear_values_rev(&mut item.args[..item.count]);
+        release_arguments(&mut item.args[..item.count]);
     }
 }
 function!(safe invoke_all_defer,reovim_user_invoke_all_defer,()->(),{
@@ -934,7 +927,7 @@ struct CallArguments<'a> {
     given: &'a mut [Value],
     /// The arguments with those that a partial or a method call puts in front, and an end mark; `None`
     /// when nothing is put there.
-    storage: Option<[Value; 21]>,
+    storage: Option<CallValues>,
     count: usize,
     /// Where those that a partial puts in front are in `storage`. They are released after the call.
     bound: core::ops::Range<usize>,
@@ -946,10 +939,10 @@ impl CallArguments<'_> {
     /// Puts copies of the arguments of a partial in front.
     fn bind(&mut self, bound: &[Value]) -> Result<(), FuncCallError> {
         let total = bound.len() + self.count;
-        if total > 20 {
+        if total > CallValues::MOST {
             return Err(FuncCallError::TooManyArgs);
         }
-        let storage = self.storage.insert([const { empty_value() }; 21]);
+        let storage = self.storage.insert(CallValues::new()).room_for(total);
         copy_values_into(bound, storage);
         storage[bound.len()..total].swap_with_slice(&mut self.given[..self.count]);
         self.count = total;
@@ -960,17 +953,18 @@ impl CallArguments<'_> {
 
     /// Puts the receiver of a method call in front, which [`Self::finish`] gives back.
     fn put_first(&mut self, base: &mut Value) {
-        self.count = self.count.min(20);
-        if let Some(storage) = &mut self.storage {
-            storage[..=self.end].rotate_right(1);
-        } else {
+        self.count = self.count.min(CallValues::MOST);
+        let is_new = self.storage.is_none();
+        if is_new {
             self.end = self.count;
-            let storage = self.storage.insert([const { empty_value() }; 21]);
+        }
+        let storage = self.storage.get_or_insert_default().room_for(self.end + 1);
+        if is_new {
             storage[1..=self.count].swap_with_slice(&mut self.given[..self.count]);
+        } else {
+            storage[..=self.end].rotate_right(1);
         }
-        if let Some([first, ..]) = &mut self.storage {
-            core::mem::swap(first, base);
-        }
+        core::mem::swap(&mut storage[0], base);
         self.count += 1;
         self.bound = self.bound.start + 1..self.bound.end + 1;
         self.end += 1;
@@ -981,6 +975,7 @@ impl CallArguments<'_> {
         let Some(storage) = &mut self.storage else {
             return;
         };
+        let storage = storage.all();
         let own = &mut storage[self.bound.end..self.end];
         let given = own.len();
         own.swap_with_slice(&mut self.given[..given]);
@@ -989,13 +984,13 @@ impl CallArguments<'_> {
         {
             core::mem::swap(&mut storage[0], base);
         }
-        clear_values_rev(&mut storage[self.bound.clone()]);
+        release_arguments(&mut storage[self.bound.clone()]);
     }
 
     /// The array that the arguments are in, with what is behind them.
     fn all(&mut self) -> &mut [Value] {
         match &mut self.storage {
-            Some(storage) => storage,
+            Some(storage) => storage.all(),
             None => self.given,
         }
     }
@@ -1009,7 +1004,7 @@ impl CallArguments<'_> {
 /// Calls the function `name` for a caller that has evaluated the first `count` values of `args`; the
 /// messages of an unknown function are shown. `crates/lua` lends texts to it.
 pub fn call_evaluated(name: &[u8], args: &mut [Value], count: usize, result: &mut Value) {
-    crate::script::bridge_value::own_texts(args);
+    crate::script::bridge_value::own_texts(&mut args[..count]);
     let line = crate::value::window::host::curwin_live()
         .expect("live curwin")
         .read(reovim_base::typed_refs::win::CURSOR)
@@ -1674,18 +1669,23 @@ fn ex_defer_inner(
     if !can_add_defer() {
         return false;
     }
-    let mut storage = [const { empty_value() }; 21];
+    let mut storage = CallValues::new();
     let mut bound = 0usize;
     if let Some(p) = partial {
         if p.dict.is_some() {
             argument_error(FuncArgError::DeferPartialWithDict, None);
             return false;
         }
-        bound = copy_values_into(&p.args, &mut storage);
+        bound = copy_values_into(
+            &p.args,
+            storage.room_for(p.args.len().min(CallValues::MOST)),
+        );
     }
-    let slots = &mut storage[bound.min(20)..20];
+    let places = (bound, CallValues::MOST.saturating_sub(bound));
     let frame = super::EvaluatorFrame::new();
-    let (count, parsed) = parser::get_func_arguments(&frame, cursor, Some(context), slots);
+    let (count, parsed) =
+        parser::get_func_arguments(&frame, cursor, Some(context), &mut storage, places);
+    let storage = storage.all();
     let mut success = i32::from(parsed);
     let total = (count + bound) as i32;
     if success == 1 {
@@ -1707,7 +1707,7 @@ fn ex_defer_inner(
     }
     if success == 0 {
         let n = (total.max(0) as usize).min(storage.len());
-        clear_values_rev(&mut storage[..n]);
+        release_arguments(&mut storage[..n]);
         return false;
     }
     add_defer(name, &mut storage[..total as usize]);
@@ -3720,15 +3720,10 @@ mod heredoc_tests {
             super::number_value(2),
             super::empty_value(),
         ];
-        super::clear_values_rev(&mut vals);
-        // As tv_clear() in C: a cleared number is 0 and stays a number.
-        assert!(vals[..2].iter().all(|v| v.kind() == super::NUMBER));
-        assert!(
-            vals[..2]
-                .iter()
-                .all(|v| crate::value::expression::safe_tv::number_or_zero(v) == 0)
-        );
-        assert_eq!(vals[2].kind(), super::UNKNOWN);
+        super::release_arguments(&mut vals);
+        // tv_clear() in C leaves a number 0 here. The places are those of one call, which is over: nobody reads
+        // them again, and an unset one is what the array of the next call begins with.
+        assert!(vals.iter().all(|value| value.kind() == super::UNKNOWN));
     }
 
     #[test]

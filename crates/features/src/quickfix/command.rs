@@ -132,7 +132,7 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut V
             && (quick || w.is_some())
             && let Some(stack) = properties::stack_for_window(w)
         {
-            properties::reovim_qf_export_errors(&stack, -1, 0, &list);
+            properties::reovim_qf_export_errors(&stack, -1, 0, list);
         }
         return;
     };
@@ -143,9 +143,9 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut V
     if TypvalRef::from_ref(what).kind() != TypvalKind::Dict {
         emit_error(QfCommandError::DictRequired);
     } else if let Some(what) = what.as_dict().cloned()
-        && let Some(mut out) = result
+        && let Some(out) = result
     {
-        properties::reovim_qf_query_properties(w, &DictRef::from_ref(&what), &mut out);
+        properties::reovim_qf_query_properties(w, &DictRef::from_ref(&what), out);
     }
 }
 

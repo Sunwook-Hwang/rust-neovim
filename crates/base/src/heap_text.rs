@@ -19,10 +19,12 @@ const KEPT: usize = 1024;
 /// A copy of `text` up to its first NUL that has one owner.
 #[must_use]
 pub fn c_string(text: &[u8]) -> CString {
-    CString::new(text).unwrap_or_else(|error| {
-        let end = error.nul_position();
-        CString::new(&error.into_vec()[..end]).unwrap_or_default()
-    })
+    let mut bytes = Vec::with_capacity(text.len() + 1);
+    bytes.extend_from_slice(text);
+    bytes.push(0);
+    // This looks for a NUL once, as `CString::new` does, but it has less to do besides.
+    CString::from_vec_with_nul(bytes)
+        .unwrap_or_else(|_| CString::new(until_nul(text)).unwrap_or_default())
 }
 
 /// The bytes of a text and a NUL behind them. No other NUL is in them: whoever makes a body looks for it.

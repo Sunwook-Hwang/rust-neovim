@@ -322,7 +322,11 @@ impl List {
                 }
                 let result = callee.compare(|argv| {
                     for (arg, at) in argv.iter_mut().zip([a, b]) {
-                        *arg = self.items.held(&held, at).unwrap_or_default();
+                        *arg = self
+                            .items
+                            .held(&held, at)
+                            .map(Value::known)
+                            .unwrap_or_default();
                     }
                 });
                 error = result.is_none();
@@ -402,7 +406,7 @@ fn uniq_by(list: &Value, callee: &Callee) {
             callee.compare(|argv| {
                 for (arg, at) in argv.iter_mut().zip(places) {
                     if let Some(value) = list.as_list().and_then(|list| list.items.get(at)) {
-                        *arg = value;
+                        *arg = value.known();
                     }
                 }
             })

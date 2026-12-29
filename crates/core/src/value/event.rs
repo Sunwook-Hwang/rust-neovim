@@ -46,11 +46,11 @@ mod tests {
     #[test]
     fn an_event_inside_another_one_leaves_its_items() {
         let v_event = OwnedDict::new();
-        let mut outer = EventScope::of(v_event.clone());
+        let outer = EventScope::of(v_event.clone());
         outer.add_number(b"level", 1);
         outer.add_bytes(b"name", b"outer");
         {
-            let mut inner = EventScope::of(v_event.clone());
+            let inner = EventScope::of(v_event.clone());
             assert_eq!(inner.len(), 0);
             inner.add_number(b"level", 2);
             assert_eq!(v_event.number(b"level"), Some(2));

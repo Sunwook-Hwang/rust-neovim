@@ -4,7 +4,7 @@ use crate::cursor::cursor_pos;
 use crate::input::buffer::OperatorArguments;
 use crate::{
     input::{buffer as input_buffer, register},
-    value::{Value, ValueView, shared::Arguments},
+    value::{Value, ValueView},
 };
 use core::ffi::CStr;
 use reovim_base::arena::WindowId;
@@ -35,7 +35,7 @@ fn click(function: &CStr, id: i32, button: i32) {
     };
     let number = |n| Value::number(n).locked(2);
     let string = |text: &CStr| Value::from(text).locked(2);
-    let mut args = Arguments::from([
+    let mut args = [
         number(i64::from(id)),
         number(match masks & 0x60 {
             0x60 => 4,
@@ -46,7 +46,7 @@ fn click(function: &CStr, id: i32, button: i32) {
         string(b),
         string(CStr::from_bytes_until_nul(&modifiers).unwrap_or_default()),
         Value::unknown(),
-    ]);
+    ];
     let mut ret = Value::unknown();
     crate::value::expression::evaluator::call_vim_function(function, &mut args, &mut ret);
     ret.clear();

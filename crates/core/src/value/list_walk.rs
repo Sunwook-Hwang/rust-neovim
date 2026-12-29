@@ -38,12 +38,12 @@ impl ListWalk {
         Some(walk)
     }
 
-    /// Goes to the next value and gives a copy of it. The walk is over once it stood on the last value, also
+    /// Goes to the next value and gives a copy of it, without a message for one of unknown kind: nvim looks at
+    /// the value itself. Where it copies the value too, [`Value::known`] follows. The walk is over once it stood on the last value, also
     /// when others are added behind that later on.
     #[inline]
     pub fn step(&mut self) -> Option<Value> {
-        let copy = self.list.items.step(&self.watch, Value::counted);
-        copy.map(Value::known)
+        self.list.items.step(&self.watch, Value::counted)
     }
 
     /// As [`Self::step`], but also goes to a value that came behind the last one meanwhile.
@@ -56,8 +56,7 @@ impl ListWalk {
     #[inline]
     pub fn step_to_new_with_lock(&mut self) -> Option<(Value, i32)> {
         let copy = |value: &Value| (value.counted(), value.lock());
-        let (value, lock) = self.list.items.step_to_new(&self.watch, copy)?;
-        Some((value.known(), lock))
+        self.list.items.step_to_new(&self.watch, copy)
     }
 
     /// The index of the value that the walk stands on, while the list has it.

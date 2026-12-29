@@ -265,6 +265,13 @@ impl<V: Named> Table<V> {
     /// [`Self::place`] gave.
     #[inline]
     pub fn put(&mut self, at: usize, hash: usize, item: V) -> &mut V {
+        let at = self.put_in(at, hash, item);
+        self.get_mut(at).expect("the slot of the new item")
+    }
+
+    /// [`Self::put`] that gives the place where the item is then.
+    #[inline]
+    pub fn put_in(&mut self, at: usize, hash: usize, item: V) -> usize {
         let filled = self.filled;
         let slots = self.slots_mut();
         let is_full = filled + 1 == slots.len();
@@ -278,15 +285,29 @@ impl<V: Named> Table<V> {
         self.used += 1;
         self.filled += usize::from(first_use);
         self.changed = self.changed.wrapping_add(1);
-        let at = self.may_resize(at);
-        let slot = &mut self.slots_mut()[at];
-        slot.item.as_mut().expect("the slot of the new item")
+        self.may_resize(at)
+    }
+
+    /// Puts `item` back into the slot at `at`, which it was taken out of. False, with the item gone, when that
+    /// is not free any more.
+    #[inline]
+    pub fn put_back(&mut self, at: usize, hash: usize, item: V) -> bool {
+        match self.slots_mut().get_mut(at) {
+            Some(slot) if slot.hash == REMOVED && slot.item.is_none() => {
+                slot.hash = hash;
+                slot.item = Some(item);
+                self.used += 1;
+                self.changed = self.changed.wrapping_add(1);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Puts an item that no slot of the locked table is left for behind them.
     #[cold]
     #[inline(never)]
-    fn put_late(&mut self, hash: usize, item: V) -> &mut V {
+    fn put_late(&mut self, hash: usize, item: V) -> usize {
         self.used += 1;
         self.changed = self.changed.wrapping_add(1);
         let late = self.late.get_or_insert_with(|| {
@@ -303,7 +324,8 @@ impl<V: Named> Table<V> {
         late.index.insert(item.name().into(), at);
         let slot = &mut late.slots[at];
         slot.hash = hash;
-        slot.item.insert(item)
+        slot.item = Some(item);
+        self.slots().len() + at
     }
 
     #[cold]

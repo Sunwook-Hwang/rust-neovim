@@ -1,8 +1,10 @@
 //! Vimscript values and containers borrow the host's layouts and allocation services.
 use self::chain::Chained;
 use self::function::FunctionName;
+use self::held::Held;
 use self::kept::Kept;
 use self::list_items::{ListItems, Values};
+use self::rare::{Rare, RareRef};
 use self::shared::{OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
 use crate::script::bridge_value;
 use crate::script::bridge_value::LentText;
@@ -31,29 +33,30 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
-/// `typval_T` of nvim: the kind, the lock level and one word, which is zero without a text or a container.
-/// The kinds are numbered as [`UNKNOWN`] to [`BLOB`].
+/// `typval_T` of nvim: the kind, the lock level and what the value has. The numbers of the kinds are
+/// [`UNKNOWN`] to [`BLOB`].
+///
+/// The four variants with something to release hold it in [`Held`], and the numbers of their kinds are
+/// neighbours.
 #[repr(i32)]
 pub enum Value {
     Unknown(i32) = UNKNOWN,
     Number(i32, i64) = NUMBER,
-    Text(i32, Option<HeapText>) = STRING,
-    /// The drop of the name gives the reference to the function back.
-    Func(i32, Option<FunctionName>) = FUNC,
-    List(i32, Option<OwnedList>) = LIST,
-    Dict(i32, Option<OwnedDict>) = DICT,
+    Text(i32, Held<HeapText>) = STRING,
+    /// A Funcref, a Partial or a Blob that is not null.
+    Rare(i32, Held<RareRef>) = FUNC,
+    List(i32, Held<OwnedList>) = LIST,
+    Dict(i32, Held<OwnedDict>) = DICT,
     Float(i32, f64) = FLOAT,
     Bool(i32, i32) = BOOL,
     Special(i32, i32) = SPECIAL,
-    Partial(i32, Option<OwnedPartial>) = PARTIAL,
-    Blob(i32, Option<OwnedBlob>) = BLOB,
+    /// A null value of the kind [`FUNC`], [`PARTIAL`] or [`BLOB`].
+    Null(i32, i32) = PARTIAL,
     /// A text that `crates/lua` lends to a call, which begins with [`bridge_value::own_texts`].
     Lent(i32, LentText) = bridge_value::LENT,
 }
 
-/// A C reader finds `int` in the first bytes of the word and `varnumber_T` in all of it.
 const _: () = assert!(size_of::<Value>() == 16 && align_of::<Value>() == 8);
-const _: () = assert!(cfg!(target_endian = "little"));
 
 /// Safe tagged snapshot of scalar and null-container `Value` payloads.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,15 +109,13 @@ impl Value {
     pub const fn empty(kind: i32) -> Self {
         match kind {
             NUMBER => Self::Number(0, 0),
-            STRING => Self::Text(0, None),
-            FUNC => Self::Func(0, None),
-            LIST => Self::List(0, None),
-            DICT => Self::Dict(0, None),
+            STRING => Self::Text(0, Held::NONE),
+            LIST => Self::List(0, Held::NONE),
+            DICT => Self::Dict(0, Held::NONE),
             FLOAT => Self::Float(0, 0.0),
             BOOL => Self::Bool(0, 0),
             SPECIAL => Self::Special(0, 0),
-            PARTIAL => Self::Partial(0, None),
-            BLOB => Self::Blob(0, None),
+            FUNC | PARTIAL | BLOB => Self::Null(0, kind),
             _ => Self::Unknown(0),
         }
     }
@@ -146,24 +147,23 @@ impl Value {
     /// A String with a copy of `text`: an empty one without a text.
     #[inline]
     pub fn string(text: Option<&[u8]>) -> Self {
-        Self::Text(0, text.map(HeapText::copy_of))
+        text.map(HeapText::copy_of).into()
     }
 
     /// One of [`UNKNOWN`] to [`BLOB`].
     #[inline(always)]
-    pub const fn kind(&self) -> i32 {
+    pub fn kind(&self) -> i32 {
         match self {
             Self::Unknown(_) => UNKNOWN,
             Self::Number(..) => NUMBER,
             Self::Text(..) => STRING,
-            Self::Func(..) => FUNC,
+            Self::Rare(_, rare) => rare.get().map_or(UNKNOWN, RareRef::kind),
+            Self::Null(_, kind) => *kind,
             Self::List(..) => LIST,
             Self::Dict(..) => DICT,
             Self::Float(..) => FLOAT,
             Self::Bool(..) => BOOL,
             Self::Special(..) => SPECIAL,
-            Self::Partial(..) => PARTIAL,
-            Self::Blob(..) => BLOB,
             Self::Lent(..) => bridge_value::LENT,
         }
     }
@@ -175,14 +175,13 @@ impl Value {
             Self::Unknown(lock)
             | Self::Number(lock, _)
             | Self::Text(lock, _)
-            | Self::Func(lock, _)
+            | Self::Rare(lock, _)
             | Self::List(lock, _)
             | Self::Dict(lock, _)
             | Self::Float(lock, _)
             | Self::Bool(lock, _)
             | Self::Special(lock, _)
-            | Self::Partial(lock, _)
-            | Self::Blob(lock, _)
+            | Self::Null(lock, _)
             | Self::Lent(lock, _) => *lock,
         }
     }
@@ -193,14 +192,13 @@ impl Value {
             Self::Unknown(lock)
             | Self::Number(lock, _)
             | Self::Text(lock, _)
-            | Self::Func(lock, _)
+            | Self::Rare(lock, _)
             | Self::List(lock, _)
             | Self::Dict(lock, _)
             | Self::Float(lock, _)
             | Self::Bool(lock, _)
             | Self::Special(lock, _)
-            | Self::Partial(lock, _)
-            | Self::Blob(lock, _)
+            | Self::Null(lock, _)
             | Self::Lent(lock, _) => *lock = level,
         }
     }
@@ -228,7 +226,7 @@ impl Value {
 
     /// Takes this value when it is a Number, a Float or a String; an empty one with the same lock stays.
     #[inline]
-    pub(crate) const fn take_scalar(&mut self) -> Option<Self> {
+    pub(crate) fn take_scalar(&mut self) -> Option<Self> {
         match self {
             Self::Number(..) | Self::Float(..) | Self::Text(..) => {
                 Some(self.exchange(Self::empty(self.kind())))
@@ -239,8 +237,8 @@ impl Value {
 
     /// See [`Dict::set_text_at`].
     pub(crate) fn set_text(&mut self, text: Option<&[u8]>) -> Option<Self> {
-        if let (Self::Text(lock, Some(own)), Some(text)) = (&mut *self, text)
-            && own.to_bytes() == text
+        if let (Self::Text(lock, own), Some(text)) = (&mut *self, text)
+            && own.get().map(HeapText::to_bytes) == Some(text)
         {
             *lock = 0;
             return None;
@@ -250,7 +248,7 @@ impl Value {
 
     /// Takes the value and leaves an empty one of the same kind behind, not locked.
     #[inline]
-    pub const fn take_payload(&mut self) -> Self {
+    pub fn take_payload(&mut self) -> Self {
         core::mem::replace(self, Self::empty(self.kind()))
     }
 
@@ -261,6 +259,19 @@ impl Value {
             Self::Text(_, text) => text.take(),
             _ => None,
         }
+    }
+
+    /// Adds `tail` to the text of a String, in place when nobody else has it. False when there is no text.
+    pub fn append_text(&mut self, tail: &[u8]) -> bool {
+        let Self::Text(_, own) = self else {
+            return false;
+        };
+        let Some(mut text) = own.take() else {
+            return false;
+        };
+        text.append(tail);
+        *own = Held::new(text);
+        true
     }
 
     /// Reads a scalar or null-container payload safely according to its kind.
@@ -301,19 +312,25 @@ impl Value {
     ///
     /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
     #[inline(always)]
-    pub const fn view(&self) -> ValueView<'_> {
+    pub fn view(&self) -> ValueView<'_> {
         match self {
+            Self::Rare(_, rare) => match rare.get().map(|rare| &**rare) {
+                Some(Rare::Func(name)) => ValueView::Func(Some(name)),
+                Some(Rare::Partial(partial)) => ValueView::Partial(Some(partial)),
+                Some(Rare::Blob(blob)) => ValueView::Blob(Some(blob)),
+                None => ValueView::Unknown,
+            },
+            Self::Null(_, FUNC) => ValueView::Func(None),
+            Self::Null(_, PARTIAL) => ValueView::Partial(None),
+            Self::Null(_, _) => ValueView::Blob(None),
             Self::Unknown(_) | Self::Lent(..) => ValueView::Unknown,
             Self::Number(_, number) => ValueView::Number(*number),
             Self::Float(_, float) => ValueView::Float(*float),
             Self::Bool(_, small) => ValueView::Bool(*small),
             Self::Special(_, small) => ValueView::Special(*small),
-            Self::Text(_, text) => ValueView::Text(text.as_ref()),
-            Self::Func(_, name) => ValueView::Func(name.as_ref()),
-            Self::List(_, list) => ValueView::List(list.as_ref()),
-            Self::Dict(_, dict) => ValueView::Dict(dict.as_ref()),
-            Self::Blob(_, blob) => ValueView::Blob(blob.as_ref()),
-            Self::Partial(_, partial) => ValueView::Partial(partial.as_ref()),
+            Self::Text(_, text) => ValueView::Text(text.get()),
+            Self::List(_, list) => ValueView::List(list.get()),
+            Self::Dict(_, dict) => ValueView::Dict(dict.get()),
         }
     }
 
@@ -327,9 +344,11 @@ impl Value {
     #[inline]
     pub fn as_heap_text(&self) -> Option<&HeapText> {
         match self {
-            Self::Text(_, text) => text.as_ref(),
-            Self::Func(_, name) => name.as_ref().map(FunctionName::text),
-            _ => None,
+            Self::Text(_, text) => text.get(),
+            _ => match self.view() {
+                ValueView::Func(name) => name.map(FunctionName::text),
+                _ => None,
+            },
         }
     }
 
@@ -349,10 +368,24 @@ impl Value {
     }
 
     /// Takes the name out of a Funcref, which has none after that. `None` for other kinds.
-    pub const fn take_function_name(&mut self) -> Option<FunctionName> {
+    pub fn take_function_name(&mut self) -> Option<FunctionName> {
+        let ValueView::Func(Some(name)) = self.view() else {
+            return None;
+        };
+        let name = name.clone();
+        self.put(Self::empty(FUNC));
+        Some(name)
+    }
+
+    /// How many references to its Blob there are.
+    #[inline]
+    pub(in crate::value) fn blob_references(&self) -> usize {
         match self {
-            Self::Func(_, name) => name.take(),
-            _ => None,
+            Self::Rare(_, rare) => {
+                let own = self.as_blob().map_or(0, OwnedBlob::references);
+                own + rare.get().map_or(0, RareRef::others)
+            }
+            _ => 0,
         }
     }
 
@@ -368,12 +401,7 @@ impl Value {
     /// Releases what this holds. The value keeps its kind and is empty and not locked.
     #[inline]
     pub fn clear(&mut self) {
-        match self {
-            Self::List(..) | Self::Dict(..) | Self::Partial(..) => {
-                control::clear::release_payload(self);
-            }
-            _ => drop(self.take_payload()),
-        }
+        drop(self.take_payload());
     }
 
     /// The List, unless it is null (`v:_null_list`) or this is of another kind. A clone of it is a
@@ -442,7 +470,17 @@ impl Value {
     }
 
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk` semantics.
+    #[inline]
     pub fn get_number(&self, error: Option<&mut bool>) -> i64 {
+        match self {
+            Self::Number(_, number) => *number,
+            _ => self.other_number(error),
+        }
+    }
+
+    /// [`Self::get_number`] of a value that is no Number.
+    #[inline(never)]
+    fn other_number(&self, error: Option<&mut bool>) -> i64 {
         match self.view() {
             ValueView::Number(number) => return number,
             ValueView::Text(text) => {
@@ -603,38 +641,81 @@ impl Value {
         self.counted().known()
     }
 
-    /// [`Self::duplicate`] without the message: for the arguments of a call, which nvim passes on as they
-    /// are, and while a container is borrowed.
+    /// [`Self::duplicate`] without the message: for a look at the value, for the arguments of a call, which
+    /// nvim passes on as they are, and while a container is borrowed. What reads a container gives such a copy;
+    /// [`Self::known`] follows where nvim has a `tv_copy()`.
     #[inline]
     pub fn counted(&self) -> Self {
-        match self.view() {
+        self.counted_common()
+            .unwrap_or_else(|| self.counted_other())
+    }
+
+    /// [`Self::counted`] for one of many values that are copied while a container is borrowed. One of unknown
+    /// kind is noted for the message that follows.
+    #[inline]
+    pub(in crate::value) fn counted_noting(&self, unknown: &mut Unreported) -> Self {
+        self.counted_common().unwrap_or_else(|| {
+            if let Self::Unknown(_) = self {
+                unknown.0 += 1;
+            }
+            self.counted_other()
+        })
+    }
+
+    /// The copy of a value of a kind that most values have.
+    #[inline(always)]
+    fn counted_common(&self) -> Option<Self> {
+        Some(match self.view() {
             ValueView::Number(number) => Self::number(number),
-            ValueView::Text(text) => Self::Text(0, text.cloned()),
+            ValueView::Text(text) => text.cloned().into(),
             ValueView::List(Some(list)) => list.clone().into(),
             ValueView::Dict(Some(dict)) => dict.clone().into(),
-            _ => self.counted_other(),
-        }
+            _ => return None,
+        })
     }
 
     fn counted_other(&self) -> Self {
+        if let Self::Rare(_, rare) = self
+            && let Some(rare) = rare.get()
+        {
+            return Self::Rare(0, Held::new(rare.clone()));
+        }
         match self.view() {
             ValueView::Float(float) => Self::float(float),
             ValueView::Bool(small) => Self::from_scalar(ScalarSnapshot::Bool(small), 0),
             ValueView::Special(small) => Self::from_scalar(ScalarSnapshot::Special(small), 0),
-            ValueView::Func(Some(name)) => name.clone().into(),
-            ValueView::Blob(Some(blob)) => blob.clone().into(),
-            ValueView::Partial(Some(partial)) => partial.clone().into(),
             _ => Self::empty(self.kind()),
         }
     }
 
     /// This value, after a message when it is of unknown kind.
     #[inline]
-    pub(crate) fn known(self) -> Self {
+    pub fn known(self) -> Self {
+        self.tell_unknown();
+        self
+    }
+
+    /// Shows the message for a copy of this value when it is of unknown kind.
+    #[inline]
+    pub(in crate::value) fn tell_unknown(&self) {
         if let Self::Unknown(_) = self {
+            Unreported(1).report();
+        }
+    }
+}
+
+/// How many values of unknown kind were copied while a container was borrowed. A message can run script
+/// code, so it is shown when the borrow is over.
+#[must_use]
+#[derive(Default)]
+pub(in crate::value) struct Unreported(usize);
+
+impl Unreported {
+    #[inline]
+    pub(in crate::value) fn report(self) {
+        for _ in 0..self.0 {
             internal_error(c"tv_copy(UNKNOWN)");
         }
-        self
     }
 }
 
@@ -642,7 +723,7 @@ impl From<OwnedList> for Value {
     /// The value has the reference from then on and gives it back when it is cleared.
     #[inline]
     fn from(list: OwnedList) -> Self {
-        Self::List(0, Some(list))
+        Self::List(0, Held::new(list))
     }
 }
 
@@ -650,30 +731,14 @@ impl From<OwnedDict> for Value {
     /// As a List.
     #[inline]
     fn from(dict: OwnedDict) -> Self {
-        Self::Dict(0, Some(dict))
-    }
-}
-
-impl From<OwnedBlob> for Value {
-    /// As a List.
-    #[inline]
-    fn from(blob: OwnedBlob) -> Self {
-        Self::Blob(0, Some(blob))
-    }
-}
-
-impl From<OwnedPartial> for Value {
-    /// As a List.
-    #[inline]
-    fn from(partial: OwnedPartial) -> Self {
-        Self::Partial(0, Some(partial))
+        Self::Dict(0, Held::new(dict))
     }
 }
 
 impl From<HeapText> for Value {
     #[inline]
     fn from(text: HeapText) -> Self {
-        Self::Text(0, Some(text))
+        Self::Text(0, Held::new(text))
     }
 }
 
@@ -681,7 +746,10 @@ impl From<Option<HeapText>> for Value {
     /// A String, which is empty without a text.
     #[inline]
     fn from(text: Option<HeapText>) -> Self {
-        Self::Text(0, text)
+        match text {
+            Some(text) => text.into(),
+            None => Self::Text(0, Held::NONE),
+        }
     }
 }
 
@@ -689,7 +757,7 @@ impl From<&core::ffi::CStr> for Value {
     /// A String with a copy of `text`.
     #[inline]
     fn from(text: &core::ffi::CStr) -> Self {
-        Self::Text(0, Some(text.into()))
+        HeapText::from(text).into()
     }
 }
 
@@ -731,13 +799,13 @@ impl<'a> ValueRef<'a> {
 
     /// Returns the raw Vimscript type tag (`UNKNOWN`, `NUMBER`, `STRING`, ...).
     #[inline]
-    pub const fn kind(self) -> i32 {
+    pub fn kind(self) -> i32 {
         self.0.kind()
     }
 
     /// Returns `true` when this argument slot is the `VAR_UNKNOWN` sentinel.
     #[inline]
-    pub const fn is_unknown(self) -> bool {
+    pub fn is_unknown(self) -> bool {
         self.0.kind() == UNKNOWN
     }
 
@@ -1070,8 +1138,7 @@ impl List {
     /// A copy of the value at `index`, where a negative index counts from the end.
     #[inline]
     pub fn find(&self, index: i32) -> Option<Value> {
-        let copy = self.look().find(index).map(Value::counted);
-        copy.map(Value::known)
+        self.look().find(index).map(Value::counted)
     }
 
     /// Where a range of values starts. A start before the first value means the first one. The
@@ -1312,17 +1379,25 @@ pub fn name_found_by(key: &[u8]) -> &[u8] {
     }
 }
 
+impl List {
+    /// A list with these values that is on no chain yet.
+    #[inline]
+    const fn of(items: ListItems) -> Self {
+        Self {
+            items,
+            copy_at: Cell::new(0),
+            slot: chain::Slot::none(),
+            copy_id: Cell::new(0),
+            lock: Cell::new(0),
+            table: LuaTableCell(OnceCell::new()),
+        }
+    }
+}
+
 impl Chained for List {
     #[inline]
     fn empty() -> Self {
-        Self {
-            items: ListItems::default(),
-            copy_at: Cell::new(0),
-            slot: chain::Slot::NONE,
-            copy_id: Cell::new(0),
-            lock: Cell::new(0),
-            table: LuaTableCell::default(),
-        }
+        Self::of(ListItems::default())
     }
 
     fn release_items(&self) {
@@ -1440,7 +1515,7 @@ impl Chained for Dict {
             scope: Cell::new(0),
             copy_id: Cell::new(0),
             copy_at: Cell::new(0),
-            slot: chain::Slot::NONE,
+            slot: chain::Slot::none(),
             watchers: RefCell::default(),
             table: LuaTableCell::default(),
         }
@@ -1590,6 +1665,7 @@ pub mod window;
 
 pub mod control;
 
+pub mod held;
 pub mod kept;
 pub mod list;
 
@@ -1606,6 +1682,7 @@ pub mod links;
 pub mod list_change;
 pub mod list_items;
 pub mod list_walk;
+pub mod rare;
 pub mod refusal;
 pub mod shared;
 /// What `crates/lua` calls the owners of containers. Everyone else has [`shared`].

@@ -190,16 +190,6 @@ pub(crate) fn set_string_bytes(ret: &mut Value, bytes: &[u8]) {
     ValueMut::from_value(ret).set_bytes(bytes);
 }
 
-/// Appends `tail` to the string of `a`, in place when only that has it. False, with `a` as it was, when `a`
-/// holds no string.
-pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
-    let Value::Text(_, Some(text)) = a else {
-        return false;
-    };
-    text.append(tail.to_bytes());
-    true
-}
-
 /// Releases any heap payload owned by `tv` and resets it to `UNKNOWN`.
 #[inline]
 pub(crate) fn clear_val(tv: &mut Value) {
@@ -525,7 +515,7 @@ impl<'a> ListOut<'a> {
 }
 
 /// `v:key` and `v:val` while a `filter()` or the like sets them. They get back what they had, and
-/// `did_emsg` too, when it ends.
+/// `did_emsg` too, when it ends; the last item stays in them until then.
 pub(crate) struct KeyVal {
     vim: OwnedDict,
     key: usize,
@@ -566,26 +556,10 @@ impl KeyVal {
         self.set_key(number.into());
     }
 
+    /// Copies of `v:key` and `v:val`.
     #[inline]
-    pub(crate) fn key(&self) -> Value {
-        self.vim.value_at(self.key).unwrap_or_default()
-    }
-
-    #[inline]
-    pub(crate) fn val(&self) -> Value {
-        self.vim.value_at(self.val).unwrap_or_default()
-    }
-
-    /// Releases the value of `v:key`, which keeps its type.
-    #[inline]
-    pub(crate) fn release_key(&mut self) {
-        drop(self.vim.take_value_at(self.key));
-    }
-
-    /// As [`Self::release_key`], for `v:val`.
-    #[inline]
-    pub(crate) fn release_val(&mut self) {
-        drop(self.vim.take_value_at(self.val));
+    pub(crate) fn both(&self) -> [Value; 2] {
+        self.vim.values_at([self.key, self.val])
     }
 }
 

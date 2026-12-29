@@ -22,7 +22,7 @@ use reovim_base::registers::Slot;
 use reovim_state::typed_refs::{BufferTag, Field, buf, win};
 
 use crate::cursor::CharSize;
-use crate::value::{Value, shared::Arguments};
+use crate::value::Value;
 
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
@@ -697,7 +697,7 @@ fn opfunc_motion_label(motion_type: i32) -> &'static CStr {
 
 pub(crate) fn reovim_ops_opfunc_call(motion_type: i32) {
     let label = opfunc_motion_label(motion_type);
-    let mut args = Arguments::from([Value::from(label), Value::unknown()]);
+    let mut args = [Value::from(label), Value::unknown()];
     let _guard = OpfuncCallGuard::enter();
     let mut result = Value::unknown();
     let held = option_callbacks::callback(CallbackOwner::Global, CallbackUse::Operator);

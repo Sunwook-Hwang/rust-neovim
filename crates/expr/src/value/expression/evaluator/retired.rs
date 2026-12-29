@@ -8,7 +8,7 @@
 pub mod hosts;
 use crate::value::abi_types::Exarg;
 use crate::value::expr_types::EvalArg;
-use crate::value::{List, Value};
+use crate::value::{List, Value, ValueView};
 use core::ffi::c_void;
 
 thread_local! {
@@ -114,17 +114,17 @@ impl From<Value> for CValue {
         Self {
             kind: value.kind(),
             lock: value.lock(),
-            word: match value {
-                Value::Number(_, number) => scalar(number as u64),
-                Value::Float(_, float) => scalar(float.to_bits()),
-                Value::Bool(_, small) | Value::Special(_, small) => scalar(small as u64),
-                Value::Text(_, own) => word(own.map(|own| text(&own))),
-                Value::Func(_, name) => word(name.map(|name| text(name.as_cstr()))),
-                Value::List(_, list) => word(list.map(|list| list.into_address().cast())),
-                Value::Dict(_, dict) => word(dict.map(|dict| dict.into_address().cast())),
-                Value::Blob(_, blob) => word(blob.map(|blob| blob.into_address().cast())),
-                Value::Partial(_, own) => word(own.map(|own| own.into_address().cast())),
-                _ => word(None),
+            word: match value.view() {
+                ValueView::Number(number) => scalar(number as u64),
+                ValueView::Float(float) => scalar(float.to_bits()),
+                ValueView::Bool(small) | ValueView::Special(small) => scalar(small as u64),
+                ValueView::Text(own) => word(own.map(|own| text(own))),
+                ValueView::Func(name) => word(name.map(|name| text(name.as_cstr()))),
+                ValueView::List(list) => word(list.map(|list| list.clone().into_address().cast())),
+                ValueView::Dict(dict) => word(dict.map(|dict| dict.clone().into_address().cast())),
+                ValueView::Blob(blob) => word(blob.map(|blob| blob.clone().into_address().cast())),
+                ValueView::Partial(own) => word(own.map(|own| own.clone().into_address().cast())),
+                ValueView::Unknown => word(None),
             },
         }
     }

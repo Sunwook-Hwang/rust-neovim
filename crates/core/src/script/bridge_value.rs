@@ -8,6 +8,7 @@
 use crate::value::dict_item::OwnedItem;
 use crate::value::dict_items::Room;
 use crate::value::function::FunctionName;
+use crate::value::rare::{Rare, RareRef};
 use crate::value::typval_retired::LUA_NOREF;
 use crate::value::{DictItem, Value, ValueView, shared};
 use core::cell::{Cell, OnceCell, RefCell};
@@ -27,8 +28,8 @@ pub enum TypedPayload {
     Special(i32),
     /// The address of a text that ends with a NUL and stays for the time of the call.
     Text(*mut u8),
-    /// The name of a function that counts the reference already.
-    Func(ManuallyDrop<HeapText>),
+    /// A function whose reference is counted already.
+    Func(ManuallyDrop<RareRef>),
     /// A container, which only a [`ValueView`] shows.
     Other,
 }
@@ -55,8 +56,9 @@ pub fn own_texts(values: &mut [Value]) {
 
 /// A copy of a function name for [`TypedPayload::Func`].
 #[inline]
-pub fn duplicate_bytes(bytes: &[u8]) -> ManuallyDrop<HeapText> {
-    ManuallyDrop::new(HeapText::copy_of(bytes))
+pub fn duplicate_bytes(bytes: &[u8]) -> ManuallyDrop<RareRef> {
+    let name = FunctionName::counted(HeapText::copy_of(bytes));
+    ManuallyDrop::new(RareRef::new(Rare::Func(name)))
 }
 
 impl Value {
@@ -76,10 +78,7 @@ impl Value {
             TypedPayload::Bool(small) => Self::Bool(lock, small),
             TypedPayload::Special(small) => Self::Special(lock, small),
             TypedPayload::Text(text) => Self::Lent(lock, LentText(text.cast_const().cast())),
-            TypedPayload::Func(name) => {
-                let name = FunctionName::counted(ManuallyDrop::into_inner(name));
-                Self::Func(lock, Some(name))
-            }
+            TypedPayload::Func(name) => Self::with_rare(ManuallyDrop::into_inner(name), lock),
         }
     }
 

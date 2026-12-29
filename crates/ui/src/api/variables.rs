@@ -191,7 +191,7 @@ impl Variables {
         }
         let name = value::name_found_by(bytes);
         if self.has_watchers() {
-            let old = self.0.find_value(name);
+            let old = self.0.find_value(name).map(Value::known);
             self.notify(key, None, old.as_ref());
             // A watcher may have deleted the entry.
             if !self.0.contains_key(name) {
@@ -234,7 +234,7 @@ impl Variables {
             let name = value::name_found_by(bytes);
             if eval_host::is_vim_scope(&self.0) {
                 if watched {
-                    old = self.0.find_value(name);
+                    old = self.0.find_value(name).map(Value::known);
                 }
                 let outcome = evaluator::vars::store_vim_named(name, &mut new, true);
                 if outcome != VimStore::Assignable {

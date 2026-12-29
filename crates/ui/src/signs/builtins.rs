@@ -63,7 +63,7 @@ fn append_sign_info_dicts(out: &OwnedList, name: Option<&[u8]>) {
 
 fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&OwnedDict>) -> i32) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut out) = ret_val.alloc_list(-3) else {
+    let Some(out) = ret_val.alloc_list(-3) else {
         return;
     };
     let Some(arg0) = args.first().map(TypvalRef::from_ref) else {
@@ -73,7 +73,7 @@ fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&OwnedDic
         report_plain_error(SignError::ListRequired);
         return;
     }
-    append_dict_results(arg0.as_raw().as_list(), &mut out, f);
+    append_dict_results(arg0.as_raw().as_list(), out, f);
 }
 
 /// Appends `f(dict)` for each `Dict` item of `list` to `out`; any other item reports E715 and
@@ -103,8 +103,8 @@ pub fn f_sign_define(args: &[Value], ret: &mut Value) {
     };
     let arg1 = args.get(1).map(TypvalRef::from_ref);
     if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
-        if let Some(mut out) = ValueMut::from_value(ret).alloc_list(-3) {
-            append_dict_results(arg0.as_raw().as_list(), &mut out, |dict| {
+        if let Some(out) = ValueMut::from_value(ret).alloc_list(-3) {
+            append_dict_results(arg0.as_raw().as_list(), out, |dict| {
                 sign_define_from_dict(None, dict)
             });
         }
@@ -126,22 +126,22 @@ pub fn f_sign_define(args: &[Value], ret: &mut Value) {
 
 pub fn f_sign_getdefined(args: &[Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut out) = ret_val.alloc_list(0) else {
+    let Some(out) = ret_val.alloc_list(0) else {
         return;
     };
     match args.first().map(TypvalRef::from_ref) {
-        None => append_sign_info_dicts(&mut out, None),
+        None => append_sign_info_dicts(out, None),
         Some(arg0) => {
             let mut name_buf = [0u8; 65];
             let name = get_cstr(arg0, &mut name_buf).map_or(b"".as_slice(), CStr::to_bytes);
-            append_sign_info_dicts(&mut out, Some(name));
+            append_sign_info_dicts(out, Some(name));
         }
     }
 }
 
 pub fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut out) = ret_val.alloc_list(0) else {
+    let Some(out) = ret_val.alloc_list(0) else {
         return;
     };
     let mut buf = None;
@@ -185,7 +185,7 @@ pub fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
             }
         }
     }
-    sign_get_placed(buf, line, id, group, &mut out);
+    sign_get_placed(buf, line, id, group, out);
 }
 
 pub fn f_sign_jump(args: &mut [Value], ret: &mut Value) {
@@ -348,8 +348,8 @@ pub fn f_sign_undefine(args: &[Value], ret: &mut Value) {
     };
     let arg1 = args.get(1).map(TypvalRef::from_ref);
     if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
-        if let Some(mut list_out) = ValueMut::from_value(ret).alloc_list(-3) {
-            sign_undefine_multiple(arg0.as_raw().as_list(), &mut list_out);
+        if let Some(list_out) = ValueMut::from_value(ret).alloc_list(-3) {
+            sign_undefine_multiple(arg0.as_raw().as_list(), list_out);
         }
         return;
     }

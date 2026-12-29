@@ -32,7 +32,7 @@ use crate::{
             CallbackReader, ChannelFacts, ChannelKind, JobRequest, TerminalJob, TerminalOptions,
         },
         event::EventScope,
-        shared::{Arguments, OwnedDict, OwnedList},
+        shared::{OwnedDict, OwnedList},
     },
 };
 use core::{
@@ -581,9 +581,9 @@ pub(crate) fn send(id: u64, bytes: &[u8]) -> Result<usize, &'static CStr> {
     }
 }
 fn buffer_list(bytes: &[u8]) -> OwnedList {
-    let mut list = OwnedList::with_capacity(LIST_LEN);
+    let list = OwnedList::with_capacity(LIST_LEN);
     list.append_bytes(b"");
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_append_lines(&mut list, bytes);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_x_append_lines(&list, bytes);
     list
 }
 fn output(ch: &Rc<Channel>, bytes: &[u8], eof: bool, slot: ReaderSlot) -> usize {
@@ -713,12 +713,12 @@ fn proc_state(id: u64, suspended: bool) {
 }
 /// Calls `callback` with the id of the channel, `given` and the name of the event.
 fn call(ch: &Channel, callback: &Callback, given: Value, name: &'static CStr) {
-    let mut argv = Arguments::from([
+    let mut argv = [
         Value::from(ch.id() as i64),
         given,
         Value::from(name),
         value(),
-    ]);
+    ];
     let mut ret = value();
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(callback, &mut argv, &mut ret);
     ret.clear();

@@ -133,12 +133,12 @@ fn append_timer_info(list: &OwnedList, timer: &TimerRecord) {
 }
 
 pub(crate) fn reovim_timer_info_all(ret: &mut Value) {
-    let Some(mut list) = ret.alloc_list(-1) else {
+    let Some(list) = ret.alloc_list(-1) else {
         return;
     };
     for_each_timer(|timer| {
         if timer.is_visible() {
-            append_timer_info(&mut list, timer);
+            append_timer_info(list, timer);
         }
     });
 }
@@ -239,7 +239,7 @@ pub fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
         reovim_timer_info_all(ret);
         return;
     }
-    let Some(mut list) = ret.alloc_list(-1) else {
+    let Some(list) = ret.alloc_list(-1) else {
         return;
     };
     if !safe_tv::check_number_arg(args, 0) {
@@ -249,7 +249,7 @@ pub fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
     if let Some(timer) = find_timer(id)
         && timer.is_visible()
     {
-        append_timer_info(&mut list, &timer);
+        append_timer_info(list, &timer);
     }
 }
 

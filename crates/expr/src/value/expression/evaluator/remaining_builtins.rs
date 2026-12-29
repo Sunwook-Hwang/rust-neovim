@@ -116,7 +116,7 @@ pub fn reovim_remaining_tagfiles(result: &mut Value) {
 
 pub fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
     let mut ret_val = ValueMut::from_value(result);
-    let Some(mut list) = ret_val.alloc_list(-3) else {
+    let Some(list) = ret_val.alloc_list(-3) else {
         return;
     };
     let mut modes = MENU_ALL_MODES;
@@ -132,7 +132,7 @@ pub fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut path_buffer))
         .unwrap_or(c"");
-    funcs_retired::native::menu_get(path, modes, &mut list);
+    funcs_retired::native::menu_get(path, modes, list);
 }
 
 pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {

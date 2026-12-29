@@ -104,7 +104,7 @@ impl LoopItems for ForInfo {
             let Some(value) = walk.step() else {
                 return false;
             };
-            value
+            value.known()
         } else {
             let mut value = Value::unknown();
             if let Some(text) = &self.string {
@@ -112,7 +112,7 @@ impl LoopItems for ForInfo {
                     return false;
                 };
                 self.byte_index += character.len();
-                *&mut value = Value::string(Some(character));
+                value = Value::string(Some(character));
             } else {
                 let index = self.blob_index as usize;
                 let Some(&byte) = self.blob.get(index) else {

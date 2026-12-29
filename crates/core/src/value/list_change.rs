@@ -76,16 +76,20 @@ impl Value {
                 return false;
             }
             Some(ListSliceOp::Index(at)) => list
-                .and_then(|list| list.look().get(at as usize).map(Self::counted))
+                .and_then(|list| list.items.get(at as usize))
+                .map(Self::known)
                 .unwrap_or_default(),
             // Every range over no list is empty, and gives a new empty list.
             Some(ListSliceOp::Range(first, last)) => {
                 let count = usize::try_from(last - first + 1).unwrap_or(0);
                 let part = OwnedList::with_capacity(count as isize);
                 if let Some(list) = list {
-                    let values = list.look();
-                    let values = values.iter_from(first as usize).first(count);
-                    part.items.change().extend_copies(values);
+                    let unknown = {
+                        let values = list.look();
+                        let values = values.iter_from(first as usize).first(count);
+                        part.items.change().extend_copies(values)
+                    };
+                    unknown.report();
                 }
                 part.into()
             }
@@ -170,10 +174,10 @@ impl List {
                         return false;
                     };
                     let mut value = old;
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op(
-                        &mut value, &mut new, op,
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op(&mut value, &new, op);
                     new = value;
+                } else {
+                    new = new.known();
                 }
                 drop(self.items.replace(at, new));
             }

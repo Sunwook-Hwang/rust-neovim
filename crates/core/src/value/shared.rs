@@ -4,39 +4,76 @@ use super::chain::Chained;
 use super::expr_types::Partial;
 use super::list_items::ListItems;
 use super::{Dict, List, Value};
-use core::ops::{Deref, DerefMut};
+use core::ops::Deref;
 use std::rc::Rc;
 
-/// The arguments of a call. They are released after it.
-pub struct Arguments<const N: usize>([Value; N]);
+/// How many arguments [`CallValues`] has without memory of its own.
+const FEW: usize = 3;
 
-impl<const N: usize> From<[Value; N]> for Arguments<N> {
+/// The arguments of a call, with an unset value behind them: a builtin function ends there and can write to
+/// it. Nearly every call has few, and pays for those places only.
+pub struct CallValues {
+    few: [Value; FEW + 1],
+    /// All of the arguments when there are more.
+    many: Vec<Value>,
+}
+
+impl CallValues {
+    /// The most arguments that a call can have.
+    pub const MOST: usize = 20;
+
     #[inline]
-    fn from(values: [Value; N]) -> Self {
-        Self(values)
+    pub const fn new() -> Self {
+        Self {
+            few: [const { Value::unknown() }; FEW + 1],
+            many: Vec::new(),
+        }
+    }
+
+    /// The place of the argument with this number.
+    #[inline]
+    pub fn place(&mut self, at: usize) -> &mut Value {
+        &mut self.room_for(at + 1)[at]
+    }
+
+    /// The places, of which there are more than `count`.
+    #[inline]
+    pub fn room_for(&mut self, count: usize) -> &mut [Value] {
+        if count > FEW && self.many.is_empty() {
+            self.move_to_many();
+        }
+        self.all()
+    }
+
+    #[inline(never)]
+    fn move_to_many(&mut self) {
+        let few = core::mem::replace(&mut self.few, [const { Value::unknown() }; FEW + 1]);
+        self.many.reserve_exact(Self::MOST + 1);
+        self.many.extend(few);
+        self.many.resize_with(Self::MOST + 1, Value::unknown);
+    }
+
+    /// The places that there are.
+    #[inline]
+    pub fn all(&mut self) -> &mut [Value] {
+        match self.many.is_empty() {
+            true => &mut self.few,
+            false => &mut self.many,
+        }
     }
 }
 
-impl<const N: usize> Drop for Arguments<N> {
-    #[inline]
-    fn drop(&mut self) {
-        self.0.iter_mut().for_each(Value::clear);
+impl Default for CallValues {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-impl<const N: usize> Deref for Arguments<N> {
-    type Target = [Value];
-
-    #[inline]
-    fn deref(&self) -> &[Value] {
-        &self.0
-    }
-}
-
-impl<const N: usize> DerefMut for Arguments<N> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut [Value] {
-        &mut self.0
+/// Releases the arguments of a call, the last one first. Their places are unset then.
+#[inline]
+pub fn release_arguments(arguments: &mut [Value]) {
+    for argument in arguments.iter_mut().rev() {
+        *argument = Value::unknown();
     }
 }
 
@@ -105,9 +142,7 @@ impl OwnedList {
     /// Makes an empty list with room for `len` values.
     #[inline]
     pub fn with_capacity(len: isize) -> Self {
-        let mut list = List::empty();
-        list.items = ListItems::with_capacity(len);
-        Self(super::chain::add(list))
+        Self(super::chain::add(List::of(ListItems::with_capacity(len))))
     }
 }
 
@@ -148,5 +183,39 @@ impl<T> Deref for Owned<T> {
 impl<T> core::fmt::Debug for Owned<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{:#x}", self.address())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CallValues, FEW, OwnedList, release_arguments};
+    use crate::value::{UNKNOWN, Value};
+
+    #[test]
+    fn arguments_stay_in_order_when_there_are_more_than_a_few() {
+        for count in 0..=CallValues::MOST {
+            let mut values = CallValues::new();
+            for at in 0..count {
+                *values.place(at) = Value::number(at as i64);
+            }
+            assert_eq!(values.many.is_empty(), count <= FEW);
+            let all = values.room_for(count);
+            assert!(
+                all[..count]
+                    .iter()
+                    .map(Value::as_number)
+                    .eq((0..count as i64).map(Some))
+            );
+            assert_eq!(all[count].kind(), UNKNOWN);
+        }
+    }
+
+    #[test]
+    fn released_arguments_are_unset() {
+        let list = OwnedList::new();
+        let mut values = CallValues::new();
+        *values.place(0) = list.as_value();
+        release_arguments(&mut values.all()[..1]);
+        assert_eq!((list.references(), values.place(0).kind()), (1, UNKNOWN));
     }
 }

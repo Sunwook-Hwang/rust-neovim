@@ -1797,12 +1797,12 @@ fn get_maparg(args: &[Value], ret: &mut Value, exact: bool) {
         check_map(left.as_bytes(), mode, exact, abbreviation)
     };
     if dictionary {
-        let Some(mut dict) = ret.alloc_dict() else {
+        let Some(dict) = ret.alloc_dict() else {
             return;
         };
         if let Some((mapping, local)) = found {
             let alternate = simplified.then_some(left.as_bytes());
-            add_description(&mut dict, &mapping, alternate, local, abbreviation);
+            add_description(dict, &mapping, alternate, local, abbreviation);
         }
         return;
     }
@@ -1846,10 +1846,10 @@ pub fn maplist(args: &mut [Value], ret: &mut Value) {
                 replace_termcodes(keys, 0, 3, Some(&mut simplified), cpo.to_bytes())
             });
             let mut value = Value::unknown();
-            if let Some(mut dict) = value.alloc_dict() {
+            if let Some(dict) = value.alloc_dict() {
                 let alternate = simplified.then(|| cstr_prefix_bytes(&left));
                 let local = place != Place::Global;
-                add_description(&mut dict, &mapping, alternate, local, abbreviation);
+                add_description(dict, &mapping, alternate, local, abbreviation);
             }
             list.append_owned(value);
         }

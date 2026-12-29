@@ -1148,7 +1148,7 @@ fn readdir_checkitem(expr: Option<&Value>, name: &core::ffi::CStr) -> i64 {
     };
     let saved = eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
     eval::reovim_upcall_l4e_v_set_text(VALUE_INDEX, Some(name.to_bytes()));
-    let mut args = crate::value::shared::Arguments::from([Value::from(name), Value::unknown()]);
+    let mut args = [Value::from(name), Value::unknown()];
     let mut output = Value::unknown();
     let mut number = 0;
     if eval::reovim_upcall_l4e_e_eval_expr_tv(expr, false, &mut args, 1, &mut output) {

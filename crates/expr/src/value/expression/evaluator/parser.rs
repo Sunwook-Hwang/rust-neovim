@@ -8,7 +8,7 @@ use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::decoration::ApiString;
 use crate::script::api_own::{ApiOwned, OwnedObject};
-use crate::value::shared::{OwnedDict, OwnedList, OwnedPartial};
+use crate::value::shared::{CallValues, OwnedDict, OwnedList, OwnedPartial, release_arguments};
 use reovim_base::option_text::StringOption;
 use reovim_state::typed_refs::{LiveWindow, win};
 pub type ParserHost = u8;
@@ -342,12 +342,12 @@ pub(super) fn read_or_report(name: &[u8]) -> Option<Value> {
     if value.is_none() {
         crate::value::refusal::report(c"E121: Undefined variable: %.*s", name);
     }
-    value
+    value.map(Value::known)
 }
 /// Copies the value of the variable `name` to `ret`; false when there is none.
 pub(super) fn read_variable(name: &[u8], ret: &mut Value, autoload: bool) -> bool {
     let value = scope::variable_value(name, autoload);
-    value.map(|value| *ret = value).is_some()
+    value.map(|value| *ret = value.known()).is_some()
 }
 /// Tells the lambda being parsed, if any, that its body names this variable or function.
 fn note_local_use(text: LineText<'_>, len: usize) {
@@ -855,6 +855,7 @@ fn eval_index_inner(
             if is_lua_callable(&value) {
                 return false;
             }
+            let value = value.known();
             safe_tv::clear_val(ret);
             *ret = value;
         }
@@ -916,7 +917,23 @@ fn classify_subscript_step(
 
 /// Everything that can follow a value: calls, indexes, `.key`, `->method()` and `->{lambda}()`.
 /// On failure `ret` is cleared where the failing step does not do so itself.
+///
+/// Nothing follows most values: that is one look at the next byte. `v:lua` needs what follows it.
+#[inline(always)]
 pub(super) fn handle_subscript(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    if !matches!(cursor.peek(), b'(' | b'[' | b'.' | b'-') && ret.kind() != PARTIAL {
+        return true;
+    }
+    follow_subscripts(e, cursor, ret, context, verbose)
+}
+#[inline(never)]
+fn follow_subscripts(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     ret: &mut Value,
@@ -1473,9 +1490,6 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
 }
 #[derive(Clone, Copy)]
 enum VimVarSlot {
-    Count = 0,
-    Count1 = 1,
-    PrevCount = 2,
     Exception = 30,
     Throwpoint = 31,
     Register = 32,
@@ -1493,19 +1507,6 @@ pub(super) fn set_reg_var(register: i32) {
         new,
     ));
     vars::retired::note_register_name(name);
-}
-fn set_vcount(count: i64, count1: i64, previous: bool) {
-    let set = |slot: VimVarSlot, number: i64| {
-        drop(vars::retired::put_vim_value(slot as i32, number.into()));
-    };
-    if previous {
-        set(
-            VimVarSlot::PrevCount,
-            vars::vim_var_number(VimVarSlot::Count as i32),
-        );
-    }
-    set(VimVarSlot::Count, count);
-    set(VimVarSlot::Count1, count1);
 }
 /// Whether `text` names a variable that exists, with any subscripts.
 pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
@@ -1681,7 +1682,7 @@ pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
 }
 /// Pure Safe Rust helper copying a `LIST` value's elements into `argv` up to `limit` slots.
 /// Returns `(argc, valid)`; sets `valid = false` and emits `E699` if the list exceeds `limit`.
-fn collect_list_call_args(args: &Value, limit: usize, argv: &mut [Value; 21]) -> (usize, bool) {
+fn collect_list_call_args(args: &Value, limit: usize, argv: &mut CallValues) -> (usize, bool) {
     let mut argc = 0;
     let mut valid = true;
     for item in safe_tv::list_values(args).iter() {
@@ -1690,16 +1691,10 @@ fn collect_list_call_args(args: &Value, limit: usize, argv: &mut [Value; 21]) ->
             valid = false;
             break;
         }
-        safe_tv::copy_temporary(item, &mut argv[argc]);
+        safe_tv::copy_temporary(item, argv.place(argc));
         argc += 1;
     }
     (argc, valid)
-}
-
-/// Clears the arguments of a call, the last one first.
-#[inline]
-fn clear_call_args(args: &mut [Value]) {
-    args.iter_mut().rev().for_each(safe_tv::clear_val);
 }
 
 /// `func_call()`: calls the function `name` with the values of the list that `args` is.
@@ -1710,9 +1705,9 @@ pub(super) fn func_call(
     selfdict: Option<OwnedDict>,
     ret: &mut Value,
 ) -> bool {
-    let mut argv = [const { empty_value() }; MAX_FUNC_ARGS + 1];
+    let mut argv = CallValues::new();
     let bound = partial.as_ref().map_or(0, |partial| partial.args.len());
-    let limit = MAX_FUNC_ARGS.saturating_sub(bound);
+    let limit = CallValues::MOST.saturating_sub(bound);
     let (argc, valid) = collect_list_call_args(args, limit, &mut argv);
     let called = valid && {
         let mut call = FuncExec {
@@ -1720,30 +1715,28 @@ pub(super) fn func_call(
             selfdict,
             ..FuncExec::at_line(eval_host::cursor_line())
         };
-        userfunc::call_func(name.to_bytes(), &mut argv, argc, ret, &mut call)
+        userfunc::call_func(name.to_bytes(), argv.room_for(argc), argc, ret, &mut call)
     };
-    clear_call_args(&mut argv[..argc]);
+    release_arguments(&mut argv.all()[..argc]);
     called
 }
-/// The most arguments a call can have.
-const MAX_FUNC_ARGS: usize = 20;
-
-/// Reads the `(arguments)` at the cursor into `argv`, which must hold unset values. Returns how
-/// many were read and whether the list was complete.
+/// Reads the `(arguments)` at the cursor, `limit` at most, into the places of `argv` from `first` on. Returns
+/// how many were read and whether the list was complete.
 pub(super) fn get_func_arguments(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     mut context: Option<&mut EvalArg>,
-    argv: &mut [Value],
+    argv: &mut CallValues,
+    (first, limit): (usize, usize),
 ) -> (usize, bool) {
     let mut argc = 0;
     let mut parsed = true;
-    for slot in argv {
+    while argc < limit {
         cursor.advance_white(1);
         if matches!(cursor.peek(), b')' | b',' | 0) {
             break;
         }
-        parsed = eval1(e, cursor, slot, context.as_deref_mut());
+        parsed = eval1(e, cursor, argv.place(first + argc), context.as_deref_mut());
         if !parsed {
             break;
         }
@@ -1774,22 +1767,22 @@ pub(super) fn get_func_tv(
         .partial
         .as_ref()
         .map_or(0, |partial| partial.args.len());
-    let mut argv = [const { empty_value() }; MAX_FUNC_ARGS + 1];
-    let slots = &mut argv[..MAX_FUNC_ARGS.saturating_sub(bound)];
-    let (argc, parsed) = get_func_arguments(e, cursor, context, slots);
+    let mut argv = CallValues::new();
+    let places = (0, CallValues::MOST.saturating_sub(bound));
+    let (argc, parsed) = get_func_arguments(e, cursor, context, &mut argv, places);
     let mut called = false;
     if parsed {
-        let _exposed = userfunc::ExposedArguments::new(&argv[..argc]);
-        called = userfunc::call_func(&text[..length], &mut argv, argc, ret, call);
+        let _exposed = userfunc::ExposedArguments::new(&argv.all()[..argc]);
+        called = userfunc::call_func(&text[..length], argv.room_for(argc), argc, ret, call);
     } else if !safe_tv::is_aborting() && evaluate {
-        let message = if argc == MAX_FUNC_ARGS {
+        let message = if argc == CallValues::MOST {
             c"E740: Too many arguments for function %s"
         } else {
             c"E116: Invalid arguments for function %s"
         };
         userfunc::emit_funcname_error(message, &CString::new(text).unwrap_or_default());
     }
-    clear_call_args(&mut argv[..argc]);
+    release_arguments(&mut argv.all()[..argc]);
     cursor.skip_white();
     called
 }
@@ -1860,7 +1853,7 @@ pub fn reovim_eval_foldtext(window: LiveWindow<'_>) -> Option<OwnedObject> {
             .then(|| {
                 if TypvalRef::from_ref(&tv).kind() == reovim_features::safe_facade::TypvalKind::List
                 {
-                    return OwnedObject::of(&mut tv);
+                    return OwnedObject::of(&tv);
                 }
                 let mut buf = [0u8; 65];
                 let text = safe_tv::get_string_buf(&tv, &mut buf).unwrap_or(c"");
@@ -1882,7 +1875,7 @@ pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
     set_reg_var(register);
 }
 pub extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
-    set_vcount(count, count1, previous);
+    vars::retired::set_counts(count, count1, previous);
 }
 /// Starts to put the messages into the variable that the expression `name` names. False when that
 /// failed.

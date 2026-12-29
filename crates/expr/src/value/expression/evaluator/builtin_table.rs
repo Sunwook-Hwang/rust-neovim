@@ -1,9 +1,10 @@
 //! The functions behind the builtin functions, and the calls of them.
 use super::userfunc::FuncCallError;
 use super::*;
-use crate::builtin_definitions::{COUNT, DEFINITIONS, Definition, MAX_FUNC_ARGS, find};
+use crate::builtin_definitions::{COUNT, DEFINITIONS, Definition, find};
 use crate::decoration::{ApiArray, ApiError};
 use crate::event::unpacker::ApiReply;
+use crate::value::shared::CallValues;
 use crate::value::{EvalArgs, ValueMut};
 use std::sync::OnceLock;
 
@@ -125,14 +126,15 @@ pub fn call_method(
     let Some((before, after)) = args.split_at_mut_checked(index) else {
         return FuncCallError::TooFewArgs;
     };
-    let mut argv = [const { empty_value() }; MAX_FUNC_ARGS as usize + 1];
+    let mut argv = CallValues::new();
+    let argv = argv.room_for(count);
     let mut swap = |argv: &mut [Value]| {
         argv[..index].swap_with_slice(before);
         core::mem::swap(&mut argv[index], base);
         argv[index + 1..count].swap_with_slice(after);
     };
-    swap(&mut argv);
+    swap(argv);
     run(body(place), &mut argv[..=count], ret);
-    swap(&mut argv);
+    swap(argv);
     FuncCallError::Ok
 }

@@ -19,11 +19,11 @@ impl Marking {
     }
 
     fn function(&mut self, function: &Value) {
-        match function {
-            Value::Func(_, Some(name)) => {
+        match function.view() {
+            ValueView::Func(Some(name)) => {
                 userfunc::set_ref_in_named_func(name.as_cstr(), self.0.id())
             }
-            Value::Partial(_, Some(partial)) => self.partial(partial),
+            ValueView::Partial(Some(partial)) => self.partial(partial),
             _ => {}
         }
     }
@@ -65,7 +65,7 @@ impl Marking {
 
     /// Looks at the values of what was marked, until nothing new turns up.
     fn finish(mut self) {
-        while let Some(link) = self.0.next() {
+        while let Some(link) = self.0.follow() {
             match link {
                 Link::Function(function) => self.function(&function),
                 Link::Dict(dict) => self.watchers(&dict),
@@ -217,7 +217,7 @@ mod tests {
         for callback in [Callback::None, Callback::Func(FuncName::new(c"F"))] {
             let mut marking = Marking::new(4);
             marking.callback(&callback);
-            assert!(marking.0.next().is_none());
+            assert!(marking.0.follow().is_none());
         }
     }
 
@@ -234,7 +234,7 @@ mod tests {
         ] {
             let mut marking = Marking::new(4);
             marking.0.value(&tv);
-            assert!(marking.0.next().is_none());
+            assert!(marking.0.follow().is_none());
         }
     }
 }

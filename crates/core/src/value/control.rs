@@ -97,7 +97,7 @@ fn lock_container(value: &Value, held: usize, deep: i32, lock: bool, check_refs:
         }
     };
     match value.view() {
-        ValueView::Blob(Some(blob)) if may_change(blob.references()) => change(&blob.lock),
+        ValueView::Blob(Some(blob)) if may_change(value.blob_references()) => change(&blob.lock),
         ValueView::List(Some(list)) if may_change(list.references()) => {
             change(&list.lock);
             for at in 0.. {

@@ -37,15 +37,14 @@ fn reg_type(name: i32) -> (i32, i32) {
 fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
     let mut buf = [0u8; 65];
     let byte = if let Some(arg) = arg0 {
-        let Some(s) = safe_tv::get_string_buf(arg, &mut buf) else {
+        let Some(text) = arg.str_bytes(&mut buf) else {
             return 0;
         };
-        s.to_bytes().first().copied().unwrap_or(0)
+        text.first().copied().unwrap_or(0)
     } else {
         let register = vars::retired::vim_value(VIM_REGISTER).unwrap_or_default();
-        let text = safe_tv::get_string_buf(&register, &mut buf);
-        text.and_then(|text| text.to_bytes().first().copied())
-            .unwrap_or(0)
+        let text = register.str_bytes(&mut buf);
+        text.and_then(|text| text.first().copied()).unwrap_or(0)
     };
     if byte == 0 {
         i32::from(b'"')
@@ -178,13 +177,13 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     if name == i32::from(b'@') {
         name = i32::from(b'"');
     }
-    let Some(mut dict) = ret.alloc_dict() else {
+    let Some(dict) = ret.alloc_dict() else {
         return;
     };
     let RegContents::List(Some(list)) = reg_contents(name, GREG_EXPR_SRC, true) else {
         return;
     };
-    let dict: &Dict = &mut dict;
+    let dict: &Dict = dict;
     dict.add_list(b"regcontents", list);
     let mut buf = [0u8; 67];
     let (kind, width) = reg_type(name);

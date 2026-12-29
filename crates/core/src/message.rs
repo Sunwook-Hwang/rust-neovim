@@ -1510,10 +1510,10 @@ fn console_bytes(bytes: &[u8]) {
         None => bytes,
     };
     if let Some(callback) = output::print_callback() {
-        let mut arguments = crate::value::shared::Arguments::from([
+        let mut arguments = [
             crate::value::Value::string(Some(bytes)),
             crate::value::Value::unknown(),
-        ]);
+        ];
         let mut result = crate::value::Value::unknown();
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&callback, &mut arguments, &mut result);
         result.clear();

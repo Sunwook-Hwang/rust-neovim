@@ -575,7 +575,7 @@ pub fn reovim_f_prevnonblank(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut dict) = ret_val.alloc_dict() else {
+    let Some(dict) = ret_val.alloc_dict() else {
         return;
     };
     let window = match args.first() {
@@ -585,7 +585,7 @@ pub fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
     let Some(win) = window else {
         return;
     };
-    funcs_retired::native::get_tagstack(win, &mut dict);
+    funcs_retired::native::get_tagstack(win, dict);
 }
 
 pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {

@@ -15,6 +15,7 @@ use crate::{
     value::{
         Value,
         expression::evaluator::{self, EvalArg},
+        shared::{CallValues, release_arguments},
     },
     viml::expressions::{self as ast, Content, Parsed},
 };
@@ -248,50 +249,10 @@ fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Optio
 
 fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
-    let Some(mut owned) = eval_expr_to_value(&expr, true, e) else {
+    let Some(owned) = eval_expr_to_value(&expr, true, e) else {
         return helpers::nil();
     };
-    converter::vim_to_object(&mut owned, a, false)
-}
-
-/// Arguments of one Vimscript call, cleared last to first.
-struct CallArgs {
-    /// The slot after the last argument keeps its unknown kind, which ends the list.
-    values: [Value; MAX_CALL_ARGS + 1],
-    count: usize,
-}
-
-const MAX_CALL_ARGS: usize = 20;
-
-impl CallArgs {
-    const fn new() -> Self {
-        Self {
-            values: [const { empty_value() }; MAX_CALL_ARGS + 1],
-            count: 0,
-        }
-    }
-
-    /// Converts `args`, or returns false when they are too many for one call.
-    fn fill(&mut self, args: &[Object]) -> bool {
-        if args.len() > MAX_CALL_ARGS {
-            return false;
-        }
-        for (value, &item) in self.values.iter_mut().zip(args) {
-            let mut item = item;
-            converter::object_to_vim(&mut item, value, false);
-        }
-        self.count = args.len();
-        true
-    }
-}
-
-impl Drop for CallArgs {
-    fn drop(&mut self) {
-        self.values[..self.count]
-            .iter_mut()
-            .rev()
-            .for_each(Value::clear);
-    }
+    converter::vim_to_object(&owned, a, false)
 }
 
 fn call(
@@ -301,10 +262,15 @@ fn call(
     a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    let mut values = CallArgs::new();
-    if !values.fill(helpers::array_items(args)) {
+    let args = helpers::array_items(args);
+    if args.len() > CallValues::MOST {
         helpers::set_error(e, 1, b"Function called with too many arguments");
         return helpers::nil();
+    }
+    let mut values = CallValues::new();
+    for (at, &item) in args.iter().enumerate() {
+        let mut item = item;
+        converter::object_to_vim(&mut item, values.place(at), false);
     }
     let mut out = Value::unknown();
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
@@ -315,17 +281,20 @@ fn call(
     let s = begin();
     evaluator::userfunc::call_func(
         helpers::string_bytes(name),
-        &mut values.values,
-        values.count,
+        values.room_for(args.len()),
+        args.len(),
         &mut out,
         &mut execution,
     );
     end(s, e);
-    if e.kind == -1 {
-        converter::vim_to_object(&mut out, a, false)
+    let result = if e.kind == -1 {
+        converter::vim_to_object(&out, a, false)
     } else {
         helpers::nil()
-    }
+    };
+    drop(out);
+    release_arguments(&mut values.all()[..args.len()]);
+    result
 }
 
 fn call_function(name: &String, args: &Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -733,7 +702,7 @@ mod tests {
     fn empty_value_starts_as_var_unknown() {
         let v = super::empty_value();
         assert_eq!(v.kind, 0);
-        assert_eq!(v.lock, 0);
+        assert_eq!(v.lock(), 0);
     }
 
     #[test]

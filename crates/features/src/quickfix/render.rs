@@ -283,7 +283,7 @@ pub(super) fn reovim_qf_render_callback(
     let _lock = reovim_base::live_state::TextLock::enter();
     let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
         &held,
-        &mut value::shared::Arguments::from([d.into(), retired::empty_value()]),
+        &mut [d.into(), retired::empty_value()],
         &mut ret,
     );
     // A list keeps its values through the reference that is shared here.

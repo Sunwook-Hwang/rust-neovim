@@ -3,7 +3,7 @@
 use core::cell::Cell;
 
 use super::shared::{OwnedDict, OwnedList};
-use super::{Dict, List, Value};
+use super::{Dict, List, Value, ValueView};
 
 /// The containers that were marked and whose values are still to be looked at.
 pub struct Links {
@@ -42,14 +42,14 @@ impl Links {
 
     /// Marks the container in `value`, which is new then.
     pub fn value(&mut self, value: &Value) {
-        match value {
-            Value::Dict(_, Some(dict)) => self.dict(dict),
-            Value::List(_, Some(list)) => {
+        match value.view() {
+            ValueView::Dict(Some(dict)) => self.dict(dict),
+            ValueView::List(Some(list)) => {
                 if self.is_new(&list.copy_id) {
                     self.lists.push(list.clone());
                 }
             }
-            Value::Func(_, Some(_)) | Value::Partial(_, Some(_)) => {
+            ValueView::Func(Some(_)) | ValueView::Partial(Some(_)) => {
                 self.functions.push(value.counted());
             }
             _ => {}
@@ -80,7 +80,7 @@ impl Links {
     }
 
     /// Looks at the next one of what was marked.
-    pub fn next(&mut self) -> Option<Link> {
+    pub fn follow(&mut self) -> Option<Link> {
         if let Some(function) = self.functions.pop() {
             return Some(Link::Function(function));
         }

@@ -45,19 +45,23 @@ const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {
     }
 }
 
-/// `v:`, and the slot of the item of the variable at each index, or [`NOWHERE`]. From the start of the
-/// editor on the table keeps its slots, whatever comes and goes.
+/// `v:`. From the start of the editor on both tables keep their slots, whatever comes and goes.
 struct VimScope {
     dict: ManuallyDrop<OwnedDict>,
-    /// Has the items of the variables that `v:` does not have now.
+    /// Has the items of the variables that `v:` does not have now, which are of unknown kind.
     hidden: ManuallyDrop<OwnedDict>,
+    /// The slot in `v:` of the item of the variable at each index, or [`NO_PLACE`].
     places: [Cell<u16>; VIMVAR_COUNT],
+    /// The slot in `hidden` that is kept for the variable at each index, or [`NO_PLACE`].
+    homes: [Cell<u16>; VIMVAR_COUNT],
     /// The name in `v:register`, while nothing else can have written there.
     register: Cell<Option<u8>>,
+    /// The numbers in `v:count`, `v:count1` and `v:prevcount`, while nothing else can have written there.
+    counts: Cell<Option<[i64; 3]>>,
 }
 
-/// More slots than `v:` has.
-const NOWHERE: u16 = u16::MAX;
+/// No table of `v:` variables has so many slots.
+const NO_PLACE: u16 = u16::MAX;
 
 fn new_editor_scope(kind: i32) -> ManuallyDrop<OwnedDict> {
     ManuallyDrop::new(Dict::permanent_scope(kind))
@@ -69,8 +73,10 @@ thread_local! {
     static VIM_VARIABLES: VimScope = VimScope {
         dict: new_editor_scope(1),
         hidden: new_editor_scope(1),
-        places: [const { Cell::new(NOWHERE) }; VIMVAR_COUNT],
+        places: [const { Cell::new(NO_PLACE) }; VIMVAR_COUNT],
+        homes: [const { Cell::new(NO_PLACE) }; VIMVAR_COUNT],
         register: Cell::new(None),
+        counts: Cell::new(None),
     };
     static REOVIM_VARS_COMPLETION: core::cell::Cell<VarCompletion> =
         core::cell::Cell::new(VarCompletion::default());
@@ -106,31 +112,64 @@ pub(in crate::value::expression) fn vim_name(index: usize) -> &'static CStr {
 
 pub(in crate::value::expression) const VIMVAR_COUNT: usize = 107;
 pub(in crate::value::expression) const VIM_REGISTER: i32 = 32;
+const VIM_COUNT: i32 = 0;
+const VIM_COUNT1: i32 = 1;
+const VIM_PREVCOUNT: i32 = 2;
 
 impl VimScope {
     /// The dictionary and the slot in it of the item of the `v:` variable at `index`. `None` when the table
     /// has no such index.
     #[inline(always)]
     fn slot(&self, index: i32) -> Option<(&Dict, usize)> {
-        match self.places.get(index as usize)?.get() {
-            NOWHERE => self.hidden_slot(index),
-            place => Some((&self.dict, usize::from(place))),
+        let place = self.places.get(index as usize)?.get();
+        if place != NO_PLACE {
+            return Some((&self.dict, usize::from(place)));
         }
+        let home = self.homes.get(index as usize)?.get();
+        Some((&self.hidden, usize::from(home)))
     }
 
-    #[cold]
-    #[inline(never)]
-    fn hidden_slot(&self, index: i32) -> Option<(&Dict, usize)> {
-        let VimVar { name, hash, .. } = VIMVARS[index as usize];
-        let at = self.hidden.place_of_hashed(name.to_bytes(), hash)?;
-        Some((&self.hidden, at))
+    /// Moves the item of the variable at `index` to `v:`. False when it is there.
+    fn show(&self, index: i32) -> bool {
+        let place = &self.places[index as usize];
+        if place.get() != NO_PLACE {
+            return false;
+        }
+        let item = self
+            .slot(index)
+            .and_then(|(dict, at)| dict.take_item_at(at));
+        let hash = VIMVARS[index as usize].hash;
+        let at = item.and_then(|item| self.dict.put_hashed(hash, item));
+        place.set(at.map_or(NO_PLACE, |at| at as u16));
+        at.is_some()
+    }
+
+    /// Takes the item of the variable at `index` out of `v:` and releases its value. False when it is not there.
+    fn hide(&self, index: i32) -> bool {
+        let place = self.places[index as usize].replace(NO_PLACE);
+        let Some(mut item) = self.dict.take_item_at(usize::from(place)) else {
+            return false;
+        };
+        let old = core::mem::take(&mut item.value);
+        let hash = VIMVARS[index as usize].hash;
+        let home = &self.homes[index as usize];
+        if home.get() == NO_PLACE {
+            let at = self.hidden.put_hashed(hash, item);
+            home.set(at.map_or(NO_PLACE, |at| at as u16));
+        } else {
+            self.hidden.put_back(usize::from(home.get()), hash, item);
+        }
+        drop(old);
+        true
     }
 
     /// [`Self::slot`] for a change of the value.
     #[inline(always)]
     fn slot_to_change(&self, index: i32) -> Option<(&Dict, usize)> {
-        if index == VIM_REGISTER {
-            self.register.set(None);
+        match index {
+            VIM_REGISTER => self.register.set(None),
+            VIM_COUNT..=VIM_PREVCOUNT => self.counts.set(None),
+            _ => {}
         }
         self.slot(index)
     }
@@ -141,6 +180,15 @@ impl VimScope {
 #[inline]
 pub(in crate::value::expression) fn vim_value(index: i32) -> Option<Value> {
     VIM_VARIABLES.with(|scope| scope.slot(index).and_then(|(dict, at)| dict.value_at(at)))
+}
+
+/// Whether the `v:` variable at `index` holds this Partial.
+#[inline]
+pub(in crate::value::expression) fn vim_partial_is(index: i32, partial: &OwnedPartial) -> bool {
+    VIM_VARIABLES.with(|scope| {
+        let slot = scope.slot(index);
+        slot.is_some_and(|(dict, at)| dict.has_partial_at(at, partial))
+    })
 }
 
 /// The number in the `v:` variable at `index`; `None` when it holds none.
@@ -196,52 +244,57 @@ pub(in crate::value::expression) fn note_register_name(name: u8) {
     VIM_VARIABLES.with(|scope| scope.register.set(Some(name)));
 }
 
-/// Gives the variable at `index`, which `v:` does not have, to `v:`.
-pub(in crate::value::expression) fn show_vim_variable(index: i32) {
-    let VimVar { name, hash, .. } = VIMVARS[index as usize];
-    VIM_VARIABLES.with(|scope| {
-        let place = &scope.places[index as usize];
-        if place.get() != NOWHERE {
-            return;
-        }
-        let item = scope
-            .hidden_slot(index)
-            .and_then(|(hidden, at)| hidden.take_item_at(at));
-        if let Some(item) = item
-            && scope.dict.add_owned(item).is_ok()
-            && let Some(at) = scope.dict.place_of_hashed(name.to_bytes(), hash)
-        {
-            place.set(at as u16);
-        }
+/// Sets `v:count` and `v:count1`, and `v:prevcount` to the count before when `previous` is set.
+///
+/// Every Normal mode command comes here several times, and most have the counts of the one before.
+pub(in crate::value::expression) fn set_counts(count: i64, count1: i64, previous: bool) {
+    let known = VIM_VARIABLES.with(|scope| scope.counts.get());
+    let [last, _, last_previous] = known.unwrap_or_else(|| {
+        [VIM_COUNT, VIM_COUNT1, VIM_PREVCOUNT].map(|index| vim_number(index).unwrap_or(0))
     });
+    let new = [count, count1, if previous { last } else { last_previous }];
+    if known == Some(new) {
+        return;
+    }
+    for (index, number) in (VIM_COUNT..).zip(new) {
+        drop(put_vim_value(index, number.into()));
+    }
+    VIM_VARIABLES.with(|scope| scope.counts.set(Some(new)));
 }
 
-/// Takes the variable at `index` out of `v:`. False when it is not there.
+/// Gives the variable at `index`, which `v:` does not have, to `v:`. False when it is there.
+pub(in crate::value::expression) fn show_vim_variable(index: i32) -> bool {
+    VIM_VARIABLES.with(|scope| scope.show(index))
+}
+
+/// Takes the variable at `index` out of `v:` and releases its value. False when it is not there.
 pub(in crate::value::expression) fn hide_vim_variable(index: i32) -> bool {
-    VIM_VARIABLES.with(|scope| {
-        let at = scope.places[index as usize].replace(NOWHERE);
-        let item = scope.dict.take_item_at(usize::from(at));
-        item.is_some_and(|item| scope.hidden.add_owned(item).is_ok())
-    })
+    VIM_VARIABLES.with(|scope| scope.hide(index))
 }
 
 /// Makes all `v:` variables.
 pub(super) fn init_vim_items(vim: &Dict) {
-    for variable in &VIMVARS {
-        let flags = super::vimvar_item_flags(variable.flags);
-        let value = zero_value(variable.kind);
-        let item = OwnedItem::new(variable.name.to_bytes(), value, flags);
-        let _ = if variable.kind == UNKNOWN {
-            VIM_VARIABLES.with(|scope| scope.hidden.add_owned(item))
-        } else {
-            vim.add_owned(item)
-        };
-    }
-    vim.lock_table();
     VIM_VARIABLES.with(|scope| {
-        for (variable, place) in VIMVARS.iter().zip(&scope.places) {
-            let at = vim.place_of_hashed(variable.name.to_bytes(), variable.hash);
-            place.set(at.map_or(NOWHERE, |at| at as u16));
+        for variable in &VIMVARS {
+            let flags = super::vimvar_item_flags(variable.flags);
+            let value = zero_value(variable.kind);
+            let item = OwnedItem::new(variable.name.to_bytes(), value, flags);
+            let dict = if variable.kind == UNKNOWN {
+                &scope.hidden
+            } else {
+                vim
+            };
+            dict.put_hashed(variable.hash, item);
+        }
+        vim.lock_table();
+        scope.hidden.lock_table();
+        for ((variable, place), home) in VIMVARS.iter().zip(&scope.places).zip(&scope.homes) {
+            let find = |dict: &Dict| {
+                let at = dict.place_of_hashed(variable.name.to_bytes(), variable.hash);
+                at.map_or(NO_PLACE, |at| at as u16)
+            };
+            place.set(find(vim));
+            home.set(find(&scope.hidden));
         }
     });
 }
@@ -664,7 +717,7 @@ mod vim_items_tests {
             });
             assert_eq!(name.as_deref(), Some(variable.name));
             assert_eq!(
-                vim_place(index) == usize::from(NOWHERE),
+                vim_place(index) == usize::from(NO_PLACE),
                 variable.kind == UNKNOWN
             );
         }
@@ -678,7 +731,9 @@ mod vim_items_tests {
     fn a_variable_that_comes_and_goes_leaves_the_others_in_place() {
         let vim = crate::value::expression::evaluator::eval_host::vim_scope();
         init_vim_items(&vim);
-        let before: Vec<_> = (0..VIMVAR_COUNT as i32).map(vim_place).collect();
+        let places = || (0..VIMVAR_COUNT as i32).map(vim_place);
+        let shown = || places().filter(|&place| place != usize::from(NO_PLACE));
+        let before: Vec<_> = shown().collect();
         let hidden: Vec<_> = (0..VIMVAR_COUNT as i32)
             .filter(|&i| VIMVARS[i as usize].kind == UNKNOWN)
             .collect();
@@ -698,8 +753,7 @@ mod vim_items_tests {
                 assert!(!hide_vim_variable(index));
             }
         }
-        let after: Vec<_> = (0..VIMVAR_COUNT as i32).map(vim_place).collect();
-        assert_eq!(before, after);
+        assert_eq!(before, shown().collect::<Vec<_>>());
     }
 
     #[test]

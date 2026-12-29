@@ -124,6 +124,12 @@ impl Partial {
         }
     }
 
+    /// Whether the function has an empty name, as only the one of `v:lua` has.
+    #[inline]
+    pub fn is_nameless(&self) -> bool {
+        matches!(&self.function, PartialFunction::Named(name) if name.text().is_empty())
+    }
+
     /// The name of the function that this calls.
     pub fn name(&self) -> &CStr {
         match &self.function {
@@ -149,7 +155,7 @@ impl From<Partial> for Value {
 
 impl Drop for Partial {
     fn drop(&mut self) {
-        self.args.iter_mut().for_each(Value::clear);
+        self.args.clear();
         self.dict = None;
     }
 }

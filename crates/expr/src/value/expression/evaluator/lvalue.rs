@@ -143,13 +143,18 @@ impl Slot<'_> {
         }
     }
 
-    /// The container in this place. One that is null becomes an empty one, with the lock of the place.
+    /// The container in this place. One that is null becomes an empty one, with the lock of the place. A List
+    /// takes that lock away: nvim makes it with `tv_list_alloc_ret()`.
     fn container(&self) -> Option<Value> {
         let value = self.value()?;
-        let new: Value = match &value {
-            Value::List(_, None) => OwnedList::new().into(),
-            Value::Dict(_, None) => OwnedDict::new().into(),
-            Value::Blob(_, None) => {
+        let new: Value = match value.view() {
+            ValueView::List(None) => {
+                let new = Value::from(OwnedList::new());
+                drop(self.replace(new.duplicate()));
+                return Some(new);
+            }
+            ValueView::Dict(None) => OwnedDict::new().into(),
+            ValueView::Blob(None) => {
                 let mut blob = Value::unknown();
                 blob.set_blob_bytes(Vec::new());
                 blob
@@ -507,11 +512,11 @@ fn dict_target(
         return Err(LvalueError::Invalid);
     }
     let name = cursor.since(start);
-    if flags & GLV_READ_ONLY == 0 {
-        if let Some(message) = read_only_error(item_flags).or_else(|| locked_error(item_flags)) {
-            variable_error(message, VarErrName::Bytes(name));
-            return Err(LvalueError::Invalid);
-        }
+    if flags & GLV_READ_ONLY == 0
+        && let Some(message) = read_only_error(item_flags).or_else(|| locked_error(item_flags))
+    {
+        variable_error(message, VarErrName::Bytes(name));
+        return Err(LvalueError::Invalid);
     }
     Ok(Target::Item { dict: owner, at })
 }
@@ -629,11 +634,11 @@ fn resolve_subscripts(
         };
         let dot = cursor.peek() == b'.';
         // A null container becomes an empty one, even when the assignment fails later on.
-        let kind = slot.value().and_then(|value| match value {
-            Value::List(_, None) | Value::Blob(_, None) if !dot => {
+        let kind = slot.value().and_then(|value| match value.view() {
+            ValueView::List(None) | ValueView::Blob(None) if !dot => {
                 slot.container().map(|value| value.kind())
             }
-            value => Some(value.kind()),
+            _ => Some(value.kind()),
         });
         if dot && kind != Some(DICT) {
             return Err(invalid(quiet, || {
@@ -879,7 +884,7 @@ impl LValue<'_> {
                     return;
                 };
                 dest.assign_range(
-                    Some(&**source).filter(|_| !source.same(&dest)),
+                    (!source.same(&dest)).then_some(&**source),
                     *first as i32,
                     last.map(|last| last as i32),
                     op,
@@ -917,18 +922,19 @@ fn assign_slot(
         return;
     }
     let watched = match &slot {
-        &Slot::Item { dict, at } => {
-            let dict = dict;
-            dict.as_dict()
-                .filter(|dict| dict.is_watched())
-                .and_then(|dict| dict.name_at(at))
-                .zip(dict.as_dict().cloned())
-        }
+        &Slot::Item { dict, at } => dict
+            .as_dict()
+            .filter(|dict| dict.is_watched())
+            .and_then(|dict| dict.name_at(at))
+            .zip(dict.as_dict().cloned()),
         _ => None,
     };
     let old = match compound {
         Some(op) => {
-            let old = watched.as_ref().and_then(|_| slot.value());
+            let old = watched
+                .as_ref()
+                .and_then(|_| slot.value())
+                .map(Value::known);
             modify(&slot, result, op);
             old
         }
@@ -1064,6 +1070,14 @@ fn add_item(
     }
 }
 
+/// The lock of the container in `value` that `islocked()` shows: a Blob shows none (`tv_islocked()`).
+fn shown_lock(value: &Value) -> i32 {
+    match value.kind() {
+        BLOB => 0,
+        _ => container_lock(value),
+    }
+}
+
 pub fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(-1);
     let mut buffer = [0u8; 65];
@@ -1091,11 +1105,11 @@ pub fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
             state.flags & DI_FLAGS_LOCK != 0
                 || state.lock == 1
                 || variable_value(lv.name.bytes(), false)
-                    .is_some_and(|value| container_lock(&value) == 1)
+                    .is_some_and(|value| shown_lock(&value) == 1)
         }),
         Target::Item { .. } | Target::ListItem { .. } => lv
             .slot()
-            .and_then(|slot| Some(slot.lock()? == 1 || container_lock(&slot.value()?) == 1)),
+            .and_then(|slot| Some(slot.lock()? == 1 || shown_lock(&slot.value()?) == 1)),
         Target::ListRange { .. } => {
             safe_tv::emit_error(c"E786: Range not allowed");
             None

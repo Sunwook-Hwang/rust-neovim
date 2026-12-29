@@ -306,8 +306,9 @@ fn vim_value(kind: i32, input: &mut Value, copy: bool) -> Value {
     if kind == NUMBER {
         return safe_tv::number_or_zero(input).into();
     }
-    match input {
-        Value::Text(_, text) => if copy { text.clone() } else { text.take() }.into(),
+    match input.view() {
+        ValueView::Text(text) if copy => text.cloned().into(),
+        ValueView::Text(_) => input.take_text().into(),
         _ => {
             let mut buffer = [0; 65];
             let text = safe_tv::get_string_buf(input, &mut buffer);
@@ -358,7 +359,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
             return;
         }
         if place.watched {
-            old = item.value().unwrap_or_default();
+            old = item.value().map(Value::known).unwrap_or_default();
         }
         if place.is_vim {
             match store_vim_item(&item, place.key.to_bytes(), input, copy) {
@@ -392,13 +393,13 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
     if !stored {
         drop(item.replace(value_to_store(input, copy)));
     }
-    if place.watched {
-        if let Some(new) = item.value() {
-            let change = watcher_change(Some(&new), Some(&old));
-            place
-                .scope
-                .with(|dict| notify_watchers(dict, place.key, &change));
-        }
+    if place.watched
+        && let Some(new) = item.value()
+    {
+        let change = watcher_change(Some(&new), Some(&old));
+        place
+            .scope
+            .with(|dict| notify_watchers(dict, place.key, &change));
     }
     if constant {
         // A watcher can have removed the variable.
@@ -498,7 +499,7 @@ pub(super) fn lua_partial() -> Option<OwnedPartial> {
 /// Whether `partial` is the one that `v:lua` holds.
 #[inline]
 pub(super) fn is_lua_partial(partial: &OwnedPartial) -> bool {
-    lua_partial().is_some_and(|lua| lua.same(partial))
+    partial.is_nameless() && retired::vim_partial_is(VV_LUA_INDEX, partial)
 }
 /// Stores a copy of `input` in the `v:` variable at `index`.
 pub fn set_vim_value(index: i32, input: &Value) {
@@ -911,10 +912,11 @@ fn let_each(
         return true;
     };
     while cursor.peek() != b']' {
-        let Some(mut value) = walk.step_to_new() else {
+        let Some(value) = walk.step_to_new() else {
             safe_tv::emit_error(c"E688: More targets than List items");
             return false;
         };
+        let mut value = value.known();
         cursor.advance_white(1);
         let within = mode.within_list(b",;]");
         if !let_one(&mut cursor, &mut value, Some(&walk), false, &within) {
@@ -929,7 +931,7 @@ fn let_each(
                     return false;
                 };
                 while let Some(value) = walk.step_to_new() {
-                    rest.append_owned(value);
+                    rest.append_owned(value.known());
                 }
                 cursor.advance_white(1);
                 let within = mode.within_list(b"]");
@@ -1032,7 +1034,7 @@ pub fn ex_let(mut command: ExCommand<'_>) {
         let Some(lines) = heredoc(&mut command, marker, false) else {
             return;
         };
-        *&mut value = lines.into();
+        value = lines.into();
         LetMode {
             constant,
             endchars: Some(b"="),
@@ -1150,7 +1152,7 @@ pub(super) fn list_dict_vars(
         let mut shown = None;
         lend(&mut |dict| shown = dict.find_value(name.to_bytes()));
         if let Some(value) = shown
-            && (unset || !matches!(value, Value::Text(_, None)))
+            && (unset || value.kind() != STRING || value.as_heap_text().is_some())
         {
             let text = echo_text(&value);
             list_value(prefix, name.to_bytes(), value.kind(), &text, first);
@@ -1862,7 +1864,8 @@ mod vars_safe_tests {
             lines: super::OwnedList::new(),
         };
         let ended = text.iter().any(|line| reader.ends_at(line));
-        let lines = reader.lines.iter().filter_map(|value| value.as_text());
+        let lines = reader.lines.items.read();
+        let lines = lines.iter().filter_map(super::Value::as_text);
         (lines.map(|line| line.to_bytes().to_vec()).collect(), ended)
     }
 

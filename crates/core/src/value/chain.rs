@@ -23,7 +23,9 @@ pub struct Slot(Cell<usize>);
 
 impl Slot {
     /// On no chain: the garbage collector does not visit the container.
-    pub const NONE: Self = Self(Cell::new(usize::MAX));
+    pub const fn none() -> Self {
+        Self(Cell::new(usize::MAX))
+    }
 }
 
 /// A container that is on a chain.

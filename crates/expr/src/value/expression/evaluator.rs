@@ -12,7 +12,7 @@ use crate::value::function::{FunctionName, FunctionRef, PartialFunction};
 use crate::value::list_items::ListItems;
 use crate::value::list_walk::ListWalk;
 use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
-use crate::value::shared::{Arguments, OwnedDict, OwnedPartial};
+use crate::value::shared::{OwnedDict, OwnedPartial};
 use crate::value::{ValueMut, ValueRef};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
@@ -998,7 +998,7 @@ fn eval5(
         }
         let evaluate = is_evaluating(context.as_deref());
         // Check the left side first: the right side must not run when it is wrong.
-        if evaluate && !eval5_check_lhs(ret, op) {
+        if evaluate && ret.as_number().is_none() && !eval5_check_lhs(ret, op) {
             safe_tv::clear_val(ret);
             return false;
         }
@@ -1010,6 +1010,17 @@ fn eval5(
             return false;
         }
         if !evaluate {
+            continue;
+        }
+        if op != b'.'
+            && let (Some(a), Some(b)) = (ret.as_number(), second.as_number())
+        {
+            let sum = if op == b'+' {
+                a.wrapping_add(b)
+            } else {
+                a.wrapping_sub(b)
+            };
+            *ret = Value::number(sum);
             continue;
         }
         let result = if op == b'.' {
@@ -1368,8 +1379,7 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
         HeapText::copy_of(&encode::string(tv))
     } else {
         let mut buf = [0u8; 65];
-        let s = safe_tv::get_string_buf(tv, &mut buf).unwrap_or(c"");
-        HeapText::from(s)
+        HeapText::copy_of(tv.str_bytes(&mut buf).unwrap_or_default())
     }
 }
 /// The errors reported up to a point, to learn whether a failure after it has been reported.
@@ -1746,14 +1756,14 @@ pub(crate) fn eval_text_of(expr: &Value, ret: &mut Value) -> bool {
 #[inline]
 fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> bool {
     let mut buf;
-    let text = if let Some(text) = expr.as_text() {
-        text
+    let text = if let Some(text) = expr.as_heap_text() {
+        LineText::new(text.to_bytes_with_nul())
     } else {
         buf = [0u8; 65];
         let Some(text) = safe_tv::get_string_buf(expr, &mut buf) else {
             return false;
         };
-        text
+        text.into()
     };
     let mut cursor = Cursor::new(text);
     cursor.skip_white();
@@ -1965,13 +1975,15 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
     } else {
         let mut ba = [0u8; 65];
         let mut bb = [0u8; 65];
-        let sa = safe_tv::get_string_buf(a_ref, &mut ba).unwrap_or(c"");
-        let sb = safe_tv::get_string_buf(b_ref, &mut bb).unwrap_or(c"");
         n = if op.is_some_and(CompareOp::is_regex) {
+            let sa = safe_tv::get_string_buf(a_ref, &mut ba).unwrap_or(c"");
+            let sb = safe_tv::get_string_buf(b_ref, &mut bb).unwrap_or(c"");
             compare_regex_cstr(sa, sb, op, ic)
         } else {
+            let sa = a_ref.str_bytes(&mut ba).unwrap_or_default();
+            let sb = b_ref.str_bytes(&mut bb).unwrap_or_default();
             let cmp = if ic {
-                reovim_base::text_unicode::utf_casecmp(sa.to_bytes(), sb.to_bytes())
+                reovim_base::text_unicode::utf_casecmp(sa, sb)
             } else {
                 sa.cmp(sb) as i32
             };
@@ -2059,19 +2071,18 @@ pub fn set_vim_var(index: i32, value: Value) {
 /// `prepare_vimvar()`: takes the value of the `v:` variable at `index`. The variable keeps its type, and
 /// is found by its name from now on.
 pub fn prepare_vim_variable(index: i32) -> Value {
-    let saved = vars::retired::take_vim_value(index);
-    let saved = saved.expect("the table has every index that nvim names");
-    if saved.kind() == UNKNOWN {
-        vars::retired::show_vim_variable(index);
+    if vars::retired::show_vim_variable(index) {
+        return empty_value();
     }
-    saved
+    let saved = vars::retired::take_vim_value(index);
+    saved.expect("the table has every index that nvim names")
 }
 /// `restore_vimvar()`: puts `saved` back into the `v:` variable at `index`; without a type it is no
 /// longer found.
 pub fn restore_vim_variable(index: i32, saved: Value) {
-    let kind = saved.kind();
-    drop(vars::retired::replace_vim_value(index, saved));
-    if kind == UNKNOWN && !vars::retired::hide_vim_variable(index) {
+    if saved.kind() != UNKNOWN {
+        drop(vars::retired::replace_vim_value(index, saved));
+    } else if !vars::retired::hide_vim_variable(index) {
         safe_tv::emit_internal_error(c"restore_vimvar()");
     }
 }
@@ -2669,8 +2680,8 @@ pub fn reovim_f_char2nr(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let mut buf = [0u8; 65];
-    let s = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
-    let ch = crate::utf8::decode_with_length_slice(s.to_bytes()).1;
+    let text = args[0].str_bytes(&mut buf).unwrap_or_default();
+    let ch = crate::utf8::decode_with_length_slice(text).1;
     safe_tv::set_number(ret, i64::from(ch));
 }
 
@@ -2782,7 +2793,7 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
     let matched = crate::value::shared::OwnedList::with_capacity(10);
     matched.lock.set(2);
     let mut ret = Value::empty(crate::value::STRING);
-    let mut args = Arguments::from([matched.into(), Value::unknown()]);
+    let mut args = [matched.into(), Value::unknown()];
     let name = expr.as_partial().map_or_else(
         || reovim_features::safe_facade::TypvalRef::from_ref(expr).as_func_name(),
         |partial| Some(partial.name()),
@@ -3381,8 +3392,8 @@ pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         .is_some_and(|kind| kind == c"B");
     if is_blob {
         ret.set_blob_bytes(packed);
-    } else if let Some(mut list) = ret.alloc_list(-3) {
-        encode::append_lines(&mut list, &packed);
+    } else if let Some(list) = ret.alloc_list(-3) {
+        encode::append_lines(list, &packed);
     }
 }
 /// The text of a List of Strings: a NL between its lines, and a NUL for each NL in them.
@@ -3421,13 +3432,13 @@ pub fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut list) = ret_val.alloc_list(-3) else {
+    let Some(list) = ret_val.alloc_list(-3) else {
         return;
     };
     if args[0].kind() == LIST {
-        msgpackparse_unpack_list(&args[0], &mut list);
+        msgpackparse_unpack_list(&args[0], list);
     } else {
-        msgpackparse_unpack_blob(&args[0], &mut list);
+        msgpackparse_unpack_blob(&args[0], list);
     }
 }
 fn emsg_mpack_error(status: i32) {
@@ -3562,7 +3573,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                 && let (idx, false) = safe_tv::get_number_checked(&args[1])
             {
                 let value = args[0].as_list().and_then(|list| list.find(idx as i32));
-                source = value;
+                source = value.map(Value::known);
             }
         }
         DICT => {
@@ -3570,7 +3581,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                 let mut buf = [0u8; 65];
                 let name = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
                 let value = dict.find_value(name.to_bytes());
-                source = value;
+                source = value.map(Value::known);
             }
         }
         FUNC | PARTIAL => {
@@ -3940,7 +3951,7 @@ fn get_matches_in_str(
 pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     // An error leaves an empty list, not -1.
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut output) = ret_val.alloc_list(-1) else {
+    let Some(output) = ret_val.alloc_list(-1) else {
         return;
     };
     if !check_list_arg(args, 0)
@@ -3966,7 +3977,7 @@ pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     for item in list.iter() {
         if item.as_nonnull_str_bytes().is_some() {
             let text = safe_tv::get_string(item.as_raw());
-            get_matches_in_str(&text, &mut reg, &mut output, index, sub, false);
+            get_matches_in_str(&text, &mut reg, output, index, sub, false);
         }
         index = index.wrapping_add(1);
     }
@@ -3974,7 +3985,7 @@ pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     // An error leaves an empty list, not -1.
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut output) = ret_val.alloc_list(-1) else {
+    let Some(output) = ret_val.alloc_list(-1) else {
         return;
     };
     if !check_string_or_number_arg(args, 0)
@@ -4029,7 +4040,7 @@ pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     while start <= end {
         crate::storage::memline::with_buf_line_cstr(live_buf, start, |line| {
             let text = CStr::from_bytes_until_nul(line).unwrap_or(c"");
-            get_matches_in_str(text, &mut reg, &mut output, start, sub, true);
+            get_matches_in_str(text, &mut reg, output, start, sub, true);
         });
         start = start.wrapping_add(1);
     }

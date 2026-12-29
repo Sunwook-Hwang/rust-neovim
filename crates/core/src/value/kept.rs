@@ -70,16 +70,12 @@ impl<T: Content> Kept<T> {
     #[inline(always)]
     pub(in crate::value) fn change(&self) -> RefMut<'_, T> {
         RefMut::map(self.0.borrow_mut(), |state| {
-            if let State::Shared(content) = state
-                && Rc::strong_count(content) > 1
-            {
+            if let State::Shared(_) = state {
                 own(state);
             }
             match state {
                 State::Own(content) => content,
-                State::Shared(content) => {
-                    Rc::get_mut(content).expect("the readers have a content of their own")
-                }
+                State::Shared(_) => unreachable!("it was made one of its own above"),
             }
         })
     }
@@ -101,11 +97,15 @@ impl<T: Content> Kept<T> {
     }
 }
 
-/// Leaves the content to its readers and goes on with a copy.
+/// Leaves the content to its readers and goes on with a copy, or takes it back when they are gone.
 #[cold]
+#[inline(never)]
 fn own<T: Content>(state: &mut State<T>) {
     if let State::Shared(content) = state {
-        *state = State::Own(content.copied());
+        *state = State::Own(match Rc::get_mut(content) {
+            Some(content) => core::mem::take(content),
+            None => content.copied(),
+        });
     }
 }
 

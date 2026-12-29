@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::dict_item::{DictItem, ItemState, OwnedItem, item_name};
 use super::kept::Content;
+use super::shared::OwnedPartial;
 use super::{Dict, DictItems, FUNC, PARTIAL, Value};
 use core::cell::{Ref, RefMut};
 use reovim_base::hash::hash_bytes;
@@ -204,7 +205,7 @@ impl DictItems {
     fn release(&mut self) {
         let mut at = 0;
         while let Some(item) = self.0.drain_next(&mut at) {
-            item.into_value().clear();
+            drop(item.into_value());
         }
     }
 }
@@ -259,15 +260,32 @@ impl Dict {
     /// A copy of the value under `name`.
     #[inline(always)]
     pub fn find_value(&self, name: &[u8]) -> Option<Value> {
-        let copy = self.look().find_value(name).map(Value::counted);
-        copy.map(Value::known)
+        self.look().find_value(name).map(Value::counted)
     }
 
     /// A copy of the value in the slot at `at`.
     #[inline(always)]
     pub fn value_at(&self, at: usize) -> Option<Value> {
-        let copy = self.look().item_at(at).map(|item| item.value.counted());
-        copy.map(Value::known)
+        self.look().item_at(at).map(|item| item.value.counted())
+    }
+
+    /// Copies of the values in these slots, unknown ones where there is none.
+    #[inline]
+    pub fn values_at<const N: usize>(&self, slots: [usize; N]) -> [Value; N] {
+        let items = self.look();
+        slots.map(|at| {
+            items
+                .item_at(at)
+                .map_or_else(Value::unknown, |item| item.value.counted())
+        })
+    }
+
+    /// Whether the value in the slot at `at` is this Partial.
+    #[inline]
+    pub fn has_partial_at(&self, at: usize, partial: &OwnedPartial) -> bool {
+        let items = self.look();
+        let own = items.item_at(at).and_then(|item| item.value.as_partial());
+        own.is_some_and(|own| own.same(partial))
     }
 
     /// The number in the slot at `at`, if there is one.
@@ -397,7 +415,7 @@ impl Dict {
         let mut value = item.into_value();
         if let Some(item) = self.change().item_at_mut(at)
             && item.number() == number
-            && !matches!(item.value, Value::Text(_, Some(_)))
+            && item.value.as_heap_text().is_none()
         {
             core::mem::swap(&mut item.value, &mut value);
         }
@@ -480,6 +498,23 @@ impl Dict {
         };
         self.change().table_mut().put(room.at, room.hash, item);
         Ok(())
+    }
+
+    /// Puts `item`, whose name has this hash, into its slot and gives that. `None`, with the item gone, when
+    /// the name is taken.
+    pub fn put_hashed(&self, hash: usize, item: OwnedItem) -> Option<usize> {
+        let mut items = self.change();
+        let Place::Free(at) = items.table().place(item.name_bytes(), hash) else {
+            return None;
+        };
+        Some(items.table_mut().put_in(at, hash, item))
+    }
+
+    /// Puts `item`, whose name has this hash, back into the slot at `at`, which it was taken out of. False, with
+    /// the item gone, when that is not free any more.
+    #[inline]
+    pub fn put_back(&self, at: usize, hash: usize, item: OwnedItem) -> bool {
+        self.change().table_mut().put_back(at, hash, item)
     }
 
     /// Where an item with this name goes. A name that is taken is an internal error.

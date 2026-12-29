@@ -26,7 +26,7 @@ pub fn reovim_job_environment(
     address: bool,
     term: Option<&CStr>,
 ) -> OwnedDict {
-    let mut env = OwnedDict::new();
+    let env = OwnedDict::new();
     if !clear {
         let mut temporary = crate::value::expression::empty_value();
         environment::reovim_f_environ(&mut temporary);
@@ -34,7 +34,7 @@ pub fn reovim_job_environment(
         temporary.clear();
         if pty {
             for key in PTY_IGNORED_ENV_VARS {
-                remove(&mut env, key);
+                remove(&env, key);
             }
             if reovim_base::option_values::TERMGUICOLORS.get() {
                 env.add_text(b"COLORTERM", Some(c"truecolor"));
@@ -42,12 +42,12 @@ pub fn reovim_job_environment(
         }
     }
     if let Some(term) = term.filter(|_| pty) {
-        replace(&mut env, c"TERM", term);
+        replace(&env, c"TERM", term);
     }
     if address {
         let name = job_server();
         if !name.is_empty() {
-            replace(&mut env, c"NVIM", &name);
+            replace(&env, c"NVIM", &name);
         }
     }
     if let Some((custom, custom_dict)) = custom.and_then(|custom| Some((custom, custom.as_dict()?)))
@@ -58,7 +58,7 @@ pub fn reovim_job_environment(
                 let key = crate::value::expression::text::strcase_bytes(key, true);
                 let text = safe_tv::get_string(&item.value);
                 let key = std::ffi::CString::new(key).unwrap_or_default();
-                replace(&mut env, &key, &text);
+                replace(&env, &key, &text);
             }
         } else {
             add_all(&env, custom);

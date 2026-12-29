@@ -2329,12 +2329,12 @@ fn call_user_expand_func<R>(
     let (line, pattern) = (xp.text()?, xp.pattern()?);
     let length = xp.pattern_length.get();
     let pattern = &pattern.to_bytes()[..length.min(pattern.count_bytes())];
-    let mut arguments = crate::value::shared::Arguments::from([
+    let mut arguments = [
         crate::value::Value::string(Some(pattern)),
         line.as_c_str().into(),
         crate::value::Value::from(xp.column.get() as i64),
         crate::value::Value::unknown(),
-    ]);
+    ];
     let _script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(xp.script_context.get());
     call(&name, &mut arguments)
 }
@@ -5792,14 +5792,14 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
         if callback.is_none() {
             break 'work;
         }
-        let mut arguments = crate::value::shared::Arguments::from([
+        let mut arguments = [
             {
                 let text = line.text();
                 let len = line.length.get().max(0) as usize;
                 crate::value::Value::string(Some(&text[..text.len().min(len)]))
             },
             crate::value::Value::unknown(),
-        ]);
+        ];
         crate::completion::ex_getln_retired::set_color_interrupted(false);
         error_kind = 7;
         let mut ok = false;
@@ -6580,7 +6580,7 @@ pub(crate) fn reovim_get_user_input(
             .as_dict()
             .and_then(|options| options.find_value(b"cancelreturn"))
     {
-        answer = value;
+        answer = value.known();
     }
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);

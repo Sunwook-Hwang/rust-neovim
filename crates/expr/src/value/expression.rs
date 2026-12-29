@@ -11,7 +11,7 @@ use crate::value::function::{FunctionName, PartialFunction};
 use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
 use crate::value::refusal::{lock_error, refuse_locked, report};
-use crate::value::shared::{Arguments, OwnedDict, OwnedList, OwnedPartial};
+use crate::value::shared::{OwnedDict, OwnedList, OwnedPartial};
 use crate::value::{ValueMut, ValueView};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
@@ -445,23 +445,18 @@ pub(crate) fn eval_addlist(a: &mut Value, b: &Value) {
 pub(crate) fn eval_concat_str(a: &mut Value, b: &mut Value) -> i32 {
     // A non-string `a` is converted (and may report its error) before `b`, as in C.
     let mut one = [0u8; 65];
-    let prefix = (a.kind() != STRING).then(|| {
-        safe_tv::get_string_buf(a, &mut one)
-            .unwrap_or(c"")
-            .to_bytes()
-            .to_vec()
-    });
+    let prefix = (a.kind() != STRING).then(|| a.str_bytes(&mut one).unwrap_or_default().to_vec());
     let mut two = [0u8; 65];
-    let Some(s2) = safe_tv::get_string_buf(b, &mut two) else {
+    let Some(s2) = b.str_bytes(&mut two) else {
         clear_val(a);
         clear_val(b);
         return 0;
     };
-    if prefix.is_none() && safe_tv::append_string(a, s2) {
+    if prefix.is_none() && a.append_text(s2) {
         return 1;
     }
     let mut combined = prefix.unwrap_or_default();
-    combined.extend_from_slice(s2.to_bytes());
+    combined.extend_from_slice(s2);
     clear_val(a);
     safe_tv::set_string_bytes(a, &combined);
     1
@@ -476,8 +471,8 @@ fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
 }
 /// The lines of `bytes`; `keep` also keeps the empty line after the last line feed.
 pub fn bytes_to_lines(bytes: &[u8], keep: bool) -> OwnedList {
-    let mut lines = OwnedList::with_capacity(-1);
-    encode::append_lines(&mut lines, &bytes[..trim_trailing_newline_len(bytes, keep)]);
+    let lines = OwnedList::with_capacity(-1);
+    encode::append_lines(&lines, &bytes[..trim_trailing_newline_len(bytes, keep)]);
     lines
 }
 /// Pure Safe Rust prefix parser for Vim special float literals (`inf`, `-inf`, `nan`, case-insensitive).
@@ -1629,12 +1624,12 @@ pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedD
 }
 /// `tv_dict_watcher_notify()`: calls the watchers of `dict` for `key`, whose value changed.
 pub(crate) fn notify_watchers(dict: &OwnedDict, key: &CStr, change: &OwnedDict) {
-    let mut args = Arguments::from([
+    let mut args = [
         dict.clone().into(),
         key.into(),
         change.clone().into(),
         empty_value(),
-    ]);
+    ];
     let mut any_ended = false;
     let mut at = 0;
     let mut next = dict.watchers().first().cloned();
@@ -1804,11 +1799,9 @@ fn release(value: &mut Value) {
 #[inline]
 fn eval_with_vars(e: &mut KeyVal, expr: &mut Value, ret: &mut Value) -> bool {
     if matches!(expr.kind(), FUNC | PARTIAL) {
-        let (key, value) = (e.key(), e.val());
+        let [key, value] = e.both();
         let mut argv = [key, value, empty_value()];
-        let done = eval_expr(expr, false, &mut argv, ret);
-        argv.iter_mut().for_each(release);
-        return done;
+        return eval_expr(expr, false, &mut argv, ret);
     }
     crate::value::expression::evaluator::eval_text_of(expr, ret)
 }
@@ -1820,7 +1813,7 @@ fn filter_map_eval_body<const MODE: i32>(
     remove: &mut bool,
 ) -> bool {
     *newtv = empty_value();
-    let result = if MODE == 3 && expr.kind() == STRING {
+    if MODE == 3 && expr.kind() == STRING {
         crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(
             expr.as_text().unwrap_or_default(),
         );
@@ -1844,9 +1837,7 @@ fn filter_map_eval_body<const MODE: i32>(
             }
             true
         }
-    };
-    e.release_val();
-    result
+    }
 }
 #[inline(always)]
 fn filter_map_list_mode<const MODE: i32>(
@@ -1875,9 +1866,8 @@ fn filter_map_list_mode<const MODE: i32>(
         while let Some(walk) = &mut walk
             && let Some((value, lock)) = walk.step_to_new_with_lock()
         {
-            e.set_val(value);
+            e.set_val(value.known());
             if MODE == 1 && refuse_locked(lock, message.to_bytes()) {
-                e.release_val();
                 break;
             }
             e.set_key_number(i64::from(index));
@@ -1948,7 +1938,7 @@ fn filter_map_dict_mode<const MODE: i32>(
             break;
         }
         e.set_key(name);
-        e.set_val(value);
+        e.set_val(value.known());
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
@@ -1977,7 +1967,6 @@ fn filter_map_dict_mode<const MODE: i32>(
             }
         }
     }
-    e.release_key();
 }
 #[inline]
 fn filter_map_blob_mode<const MODE: i32>(
@@ -2180,10 +2169,9 @@ fn indexof_list(e: &mut KeyVal, list_val: &Value, start: i64, expr: &mut Value) 
     let mut idx = i64::from(start_idx);
     let before = reovim_base::editor_globals::called_emsg();
     while let Some(value) = walk.step_to_new() {
-        e.set_val(value);
+        e.set_val(value.known());
         e.set_key_number(idx);
         let found = indexof_eval_expr(e, expr) != 0;
-        e.release_val();
         if found {
             return idx;
         }
@@ -2285,7 +2273,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
             );
             return;
         };
-        *ret = first_val;
+        *ret = first_val.known();
         1usize
     } else {
         copy_temporary(&rest[1], ret);
@@ -2300,7 +2288,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
         // replacing one, so each value is found by its index and copied.
         let mut at = skip;
         while let Some(value) = safe_tv::list_ref(list_val).and_then(|list| list.items.get(at)) {
-            let mut argv = [core::mem::take(ret), value, empty_value()];
+            let mut argv = [core::mem::take(ret), value.known(), empty_value()];
             let ok = eval_expr(expr, true, &mut argv, ret);
             clear_val(&mut argv[0]);
             clear_val(&mut argv[1]);

@@ -109,7 +109,7 @@ pub fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
     reovim_base::editor_globals::set_did_emsg(0);
     let mut arena = Arena::new();
     let mut error = OwnedError::default();
-    let object = vim_to_object(&mut args[0], Some(&mut arena), true);
+    let object = vim_to_object(&args[0], Some(&mut arena), true);
     let context = match ApiValue::decode(&object) {
         Some(ApiValue::Dict(dict)) => Context::from_dict(dict, error.slot()),
         _ => Context::default(),

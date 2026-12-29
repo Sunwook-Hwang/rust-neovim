@@ -82,7 +82,7 @@ pub fn reovim_f_environ(ret: &mut Value) {
         .map(|(k, v)| (os_str_bytes(&k), os_str_bytes(&v)))
         .collect();
     let mut ret_val = crate::value::ValueMut::from_value(ret);
-    let Some(mut dict) = ret_val.alloc_dict() else {
+    let Some(dict) = ret_val.alloc_dict() else {
         return;
     };
     let mut seen = HashSet::with_capacity(entries.len());
@@ -98,7 +98,7 @@ pub fn reovim_f_environ(ret: &mut Value) {
         if key.contains(&0) || seen.contains(&key) {
             continue;
         }
-        safe_tv::dict_add_bytes(&mut dict, &key, &val_bytes);
+        safe_tv::dict_add_bytes(dict, &key, &val_bytes);
         seen.insert(key);
     }
 }

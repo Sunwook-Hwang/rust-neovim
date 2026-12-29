@@ -60,6 +60,7 @@ impl Dict {
             Place::Free(at) => {
                 let copy = item.value.counted();
                 self.change().fill_slot(at, name, hash, copy);
+                item.value.tell_unknown();
                 return Taken::Changed(None);
             }
         };
@@ -85,8 +86,9 @@ impl Dict {
         if self.refuses_function(item) {
             return Taken::Refused;
         }
-        let old = self.replace_at(at, item.value.counted());
-        Taken::Changed(watched.then_some(old))
+        let old = watched.then_some(self.replace_at(at, item.value.counted()));
+        item.value.tell_unknown();
+        Taken::Changed(old)
     }
 }
 
@@ -224,11 +226,10 @@ impl DictWalk {
     /// it.
     #[inline]
     pub fn step(&mut self) -> Option<(Value, Value, ItemState)> {
-        let (name, value, state) = self.step_with_hash(|item, _| {
+        self.step_with_hash(|item, _| {
             let name = Value::string(Some(item.name_bytes()));
             (name, item.value.counted(), item.state())
-        })?;
-        Some((name, value.known(), state))
+        })
     }
 
     /// Whether the walk has gone to all items that are left and there were less than it began with.

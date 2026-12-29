@@ -3,7 +3,7 @@ use super::*;
 use crate::allocation::HeapText;
 use crate::value::expression::evaluator::channel_builtins::reovim_f_jobstop;
 use crate::value::expression::evaluator::job_start::reovim_job_start;
-use crate::value::shared::{Arguments, OwnedDict};
+use crate::value::shared::OwnedDict;
 mod retired;
 
 /// `rpcstart()`.
@@ -65,7 +65,7 @@ pub fn f_termopen(args: &mut [Value], ret: &mut Value) {
     if args.len() == 1 {
         let options = OwnedDict::new();
         let command = core::mem::replace(&mut args[0], Value::unknown());
-        let mut call = Arguments::from([command, options.into()]);
+        let mut call = [command, options.into()];
         f_termopen(&mut call, ret);
         args[0] = core::mem::take(&mut call[0]);
         return;

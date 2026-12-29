@@ -4,8 +4,8 @@
 //! value in constant time, and a change in the middle moves the shorter side at most once. No
 //! operation allocates for each value.
 
-use super::Value;
 use super::kept::{Content, Kept};
+use super::{Unreported, Value};
 use core::ops::ControlFlow;
 use core::slice;
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -80,16 +80,6 @@ enum HeldValue {
     Gone(Value),
 }
 
-impl Drop for HeldValues {
-    fn drop(&mut self) {
-        for value in self.0.get_mut() {
-            if let HeldValue::Gone(value) = value {
-                value.clear();
-            }
-        }
-    }
-}
-
 /// What a list seldom has. Most lists never do, and do not pay for it.
 #[derive(Default)]
 struct Walks {
@@ -107,8 +97,11 @@ pub struct Values {
     front: VecDeque<Value>,
     /// The values that follow `front`. There only for the time of a walk that takes values out as it
     /// goes ([`ListItems::remove_in_walk`]): each value taken there would move the rest otherwise.
-    rest: Option<Box<VecDeque<Value>>>,
+    rest: Option<Box<Rest>>,
 }
+
+#[derive(Default)]
+struct Rest(VecDeque<Value>);
 
 impl Content for Values {
     fn copied(&self) -> Self {
@@ -118,23 +111,6 @@ impl Content for Values {
             rest: None,
         }
     }
-}
-
-impl Drop for Values {
-    #[inline]
-    fn drop(&mut self) {
-        if !self.is_empty() {
-            self.join();
-            release_all(&mut self.front);
-        }
-    }
-}
-
-fn release_all(values: &mut VecDeque<Value>) {
-    let (front, back) = values.as_mut_slices();
-    front.iter_mut().for_each(Value::clear);
-    back.iter_mut().for_each(Value::clear);
-    values.clear();
 }
 
 /// The values of a list and the walks that are on their way through them.
@@ -229,12 +205,13 @@ impl<'a> Items<'a> {
     /// Copies of the values. Copied part by part, a value costs a third of what it does when each one
     /// goes through [`Iterator::next`] and has its room looked for.
     #[inline]
-    pub fn copies(self) -> Vec<Value> {
+    pub(in crate::value) fn copies(self) -> (Vec<Value>, Unreported) {
         let mut copies = Vec::with_capacity(self.len());
+        let mut unknown = Unreported::default();
         for part in self.parts() {
-            copies.extend(part.iter().map(Value::counted));
+            copies.extend(part.iter().map(|value| value.counted_noting(&mut unknown)));
         }
-        copies
+        (copies, unknown)
     }
 }
 
@@ -243,7 +220,7 @@ impl ExactSizeIterator for Items<'_> {}
 impl Values {
     #[inline]
     pub fn len(&self) -> usize {
-        self.front.len() + self.rest.as_ref().map_or(0, |rest| rest.len())
+        self.front.len() + self.rest.as_ref().map_or(0, |rest| rest.0.len())
     }
 
     #[inline]
@@ -260,6 +237,20 @@ impl Values {
         (0..len).contains(&n).then_some(n as usize)
     }
 
+    /// The index of the first value for which `is_wanted` holds.
+    #[inline]
+    pub(in crate::value) fn first(&self, is_wanted: impl Fn(&Value) -> bool) -> Option<usize> {
+        let (first, second) = self.front.as_slices();
+        if let Some(at) = first.iter().position(&is_wanted) {
+            return Some(at);
+        }
+        if second.is_empty() && self.rest.is_none() {
+            return None;
+        }
+        let mut later = self.iter_from(first.len());
+        later.position(is_wanted).map(|at| first.len() + at)
+    }
+
     /// The value that `n` means, as [`Self::position`].
     #[inline]
     pub fn find(&self, n: i32) -> Option<&Value> {
@@ -270,7 +261,7 @@ impl Values {
     pub fn get(&self, at: usize) -> Option<&Value> {
         match self.front.get(at) {
             Some(value) => Some(value),
-            None => self.rest.as_ref()?.get(at - self.front.len()),
+            None => self.rest.as_ref()?.0.get(at - self.front.len()),
         }
     }
 
@@ -280,7 +271,7 @@ impl Values {
         if at < front {
             self.front.get_mut(at)
         } else {
-            self.rest.as_mut()?.get_mut(at - front)
+            self.rest.as_mut()?.0.get_mut(at - front)
         }
     }
 
@@ -288,7 +279,7 @@ impl Values {
     pub fn iter(&self) -> Items<'_> {
         let (now, second) = self.front.as_slices();
         let rest = self.rest.as_ref();
-        let (third, last) = rest.map_or((&[][..], &[][..]), |rest| rest.as_slices());
+        let (third, last) = rest.map_or((&[][..], &[][..]), |rest| rest.0.as_slices());
         Items {
             now: now.iter(),
             later: [second, third, last],
@@ -320,19 +311,22 @@ impl Values {
 
     /// Adds copies of `values` behind the last one, part by part as [`Items::copies`].
     #[inline]
-    pub fn extend_copies(&mut self, values: Items<'_>) {
+    pub(in crate::value) fn extend_copies(&mut self, values: Items<'_>) -> Unreported {
+        let mut unknown = Unreported::default();
         self.join();
         for part in values.parts() {
             if !part.is_empty() {
-                self.front.extend(part.iter().map(Value::counted));
+                let copies = part.iter().map(|value| value.counted_noting(&mut unknown));
+                self.front.extend(copies);
             }
         }
+        unknown
     }
 
     #[inline]
     fn join(&mut self) {
         if let Some(mut rest) = self.rest.take() {
-            self.front.append(&mut rest);
+            self.front.append(&mut rest.0);
         }
     }
 
@@ -374,7 +368,8 @@ impl ListItems {
         let room = VecDeque::with_capacity(usize::try_from(len).unwrap_or(0));
         Self {
             kept: Kept::new(room.into()),
-            ..Self::default()
+            watcher: Watcher::default(),
+            walks: RefCell::new(None),
         }
     }
 
@@ -420,8 +415,7 @@ impl ListItems {
     /// A copy of the value at `at`.
     #[inline]
     pub fn get(&self, at: usize) -> Option<Value> {
-        let copy = self.look().get(at).map(Value::counted);
-        copy.map(Value::known)
+        self.look().get(at).map(Value::counted)
     }
 
     /// The lock of the value at `at`.
@@ -439,7 +433,9 @@ impl ListItems {
     /// Copies of the values from `at` on.
     #[inline]
     pub fn copies_from(&self, at: usize) -> Vec<Value> {
-        self.look().iter_from(at).copies()
+        let (copies, unknown) = self.look().iter_from(at).copies();
+        unknown.report();
+        copies
     }
 
     /// Gives a new list its values.
@@ -448,10 +444,11 @@ impl ListItems {
         drop(old);
     }
 
-    /// Adds copies of `values` behind the last one.
+    /// Adds copies of `values`, which are no part of a borrowed list, behind the last one.
     #[inline]
     pub fn extend_copies(&self, values: Items<'_>) {
-        self.change().extend_copies(values);
+        let unknown = self.change().extend_copies(values);
+        unknown.report();
     }
 
     /// Takes the locks off the values.
@@ -619,9 +616,9 @@ impl ListItems {
         let mut values = self.kept.change();
         if values.front.len() != at {
             let rest = values.joined().split_off(at);
-            values.rest = Some(Box::new(rest));
+            values.rest = Some(Box::new(Rest(rest)));
         }
-        values.rest.as_mut()?.pop_front()
+        values.rest.as_mut()?.0.pop_front()
     }
 
     /// Goes past the value at `at` in a walk with [`Self::remove_in_walk`].
@@ -630,7 +627,7 @@ impl ListItems {
         let mut values = self.kept.change();
         if values.front.len() == at
             && let Some(rest) = &mut values.rest
-            && let Some(value) = rest.pop_front()
+            && let Some(value) = rest.0.pop_front()
         {
             values.front.push_back(value);
         }
@@ -718,11 +715,10 @@ impl ListItems {
 
     /// A copy of the held value that was at `at`, as it is now.
     pub fn held(&self, held: &Held, at: usize) -> Option<Value> {
-        let copy = match held.0.0.borrow().get(at)? {
+        match held.0.0.borrow().get(at)? {
             HeldValue::At(at) => self.look().get(*at).map(Value::counted),
             HeldValue::Gone(value) => Some(value.counted()),
-        };
-        copy.map(Value::known)
+        }
     }
 
     /// Ends a hold; the list stays as it is.
@@ -1040,7 +1036,7 @@ mod tests {
                 let values = items.read();
                 let part = values.iter_from(from).first(count);
                 assert_eq!(part.len(), to - from);
-                let copies = part.clone().copies();
+                let (copies, _) = part.clone().copies();
                 assert_eq!(copies.iter().map(plain).collect::<Vec<_>>(), all[from..to]);
                 let more = list([9]);
                 more.extend_copies(part);

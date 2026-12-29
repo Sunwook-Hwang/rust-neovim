@@ -18,23 +18,23 @@ fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
     if menu.modes.get() & modes == 0 {
         return None;
     }
-    let mut dict = OwnedDict::new();
+    let dict = OwnedDict::new();
     let displayed = menu.displayed().to_bytes();
-    put_bytes(&mut dict, b"name", displayed);
+    put_bytes(&dict, b"name", displayed);
     dict.add_number(b"priority", i64::from(menu.priority));
     dict.add_number(b"hidden", i64::from(super::menu_is_hidden_bytes(displayed)));
     if menu.mnemonic != 0 {
         let mut buffer = [0u8; 7];
         let len = crate::unicode::char2bytes_slice(menu.mnemonic, &mut buffer);
-        put_bytes(&mut dict, b"shortcut", &buffer[..len]);
+        put_bytes(&dict, b"shortcut", &buffer[..len]);
     }
     if let Some(accel) = menu.accelerator_bytes() {
-        put_bytes(&mut dict, b"actext", accel);
+        put_bytes(&dict, b"actext", accel);
     }
     if menu.modes.get() & 128 != 0
         && let Some(tip) = menu.mapping(7)
     {
-        put_bytes(&mut dict, b"tooltip", &tip.keys);
+        put_bytes(&dict, b"tooltip", &tip.keys);
     }
     if !menu.has_children() {
         let commands = OwnedDict::new();
@@ -140,7 +140,7 @@ fn put_info(menu: &Menu, modes: i32, dict: &Dict) {
 }
 
 pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
-    let Some(mut dict) = result.alloc_dict() else {
+    let Some(dict) = result.alloc_dict() else {
         return;
     };
     let Some(first) = arguments.first() else {
@@ -179,7 +179,7 @@ pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
     let Some(menu) = menu.filter(|menu| menu.modes.get() & modes != 0) else {
         return;
     };
-    let dict: &Dict = &mut dict;
+    let dict: &Dict = dict;
     if !name.to_bytes().is_empty() {
         put_info(&menu, modes, dict);
         return;

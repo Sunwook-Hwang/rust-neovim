@@ -38,7 +38,7 @@ impl Scope<'_> {
         let Some(value) = variables.find_value(name.to_bytes()) else {
             return false;
         };
-        *ret = value;
+        *ret = value.known();
         true
     }
 

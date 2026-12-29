@@ -114,7 +114,8 @@ impl<'a> Copying<'a> {
         if !self.deep {
             // Nothing runs in between that could notice a CTRL-C.
             if !got_int() {
-                copy.items.extend_copies(source.look().iter());
+                let unknown = copy.items.change().extend_copies(source.look().iter());
+                unknown.report();
             }
             return Some(copy);
         }
@@ -235,7 +236,8 @@ impl OwnedList {
         let (first, second) = (a.or(b)?, a.and(b));
         let sum = first.copy(0)?;
         if let Some(second) = second {
-            sum.items.change().extend_copies(second.look().iter());
+            let unknown = sum.items.change().extend_copies(second.look().iter());
+            unknown.report();
         }
         Some(sum)
     }

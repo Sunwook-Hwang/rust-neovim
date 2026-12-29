@@ -50,14 +50,6 @@ impl FunctionName {
     }
 }
 
-impl From<FunctionName> for super::Value {
-    /// A Funcref, which has the name from then on.
-    #[inline]
-    fn from(name: FunctionName) -> Self {
-        Self::Func(0, Some(name))
-    }
-}
-
 impl Clone for FunctionName {
     fn clone(&self) -> Self {
         reovim_upcall_l4e_e_func_ref(&self.0);
