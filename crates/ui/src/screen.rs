@@ -2576,6 +2576,20 @@ impl UpdateRows {
         }
     }
 
+    /// A window that got higher while a line was drawn needs a longer list: the redraw goes on in that
+    /// one, with the entries of the lines above.
+    fn follow_list(&mut self, win: &mut LiveWindowMut<'_>) {
+        reovim_base::window_store::fit_drawn_lines(win, win.as_ref().view_height());
+        if usize::try_from(win.read(win::DRAWN_ROWS)) == Ok(self.lines.rows()) {
+            return;
+        }
+        let list = reovim_base::window_store::drawn_lines_of(win.as_ref());
+        for index in 0..self.index as usize {
+            list.change(index, |entry| *entry = self.lines.get(index));
+        }
+        self.lines = list;
+    }
+
     fn reset_for_statuscolumn(&mut self, topline: i32) {
         self.index = 0;
         self.row = 0;
@@ -2682,7 +2696,9 @@ fn win_update_rows(
                 state.scrolled_for_modification = true;
                 reovim_win_update_modified_scroll(win, state);
             }
-            if fold.lines == 0
+            // The window can have got lower meanwhile: then there is no row left for this line.
+            let no_row = state.start_row >= win.as_ref().view_height();
+            let does_not_fit = fold.lines == 0
                 && state
                     .lines
                     .known(win.read(win::LINES_VALID))
@@ -2695,8 +2711,8 @@ fn win_update_rows(
                                 .intersects(DISPLAY_LASTLINE | DISPLAY_TRUNCATE)
                             && state.start_row + i32::from(cached.rows) > win.as_ref().view_height()
                     })
-                && crate::cursor::plines::fill(win.as_ref(), state.line) == 0
-            {
+                && crate::cursor::plines::fill(win.as_ref(), state.line) == 0;
+            if no_row || does_not_fit {
                 state.row = win.as_ref().view_height() + 1;
             } else {
                 crate::matches::prepare_search_hl(
@@ -2747,12 +2763,14 @@ fn win_update_rows(
                     last_line += 1;
                     crate::fold::has_folding(win.as_ref(), last_line, None, Some(&mut last_line));
                 }
+                state.follow_list(win);
                 state.lines.change(index, |entry| {
                     entry.folded = fold.lines > 0;
                     entry.fold_end = fold_end;
                     entry.last_line = last_line;
                 });
             }
+            state.follow_list(win);
             state.lines.change(index, |entry| {
                 entry.line = state.line;
                 entry.valid = true;

@@ -71,7 +71,7 @@ impl Entry {
 ///
 /// The window shares them with the code that redraws it. An entry is copied in or out whole, so
 /// whatever is called between two accesses may read and change them too. A window that grows gets
-/// a new list; a redraw that is still running then goes on with the old one.
+/// a new list; a redraw that is still running takes that one and copies what it has drawn into it.
 ///
 /// Cost, with `n` the entries the window knows (its rows and one at most): an entry by its index
 /// is O(1); a search, a change of the text and moving entries are one walk, O(n), without an
