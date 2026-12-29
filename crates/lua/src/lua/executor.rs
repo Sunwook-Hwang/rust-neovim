@@ -1558,14 +1558,10 @@ pub(crate) extern "C-unwind" fn nlua_call(lua: LuaStack) -> i32 {
             3 => {
                 // LUA_TNUMBER -> VAR_NUMBER or VAR_FLOAT
                 let number = lua.to_number(slot);
-                if number > i64::MAX as f64
-                    || number < (i64::MIN as f64)
-                    || (number as i64) as f64 != number
-                {
-                    args[idx] = Value::new(TypedPayload::Float(number));
-                } else {
-                    args[idx] = Value::new(TypedPayload::Number(number as i64));
-                }
+                args[idx] = Value::new(
+                    crate::lua::converter::lua_number_to_i64(number)
+                        .map_or(TypedPayload::Float(number), TypedPayload::Number),
+                );
             }
             4 => {
                 // LUA_TSTRING -> copy short NUL-free strings into the mutable stack scratch

@@ -28,12 +28,13 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 
 use crate::lua::stack::{LuaStack, Slot};
+use reovim_base::float_cast::to_i32;
 
 const CJSON_MODNAME: &[u8] = b"cjson";
 const CJSON_VERSION: &[u8] = b"2.1.0.11";
 
-const DEFAULT_SPARSE_RATIO: usize = 2;
-const DEFAULT_SPARSE_SAFE: usize = 10;
+const DEFAULT_SPARSE_RATIO: i32 = 2;
+const DEFAULT_SPARSE_SAFE: i32 = 10;
 const DEFAULT_ENCODE_MAX_DEPTH: usize = 1000;
 const DEFAULT_DECODE_MAX_DEPTH: usize = 1000;
 
@@ -1074,36 +1075,29 @@ fn append_newline_and_indent(out: &mut Vec<u8>, indent: &[u8], depth: usize) {
     }
 }
 
-/// Pure Safe Rust validator for 1-based JSON array keys (matches cjson `k && floor(k) == k && 1 <= k`).
-pub fn json_array_key(k: f64) -> Option<usize> {
-    if k.is_finite() && k >= 1.0 && k.floor() == k {
-        if k >= (usize::MAX as f64) {
-            Some(usize::MAX)
-        } else {
-            Some(k as usize)
-        }
-    } else {
-        None
-    }
+/// Whether cjson takes the key for the index of an array: `k && floor(k) == k && k >= 1`.
+pub fn is_json_array_key(k: f64) -> bool {
+    k >= 1.0 && k.floor() == k
 }
 
 /// Pure Safe Rust check for whether a Lua array exceeds the JSON sparse-array threshold.
-pub const fn is_excessively_sparse_array(max: usize, items: usize) -> bool {
+pub const fn is_excessively_sparse_array(max: i32, items: i32) -> bool {
     max > items.saturating_mul(DEFAULT_SPARSE_RATIO) && max > DEFAULT_SPARSE_SAFE
 }
 
 fn lua_array_length(lua: LuaStack, table: Slot) -> Result<isize, String> {
     let key = table.above(1);
-    let mut max: usize = 0;
-    let mut items: usize = 0;
+    // An `int` in cjson: on x86-64 a key past it is no array index in the end, and the table an object.
+    let mut max: i32 = 0;
+    let mut items: i32 = 0;
 
     lua.push_nil();
     while lua.next(table) {
         if lua.type_at(key) == LUA_TNUMBER {
             let k = lua.to_number(key);
-            if let Some(ku) = json_array_key(k) {
-                if ku > max {
-                    max = ku;
+            if is_json_array_key(k) {
+                if k > f64::from(max) {
+                    max = to_i32(k);
                 }
                 items += 1;
                 lua.cut(key.above(1));
@@ -1943,14 +1937,9 @@ mod tests {
     }
 
     #[test]
-    fn json_array_key_and_sparse_threshold_match_contract() {
-        assert_eq!(json_array_key(1.0), Some(1));
-        assert_eq!(json_array_key(42.0), Some(42));
-        assert_eq!(json_array_key(0.0), None);
-        assert_eq!(json_array_key(-1.0), None);
-        assert_eq!(json_array_key(1.5), None);
-        assert_eq!(json_array_key(f64::NAN), None);
-        assert_eq!(json_array_key((i32::MAX as f64) + 1.0), None);
+    fn is_json_array_key_and_sparse_threshold_match_contract() {
+        assert!([1.0, 42.0, 2f64.powi(31), f64::INFINITY].map(is_json_array_key) == [true; 4]);
+        assert!([0.0, -1.0, 1.5, f64::NAN].map(is_json_array_key) == [false; 4]);
 
         assert!(!is_excessively_sparse_array(10, 1));
         assert!(is_excessively_sparse_array(11, 1));

@@ -49,6 +49,7 @@ pub mod errors;
 pub mod ex_scan;
 pub mod expand;
 pub mod filesystem_attributes;
+pub mod float_cast;
 pub mod float_config;
 pub mod folds;
 pub mod format;

@@ -491,10 +491,10 @@ extern "C-unwind" fn nlua_api_nvim_echo(lua: LuaStack) -> i32 {
                         };
                     } else if t1 == LUA_TNUMBER {
                         let v = lua.to_number(-1);
-                        if (v as i64) as f64 == v {
+                        if let Some(integer) = crate::lua::converter::lua_number_to_i64(v) {
                             pairs[i][1] = ApiObject {
                                 kind: 2,
-                                data: crate::decoration::ApiData { integer: v as i64 },
+                                data: crate::decoration::ApiData { integer },
                             };
                         } else {
                             ok = false;

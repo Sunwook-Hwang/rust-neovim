@@ -252,7 +252,7 @@ pub fn win_config_float(
         w.write(win::HIGHLIGHT_UPDATE, 1);
         redraw_level_live(Some(w.as_ref()), crate::value::window::UPDATE_INVALID);
     }
-    let (mut row, mut col) = (row as i32, col as i32);
+    let (mut row, mut col) = (reovim_base::float_cast::to_i32(row), reovim_base::float_cast::to_i32(col));
     if facts.relative == RelativeTo::Win
         && let Some(parent) = find_api_window_live(facts.window)
     {

@@ -6,6 +6,7 @@ use crate::value::owned::OwnedDict;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::ClickArea;
+use reovim_base::float_cast::to_i32;
 use reovim_base::float_config::{FloatConfig, RelativeTo, WinStyle, border_differs};
 use reovim_base::live_state;
 use reovim_base::option_text::OptionText;
@@ -5360,8 +5361,8 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
         0
     };
     let (comp_row, comp_col) = compute_float_comp_pos(FloatCompInput {
-        row: row as i32,
-        col: col as i32,
+        row: to_i32(row),
+        col: to_i32(col),
         height,
         width,
         grid_row: target_grid.comp_row.get(),

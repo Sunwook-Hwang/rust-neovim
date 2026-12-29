@@ -8,6 +8,7 @@ use core::ffi::CStr;
 use super::{REGISTRY, SafeMethod};
 use crate::lua::stack::LuaStack;
 use crate::runtime_rs::uv::error::UvError;
+use reovim_base::float_cast::to_i64;
 
 /// Typed boundary wrapper around a live `lua_State*` for `luv` callbacks.
 #[repr(transparent)]
@@ -45,7 +46,7 @@ impl<'l> LuvStack<'l> {
     #[inline]
     pub(super) fn to_integer(self, idx: i32) -> isize {
         let number = self.0.to_number(idx);
-        let integer = number as isize;
+        let integer = to_i64(number) as isize;
         if integer as f64 == number { integer } else { 0 }
     }
 
@@ -54,7 +55,7 @@ impl<'l> LuvStack<'l> {
     pub(super) fn is_integer(self, idx: i32) -> bool {
         self.type_at(idx) == super::NUMBER && {
             let number = self.0.to_number(idx);
-            (number as isize) as f64 == number
+            to_i64(number) as f64 == number
         }
     }
 

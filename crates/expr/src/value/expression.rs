@@ -557,7 +557,7 @@ pub fn vim_float2nr(f: f64) -> i64 {
     } else if f >= i64::MAX as f64 - f64::EPSILON {
         i64::MAX
     } else {
-        f as i64
+        reovim_base::float_cast::to_i64(f)
     }
 }
 pub fn reovim_f_float2nr(args: &mut [Value], ret: &mut Value) {

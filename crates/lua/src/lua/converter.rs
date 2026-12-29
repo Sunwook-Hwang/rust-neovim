@@ -15,6 +15,7 @@ use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
 use crate::value::{self, TypedPayload, Value};
 use core::{ffi::c_void, ptr};
+use reovim_base::float_cast::{to_i32, to_i64};
 
 pub use crate::ffi::luajit::State;
 #[path = "api_wrappers_retired.rs"]
@@ -182,12 +183,11 @@ pub fn lua_array_index_key(number: f64) -> Option<usize> {
 
 /// Pure Safe Rust validator converting a Lua `f64` number to an exact `i64`.
 /// Rejects fractional, NaN, infinite, and out-of-range values.
+/// 2^63 passes the check when the cast gives 2^63 - 1, on ARM, and not when it gives -2^63, on x86-64.
 pub fn lua_number_to_i64(number: f64) -> Option<i64> {
-    if number > i64::MAX as f64 || number < (i64::MIN as f64) || (number as i64) as f64 != number {
-        None
-    } else {
-        Some(number as i64)
-    }
+    let integer = to_i64(number);
+    let in_range = number <= i64::MAX as f64 && number >= i64::MIN as f64;
+    (in_range && integer as f64 == number).then_some(integer)
 }
 
 /// Pure Safe Rust validator for Neovim's `vim.type_idx` table tag values.
@@ -432,7 +432,7 @@ pub(super) fn read_handle_at(lua: LuaStack, idx: impl At) -> Result<i32, ConvErr
     if lua.type_at(idx) != NUMBER {
         return Err(ConvError::ExpectedNumber);
     }
-    Ok(lua.to_number(idx) as i32)
+    Ok(to_i32(lua.to_number(idx)))
 }
 
 #[inline(always)]
