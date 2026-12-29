@@ -2,6 +2,7 @@
 pub use reovim_base::layout;
 
 pub mod map_retired;
+mod map_tables;
 
 pub use reovim_base::garray_retired;
 pub use reovim_base::memory_retired;

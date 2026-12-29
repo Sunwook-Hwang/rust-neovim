@@ -21,7 +21,6 @@ pub use super::{
     reovim_aborted_in_try as c_aborted_in_try, reovim_aborting as c_aborting,
     reovim_should_abort as c_should_abort, reovim_update_force_abort as c_update_force_abort,
 };
-use crate::garray::GArray;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as handle_did_throw;
 use core::{ffi::c_void, mem::size_of};
 /// The evaluator and `:for` hosts live in L4 `reovim-expr`; the L4 shims below supply them.

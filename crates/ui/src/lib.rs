@@ -2,8 +2,8 @@
 #![allow(clippy::missing_safety_doc, dead_code, unused_imports)]
 
 pub(crate) use reovim_base::{
-    allocation, codec, garray, grapheme, hashtab, key_trace, keycodes, maps, paths, render,
-    text_unicode, unicode, utf8, utf8proc,
+    allocation, codec, grapheme, hashtab, key_trace, keycodes, paths, render, text_unicode,
+    unicode, utf8, utf8proc,
 };
 pub(crate) use reovim_edit::{cursor, foundations, input, value};
 pub(crate) use reovim_features::fold;

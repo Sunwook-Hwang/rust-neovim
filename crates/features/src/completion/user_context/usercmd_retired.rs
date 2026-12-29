@@ -25,7 +25,6 @@ use crate::completion::user::{
 };
 pub(crate) use crate::completion::user_context::set_context_in_user_cmd;
 use crate::decoration::{ApiDict, ApiString};
-use crate::garray::GArray;
 pub(in crate::completion) use crate::message::{emsg_cstr, msg_putchar};
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 use crate::value::abi_types::ScriptContext;

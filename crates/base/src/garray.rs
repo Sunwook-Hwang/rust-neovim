@@ -1,4 +1,8 @@
-//! C-owned growing arrays. Allocation and path comparison remain host services.
+//! C `garray_T` and the C names `ga_*`, and nothing else.
+//!
+//! The record is the caller's. A C caller makes it, writes its items and `ga_len` by itself (`GA_APPEND`, the
+//! address of `ga_append_via_ptr`), and may free `ga_data` with `xfree`. So the items are memory of `xmalloc`
+//! whose address and count stand in fields apart. Our own arrays are `Vec`.
 use crate::c_memory::{CArray, CMemory, CText};
 use crate::cstr_arg::CStrArg;
 use core::marker::PhantomData;
@@ -7,11 +11,6 @@ use core::mem::MaybeUninit;
 #[cfg(not(test))]
 mod ops {
     #[inline(always)]
-    pub(super) fn ga_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
-        crate::upcalls::reovim_upcall_l0_compare_names(a.to_bytes(), b.to_bytes())
-    }
-
-    #[inline(always)]
     pub(super) fn ga_warn(kind: i32, a: usize, b: usize) {
         crate::upcalls::reovim_upcall_l0_array_warn(kind, a, b)
     }
@@ -19,40 +18,8 @@ mod ops {
 
 #[cfg(test)]
 mod ops {
-    pub(super) fn compare_bytes(sa: &[u8], sb: &[u8], ignore_case: bool) -> i32 {
-        if !ignore_case {
-            match sa.cmp(sb) {
-                core::cmp::Ordering::Less => -1,
-                core::cmp::Ordering::Equal => 0,
-                core::cmp::Ordering::Greater => 1,
-            }
-        } else {
-            for (&a, &b) in sa.iter().zip(sb.iter()) {
-                let x = a.to_ascii_lowercase();
-                let y = b.to_ascii_lowercase();
-                if x != y {
-                    return i32::from(x) - i32::from(y);
-                }
-            }
-            let min_len = sa.len().min(sb.len());
-            let x = sa.get(min_len).copied().unwrap_or(0);
-            let y = sb.get(min_len).copied().unwrap_or(0);
-            i32::from(x) - i32::from(y)
-        }
-    }
-
-    #[inline(always)]
-    pub(super) fn ga_compare(_a: &core::ffi::CStr, _b: &core::ffi::CStr) -> i32 {
-        0
-    }
-
     #[inline(always)]
     pub(super) fn ga_warn(_kind: i32, _a: usize, _b: usize) {}
-}
-
-/// Whether two file names are the same, with `'fileignorecase'`.
-pub(crate) fn same_file_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
-    a == b || ops::ga_compare(a, b) == 0
 }
 
 /// `garray_T`: `len` items of `itemsize` bytes in memory with room for `maxlen` of them. All of that
@@ -486,9 +453,5 @@ mod tests {
         assert_eq!(clamp_growsize(-5), (1, true));
         assert_eq!(clamp_growsize(8), (8, false));
         assert_eq!(append_slot_offset(5, 8), 40);
-
-        assert_eq!(ops::compare_bytes(b"Abc", b"abc", true), 0);
-        assert!(ops::compare_bytes(b"Abc", b"abc", false) < 0);
-        assert!(ops::compare_bytes(b"ab", b"abc", true) < 0);
     }
 }

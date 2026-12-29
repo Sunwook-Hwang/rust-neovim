@@ -11,7 +11,6 @@ use crate::{
     decoration_lifecycle,
     event_args::ApiValue,
     extmark as marks,
-    maps::{self, Map, Set},
     marktree::{self, Pair},
     screen::field,
     script::api_object::{boolean, dictionary, integer, string as string_object},

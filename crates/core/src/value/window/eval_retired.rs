@@ -5,7 +5,6 @@
 
 use super::{List, Value};
 pub use crate::ffi::libc_ext::time;
-pub use crate::maps::Map;
 pub use crate::upcalls_features::{
     reovim_upcall_feat_qf_copy_loclist_stack as copy_loclist_stack,
     reovim_upcall_feat_qf_free_window as qf_free_window,

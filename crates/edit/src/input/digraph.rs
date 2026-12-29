@@ -1,5 +1,4 @@
 //! Digraph lookup, editing and list construction share Rust kernels directly.
-use crate::garray::GArray;
 use crate::value::TypedPayload;
 use crate::value::{List, Value, ValueRef};
 use core::cell::RefCell;

@@ -2,8 +2,8 @@
 #![allow(clippy::missing_safety_doc, dead_code, unused_imports)]
 
 pub(crate) use reovim_base::{
-    allocation, codec, garray, grapheme, hashtab, key_trace, keycodes, maps, render, text_unicode,
-    unicode, utf8, utf8proc,
+    allocation, codec, grapheme, hashtab, key_trace, keycodes, render, text_unicode, unicode, utf8,
+    utf8proc,
 };
 pub(crate) use reovim_command::{arglist, command};
 pub(crate) use reovim_eval::ex_session;
@@ -32,7 +32,6 @@ pub mod value {
     pub use reovim_eval::value::*;
 
     // The private imports of `reovim_state::value` that the moved `use super::*` files rely on.
-    use crate::garray::{self, GArray};
     use core::ffi::c_void;
     use core::mem::{offset_of, size_of};
     use core::ptr;

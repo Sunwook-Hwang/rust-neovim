@@ -1,4 +1,4 @@
-//! Highlight groups borrow native arrays, maps and namespace callbacks.
+//! Highlight groups borrow namespace callbacks.
 pub mod boundary;
 use reovim_base::group_attributes::{ANNOUNCED, GLOBAL};
 use reovim_base::text_scan::until_nul;
@@ -11,7 +11,6 @@ use reovim_state::script::{
 use reovim_storage::highlight_init_tables as init_tables;
 pub mod retired;
 use crate::allocation::Arena;
-use crate::garray::{self, GArray};
 use crate::value::abi_types::ScriptContext;
 use core::ffi::{CStr, c_void};
 use core::mem;

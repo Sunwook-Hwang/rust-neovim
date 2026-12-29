@@ -14,7 +14,6 @@ use crate::{
         ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String,
     },
-    garray::GArray,
     message::capture::Capture,
     regex::{Match, Program},
     script::{

@@ -1,10 +1,9 @@
-//! Sign definitions borrow Native maps, glyph storage and decoration slots.
+//! Sign definitions borrow glyph storage and decoration slots.
 //! Mutations retain Native allocation and update already placed sign attributes.
 #![allow(clippy::too_many_arguments)]
 use crate::{
     allocation::{self},
     decoration::{ApiString, SignHighlight},
-    garray::{self},
     highlight_group,
     value::{self, Dict, List},
 };

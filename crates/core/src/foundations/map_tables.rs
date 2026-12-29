@@ -1,8 +1,14 @@
-//! Native map layouts with probing, ownership and rehashing performed in Rust.
-use crate::c_memory::{CArray, CMemory};
-use crate::cstr_arg::CStrArg;
+//! The records behind the C names `mh_*` and `map_*` of `map_retired`, and nothing else: C `MapHash`, `Set(K)`
+//! and `Map(K, V)` of map_defs.h.
+//!
+//! The record is the caller's. A C caller makes it (`SET_INIT`, all zero), walks its arrays by itself
+//! (`set_foreach`, `map_foreach`), empties it (`set_clear`) and frees them with `xfree` (`map_destroy`). So the
+//! arrays are memory of `xmalloc` whose addresses and counts stand in fields apart. Our own tables are `HashMap`,
+//! `HashSet` and `reovim_base::table::Table`.
 use crate::decoration::ApiString;
 use core::{cell::Cell, ffi::c_void, marker::PhantomData, mem::MaybeUninit, ptr};
+use reovim_base::c_memory::{CArray, CMemory};
+use reovim_base::cstr_arg::CStrArg;
 const TOMBSTONE: u32 = u32::MAX;
 #[repr(C)]
 pub struct MapHash {
@@ -42,21 +48,13 @@ impl CStrKey {
 
 /// Validated `ApiString` key with the exact C ABI of `ApiString` (`{ *mut u8, usize }`).
 ///
-/// Safe Rust can only construct keys backed by `'static` slices. A C caller hands over a `String`, which
-/// has `size` readable bytes, and keeps each one that it puts until it is deleted.
+/// Rust makes none. A C caller hands over a `String`, which has `size` readable bytes, and keeps each one
+/// that it puts until it is deleted.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct ValidApiString(ApiString);
 
 impl ValidApiString {
-    #[inline]
-    pub const fn from_static(bytes: &'static [u8]) -> Self {
-        Self(ApiString {
-            data: bytes.as_ptr().cast_mut(),
-            size: bytes.len(),
-        })
-    }
-
     #[inline]
     pub const fn into_raw(self) -> ApiString {
         self.0
@@ -281,18 +279,6 @@ pub fn should_grow_on_rehash(size: u32, upper: u32) -> bool {
     (size as f64) >= (upper as f64) * 0.9
 }
 
-#[inline]
-fn read_u32_slot(keys: &[u8], entry: u32) -> u32 {
-    let start = entry as usize * 4;
-    u32::from_ne_bytes(keys[start..start + 4].try_into().unwrap())
-}
-
-#[inline]
-fn read_u64_slot(keys: &[u8], entry: u32) -> u64 {
-    let start = entry as usize * 8;
-    u64::from_ne_bytes(keys[start..start + 8].try_into().unwrap())
-}
-
 /// Quadratic-probing bucket search over a power-of-two `buckets` slice.
 ///
 /// Bucket values: `0` = empty, `u32::MAX` (`TOMBSTONE`) = deleted, `entry + 1` = live key `entry`.
@@ -362,102 +348,6 @@ pub fn probe_get_entry(
     }
 }
 
-/// Safe `u32` key lookup over bucket and key-byte slices.
-#[inline]
-pub fn probe_get_u32(buckets: &[u32], keys: &[u8], key: u32) -> Result<Option<u32>, TableFull> {
-    probe_get_entry(buckets, hash_u32(key), |entry| {
-        read_u32_slot(keys, entry) == key
-    })
-}
-
-/// Safe `u64` key lookup over bucket and key-byte slices.
-#[inline]
-pub fn probe_get_u64(buckets: &[u32], keys: &[u8], key: u64) -> Result<Option<u32>, TableFull> {
-    probe_get_entry(buckets, hash_u64(key), |entry| {
-        read_u64_slot(keys, entry) == key
-    })
-}
-
-/// Safe `u32` insertion-bucket search over bucket and key-byte slices.
-#[inline]
-pub fn probe_put_u32(buckets: &[u32], keys: &[u8], key: u32) -> Result<u32, TableFull> {
-    probe_find_bucket(buckets, hash_u32(key), true, |entry| {
-        read_u32_slot(keys, entry) == key
-    })?
-    .ok_or(TableFull)
-}
-
-/// Safe `u64` insertion-bucket search over bucket and key-byte slices.
-#[inline]
-pub fn probe_put_u64(buckets: &[u32], keys: &[u8], key: u64) -> Result<u32, TableFull> {
-    probe_find_bucket(buckets, hash_u64(key), true, |entry| {
-        read_u64_slot(keys, entry) == key
-    })?
-    .ok_or(TableFull)
-}
-
-/// Rehash `num_keys` tightly packed `u32` keys into a zeroed `buckets` slice.
-pub fn rehash_u32(buckets: &mut [u32], keys: &[u8], num_keys: u32) -> Result<(), TableFull> {
-    for key_idx in 0..num_keys {
-        let k = read_u32_slot(keys, key_idx);
-        let index = probe_put_u32(buckets, keys, k)? as usize;
-        if buckets[index] != 0 {
-            return Err(TableFull);
-        }
-        buckets[index] = key_idx + 1;
-    }
-    Ok(())
-}
-
-/// Rehash `num_keys` tightly packed `u64` keys into a zeroed `buckets` slice.
-pub fn rehash_u64(buckets: &mut [u32], keys: &[u8], num_keys: u32) -> Result<(), TableFull> {
-    for key_idx in 0..num_keys {
-        let k = read_u64_slot(keys, key_idx);
-        let index = probe_put_u64(buckets, keys, k)? as usize;
-        if buckets[index] != 0 {
-            return Err(TableFull);
-        }
-        buckets[index] = key_idx + 1;
-    }
-    Ok(())
-}
-
-/// Safe glyph-table bucket lookup over `buckets` and a flat NUL-terminated `keys` byte pool.
-#[inline]
-pub fn probe_glyph_bucket(
-    buckets: &[u32],
-    keys: &[u8],
-    query: &[u8],
-    put: bool,
-) -> Result<Option<u32>, TableFull> {
-    let hash = if query.is_empty() {
-        0
-    } else {
-        hash_bytes_slice(query)
-    };
-    probe_find_bucket(buckets, hash, put, |offset| {
-        let tail = &keys[offset as usize..];
-        let stored_len = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-        stored_len == query.len() && &tail[..stored_len] == query
-    })
-}
-
-/// Rehash all NUL-terminated glyph strings in `keys` into a zeroed `buckets` slice.
-pub fn rehash_glyph(buckets: &mut [u32], keys: &[u8]) -> Result<(), TableFull> {
-    let mut offset = 0usize;
-    while offset < keys.len() {
-        let tail = &keys[offset..];
-        let length = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-        let query = &tail[..length];
-        let index = probe_glyph_bucket(buckets, keys, query, true)?.ok_or(TableFull)? as usize;
-        if buckets[index] != 0 {
-            return Err(TableFull);
-        }
-        buckets[index] = offset as u32 + 1;
-        offset = offset.wrapping_add(length).wrapping_add(1);
-    }
-    Ok(())
-}
 #[inline]
 pub fn hash_bytes_slice(bytes: &[u8]) -> u32 {
     if bytes.len() < 4 {
@@ -853,68 +743,6 @@ mod tests {
         assert_eq!(upper_bound(16), 12);
         assert!(should_grow_on_rehash(11, 12));
         assert!(!should_grow_on_rehash(10, 12));
-    }
-
-    #[test]
-    fn probe_and_rehash_u32_and_u64() {
-        let mut buckets = [0u32; 16];
-        let vals32: [u32; 4] = [1, 17, 33, 49]; // all collide mod 16
-        let mut keys32 = Vec::new();
-        for &v in &vals32 {
-            keys32.extend_from_slice(&v.to_ne_bytes());
-        }
-        rehash_u32(&mut buckets, &keys32, vals32.len() as u32).unwrap();
-        for (i, &v) in vals32.iter().enumerate() {
-            assert_eq!(probe_get_u32(&buckets, &keys32, v), Ok(Some(i as u32)));
-        }
-        assert_eq!(probe_get_u32(&buckets, &keys32, 65), Ok(None));
-
-        // Tombstone reuse on put
-        let b_idx = probe_put_u32(&buckets, &keys32, 17).unwrap() as usize;
-        buckets[b_idx] = TOMBSTONE;
-        assert_eq!(probe_get_u32(&buckets, &keys32, 33), Ok(Some(2)));
-        assert_eq!(probe_put_u32(&buckets, &keys32, 65), Ok(b_idx as u32));
-
-        // u64 rehash and lookup
-        let mut buckets64 = [0u32; 16];
-        let vals64: [u64; 3] = [0x1234_5678_9abc_def0, 42, u64::MAX];
-        let mut keys64 = Vec::new();
-        for &v in &vals64 {
-            keys64.extend_from_slice(&v.to_ne_bytes());
-        }
-        rehash_u64(&mut buckets64, &keys64, vals64.len() as u32).unwrap();
-        for (i, &v) in vals64.iter().enumerate() {
-            assert_eq!(probe_get_u64(&buckets64, &keys64, v), Ok(Some(i as u32)));
-        }
-        assert_eq!(probe_get_u64(&buckets64, &keys64, 99), Ok(None));
-    }
-
-    #[test]
-    fn glyph_rehash_and_lookup() {
-        let pool = b"a\0\xe2\x9c\x93\0long-glyph-sequence\0";
-        let mut buckets = [0u32; 16];
-        rehash_glyph(&mut buckets, pool).unwrap();
-
-        let idx_a = probe_glyph_bucket(&buckets, pool, b"a", false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(buckets[idx_a as usize] - 1, 0);
-
-        let idx_check = probe_glyph_bucket(&buckets, pool, "\u{2713}".as_bytes(), false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(buckets[idx_check as usize] - 1, 2);
-
-        let idx_long = probe_glyph_bucket(&buckets, pool, b"long-glyph-sequence", false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(buckets[idx_long as usize] - 1, 6);
-
-        assert_eq!(
-            probe_glyph_bucket(&buckets, pool, b"missing", false),
-            Ok(None)
-        );
-        assert_eq!(probe_glyph_bucket(&buckets, pool, b"long", false), Ok(None));
     }
 
     #[test]

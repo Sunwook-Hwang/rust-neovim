@@ -11,6 +11,11 @@ pub fn highest_first<R: Ord>(ranks: &[R]) -> Vec<usize> {
     order
 }
 
+/// Whether two file names are the same, with `'fileignorecase'`.
+fn same_file_name(a: &CStr, b: &CStr) -> bool {
+    a == b || crate::upcalls::reovim_upcall_l0_compare_names(a.to_bytes(), b.to_bytes()) == 0
+}
+
 /// Names in the order they are shown.
 #[derive(Debug, Default)]
 pub struct FoundNames {
@@ -182,7 +187,7 @@ impl FoundNames {
     /// Sorts file names and keeps one of those that `'fileignorecase'` makes the same.
     pub fn sort_unique_files(&mut self) {
         self.sort_by(Ord::cmp);
-        self.drop_repeated(crate::garray::same_file_name);
+        self.drop_repeated(same_file_name);
     }
 
     /// Changes each name to the part of it that `part` gives.

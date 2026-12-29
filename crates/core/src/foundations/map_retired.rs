@@ -2,11 +2,10 @@
 //!
 //! `map.c` instantiated `map_key_impl.c.h`/`map_value_impl.c.h` once per key and
 //! key/value type; under the Rust core every instance is a typed wrapper over
-//! `crate::maps::{Set, Map}` with the exact Neovim symbol names and by-value ABI.
+//! `super::map_tables::{Set, Map}` with the exact Neovim symbol names and by-value ABI.
 use crate::{
     decoration::ApiString,
     highlight::core::{ColorItem, ColorKey, Entry as HlEntry},
-    maps::{CStrKey, Map, MapKey, Set, ValidApiString, hash_bytes_slice},
 };
 use core::{
     cell::Cell,
@@ -15,6 +14,8 @@ use core::{
     ptr,
 };
 use reovim_base::cstr_arg::CStrArg;
+
+use super::map_tables::{CStrKey, Map, MapKey, Set, ValidApiString, hash_bytes_slice};
 
 /// `MTDamage` of types_defs.h.
 #[repr(C)]

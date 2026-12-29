@@ -1,5 +1,4 @@
 //! Session names, argument lists and view paths retain Native allocation ownership.
-use crate::garray::GArray;
 use crate::value::expression::evaluator::input_builtins::fnameescape_bytes;
 use core::{ffi::CStr, ptr};
 use reovim_base::arglist::ArgList;

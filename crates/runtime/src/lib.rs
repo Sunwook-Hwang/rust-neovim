@@ -14,10 +14,10 @@ pub(crate) use reovim_display::{
     decoration_retired, extmark, highlight, highlight_group,
 };
 pub(crate) use reovim_state::{
-    autocmd, completion, environment, event, ffi, fileio, filesystem, format, garray, hashtab,
-    keycodes, linematch, logging, maps, marktree, message, mpack, options, os_shell, os_time,
-    paths, regex, script, search, spell, startup, storage, text, upcalls, upcalls_features,
-    upcalls_l3, upcalls_l4_eval, upcalls_l5_edit, upcalls_l5_input, upcalls_l6_api, upcalls_l8_l9,
+    autocmd, completion, environment, event, ffi, fileio, filesystem, format, hashtab, keycodes,
+    linematch, logging, marktree, message, mpack, options, os_shell, os_time, paths, regex, script,
+    search, spell, startup, storage, text, upcalls, upcalls_features, upcalls_l3, upcalls_l4_eval,
+    upcalls_l5_edit, upcalls_l5_input, upcalls_l6_api, upcalls_l8_l9,
 };
 pub(crate) use reovim_ui::{api, grid, host_tables, popupmenu, screen, signs, statusline, ui};
 

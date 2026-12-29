@@ -21,7 +21,6 @@ pub(super) use crate::{
         ranges::Exarg,
     },
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
-    garray::GArray,
     options::GivenValue,
     value::{
         Callback, List, Value, abi_types::CallbackReader,

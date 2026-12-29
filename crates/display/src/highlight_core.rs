@@ -6,8 +6,6 @@ use crate::upcalls_l6_api::reovim_upcall_l6a_highlight_error as highlight_error;
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
-    garray::{self},
-    maps::{self, Set},
     options::field,
 };
 use ::core::{
