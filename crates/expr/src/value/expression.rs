@@ -1615,7 +1615,8 @@ fn joined_values(values: &Value, separator: &[u8]) -> Vec<u8> {
     let text = |value| reovim_features::safe_facade::TypvalRef::from_ref(value).as_str_bytes();
     let values = list_values(values);
     let length = |value| separator.len() + text(value).map_or(0, <[u8]>::len);
-    let mut joined = Vec::with_capacity(values.iter().map(length).sum());
+    // And a place for the NUL behind it.
+    let mut joined = Vec::with_capacity(values.iter().map(length).sum::<usize>() + 1);
     for (at, value) in values.iter().enumerate() {
         if at != 0 {
             joined.extend_from_slice(separator);
@@ -1651,7 +1652,8 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
         safe_tv::set_string_bytes(ret, &[]);
         return;
     }
-    safe_tv::set_string_bytes(ret, &joined_values(&args[0], sep.to_bytes()));
+    let joined = joined_values(&args[0], sep.to_bytes());
+    ValueMut::from_value(ret).set_owned_string(Some(joined.into()));
 }
 #[inline(always)]
 fn filter_map_one_str<const MODE: i32>(

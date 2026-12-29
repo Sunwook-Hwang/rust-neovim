@@ -12,7 +12,10 @@ use core::{
     cell::{Cell, RefCell},
     marker::PhantomData,
 };
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// What the main loop has besides its libuv part. The loop is there from `loop_init` to `loop_close`, in the thread
 /// of the editor.
@@ -24,6 +27,8 @@ struct EventLoop {
     timers: Cell<Option<Timers>>,
     /// Whether the timer of the running poll ran.
     poll_expired: Cell<bool>,
+    /// When the last wait for an event ended; `None` before the first.
+    woke: Cell<Option<Instant>>,
     closing: Cell<bool>,
 }
 
@@ -46,6 +51,7 @@ thread_local! {
             before_blocking: Cell::new(None),
             timers: Cell::new(None),
             poll_expired: Cell::new(false),
+            woke: Cell::new(None),
             closing: Cell::new(false),
         }
     };
@@ -258,6 +264,16 @@ enum Polled {
     NothingDue(NothingDue),
 }
 
+/// Work of this length can leave much freed memory, and giving all of it back is less than a hundredth of it.
+const LONG_WORK: Duration = Duration::from_millis(1);
+
+/// Before a wait: an editor with nothing to do does not keep the memory that its last work freed.
+fn give_memory_back() {
+    let woke = LOOP.with(|state| state.woke.get());
+    let long = woke.is_none_or(|woke| woke.elapsed() >= LONG_WORK);
+    reovim_base::allocation::give_back(long);
+}
+
 /// Polls the loop. With `may_know`, an answer of the kernel that still counts is enough, see `own_work`.
 fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
     let recursive = lp.recursive();
@@ -300,7 +316,13 @@ fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
             }
         }
     }
+    if ms != 0 {
+        give_memory_back();
+    }
     main_loop::run(poll_run_mode(ms));
+    if ms != 0 {
+        LOOP.with(|state| state.woke.set(Some(Instant::now())));
+    }
     own_work::done();
     let expired = timer.is_some_and(|timer| {
         let _ = timer_stop(timer);

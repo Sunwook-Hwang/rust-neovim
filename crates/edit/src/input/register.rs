@@ -54,8 +54,9 @@ fn joined_register_lines<'a>(
     lines: impl Iterator<Item = &'a [u8]> + Clone,
     linewise: bool,
 ) -> Vec<u8> {
-    let length = lines.clone().map(|line| line.len() + 1).sum();
-    let mut text = Vec::with_capacity(length);
+    let length: usize = lines.clone().map(|line| line.len() + 1).sum();
+    // And a place for the NUL behind it.
+    let mut text = Vec::with_capacity(length + 1);
     for line in lines {
         text.extend_from_slice(line);
         text.push(b'\n');
@@ -855,7 +856,7 @@ pub(super) fn register_contents(
     let lines = register.lines();
     let text = match lines {
         [line] if !linewise => reovim_base::heap_text::HeapText::copy_of(line.as_bytes()),
-        _ => reovim_base::heap_text::HeapText::copy_of(&joined_register_lines(
+        _ => reovim_base::heap_text::HeapText::from(joined_register_lines(
             lines.iter().map(RegisterLine::as_bytes),
             linewise,
         )),

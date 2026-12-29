@@ -591,9 +591,24 @@ pub fn configure_startup_allocator() {
         // in host bookkeeping. Zero lets mimalloc obtain segments as needed.
         crate::ffi::libc_ext::mi_option_set_default(MiOption::ARENA_RESERVE, 0);
     }
-    // Return freed pages immediately rather than after the default 10 ms.
-    crate::ffi::libc_ext::mi_option_set(MiOption::PURGE_DELAY, 0);
+    // The next text of a megabyte takes the pages of the last one. Given back at once, they were asked for and
+    // cleared again each time: four times the work of a copy. `give_back()` returns them before a wait.
+    crate::ffi::libc_ext::mi_option_set(MiOption::PURGE_DELAY, KEPT_MS);
+    _ = GIVE_BACK.set(crate::ffi::libc_ext::mi_collect);
     crate::ffi::libc_ext::mi_register_error(Some(allocation_failed), NULL_PTR);
+}
+
+/// How many milliseconds freed memory stays while the editor works.
+const KEPT_MS: core::ffi::c_long = 10;
+
+/// `mi_collect()` in an editor. The unit tests of a crate have another allocator and are not linked with mimalloc.
+static GIVE_BACK: std::sync::OnceLock<extern "C" fn(bool)> = std::sync::OnceLock::new();
+
+/// Returns freed memory to the system: all of it, or what was freed longer than [`KEPT_MS`] ago.
+pub fn give_back(all: bool) {
+    if let Some(collect) = GIVE_BACK.get() {
+        collect(all);
+    }
 }
 
 /// Returns the Rust heap pages freed during startup to the OS.

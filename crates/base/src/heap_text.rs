@@ -71,13 +71,32 @@ impl Body {
 
     /// `parts` one after the other, up to the first NUL, when they have more than [`SHORT`] bytes.
     fn long(parts: &[&[u8]], length: usize) -> Self {
-        // Many small parts are copied faster twice than looked at one by one.
+        // Looking at the bytes while they are copied is for long parts.
         let text = if length / parts.len() < 64 && parts.len() > 1 {
-            without_nul(&[&parts.concat()], length)
+            None
         } else {
             without_nul(parts, length)
         };
-        text.map_or_else(|| Self::joined(&[until_nul(&parts.concat())]), Self::Long)
+        text.map_or_else(
+            || {
+                let mut bytes = Vec::with_capacity(length + 1);
+                parts.iter().for_each(|part| bytes.extend_from_slice(part));
+                Self::of_vec(bytes)
+            },
+            Self::Long,
+        )
+    }
+
+    /// `bytes` up to the first NUL. A long text stays in their memory.
+    fn of_vec(mut bytes: Vec<u8>) -> Self {
+        bytes.truncate(until_nul(&bytes).len());
+        if bytes.len() <= SHORT {
+            return Self::joined(&[&bytes]);
+        }
+        // No byte is changed, and `collect()` leaves them where they are.
+        let bytes = bytes.into_iter();
+        let bytes = bytes.map(|byte| NonZeroU8::new(byte).unwrap_or(NonZeroU8::MIN));
+        Self::Long(CString::from(bytes.collect::<Vec<_>>()))
     }
 
     const EMPTY: Self = Self::Short {
@@ -272,6 +291,14 @@ impl From<&CStr> for HeapText {
     }
 }
 
+impl From<Vec<u8>> for HeapText {
+    /// The text of `bytes` up to the first NUL, in their memory when it is long. With room for one byte more
+    /// than the text the NUL behind it has its place.
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Rc::new(Body::of_vec(bytes)))
+    }
+}
+
 impl PartialEq for HeapText {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
@@ -323,8 +350,22 @@ mod tests {
                 assert!(HeapText::without_nul(&bytes).is_none());
                 assert_eq!(HeapText::copy_of(&bytes).to_bytes(), &bytes[..at]);
                 assert_eq!(HeapText::concat(&[&bytes, b"x"]).to_bytes(), &bytes[..at]);
+                assert_eq!(HeapText::from(bytes.clone()).to_bytes(), &bytes[..at]);
                 bytes[at] = 0xff;
             }
+        }
+    }
+
+    #[test]
+    fn a_long_text_stays_in_the_memory_that_it_was_built_in() {
+        for length in [0, 1, SHORT, SHORT + 1, 64, 1000, 100_000] {
+            let mut bytes = Vec::with_capacity(length + 1);
+            bytes.extend((0..length).map(|at| 1 + (at % 255) as u8));
+            let (expected, at) = (bytes.clone(), bytes.as_ptr());
+            let text = HeapText::from(bytes);
+            assert_eq!(text.to_bytes(), expected);
+            assert_eq!(text.to_bytes_with_nul().last(), Some(&0));
+            assert_eq!(text.to_bytes().as_ptr() == at, length > SHORT);
         }
     }
 
