@@ -8,7 +8,7 @@
     unused_imports
 )]
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
-use crate::value::abi_types::{CommandContextRule, SyncWrap};
+use crate::value::abi_types::CommandContextRule;
 use core::ffi::{CStr, c_void};
 pub use reovim_base::option_table::{OptionKind, VimOption};
 pub use reovim_base::options_consts::*;

@@ -249,8 +249,6 @@ pub(crate) fn invoke_native_on_win(win: i32, buf: i32, top: i32, bot: i32) {
     });
 }
 
-pub use crate::value::abi_types::SyncWrap;
-
 // `reovim_message_core_host` is defined in `message::retired`; this is the one
 // re-export the rest of the crate names it through.
 

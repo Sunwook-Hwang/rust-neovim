@@ -153,31 +153,6 @@ pub(crate) fn reovim_profile_error(message: &core::ffi::CStr) {
     crate::message::emsg_cstr(message);
 }
 
-#[allow(dead_code)]
-#[repr(transparent)]
-pub struct Address(*const ());
-unsafe impl Sync for Address {}
-/// The ported `static` callbacks, in the order the verify test expects.
-#[allow(dead_code)]
-pub static reovim_profile_native_callbacks: [Address; 5] = [
-    Address(reovim_profile_source_line as *const ()),
-    Address(reovim_profile_stderr as *const ()),
-    Address(reovim_profile_not_open as *const ()),
-    Address(reovim_profile_set_flag as *const ()),
-    Address(reovim_profile_error as *const ()),
-];
-/// The constants the callbacks and entry points use, in the order the verify test expects.
-#[allow(dead_code)]
-pub static reovim_profile_native_constants: [usize; 7] = [
-    VV_PROFILING as usize,
-    EXPAND_CONTEXTS[0] as usize,
-    EXPAND_CONTEXTS[1] as usize,
-    EXPAND_CONTEXTS[2] as usize,
-    EXPAND_CONTEXTS[3] as usize,
-    size_of::<ScriptContext>(),
-    50,
-];
-
 // Exported C entry points of the retired file.
 macro_rules! entry_safe {
     ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {

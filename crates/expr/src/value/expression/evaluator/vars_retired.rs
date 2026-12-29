@@ -24,10 +24,6 @@ use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::value::dict_item::OwnedItem;
 use core::cell::Cell;
 
-#[repr(transparent)]
-pub struct SyncConstU8(*const u8);
-unsafe impl Sync for SyncConstU8 {}
-
 const UPD_SOME_VALID: i32 = 35;
 pub(crate) const SID_STR: i32 = -10;
 pub(crate) const SID_LUA: i32 = -8;

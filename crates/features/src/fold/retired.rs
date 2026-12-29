@@ -191,9 +191,8 @@ const fn s(text: &CStr) -> *const c_char {
 }
 use core::ffi::CStr;
 
-// Static C callbacks of the retired file, ported. `reovim_fold_native_callbacks` lists
-// them so the retirement test can compare the host fields against them. `_()` and
-// `NGETTEXT()` do not translate in this build (`ENABLE_LIBINTL=OFF`).
+// Static C callbacks of the retired file, ported. `_()` and `NGETTEXT()` do not translate in this
+// build (`ENABLE_LIBINTL=OFF`).
 
 pub(super) fn reovim_fold_native_text_plural(builtin: bool, count: i32) -> *const u8 {
     let text: &CStr = match (builtin, count == 1) {
@@ -217,34 +216,6 @@ pub(super) fn reovim_fold_native_manual_error(create: bool) {
 pub(super) fn reovim_fold_native_nofold_error() {
     emsg_cstr(c"E490: No fold found");
 }
-// The `foldlevel*` level getters: `foldUpdateIEMSRecurse` callers identify the method by
-// these addresses.
-pub(super) use super::marker_level as reovim_fold_native_marker_getter;
-pub(super) use engine::diff_level as reovim_fold_native_diff_getter;
-pub(super) use engine::expr_level as reovim_fold_native_expr_getter;
-pub(super) use engine::indent_level as reovim_fold_native_indent_getter;
-pub(super) use engine::syntax_level as reovim_fold_native_syntax_getter;
-
-/// A callback address; immutable and process-lifetime.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for Callback {}
-/// The ported static callbacks, in this order, for `tests/deco_retired_fold_verify.py`.
-pub static reovim_fold_native_callbacks: [Callback; 12] = [
-    Callback(reovim_fold_native_text_number as *const ()),
-    Callback(reovim_fold_native_text_string as *const ()),
-    Callback(reovim_fold_native_text_plural as *const ()),
-    Callback(reovim_fold_native_set_number as *const ()),
-    Callback(reovim_fold_native_marker_error as *const ()),
-    Callback(reovim_fold_native_manual_error as *const ()),
-    Callback(reovim_fold_native_nofold_error as *const ()),
-    Callback(reovim_fold_native_indent_getter as *const ()),
-    Callback(reovim_fold_native_expr_getter as *const ()),
-    Callback(reovim_fold_native_marker_getter as *const ()),
-    Callback(reovim_fold_native_syntax_getter as *const ()),
-    Callback(reovim_fold_native_diff_getter as *const ()),
-];
 
 pub static reovim_fold_finish_host: u8 = 0;
 

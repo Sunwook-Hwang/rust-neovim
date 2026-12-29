@@ -184,14 +184,6 @@ impl Default for Exarg {
 
 pub const WIN_RIGHTLEFT: usize = reovim_base::typed_refs::win::RIGHTLEFT.offset();
 
-/// Transparent wrapper marking raw-pointer-bearing statics as `Sync` for Neovim's single-threaded
-/// main-loop globals.
-#[repr(transparent)]
-pub struct SyncWrap<T>(pub T);
-
-// SAFETY: Neovim editor state tables wrapped in `SyncWrap` are accessed on the main editor thread.
-unsafe impl<T> Sync for SyncWrap<T> {}
-
 // --- L2 (`storage::updates`) ---
 
 #[repr(C)]
