@@ -526,7 +526,14 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
         None
     };
     let Ok(mask_len) = validate_cpumask_size(requested, default_size) else {
-        s.arg_error(2, c"cpumask size too small");
+        s.arg_error_bytes(
+            2,
+            &[format!(
+                "cpumask size must be >= {default_size} (from cpumask_size()), got {}",
+                requested.unwrap_or(default_size)
+            )
+            .as_bytes()],
+        );
     };
     let mut mask = vec![0u8; mask_len];
     if let Err(ret) = with_live_thread(s, 1, |t| native_thread::uv_thread_getaffinity(t, &mut mask))
@@ -656,7 +663,7 @@ impl RustSem {
 
 fn luv_new_sem(s: LuvStack) -> i32 {
     let val = if s.get_top() >= 1 && s.type_at(1) > 0 {
-        s.check_integer(1)
+        s.check_integer(1) as i32 as isize // an `int` in luv
     } else {
         0
     };

@@ -239,6 +239,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
 }
 
 fn luv_tcp_write_queue_size(s: LuvStack) -> i32 {
+    handle::check::<uv::Tcp>(s, 1);
     stream::queue_size(s)
 }
 
