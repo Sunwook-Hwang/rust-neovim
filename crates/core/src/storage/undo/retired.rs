@@ -38,15 +38,6 @@ struct FileOwner {
 const HLF_T: i32 = 23;
 /// `IOSIZE` (globals.h).
 pub const IOSIZE: usize = 1025;
-#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o100000;
-#[cfg(all(
-    target_os = "linux",
-    not(any(target_arch = "aarch64", target_arch = "arm"))
-))]
-pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
-#[cfg(windows)]
-pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
 // `buf_T` field offsets of the original initializers.
 pub const B_OP_START: usize = reovim_base::typed_refs::buf::OP_START.offset();

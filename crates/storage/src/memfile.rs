@@ -465,7 +465,7 @@ fn barrier_fsync(file: &File) -> bool {
         use std::os::fd::AsRawFd;
         const F_BARRIERFSYNC: i32 = 85;
         // SAFETY: `file` keeps the descriptor open; F_BARRIERFSYNC takes no argument.
-        if unsafe { crate::ffi::libc_ext::fcntl(file.as_raw_fd(), F_BARRIERFSYNC) } != -1 {
+        if unsafe { reovim_base::libc_ext::fcntl(file.as_raw_fd(), F_BARRIERFSYNC) } != -1 {
             return true;
         }
     }

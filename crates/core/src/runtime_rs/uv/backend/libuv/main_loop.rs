@@ -72,10 +72,17 @@ pub(crate) fn print_all_handles(stream: reovim_base::libc_ext::FileStream<'_>) {
 
 /// Whether the kernel queue of the loop can hold an event. Darwin gives the number of the events that wait in a kqueue
 /// as its size, in 0.15 us; `kevent` takes 11 us to answer that there is none, and would take a waiting event away.
-#[cfg(target_os = "macos")]
+/// Other systems do not say it for less than a turn of the loop costs: there one may always wait.
 pub fn kernel_event_waits() -> bool {
-    let fd = with_live(|loop_| ffi::uv_backend_fd(loop_));
-    reovim_base::libc_ext::open_size(fd) != Some(0)
+    #[cfg(target_os = "macos")]
+    {
+        let fd = with_live(|loop_| ffi::uv_backend_fd(loop_));
+        reovim_base::libc_ext::open_size(fd) != Some(0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
 }
 
 /// Closes every handle of the loop that is not closing yet.

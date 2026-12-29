@@ -277,8 +277,8 @@ fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
         let expired = || LOOP.with(|state| state.poll_expired.set(true));
         let _ = timer_start(timer, ms as u64, ms as u64, expired);
     }
-    #[cfg(target_os = "macos")]
-    if ms == 0 && TURNS_ARE_SEEN.load(Ordering::Relaxed) == 0 {
+    // Only macOS tells for less than a turn costs whether an event waits, see `kernel_event_waits`.
+    if cfg!(target_os = "macos") && ms == 0 && TURNS_ARE_SEEN.load(Ordering::Relaxed) == 0 {
         // Before a key mostly nothing is due, and then a turn of the loop does nothing.
         if main_loop::due_in() != 0 {
             let now = main_loop::now();
