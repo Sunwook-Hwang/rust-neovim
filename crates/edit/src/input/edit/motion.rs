@@ -1,11 +1,12 @@
 //! Cursor motion owns byte/line decisions; folding and viewport services retain their owner.
 use super::{Position, cursor};
-use crate::cursor::{cluster_len_in_cstr, curbuf, ptr2cells_slice, with_buf_line};
+use crate::cursor::{cluster_len_in_cstr, curbuf, ptr2cells_slice, with_buf_line, with_cursor_mut};
 use crate::fold::closed_fold;
+use reovim_base::live_state::CurrentView;
 use reovim_base::window_cursor::{
     current, current_mut, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
-use reovim_state::typed_refs::{LiveWindow, LiveWindowMut};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 /// `kOptVeFlagOnemore`.
 pub(crate) const ONEMORE: u32 = 8;
 /// `kOptFdoFlagAll`.
@@ -22,9 +23,9 @@ pub(crate) fn window() -> *mut u8 {
     current().as_ptr().cast()
 }
 
-/// The bytes of the cursor line from the cursor on; empty when the cursor is past the end.
-fn with_text_at<R>(pos: Position, f: impl FnOnce(&[u8]) -> R) -> R {
-    with_buf_line(curbuf(), pos.line, |text| {
+/// The bytes of line `pos.line` of `buffer` from `pos` on; empty when the cursor is past the end.
+fn with_text_at<R>(buffer: LiveBuffer<'_>, pos: Position, f: impl FnOnce(&[u8]) -> R) -> R {
+    with_buf_line(buffer, pos.line, |text| {
         f(usize::try_from(pos.col)
             .ok()
             .and_then(|col| text.get(col..))
@@ -36,7 +37,9 @@ fn with_text_at<R>(pos: Position, f: impl FnOnce(&[u8]) -> R) -> R {
 /// bytes of a character is left for the next byte, not for the end of that character.
 pub(super) fn character_len(pos: Position) -> i32 {
     let arabic = reovim_base::live_state::arabic_shaping();
-    with_text_at(pos, |text| cluster_len_in_cstr(text, 0, arabic) as i32)
+    with_text_at(curbuf(), pos, |text| {
+        cluster_len_in_cstr(text, 0, arabic) as i32
+    })
 }
 
 /// Cells of the character that `text` starts with; a tab and an unprintable character count as one.
@@ -83,21 +86,24 @@ pub fn reovim_beginline(flags: i32) {
         set_cursor(pos);
         current_mut().set_curswant_outdated(true);
     }
-    adjust_skip();
+    adjust_skip(current());
 }
 
 /// Moves the cursor one character to the right. False when it is on the last one already.
 pub fn reovim_oneright() -> bool {
-    let win = current();
-    let old = cursor();
+    oneright(CurrentView::get())
+}
+pub(crate) fn oneright(view: CurrentView<'_>) -> bool {
+    let win = view.window;
+    let old = win.cursor();
     if super::lifecycle::virtual_active(win) {
-        let width = with_text_at(old, character_cells);
+        let width = with_text_at(view.buffer, old, character_cells);
         super::lifecycle::advance(win, super::lifecycle::visual_column() + width);
-        current_mut().set_curswant_outdated(true);
-        let new = cursor();
+        win.to_mut().set_curswant_outdated(true);
+        let new = win.cursor();
         return (old.col, old.extra) != (new.col, new.extra);
     }
-    let (length, last) = with_text_at(old, |text| match text {
+    let (length, last) = with_text_at(view.buffer, old, |text| match text {
         [] => (0, true),
         [_] => (1, true),
         // Two ASCII characters: the common case needs no look at composing characters.
@@ -111,15 +117,21 @@ pub fn reovim_oneright() -> bool {
     if length == 0 || (last && win.virtual_edit_flags() & ONEMORE == 0) {
         return false;
     }
-    set_cursor_col(old.col + length as i32);
-    current_mut().set_curswant_outdated(true);
-    adjust_skip();
+    win.to_mut().set_cursor(Position {
+        col: old.col + length as i32,
+        ..old
+    });
+    win.to_mut().set_curswant_outdated(true);
+    adjust_skip(win);
     true
 }
 
 /// Moves the cursor one character to the left. False when it is in the first column already.
 pub fn reovim_oneleft() -> bool {
-    let win = current();
+    oneleft(CurrentView::get())
+}
+pub(crate) fn oneleft(view: CurrentView<'_>) -> bool {
+    let win = view.window;
     if super::lifecycle::virtual_active(win) {
         let old = super::lifecycle::visual_column();
         if old == 0 {
@@ -134,25 +146,25 @@ pub fn reovim_oneleft() -> bool {
             }
             width += 1;
         }
-        let pos = cursor();
-        if pos.extra == 1 && with_text_at(pos, character_cells) > 1 {
-            update_cursor(|pos| pos.extra = 0);
+        let pos = win.cursor();
+        if pos.extra == 1 && with_text_at(view.buffer, pos, character_cells) > 1 {
+            with_cursor_mut(win, |pos| pos.extra = 0);
         }
-        current_mut().set_curswant_outdated(true);
+        win.to_mut().set_curswant_outdated(true);
     } else {
-        let mut pos = cursor();
+        let mut pos = win.cursor();
         if pos.col == 0 {
             return false;
         }
-        current_mut().set_curswant_outdated(true);
+        win.to_mut().set_curswant_outdated(true);
         pos.col -= 1;
         // The column is on the last byte of the character now: go to its first one.
         if pos.col > 0 || pos.extra > 1 {
-            crate::value::marks::adjust_mb_pos(curbuf(), &mut pos);
+            crate::value::marks::adjust_mb_pos(view.buffer, &mut pos);
         }
-        set_cursor(pos);
+        win.to_mut().set_cursor(pos);
     }
-    adjust_skip();
+    adjust_skip(win);
     true
 }
 
@@ -264,6 +276,6 @@ pub fn reovim_cursor_down(count: i32, update_topline: bool) -> bool {
     true
 }
 
-pub(crate) use crate::cursor::viewport::reovim_adjust_skipcol as adjust_skip;
+pub(crate) use crate::cursor::viewport::adjust_skip;
 use reovim_display::decoration::conceal_line;
 use reovim_display::decoration_lifecycle::lines_concealed;

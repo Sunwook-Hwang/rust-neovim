@@ -1730,7 +1730,7 @@ pub fn reovim_nv_operator(cap: &mut Command) {
         // double operator works on lines
         nv_lineop(cap);
     } else if !check_clear_cap_op(cap) {
-        let pos = cursor();
+        let pos = cap.view().window.cursor();
         with_operator_mut(cap, |o| {
             o.start = pos;
             o.operation = op;
@@ -1937,9 +1937,7 @@ const K_CMDWIN: usize = 15;
 
 // The production `oneleft` and `oneright` callbacks are C relays to these Rust
 // owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
-fn oneright() -> bool {
-    crate::input::edit::motion::reovim_oneright()
-}
+use crate::input::edit::motion::{oneleft, oneright};
 
 /// Cursor left commands.
 ///
@@ -1959,7 +1957,7 @@ pub fn reovim_nv_left(cap: &mut Command) {
     let mut n = cap.count_one;
     let keys = keys_table();
     while n > 0 {
-        if !crate::input::edit::motion::reovim_oneleft() {
+        if !oneleft(cap.view()) {
             // <BS> and <Del> wrap to previous line if 'whichwrap' has 'b'.
             //                 'h' wraps to previous line if 'whichwrap' has 'h'.
             //         CURS_LEFT wraps to previous line if 'whichwrap' has '<'.
@@ -2022,14 +2020,16 @@ pub fn reovim_nv_right(cap: &mut Command) {
 
     // In virtual edit mode, there's no such thing as "past_line", as lines
     // are (theoretically) infinitely long.
-    if retired::callbacks::virtual_is_active() {
+    if past_line && crate::input::state::reovim_virtual_active(cap.view().window) {
         past_line = false;
     }
 
     let mut n = cap.count_one;
     let keys = keys_table();
     while n > 0 {
-        if (!past_line && !oneright()) || (past_line && crate::cursor::byte_at_cursor() == 0) {
+        if (!past_line && !oneright(cap.view()))
+            || (past_line && crate::cursor::byte_at_cursor_in(cap.view()) == 0)
+        {
             //    <Space> wraps to next line if 'whichwrap' has 's'.
             //        'l' wraps to next line if 'whichwrap' has 'l'.
             // CURS_RIGHT wraps to next line if 'whichwrap' has '>'.
@@ -2070,7 +2070,7 @@ pub fn reovim_nv_right(cap: &mut Command) {
         } else if past_line {
             set_curswant_later(true);
             if retired::callbacks::virtual_is_active() {
-                oneright();
+                oneright(cap.view());
             } else if let Some(len) = cursor_char_len() {
                 update_cursor(|cur| cur.col += len);
             }

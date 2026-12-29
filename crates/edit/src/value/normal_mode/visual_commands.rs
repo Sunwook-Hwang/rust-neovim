@@ -182,7 +182,8 @@ pub(crate) fn visual_text(cap: Option<&mut Command>) -> Option<(Vec<u8>, usize)>
 pub(super) fn nv_object(cap: &mut Command) {
     let count = cap.count_one;
     let include = cap.character != i32::from(b'i');
-    let saved = crate::cursor::curbuf().to_mut().replace_text(
+    let view = cap.view();
+    let saved = view.buffer.to_mut().replace_text(
         reovim_state::typed_refs::buf::MATCHPAIRS,
         Some(reovim_base::option_text::OptionText::copy_of(
             b"(:),{:},[:],<:>",
@@ -190,7 +191,7 @@ pub(super) fn nv_object(cap: &mut Command) {
     );
     let ok = match u8::try_from(cap.next) {
         Ok(c @ (b'w' | b'W')) => {
-            textobject::current_word(&mut cap.operator, count, include, c == b'W') != 0
+            textobject::current_word(view, &mut cap.operator, count, include, c == b'W') != 0
         }
         Ok(c @ (b'b' | b'(' | b')' | b'B' | b'{' | b'}' | b'[' | b']' | b'<' | b'>')) => {
             let (a, b) = match c {

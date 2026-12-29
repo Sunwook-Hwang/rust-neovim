@@ -6,6 +6,7 @@ use crate::value::Callback;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use reovim_base::SyncCell;
+use reovim_base::live_state::CurrentView;
 
 // --- L3 (`regex`, `search::patterns`) ---
 
@@ -79,6 +80,8 @@ pub struct CommandArguments {
     pub argument: i32,
     pub result: i32,
     pub search: Option<reovim_base::allocation::HeapText>,
+    /// See [`Self::view`].
+    pub view: Option<CurrentView<'static>>,
 }
 
 impl CommandArguments {
@@ -97,7 +100,17 @@ impl CommandArguments {
             argument: 0,
             result: 0,
             search: None,
+            view: None,
         }
+    }
+
+    /// The current window and buffer. Found once for all commands of a loop, and again when
+    /// something went to other ones.
+    #[inline]
+    pub fn view(&mut self) -> CurrentView<'static> {
+        let view = self.view.map_or_else(CurrentView::get, CurrentView::again);
+        self.view = Some(view);
+        view
     }
 
     /// Start the next command; the operator that waits for a motion stays.
@@ -105,6 +118,7 @@ impl CommandArguments {
         let operator = core::mem::replace(&mut self.operator, OperatorArguments::empty());
         *self = Self {
             operator,
+            view: self.view,
             ..Self::empty()
         };
     }

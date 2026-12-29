@@ -212,15 +212,27 @@ fn normal_finish_command(s: &mut NormalState) {
     {
         showcmd::clear_showcmd();
     }
-    crate::value::marks::reovim_checkpcmark();
+    crate::value::marks::check_pcmark(s.ca.view().window.to_mut());
     s.ca.search = None;
-    crate::value::mbyte::mb_check_adjust_col(crate::cursor::curwin());
-    if s.toplevel && crate::cursor::curwin().read(reovim_state::typed_refs::win::SCROLLBIND) != 0 {
-        crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
+    crate::value::mbyte::mb_check_adjust_col(s.ca.view().window);
+    if s.toplevel
+        && s.ca
+            .view()
+            .window
+            .read(reovim_state::typed_refs::win::SCROLLBIND)
+            != 0
+    {
+        crate::cursor::viewport::validate_cursor_win(s.ca.view().window);
         scrollbind::do_check_scrollbind(true);
     }
-    if s.toplevel && crate::cursor::curwin().read(reovim_state::typed_refs::win::CURSORBIND) != 0 {
-        crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
+    if s.toplevel
+        && s.ca
+            .view()
+            .window
+            .read(reovim_state::typed_refs::win::CURSORBIND)
+            != 0
+    {
+        crate::cursor::viewport::validate_cursor_win(s.ca.view().window);
         crate::cursor::viewport::scroll::reovim_do_check_cursorbind();
     }
     let resume_edit = || {
@@ -266,8 +278,9 @@ fn dispatch_command(s: &mut NormalState) -> bool {
     if reovim_base::editor_globals::visual_active() && normal_handle_special_visual_command(s) {
         return false;
     }
-    if crate::value::window::host::curwin_live()
-        .expect("curwin is live")
+    if s.ca
+        .view()
+        .window
         .read(reovim_state::typed_refs::win::RIGHTLEFT)
         != 0
         && reovim_base::editor_globals::key_typed()
@@ -295,7 +308,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         reovim_base::editor_globals::set_msg_didout(false);
         reovim_base::editor_globals::set_msg_col(0);
     }
-    s.old_pos = reovim_base::window_cursor::cursor();
+    s.old_pos = s.ca.view().window.cursor();
     if !reovim_base::editor_globals::visual_active() && reovim_base::editor_globals::km_startsel() {
         let flags = command_flags(s.idx);
         if flags & NV_SS != 0 {
@@ -355,9 +368,10 @@ fn only_edits(character: i32) -> bool {
 pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
     s.command_finished = false;
     s.ctrl_w = false;
-    s.old_col = crate::value::window::host::curwin_live()
-        .expect("curwin is live")
-        .read(reovim_state::typed_refs::win::CURSWANT);
+    s.old_col =
+        s.ca.view()
+            .window
+            .read(reovim_state::typed_refs::win::CURSWANT);
     s.c = crate::input::reader::language(key, crate::input::state::reovim_get_real_state() != 0x40);
     let visual_active = reovim_base::editor_globals::visual_active();
     if reovim_base::editor_globals::restart_edit() == 0 {

@@ -339,19 +339,13 @@ fn normal_check_safe_state() {
     );
 }
 
-fn fold_any_current_win() -> bool {
-    crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        crate::fold::any_folding(w.as_ref())
-    })
-}
-
 fn foldopen_flags_bits() -> u32 {
     reovim_base::editor_globals::FDO_FLAGS.get()
 }
 
-fn normal_check_folds() {
+fn normal_check_folds(ca: &mut Command) {
     crate::fold::finish::reovim_fold_visual();
-    if fold_any_current_win() && !buffer::reovim_char_avail() {
+    if crate::fold::any_folding(ca.view().window) && !buffer::reovim_char_avail() {
         crate::fold::reovim_fold_check_close();
         if foldopen_flags_bits() & 1 != 0 {
             crate::fold::reovim_fold_open_cursor();
@@ -413,10 +407,12 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
 }
 
 fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
-    let pos = cursor();
     let visual = reovim_base::editor_globals::visual_active();
     let restart = reovim_base::editor_globals::restart_edit() != 0;
-    let same_visual_pos = visual && s.old_pos.line == pos.line && s.old_pos.col == pos.col;
+    let same_visual_pos = visual && {
+        let pos = cursor();
+        s.old_pos.line == pos.line && s.old_pos.col == pos.col
+    };
     let mode_overwrites_message = crate::value::normal_mode::retired::callbacks::showmode_option()
         && reovim_base::editor_globals::msg_silent() == 0
         && (restart || same_visual_pos)
@@ -603,14 +599,14 @@ fn normal_check_inner(s: &mut NormalState) -> i32 {
             scrollbind::check_scrollbind(0, 0);
             reovim_base::editor_globals::set_diff_need_scrollbind(false);
         }
-        normal_check_folds();
+        normal_check_folds(&mut s.ca);
         normal_redraw();
         reovim_base::editor_globals::set_do_redraw(false);
         crate::value::normal_mode::retired::callbacks::finish_startup_timing();
         crate::value::window::reovim_may_make_initial_scroll_size_snapshot();
     }
     reovim_base::editor_globals::set_may_garbage_collect(!s.cmdwin && !s.noexmode);
-    crate::cursor::viewport::reovim_update_curswant();
+    crate::cursor::viewport::update_curswant(s.ca.view().window);
     if reovim_base::editor_globals::exmode_active() {
         if s.noexmode {
             return 0;

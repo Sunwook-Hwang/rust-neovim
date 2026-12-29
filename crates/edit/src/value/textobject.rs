@@ -4,6 +4,7 @@ use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use reovim_base::live_state::CurrentView;
 use reovim_base::typed_refs::buf;
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
@@ -24,12 +25,12 @@ macro_rules! export {
 }
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
 // these Rust owners. Word motions run them per character, so they call them directly.
-use crate::cursor::gchar_cursor_in;
 use crate::cursor::has_folding;
 use crate::cursor::reovim_dec_cursor as dec_cursor;
 use crate::cursor::reovim_gchar_cursor as gchar_cursor;
 use crate::cursor::reovim_inc_cursor as inc_cursor;
 use crate::cursor::{byte_at_cursor, byte_at_pos};
+use crate::cursor::{dec_cursor_in, gchar_cursor_in, inc_cursor_in, with_cursor_mut};
 
 const FORWARD: i32 = 1;
 const BACKWARD: i32 = -1;
@@ -499,14 +500,12 @@ static CLS_BIGWORD: AtomicBool = AtomicBool::new(false);
 /// Class of the character under the cursor: 0 for blank or NUL, 1 for
 /// punctuation, 2 or higher for keyword characters.  With a big word every
 /// non-blank is class 1.
-fn cls() -> i32 {
-    // The window and the buffer are looked up once: a word motion asks for every character.
-    let buffer = curbuf_live();
-    let c = gchar_cursor_in(crate::cursor::curwin(), buffer);
+fn cls(view: CurrentView<'_>) -> i32 {
+    let c = gchar_cursor_in(view);
     if c == 32 || c == 9 || c == 0 {
         return 0;
     }
-    let c = retired::utf_class_in(buffer, c);
+    let c = retired::utf_class_in(view.buffer, c);
     // If cls_bigword is true, report all non-blank characters as class 1.
     if c != 0 && CLS_BIGWORD.load(Relaxed) {
         return 1;
@@ -516,8 +515,8 @@ fn cls() -> i32 {
 
 /// Go forward "count" words ("w" and "W").  With "eol" the last word stops
 /// at the end of the line (for operators).
-fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
-    update_cursor(|cur| cur.extra = 0);
+fn fwd_word(view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool) -> i32 {
+    with_cursor_mut(view.window, |cur| cur.extra = 0);
     CLS_BIGWORD.store(bigword, Relaxed);
     loop {
         count -= 1;
@@ -526,22 +525,20 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         }
         // When inside a range of folded lines, move to the last char of the
         // last line.
-        let mut fold_last = cursor().line;
-        if has_folding(
-            crate::cursor::curwin(),
-            fold_last,
-            None,
-            Some(&mut fold_last),
-        ) {
-            set_cursor_line(fold_last);
-            let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), retired::MAXCOL);
+        let mut fold_last = view.window.cursor().line;
+        let folded = has_folding(view.window, fold_last, None, Some(&mut fold_last));
+        // An expression can tell where the folds are.
+        let view = view.again();
+        if folded {
+            with_cursor_mut(view.window, |cur| cur.line = fold_last);
+            let _ = crate::cursor::reovim_coladvance(view.window, retired::MAXCOL);
         }
-        let sclass = cls(); // starting class
+        let sclass = cls(view); // starting class
 
         // We always move at least one character, unless on the last
         // char in the buffer.
-        let last_line = cursor().line == lines();
-        let mut i = inc_cursor();
+        let last_line = view.window.cursor().line == view.buffer.line_count();
+        let mut i = inc_cursor_in(view);
         if i == -1 || (i >= 1 && last_line) {
             // started at last char in file
             return FAIL;
@@ -553,9 +550,9 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
 
         // Go one char past end of current word (if any)
         if sclass != 0 {
-            pass_ascii_of_class(sclass, FORWARD);
-            while cls() == sclass {
-                i = inc_cursor();
+            pass_ascii_of_class(view, sclass, FORWARD);
+            while cls(view) == sclass {
+                i = inc_cursor_in(view);
                 if i == -1 || (i >= 1 && eol && count == 0) {
                     return OK;
                 }
@@ -563,29 +560,31 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         }
 
         // go to next non-white
-        pass_ascii_of_class(0, FORWARD);
-        while cls() == 0 {
+        pass_ascii_of_class(view, 0, FORWARD);
+        while cls(view) == 0 {
             // We'll stop if we land on a blank line
-            let cur = cursor();
+            let cur = view.window.cursor();
             if cur.col == 0 && line_empty(cur.line) {
                 break;
             }
 
-            i = inc_cursor();
+            i = inc_cursor_in(view);
             if i == -1 || (i >= 1 && eol && count == 0) {
                 return OK;
             }
-            pass_ascii_of_class(0, FORWARD);
+            pass_ascii_of_class(view, 0, FORWARD);
         }
     }
     OK
 }
-export!(safe reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
+export!(reovim_fwd_word,(count:i32,bigword:bool,eol:bool) -> i32 => {
+    fwd_word(CurrentView::get(),count, bigword,eol)
+});
 
 /// Go backward "count" words ("b" and "B").  With "stop" stop at the next
 /// change of class.
-fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
-    update_cursor(|cur| cur.extra = 0);
+fn bck_word(view: CurrentView<'_>, mut count: i32, bigword: bool, mut stop: bool) -> i32 {
+    with_cursor_mut(view.window, |cur| cur.extra = 0);
     CLS_BIGWORD.store(bigword, Relaxed);
     loop {
         count -= 1;
@@ -594,59 +593,65 @@ fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
         }
         // When inside a range of folded lines, move to the first char of the
         // first line.
-        let mut fold_first = cursor().line;
-        if has_folding(
-            crate::cursor::curwin(),
-            fold_first,
-            Some(&mut fold_first),
-            None,
-        ) {
-            update_cursor(|cur| {
+        let mut fold_first = view.window.cursor().line;
+        let folded = has_folding(view.window, fold_first, Some(&mut fold_first), None);
+        // An expression can tell where the folds are.
+        let view = view.again();
+        if folded {
+            with_cursor_mut(view.window, |cur| {
                 cur.line = fold_first;
                 cur.col = 0;
             });
         }
-        let sclass = cls(); // starting class
-        if dec_cursor() == -1 {
+        let sclass = cls(view); // starting class
+        if dec_cursor_in(view) == -1 {
             // started at start of file
             return FAIL;
         }
 
         'finished: {
-            if !stop || sclass == cls() || sclass == 0 {
+            if !stop || sclass == cls(view) || sclass == 0 {
                 // Skip white space before the word.
                 // Stop on an empty line.
-                while cls() == 0 {
-                    let cur = cursor();
+                while cls(view) == 0 {
+                    let cur = view.window.cursor();
                     if cur.col == 0 && line_empty(cur.line) {
                         break 'finished;
                     }
-                    if dec_cursor() == -1 {
+                    if dec_cursor_in(view) == -1 {
                         // hit start of file, stop here
                         return OK;
                     }
                 }
 
                 // Move backward to start of this word.
-                let class = cls();
-                if skip_chars(class, BACKWARD) {
+                let class = cls(view);
+                if skip_chars(view, class, BACKWARD) {
                     return OK;
                 }
             }
 
-            inc_cursor(); // overshot - forward one
+            inc_cursor_in(view); // overshot - forward one
         }
         stop = false;
     }
-    crate::cursor::viewport::reovim_adjust_skipcol();
+    crate::cursor::viewport::adjust_skip(view.window);
     OK
 }
-export!(safe reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32);
+export!(reovim_bck_word,(count:i32,bigword:bool,stop:bool) -> i32 => {
+    bck_word(CurrentView::get(),count, bigword,stop)
+});
 
 /// Go to the end of the word ("e" and "E").  With "stop" stop at the next
 /// change of class; with "empty" also stop on an empty line.
-fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
-    update_cursor(|cur| cur.extra = 0);
+fn end_word(
+    view: CurrentView<'_>,
+    mut count: i32,
+    bigword: bool,
+    mut stop: bool,
+    empty: bool,
+) -> i32 {
+    with_cursor_mut(view.window, |cur| cur.extra = 0);
     CLS_BIGWORD.store(bigword, Relaxed);
 
     // If adjusted cursor position previously, unadjust it.
@@ -665,61 +670,61 @@ fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
         }
         // When inside a range of folded lines, move to the last char of the
         // last line.
-        let mut fold_last = cursor().line;
-        if has_folding(
-            crate::cursor::curwin(),
-            fold_last,
-            None,
-            Some(&mut fold_last),
-        ) {
-            set_cursor_line(fold_last);
-            let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), retired::MAXCOL);
+        let mut fold_last = view.window.cursor().line;
+        let folded = has_folding(view.window, fold_last, None, Some(&mut fold_last));
+        // An expression can tell where the folds are.
+        let view = view.again();
+        if folded {
+            with_cursor_mut(view.window, |cur| cur.line = fold_last);
+            let _ = crate::cursor::reovim_coladvance(view.window, retired::MAXCOL);
         }
-        let sclass = cls(); // starting class
-        if inc_cursor() == -1 {
+        let sclass = cls(view); // starting class
+        if inc_cursor_in(view) == -1 {
             return FAIL;
         }
 
         'finished: {
             // If we're in the middle of a word, we just have to move to the end
             // of it.
-            if cls() == sclass && sclass != 0 {
+            if cls(view) == sclass && sclass != 0 {
                 // Move forward to end of the current word
-                if skip_chars(sclass, FORWARD) {
+                if skip_chars(view, sclass, FORWARD) {
                     return FAIL;
                 }
             } else if !stop || sclass == 0 {
                 // We'll just have to move to the end of the next word after
                 // the previous word.  Skip white space, stop on an empty line.
-                while cls() == 0 {
-                    let cur = cursor();
+                while cls(view) == 0 {
+                    let cur = view.window.cursor();
                     if empty && cur.col == 0 && line_empty(cur.line) {
                         break 'finished;
                     }
-                    if inc_cursor() == -1 {
+                    if inc_cursor_in(view) == -1 {
                         // hit end of file, stop here
                         return FAIL;
                     }
                 }
 
                 // Move forward to the end of this word.
-                let class = cls();
-                if skip_chars(class, FORWARD) {
+                let class = cls(view);
+                if skip_chars(view, class, FORWARD) {
                     return FAIL;
                 }
             }
-            dec_cursor(); // overshot - one char backward
+            dec_cursor_in(view); // overshot - one char backward
         }
         stop = false; // we move only one word less
     }
     OK
 }
-export!(safe reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bool) -> i32);
+export!(reovim_end_word,(count:i32,bigword:bool,stop:bool,empty:bool) -> i32 => {
+    end_word(CurrentView::get(),count, bigword,stop,empty)
+});
 
 /// Move back to the end of the word ("ge" and "gE").  With "eol" stop at
 /// the end of the line.
-fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
-    update_cursor(|cur| cur.extra = 0);
+fn bckend_word(view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool) -> i32 {
+    with_cursor_mut(view.window, |cur| cur.extra = 0);
     CLS_BIGWORD.store(bigword, Relaxed);
     loop {
         count -= 1;
@@ -727,8 +732,8 @@ fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
             break;
         }
         let mut i: i32;
-        let sclass = cls(); // starting class
-        i = dec_cursor();
+        let sclass = cls(view); // starting class
+        i = dec_cursor_in(view);
         if i == -1 {
             return FAIL;
         }
@@ -738,8 +743,8 @@ fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
 
         // Move backward to before the start of this word.
         if sclass != 0 {
-            while cls() == sclass {
-                i = dec_cursor();
+            while cls(view) == sclass {
+                i = dec_cursor_in(view);
                 if i == -1 || (eol && i == 1) {
                     return OK;
                 }
@@ -747,34 +752,36 @@ fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         }
 
         // Move backward to end of the previous word
-        while cls() == 0 {
-            let cur = cursor();
+        while cls(view) == 0 {
+            let cur = view.window.cursor();
             if cur.col == 0 && line_empty(cur.line) {
                 break;
             }
-            i = dec_cursor();
+            i = dec_cursor_in(view);
             if i == -1 || (eol && i == 1) {
                 return OK;
             }
         }
     }
-    crate::cursor::viewport::reovim_adjust_skipcol();
+    crate::cursor::viewport::adjust_skip(view.window);
     OK
 }
-export!(safe reovim_bckend_word,bckend_word,(count:i32,bigword:bool,eol:bool) -> i32);
+export!(reovim_bckend_word,(count:i32,bigword:bool,eol:bool) -> i32 => {
+    bckend_word(CurrentView::get(),count, bigword,eol)
+});
 
 /// Moves the cursor over the ASCII characters of class `cclass` that follow it (`FORWARD`), or that
 /// are before it, within its line. The one where the class can change, where the line ends or where
 /// a character that is not ASCII comes near is left to `cls()` and the cursor motions.
-fn pass_ascii_of_class(cclass: i32, dir: i32) {
-    let buffer = curbuf_live();
+fn pass_ascii_of_class(view: CurrentView<'_>, cclass: i32, dir: i32) {
+    let buffer = view.buffer;
     let chartab = buffer.read(buf::CHARTAB);
     let bigword = CLS_BIGWORD.load(Relaxed);
     let same_class = |byte: u8| {
         let class = reovim_base::unicode::utf_class_with(i32::from(byte), &chartab, |_| 0);
         byte.is_ascii() && (if bigword { class.min(1) } else { class }) == cclass
     };
-    update_cursor(|cur| {
+    with_cursor_mut(view.window, |cur| {
         let Ok(from) = usize::try_from(cur.col) else {
             return;
         };
@@ -800,13 +807,13 @@ fn pass_ascii_of_class(cclass: i32, dir: i32) {
 
 /// Skip a row of characters of the same class.
 /// Return true when end-of-file reached, false otherwise.
-fn skip_chars(cclass: i32, dir: i32) -> bool {
-    pass_ascii_of_class(cclass, dir);
-    while cls() == cclass {
+fn skip_chars(view: CurrentView<'_>, cclass: i32, dir: i32) -> bool {
+    pass_ascii_of_class(view, cclass, dir);
+    while cls(view) == cclass {
         let moved = if dir == FORWARD {
-            inc_cursor()
+            inc_cursor_in(view)
         } else {
-            dec_cursor()
+            dec_cursor_in(view)
         };
         if moved == -1 {
             return true;
@@ -816,18 +823,18 @@ fn skip_chars(cclass: i32, dir: i32) -> bool {
 }
 
 /// Go back to the start of the word or the start of white space.
-fn back_in_line() {
-    let sclass = cls(); // starting class
-    pass_ascii_of_class(sclass, BACKWARD);
+fn back_in_line(view: CurrentView<'_>) {
+    let sclass = cls(view); // starting class
+    pass_ascii_of_class(view, sclass, BACKWARD);
     loop {
-        if cursor().col == 0 {
+        if view.window.cursor().col == 0 {
             // stop at start of line
             break;
         }
-        dec_cursor();
-        if cls() != sclass {
+        dec_cursor_in(view);
+        if cls(view) != sclass {
             // stop at start of word
-            inc_cursor();
+            inc_cursor_in(view);
             break;
         }
     }
@@ -872,6 +879,7 @@ fn lt(a: Position, b: Position) -> bool {
 /// Find word under cursor, cursor at end.
 /// Used while an operator is pending, and in Visual mode.
 pub(crate) fn current_word(
+    view: CurrentView<'_>,
     oap: &mut crate::input::buffer::OperatorArguments,
     mut count: i32,
     include: bool,
@@ -890,23 +898,23 @@ pub(crate) fn current_word(
     // Correct cursor when 'selection' is exclusive
     if reovim_base::editor_globals::visual_active()
         && selection_first_byte() == b'e'
-        && lt(visual_pos(), cursor())
+        && lt(visual_pos(), view.window.cursor())
     {
-        dec_cursor();
+        dec_cursor_in(view);
     }
 
     // When Visual mode is not active, or when the VIsual area is only one
     // character, select the word and/or white space under the cursor.
-    if !reovim_base::editor_globals::visual_active() || same(cursor(), visual_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(view.window.cursor(), visual_pos()) {
         // Go to start of current word or white space.
-        back_in_line();
-        start_pos = cursor();
+        back_in_line(view);
+        start_pos = view.window.cursor();
 
         // If the start is on white space, and white space should be included
         // ("	word"), or start is not on white space, and white space should
         // not be included ("word"), find end of word.
-        if (cls() == 0) == include {
-            if end_word(1, bigword, true, true) == FAIL {
+        if (cls(view) == 0) == include {
+            if end_word(view, 1, bigword, true, true) == FAIL {
                 return FAIL;
             }
         } else {
@@ -915,11 +923,11 @@ pub(crate) fn current_word(
             // space should not be included ("	 "), find start of word.
             // If we end up in the first column of the next line (single char
             // word) back up to end of the line.
-            fwd_word(1, bigword, true);
-            if cursor().col == 0 {
-                update_cursor(ml_decl);
+            fwd_word(view, 1, bigword, true);
+            if view.window.cursor().col == 0 {
+                with_cursor_mut(view.window, ml_decl);
             } else {
-                crate::input::edit::motion::reovim_oneleft();
+                crate::input::edit::motion::oneleft(view);
             }
 
             if include {
@@ -941,68 +949,68 @@ pub(crate) fn current_word(
     // When count is still > 0, extend with more objects.
     while count > 0 {
         inclusive = true;
-        if reovim_base::editor_globals::visual_active() && lt(cursor(), visual_pos()) {
+        if reovim_base::editor_globals::visual_active() && lt(view.window.cursor(), visual_pos()) {
             // In Visual mode, with cursor at start: move cursor back.
-            if update_cursor(ml_decl) == -1 {
+            if with_cursor_mut(view.window, ml_decl) == -1 {
                 return FAIL;
             }
-            if include != (cls() != 0) {
-                if bck_word(1, bigword, true) == FAIL {
+            if include != (cls(view) != 0) {
+                if bck_word(view, 1, bigword, true) == FAIL {
                     return FAIL;
                 }
             } else {
-                if bckend_word(1, bigword, true) == FAIL {
+                if bckend_word(view, 1, bigword, true) == FAIL {
                     return FAIL;
                 }
-                update_cursor(ml_incl);
+                with_cursor_mut(view.window, ml_incl);
             }
         } else {
             // Move cursor forward one word and/or white area.
-            if update_cursor(ml_incl) == -1 {
+            if with_cursor_mut(view.window, ml_incl) == -1 {
                 return FAIL;
             }
-            if include != (cls() == 0) {
-                if fwd_word(1, bigword, true) == FAIL && count > 1 {
+            if include != (cls(view) == 0) {
+                if fwd_word(view, 1, bigword, true) == FAIL && count > 1 {
                     return FAIL;
                 }
                 // If end is just past a new-line, we don't want to include
                 // the NL, therefore put_cursor on last char of the line.
-                if !crate::input::edit::motion::reovim_oneleft() {
+                if !crate::input::edit::motion::oneleft(view) {
                     inclusive = false;
                 }
-            } else if end_word(1, bigword, true, true) == FAIL {
+            } else if end_word(view, 1, bigword, true, true) == FAIL {
                 return FAIL;
             }
         }
         count -= 1;
     }
 
-    if include_white && (cls() != 0 || (cursor().col == 0 && !inclusive)) {
+    if include_white && (cls(view) != 0 || (view.window.cursor().col == 0 && !inclusive)) {
         // If we don't include white space at the end, move the start
         // to include some white space there. This makes "daw" work
         // better on the last word in a sentence (and "2daw" on last-but-one
         // word).  Also when "2daw" deletes "word." at the end of the line
         // (cursor is at start of next line).
         // But don't delete white space at start of line (indent).
-        let pos = cursor(); // save cursor position
+        let pos = view.window.cursor(); // save cursor position
 
-        set_cursor(start_pos);
-        if crate::input::edit::motion::reovim_oneleft() {
-            back_in_line();
-            if cls() == 0 && cursor().col > 0 {
+        view.window.to_mut().set_cursor(start_pos);
+        if crate::input::edit::motion::oneleft(view) {
+            back_in_line(view);
+            if cls(view) == 0 && view.window.cursor().col > 0 {
                 if reovim_base::editor_globals::visual_active() {
-                    set_visual_pos(cursor());
+                    set_visual_pos(view.window.cursor());
                 } else {
-                    oap.start = cursor();
+                    oap.start = view.window.cursor();
                 }
             }
         }
-        set_cursor(pos); // put cursor back at end
+        view.window.to_mut().set_cursor(pos); // put cursor back at end
     }
 
     if reovim_base::editor_globals::visual_active() {
-        if selection_first_byte() == b'e' && inclusive && !lt(cursor(), visual_pos()) {
-            inc_cursor();
+        if selection_first_byte() == b'e' && inclusive && !lt(view.window.cursor(), visual_pos()) {
+            inc_cursor_in(view);
         }
         if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
             reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
@@ -1014,7 +1022,7 @@ pub(crate) fn current_word(
 
     OK
 }
-export!(reovim_current_word,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool,bigword:bool) -> i32 => current_word(oap,count,include,bigword));
+export!(reovim_current_word,(oap:&mut crate::input::buffer::OperatorArguments,count:i32,include:bool,bigword:bool) -> i32 => current_word(CurrentView::get(), oap, count, include, bigword));
 
 /// Find sentence(s) under the cursor, cursor at end.
 /// When Visual active, extend it by one or more sentences.

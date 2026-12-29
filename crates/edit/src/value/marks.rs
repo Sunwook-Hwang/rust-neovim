@@ -392,9 +392,11 @@ pub fn reovim_setpcmark() {
 use reovim_setpcmark as setpcmark;
 
 pub fn reovim_checkpcmark() {
-    let Some(mut w) = crate::value::window::host::curwin_live_mut() else {
-        return;
-    };
+    if let Some(w) = crate::value::window::host::curwin_live_mut() {
+        check_pcmark(w);
+    }
+}
+pub(crate) fn check_pcmark(mut w: LiveWindowMut<'_>) {
     let prev = w.read(win::PREV_PCMARK);
     let p = w.read(win::PCMARK);
     if prev.line != 0 && (same(p, w.read(win::CURSOR)) || p.line == 0) {

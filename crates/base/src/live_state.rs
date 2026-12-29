@@ -101,6 +101,51 @@ pub fn current_buffer_ptr() -> *mut c_void {
     globals::curbuf.load(Relaxed)
 }
 
+/// The current window and buffer, found once and handed down. To find them asks the thread for its
+/// variables; to check that they are still the ones compares two addresses.
+#[derive(Clone, Copy, Debug)]
+pub struct CurrentView<'a> {
+    pub window: LiveWindow<'a>,
+    pub buffer: LiveBuffer<'a>,
+}
+
+impl CurrentView<'_> {
+    #[inline]
+    #[track_caller]
+    pub fn get() -> Self {
+        CURRENT.with(|current| Self {
+            window: current
+                .window
+                .get()
+                .expect("the editor has a current window")
+                .as_live(),
+            buffer: current
+                .buffer
+                .get()
+                .expect("the editor has a current buffer")
+                .as_live(),
+        })
+    }
+
+    /// The current window and buffer after code that can have gone to other ones.
+    #[inline]
+    #[track_caller]
+    pub fn again(self) -> Self {
+        if self.window.is_current() && self.buffer.is_current() {
+            self
+        } else {
+            Self::changed()
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[track_caller]
+    fn changed() -> Self {
+        Self::get()
+    }
+}
+
 impl LiveWindow<'_> {
     /// Whether this is the current window. Compares addresses, which costs less than to find it.
     #[inline]

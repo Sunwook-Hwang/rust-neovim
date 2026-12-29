@@ -178,7 +178,7 @@ pub fn check_moved(win: LiveWindow<'_>) {
                 | crate::cursor::VALID_CROW
                 | crate::cursor::VALID_TOPLINE,
         );
-        if win == super::curwin()
+        if win.is_current()
             && old.line > 0
             && win.read(win::CONCEAL) >= 2
             && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(win)
@@ -366,8 +366,7 @@ pub(crate) fn sms_marker_overlap(win: LiveWindow<'_>, mut extra: i32) -> i32 {
         super::win_read(win, win::LIST) != 0 && super::win_read(win, win::LIST_PRECEDES) != 0;
     compute_sms_marker(extra, has_showbreak, has_list_precedes)
 }
-fn adjust_skip() {
-    let cur = crate::cursor::curwin();
+pub(crate) fn adjust_skip(cur: LiveWindow<'_>) {
     if cur.read(win::WRAP) == 0
         || cur.read(win::SMOOTHSCROLL) == 0
         || super::cursor_pos(cur).line != cur.read(win::TOPLINE)
@@ -553,12 +552,17 @@ pub(crate) fn set_valid_virtcol(win: LiveWindow<'_>, col: i32) {
     super::win_flags_or(win, crate::cursor::VALID_VIRTCOL);
 }
 pub fn reovim_update_curswant() {
-    if super::win_read(super::curwin(), win::SET_CURSWANT) != 0 {
-        reovim_update_curswant_force();
+    update_curswant(super::curwin());
+}
+pub(crate) fn update_curswant(win: LiveWindow<'_>) {
+    if super::win_read(win, win::SET_CURSWANT) != 0 {
+        update_curswant_force(win);
     }
 }
 pub fn reovim_update_curswant_force() {
-    let win = super::curwin();
+    update_curswant_force(super::curwin());
+}
+fn update_curswant_force(win: LiveWindow<'_>) {
     validate_vcol(win);
     super::win_write(
         win,
@@ -657,7 +661,7 @@ pub fn reovim_skipcol_from_plines(win: LiveWindow<'_>, offset: i32) -> i32 {
         })
 }
 pub fn reovim_adjust_skipcol() {
-    adjust_skip();
+    adjust_skip(super::curwin());
 }
 pub fn validate_cursor_col(win: LiveWindow<'_>) {
     validate_vcol(win);

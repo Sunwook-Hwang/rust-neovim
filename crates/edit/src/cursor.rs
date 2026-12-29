@@ -15,6 +15,7 @@ pub(crate) use crate::storage::memline::{
 use crate::value::mbyte::Position;
 use crate::value::operators::XmallocLineBuf;
 use core::{ffi::c_void, ptr};
+use reovim_base::live_state::CurrentView;
 use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, ReadableField, WindowRef, WindowTag,
     WritableField, win,
@@ -922,25 +923,29 @@ pub fn reovim_get_cursor_pos_len() -> i32 {
     buf_line_len(curbuf(), pos.line) - pos.col
 }
 pub fn reovim_gchar_cursor() -> i32 {
-    gchar_cursor_in(curwin(), curbuf())
+    gchar_cursor_in(CurrentView::get())
 }
-/// [`reovim_gchar_cursor`] for a caller that has the current window and its buffer.
-pub(crate) fn gchar_cursor_in(window: LiveWindow<'_>, buffer: LiveBuffer<'_>) -> i32 {
-    let pos = cursor_pos(window);
-    with_buf_line(buffer, pos.line, |line| gchar_at_col(line, pos.col))
+/// The character under the cursor, 0 at the end of the line.
+pub(crate) fn gchar_cursor_in(view: CurrentView<'_>) -> i32 {
+    let pos = cursor_pos(view.window);
+    with_buf_line(view.buffer, pos.line, |line| gchar_at_col(line, pos.col))
 }
 /// The byte at `pos`, 0 at the end of the line only: [`reovim_gchar_cursor`] also gives 0 for an
 /// overlong NUL (`C0 80`).
 pub(crate) fn byte_at_pos(pos: Position) -> u8 {
+    byte_at_pos_in(curbuf(), pos)
+}
+fn byte_at_pos_in(buffer: LiveBuffer<'_>, pos: Position) -> u8 {
     let Ok(col) = usize::try_from(pos.col) else {
         return 0;
     };
-    with_buf_line(curbuf(), pos.line, |line| {
-        line.get(col).copied().unwrap_or(0)
-    })
+    with_buf_line(buffer, pos.line, |line| line.get(col).copied().unwrap_or(0))
 }
 pub(crate) fn byte_at_cursor() -> u8 {
-    byte_at_pos(cursor_pos(curwin()))
+    byte_at_cursor_in(CurrentView::get())
+}
+pub(crate) fn byte_at_cursor_in(view: CurrentView<'_>) -> u8 {
+    byte_at_pos_in(view.buffer, cursor_pos(view.window))
 }
 pub fn reovim_pchar_cursor(character: u8) {
     let pos = cursor_pos(curwin());
@@ -954,25 +959,26 @@ pub fn reovim_pchar_cursor(character: u8) {
     });
 }
 pub fn reovim_inc_cursor() -> i32 {
-    let w = curwin();
-    let cur = crate::value::window::host::curbuf_live().expect("live curbuf");
-    let line_count = cur.line_count();
-    let b = cur;
+    inc_cursor_in(CurrentView::get())
+}
+pub(crate) fn inc_cursor_in(view: CurrentView<'_>) -> i32 {
+    let line_count = view.buffer.line_count();
     let arabic = crate::value::mbyte::arabic_shaping();
-    with_cursor_mut(w, |pos| {
-        with_buf_line_cstr(b, pos.line, |line_cstr| {
+    with_cursor_mut(view.window, |pos| {
+        with_buf_line_cstr(view.buffer, pos.line, |line_cstr| {
             inc_pos_on_slice(pos, line_cstr, line_count, arabic)
         })
     })
 }
 pub fn reovim_dec_cursor() -> i32 {
-    let w = curwin();
-    let b = curbuf();
-    with_cursor_mut(w, |pos| {
+    dec_cursor_in(CurrentView::get())
+}
+pub(crate) fn dec_cursor_in(view: CurrentView<'_>) -> i32 {
+    with_cursor_mut(view.window, |pos| {
         let Some(step_result) = dec_pos_step(pos) else {
             return -1;
         };
-        with_buf_line_cstr(b, pos.line, |line_cstr| {
+        with_buf_line_cstr(view.buffer, pos.line, |line_cstr| {
             dec_pos_finish_on_slice(pos, line_cstr, step_result)
         })
     })
