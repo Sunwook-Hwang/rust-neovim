@@ -73,7 +73,7 @@ entry!(
 entry!(
     safe "pum_set_event_info",
     pum_set_event_info,
-    (dict: Option<&mut crate::value::Dict>),
+    (dict: Option<&crate::value::Dict>),
     super::reovim_pum_set_event_info(dict)
 );
 

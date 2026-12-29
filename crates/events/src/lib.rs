@@ -267,7 +267,7 @@ pub mod upcall_exports {
     use crate::script::api_object::{ApiArray as Array, ApiDict, ApiError as Error};
     use crate::script::api_own::ApiOwned;
     use crate::value::abi_types::{CallbackReader as Reader, ChannelFacts, JobRequest};
-    use crate::value::owned::OwnedDict;
+    use crate::value::shared::OwnedDict;
     use reovim_base::terminal_id::TerminalId;
 
     macro_rules! safe_export {

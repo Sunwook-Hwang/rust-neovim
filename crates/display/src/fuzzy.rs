@@ -25,8 +25,8 @@
 
 use crate::message::{FormatArg, semsg_fmt};
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::Arguments;
-use crate::value::{Callback, List, TypedPayload, Value, ValueRef};
+use crate::value::shared::Arguments;
+use crate::value::{Callback, OwnedValue, Value, ValueRef, ValueView};
 use core::ffi::CStr;
 use reovim_base::errors;
 const MAX: usize = 1024;
@@ -711,8 +711,8 @@ impl ListMatcher<'_> {
 }
 
 /// Where the text of a Dictionary comes from.
-enum TextOf<'a> {
-    Key(&'a [u8]),
+enum TextOf {
+    Key(Vec<u8>),
     Callback(Callback),
     /// Only the Strings of the list are matched.
     Nothing,
@@ -721,32 +721,25 @@ enum TextOf<'a> {
 /// What the text of an item needs.
 enum Asked {
     Done,
-    /// The dictionary, with a reference of its own, for the callback.
-    Call(Value),
+    /// The dictionary, with a reference of its own, for the callback or for the key: a value there that
+    /// has no text shows a message.
+    Dictionary(OwnedValue),
 }
 
 /// Matches the items of `list`, until there are `limit` matches when that is positive.
-fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf<'_>, limit: i32) {
+fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf, limit: i32) {
     // The callback may change the list.
     let Some(mut walk) = ListWalk::new(list) else {
         return;
     };
     while limit <= 0 || matcher.items.len() < limit as usize {
         let asked = walk.step_to_new(|value| {
-            let matched = match (value.payload(), text_of) {
-                (TypedPayload::Text(_), _) => value
+            let matched = match (value.view(), text_of) {
+                (ValueView::Text(_), _) => value
                     .as_text()
                     .and_then(|text| matcher.score(text.to_bytes())),
-                (TypedPayload::Dict(_), TextOf::Key(key)) => value
-                    .as_dict()
-                    .and_then(|dict| dict.find_value(key))
-                    .and_then(|text| {
-                        let mut number = [0; 65];
-                        let text = ValueRef::from_value(text).str_bytes(&mut number);
-                        matcher.score(text.unwrap_or_default())
-                    }),
-                (TypedPayload::Dict(_), TextOf::Callback(_)) => {
-                    return Asked::Call(value.duplicate());
+                (ValueView::Dict(_), TextOf::Key(_) | TextOf::Callback(_)) => {
+                    return Asked::Dictionary(OwnedValue(value.duplicate()));
                 }
                 _ => None,
             };
@@ -757,16 +750,25 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf<'_>
         });
         match (asked, text_of) {
             (None, _) => break,
-            (Some(Asked::Call(dictionary)), TextOf::Callback(callback)) => {
-                let mut arguments = Arguments::from([dictionary, Value::unknown()]);
+            (Some(Asked::Dictionary(dictionary)), TextOf::Key(key)) => {
+                let text = dictionary.as_dict().and_then(|dict| dict.find_value(key));
+                let matched = text.and_then(|text| {
+                    matcher.score(text.str_bytes(&mut [0; 65]).unwrap_or_default())
+                });
+                if let Some(matched) = matched {
+                    matcher.keep(dictionary.into_inner(), matched);
+                }
+            }
+            (Some(Asked::Dictionary(dictionary)), TextOf::Callback(callback)) => {
+                let mut arguments = Arguments::from([dictionary.into_inner(), Value::unknown()]);
                 let mut returned = Value::unknown();
                 let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                     callback,
                     &mut arguments,
                     &mut returned,
                 );
-                let matched = match returned.payload() {
-                    TypedPayload::Text(_) if called => returned
+                let matched = match returned.view() {
+                    ValueView::Text(_) if called => returned
                         .as_text()
                         .and_then(|text| matcher.score(text.to_bytes())),
                     _ => None,
@@ -783,7 +785,7 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf<'_>
 
 /// The third argument of matchfuzzy(): where the texts are, 'limit', and whether 'matchseq' is there.
 /// `None` after an error message.
-fn match_options<'a>(options: &'a mut Value) -> Option<(TextOf<'a>, i32, bool)> {
+fn match_options(options: &Value) -> Option<(TextOf, i32, bool)> {
     if !crate::value::arg_check::ArgType::NonNullDict.check(options, 2) {
         return None;
     }
@@ -791,8 +793,8 @@ fn match_options<'a>(options: &'a mut Value) -> Option<(TextOf<'a>, i32, bool)> 
         semsg_fmt(errors::E_INVARGVAL, &[FormatArg::Str(name)]);
     };
     // The callback counts a reference on the dictionary when it takes it as `self`.
-    let callback = match options.as_dict_mut()? {
-        dictionary if dictionary.find_value(b"key").is_some() => Callback::None,
+    let callback = match options.as_dict()? {
+        dictionary if dictionary.contains_key(b"key") => Callback::None,
         dictionary => {
             let Some(callback) = dictionary.callback(b"text_cb") else {
                 invalid(c"text_cb");
@@ -804,13 +806,13 @@ fn match_options<'a>(options: &'a mut Value) -> Option<(TextOf<'a>, i32, bool)> 
     let dictionary = options.as_dict()?;
     let mut text_of = match dictionary.find_value(b"key") {
         Some(key) => {
-            let name = matches!(key.payload(), TypedPayload::Text(_))
+            let name = matches!(key.view(), ValueView::Text(_))
                 .then(|| key.as_text())
                 .flatten()
                 .filter(|name| !name.is_empty());
             let Some(name) = name else {
                 let mut number = [0; 65];
-                let shown = ValueRef::from_value(key).str_bytes(&mut number);
+                let shown = key.str_bytes(&mut number);
                 semsg_fmt(
                     errors::E_INVARGNVAL,
                     &[
@@ -820,7 +822,7 @@ fn match_options<'a>(options: &'a mut Value) -> Option<(TextOf<'a>, i32, bool)> 
                 );
                 return None;
             };
-            TextOf::Key(name.to_bytes())
+            TextOf::Key(name.to_bytes().to_vec())
         }
         None if callback.is_none() => TextOf::Nothing,
         None => TextOf::Callback(callback),
@@ -834,11 +836,11 @@ fn match_options<'a>(options: &'a mut Value) -> Option<(TextOf<'a>, i32, bool)> 
         };
         limit = number as i32;
     }
-    let sequence = dictionary.find_value(b"matchseq").is_some();
+    let sequence = dictionary.contains_key(b"matchseq");
     Some((text_of, limit, sequence))
 }
 
-fn free_callback(text_of: &mut TextOf<'_>) {
+fn free_callback(text_of: &mut TextOf) {
     if let TextOf::Callback(callback) = text_of {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(callback);
     }
@@ -855,7 +857,7 @@ fn do_fuzzymatch(args: &mut [Value], result: &mut Value, positions: bool) {
         semsg_fmt(errors::E_LISTARG, &[FormatArg::Str(name)]);
         return;
     }
-    let pattern = matches!(needed[1].payload(), TypedPayload::Text(_))
+    let pattern = matches!(needed[1].view(), ValueView::Text(_))
         .then(|| needed[1].as_text())
         .flatten();
     let Some(pattern) = pattern else {
@@ -867,7 +869,7 @@ fn do_fuzzymatch(args: &mut [Value], result: &mut Value, positions: bool) {
         );
         return;
     };
-    let (mut text_of, limit, sequence) = match options.first_mut() {
+    let (mut text_of, limit, sequence) = match options.first() {
         Some(options) => {
             let Some(options) = match_options(options) else {
                 return;
@@ -901,18 +903,17 @@ fn do_fuzzymatch(args: &mut [Value], result: &mut Value, positions: bool) {
             b.matched.exact,
         )
     });
-    let Some(mut output) = result.alloc_list(if positions { 3 } else { -1 }) else {
+    let Some(output) = result.alloc_list(if positions { 3 } else { -1 }) else {
         return;
     };
-    let output: &mut List = &mut output;
     let values = items
         .iter_mut()
         .map(|item| core::mem::take(&mut item.value));
     if !positions {
-        output.extend(values);
+        output.items.extend(values);
         return;
     }
-    output.append_new_list(-1).extend(values);
+    output.append_new_list(-1).items.extend(values);
     let found = output.append_new_list(-1);
     for item in &items {
         let places = &places[item.matched.positions.clone()];

@@ -389,7 +389,7 @@ fn get_var<const TAB: bool>(id: i32, n: String, a: Option<&mut Arena>, e: &mut E
     scope::<TAB>(id).get(&n, a, e)
 }
 fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e: &mut Error) {
-    let Some(mut variables) = scope::<TAB>(id).variables(e) else {
+    let Some(variables) = scope::<TAB>(id).variables(e) else {
         return;
     };
     if DELETE {

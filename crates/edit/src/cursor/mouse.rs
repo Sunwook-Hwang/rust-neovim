@@ -502,7 +502,7 @@ pub fn f_getmousepos(ret: &mut crate::value::Value) {
             reovim_base::editor_globals::mouse_grid(),
         );
         let (mut id, mut wr, mut wc, mut n, mut col, mut add) = (0, 0, 0, 0, 0, 0);
-        let Some(mut d) = ret.alloc_dict() else {
+        let Some(d) = ret.alloc_dict() else {
             return;
         };
         d.add_number(b"screenrow", i64::from(r) + 1);

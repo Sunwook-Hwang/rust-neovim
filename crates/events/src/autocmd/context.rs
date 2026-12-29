@@ -5,7 +5,7 @@ use crate::{
         api_own::OwnedObject,
         api_value::{ApiValue, dict_pairs, string_bytes},
     },
-    value::{TypedPayload, Value, abi_types::AutoCommandSave, event::EventScope},
+    value::{Value, abi_types::AutoCommandSave, event::EventScope},
 };
 use core::ffi::c_void;
 use reovim_base::aucmd_windows::AucmdSlot;
@@ -259,11 +259,11 @@ fn leave_temporary(save: &AutoCommandSave, slot: AucmdSlot) {
     live_state::set_previous_window(
         window_of_handle(save.previous_window).and_then(LiveWindow::id),
     );
-    if let Some(mut variables) = slot
+    if let Some(variables) = slot
         .window()
         .and_then(crate::value::window::scope_vars::of_window)
     {
-        variables.clear_variables(true);
+        variables.clear_variables();
     }
     if slot
         .window()
@@ -336,11 +336,11 @@ fn run_deferred(deferred: &Deferred) {
     let Some(buffer) = deferred.buffer.get() else {
         return;
     };
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     let data = deferred.data.as_ref().map(OwnedObject::get);
     if let Some(ApiValue::Dict(dict)) = data.and_then(ApiValue::decode) {
         for item in dict_pairs(dict) {
-            let mut tv = Value::new(TypedPayload::Unknown);
+            let mut tv = Value::unknown();
             super::retired::object_to_vim(item.value, &mut tv);
             event.insert(string_bytes(&item.key), tv);
         }

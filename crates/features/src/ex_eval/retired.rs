@@ -3,8 +3,8 @@
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 use crate::ex_command::ExCommand;
 use crate::value::expr_types::EvalArg;
-use crate::value::owned::OwnedList;
-use crate::value::{TypedPayload, Value};
+use crate::value::shared::OwnedList;
+use crate::value::{Value, ValueView};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub use super::cleanup::reovim_do_throw as c_do_throw;

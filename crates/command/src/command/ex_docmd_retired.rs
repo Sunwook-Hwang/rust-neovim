@@ -14,7 +14,7 @@ pub(super) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect as reovim_api_direct_remote_ui_connect,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect as reovim_api_direct_remote_ui_disconnect,
 };
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 pub(super) use crate::{
     command::{
         lookup::{Definition, Modifier},
@@ -182,7 +182,7 @@ fn set_filetype_indent(value: i32) {
 
 #[inline]
 pub(super) const fn empty_value() -> Value {
-    Value::new(TypedPayload::Unknown)
+    Value::unknown()
 }
 
 pub(super) static cmdmods: [Modifier; 24] = [
@@ -240,7 +240,7 @@ pub(crate) use crate::value::window::retired::win_setheight_win;
 pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
 #[inline]
-fn get_vim_var_list(index: i32) -> Option<crate::value::owned::OwnedList> {
+fn get_vim_var_list(index: i32) -> Option<crate::value::shared::OwnedList> {
     crate::value::expression::evaluator::vars::share_vim_list(index)
 }
 pub(super) use crate::arglist::retired::all_arguments;
@@ -270,7 +270,7 @@ pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpr
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
-pub(super) fn reovim_command_restart_environment() -> crate::value::owned::OwnedDict {
+pub(super) fn reovim_command_restart_environment() -> crate::value::shared::OwnedDict {
     crate::value::expression::evaluator::job_environment::reovim_job_environment(
         None, false, false, false, None,
     )
@@ -418,7 +418,7 @@ pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
 
 use reovim_base::expand::Expand;
 
-pub(super) fn reovim_filename_oldfiles() -> Option<crate::value::owned::OwnedList> {
+pub(super) fn reovim_filename_oldfiles() -> Option<crate::value::shared::OwnedList> {
     get_vim_var_list(VV_OLDFILES)
 }
 
@@ -570,7 +570,7 @@ pub(super) fn reovim_command_restart_executable() -> std::ffi::CString {
     vim_var_text(VV_PROGPATH)
 }
 
-pub(super) fn reovim_command_restart_argv() -> Option<crate::value::owned::OwnedList> {
+pub(super) fn reovim_command_restart_argv() -> Option<crate::value::shared::OwnedList> {
     get_vim_var_list(VV_ARGV)
 }
 
@@ -578,7 +578,7 @@ pub(super) fn reovim_command_restart_argv() -> Option<crate::value::owned::Owned
 pub(super) fn reovim_command_restart_job(
     argv: Vec<std::ffi::CString>,
     path: std::ffi::CString,
-    env: crate::value::owned::OwnedDict,
+    env: crate::value::shared::OwnedDict,
     forward: bool,
 ) -> Option<u64> {
     let mut request = crate::event::channel::JobRequest {

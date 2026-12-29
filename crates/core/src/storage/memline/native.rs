@@ -445,7 +445,7 @@ pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> 
     has_autocmd(EVENT_SWAPEXISTS, name, Some(buffer))
 }
 /// Adds the names of the swap files in 'directory' to `list`, or shows them.
-pub fn swap_files(list: Option<&mut List>) {
+pub fn swap_files(list: Option<&List>) {
     let show = list.is_none();
     reovim_storage_find_recovery(None, show, list, 0, &mut None);
 }
@@ -804,7 +804,7 @@ safe_entry! {
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
         LiveBuffer::find(buf).map_or(0, |buf| buf_line_len(buf, lnum));
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
-    "swapfile_dict" fn swapfile_dict(fname: Option<CStrArg<'_>>, d: Option<&mut Dict>) =
+    "swapfile_dict" fn swapfile_dict(fname: Option<CStrArg<'_>>, d: Option<&Dict>) =
         if let Some(d) = d {
             swap_dictionary(fname.map(CStrArg::text), d);
         };

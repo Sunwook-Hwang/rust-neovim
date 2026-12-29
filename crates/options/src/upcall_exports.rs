@@ -178,7 +178,7 @@ pub fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)> {
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_opt_reovim_get_winbuf_options(
     buffer_options: bool,
-) -> crate::value::owned::OwnedDict {
+) -> crate::value::shared::OwnedDict {
     crate::options::reovim_get_winbuf_options(buffer_options)
 }
 #[unsafe(export_name = "reovim_upcall_opt_reovim_magic_isset")]

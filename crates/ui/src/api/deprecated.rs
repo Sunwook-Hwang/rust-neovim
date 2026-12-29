@@ -284,13 +284,13 @@ fn set_scope_var(
     a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    let Some(mut variables) = scope.variables(e) else {
+    let Some(variables) = scope.variables(e) else {
         return NIL;
     };
     variables.set(&name, v, true, a, e)
 }
 fn del_scope_var(scope: Scope, name: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
-    let Some(mut variables) = scope.variables(e) else {
+    let Some(variables) = scope.variables(e) else {
         return NIL;
     };
     variables.remove(&name, true, a, e)

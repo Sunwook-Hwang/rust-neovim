@@ -11,6 +11,7 @@ pub mod api_node;
 pub mod api_object;
 pub mod api_own;
 pub mod api_value;
+pub mod bridge_value;
 pub mod keyset;
 pub mod lua_abi;
 pub mod native;

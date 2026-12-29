@@ -114,11 +114,12 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
     let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
     let executable = super::ex_docmd_retired::reovim_command_restart_executable();
     let list = super::ex_docmd_retired::reovim_command_restart_argv();
+    let words = list.map(|list| list.read()).unwrap_or_default();
     let mut argv: Vec<CString> = Vec::new();
     let mut listen: Option<CString> = None;
     let mut at = 0;
     let mut numbuf = [0u8; 65];
-    while let Some(value) = list.as_deref().and_then(|l| l.items.get(at)) {
+    while let Some(value) = words.get(at) {
         let arg = ValueRef::from_value(value)
             .str_bytes(&mut numbuf)
             .unwrap_or(b"");
@@ -141,7 +142,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             // A name of a session that follows goes with it.
             at += 1;
             let mut next_buf = [0u8; 65];
-            if let Some(next) = list.as_deref().and_then(|l| l.items.get(at))
+            if let Some(next) = words.get(at)
                 && ValueRef::from_value(next)
                     .str_bytes(&mut next_buf)
                     .and_then(|s| s.first().copied())
@@ -156,7 +157,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             continue;
         }
         if kind == 4
-            && let Some(next) = list.as_deref().and_then(|l| l.items.get(at + 1))
+            && let Some(next) = words.get(at + 1)
         {
             let mut next_buf = [0u8; 65];
             let address = ValueRef::from_value(next)
@@ -201,7 +202,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             .as_deref()
             .is_some_and(|addr| super::ex_docmd_retired::server_stop(addr, true))
     };
-    let mut variables = super::ex_docmd_retired::reovim_command_restart_environment();
+    let variables = super::ex_docmd_retired::reovim_command_restart_environment();
     variables.add_text(b"__NVIM_STARTREASON", Some(reason));
     if cfg!(windows) {
         variables.add_bytes(b"__NVIM_RESTART_ALLOC_CONSOLE", b"1");

@@ -133,7 +133,9 @@ pub(crate) fn log_server_event(event: ServerLogEvent<'_>) {
 /// The entries of a dictionary as `NAME=value`, the environment of a new process. A value that has no
 /// text is empty there, after an error message unless `quiet`.
 pub fn environment_texts(dict: &crate::value::Dict, quiet: bool) -> Vec<CString> {
-    dict.items()
+    // A value without a text shows a message, which can run script code.
+    dict.read()
+        .items()
         .map(|(item, _)| {
             let mut number = [0; 65];
             let value = (!quiet || item.value.has_text())

@@ -2,8 +2,8 @@
 use super::*;
 use crate::value::execution_stack::{self, Frame};
 use crate::value::expression::safe_tv;
-use crate::value::owned::OwnedList;
-use crate::value::{ScalarSnapshot, TypedPayload};
+use crate::value::shared::OwnedList;
+use crate::value::{ScalarSnapshot, ValueView};
 use core::cell::RefCell;
 use core::ffi::CStr;
 use reovim_base::c_memory::ValueText;
@@ -191,7 +191,7 @@ pub(crate) fn script_host_eval(key: &CStr, arg0: &Value, ret: &mut Value) {
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
     };
-    let mut list = OwnedList::new();
+    let list = OwnedList::new();
     list.append_bytes(bytes);
     *ret = provider_call(key, Some(c"eval"), Some(&list), false);
 }

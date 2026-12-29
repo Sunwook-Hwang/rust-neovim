@@ -122,10 +122,29 @@ pub(in crate::value::expression) struct VimItems<'a> {
 pub(in crate::value::expression) fn with_vim_items<R>(f: impl FnOnce(VimItems<'_>) -> R) -> R {
     VIM_VARIABLES.with(|scope| {
         f(VimItems {
-            slots: OwnedDict::clone(&scope.dict).table.items_mut(),
+            slots: scope.dict.change().slots(),
             places: &scope.places,
             register: &scope.register,
         })
+    })
+}
+
+/// Runs `f`, which runs no script code and shows no message, on the item of the `v:` variable at `index`,
+/// also when `v:` does not have it now. `None` when the table has no such index.
+#[inline(always)]
+pub(in crate::value::expression) fn read_vim_item<R>(
+    index: i32,
+    f: impl FnOnce(&DictItem) -> R,
+) -> Option<R> {
+    VIM_VARIABLES.with(|scope| {
+        let place = scope.places.get(index as usize)?;
+        match scope.dict.look().item_at(usize::from(place.get())) {
+            Some(item) => {
+                debug_assert_eq!(item.name(), VIMVARS[index as usize].name);
+                Some(f(item))
+            }
+            None => with_parked(index, |item| f(item)),
+        }
     })
 }
 
@@ -186,9 +205,8 @@ pub(in crate::value::expression) fn show_vim_variable(index: i32) {
     };
     let VimVar { name, hash, .. } = VIMVARS[index as usize];
     VIM_VARIABLES.with(|scope| {
-        let mut vim = OwnedDict::clone(&scope.dict);
-        if vim.add_owned(item).is_ok()
-            && let Some(at) = vim.place_of_hashed(name.to_bytes(), hash)
+        if scope.dict.add_owned(item).is_ok()
+            && let Some(at) = scope.dict.look().place_of_hashed(name.to_bytes(), hash)
         {
             scope.places[index as usize].set(at as u16);
         }
@@ -199,13 +217,13 @@ pub(in crate::value::expression) fn show_vim_variable(index: i32) {
 pub(in crate::value::expression) fn hide_vim_variable(index: i32) -> bool {
     let item = VIM_VARIABLES.with(|scope| {
         let at = scope.places[index as usize].replace(NOWHERE);
-        OwnedDict::clone(&scope.dict).table.remove(usize::from(at))
+        scope.dict.change().table_mut().remove(usize::from(at))
     });
     item.map(|item| park(index, item)).is_some()
 }
 
 /// Makes all `v:` variables.
-pub(super) fn init_vim_items(vim: &mut Dict) {
+pub(super) fn init_vim_items(vim: &Dict) {
     for (index, variable) in (0..).zip(&VIMVARS) {
         let flags = super::vimvar_item_flags(variable.flags);
         let value = zero_value(variable.kind);
@@ -216,7 +234,8 @@ pub(super) fn init_vim_items(vim: &mut Dict) {
             let _ = vim.add_owned(item);
         }
     }
-    vim.table.lock();
+    vim.change().table_mut().lock();
+    let vim = vim.look();
     VIM_VARIABLES.with(|scope| {
         for (variable, place) in VIMVARS.iter().zip(&scope.places) {
             let at = vim.place_of_hashed(variable.name.to_bytes(), variable.hash);
@@ -496,12 +515,12 @@ pub mod eval_host_fns {
         VIM_VARIABLES.with(|scope| OwnedDict::clone(&scope.dict))
     }
     #[inline(always)]
-    pub fn global_dict() -> *mut Dict {
-        GLOBALS.with(|scope| scope.as_ptr())
+    pub fn is_global_scope(dict: &Dict) -> bool {
+        GLOBALS.with(|scope| ptr::eq(&***scope, dict))
     }
     #[inline(always)]
-    pub fn vim_dict() -> *mut Dict {
-        VIM_VARIABLES.with(|scope| scope.dict.as_ptr())
+    pub fn is_vim_scope(dict: &OwnedDict) -> bool {
+        VIM_VARIABLES.with(|scope| scope.dict.same(dict))
     }
     #[inline(always)]
     pub(crate) fn illvar() -> *const u8 {

@@ -5,7 +5,10 @@ use crate::{
     allocation::{self},
     decoration::{ApiString, SignHighlight},
     highlight_group,
-    value::{self, Dict, List},
+    value::{
+        self,
+        shared::{OwnedDict, OwnedList},
+    },
 };
 use core::{
     cell::{Cell, RefCell},
@@ -572,21 +575,20 @@ fn highlight_name(id: i32) -> Vec<u8> {
         .to_vec()
 }
 
-pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::owned::OwnedDict {
+pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::shared::OwnedDict {
     let sp = &sign.def;
-    let mut owner = value::owned::OwnedDict::new();
-    let mut dict = value::DictMut::from(&mut *owner);
+    let dict = OwnedDict::new();
     if sp.priority > 0 {
         dict.add_number(b"priority", i64::from(sp.priority));
     }
-    dict.add_string(b"name", &sign.name);
+    dict.add_bytes(b"name", &sign.name);
     if let Some(icon) = &sign.icon {
-        dict.add_string(b"icon", icon);
+        dict.add_bytes(b"icon", icon);
     }
     if sp.text[0] != 0 {
         let mut text_buffer = [0u8; 64];
         let len = describe_sign_text_into(&mut text_buffer, &sp.text);
-        dict.add_string(b"text", &text_buffer[..len]);
+        dict.add_bytes(b"text", &text_buffer[..len]);
     }
     for (key, id) in [
         (b"linehl".as_slice(), sp.line),
@@ -595,19 +597,19 @@ pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::owned::OwnedDict 
         (b"numhl", sp.number),
     ] {
         if id > 0 {
-            dict.add_string(key, &highlight_name(id));
+            dict.add_bytes(key, &highlight_name(id));
         }
     }
-    owner
+    dict
 }
 
-pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) -> i32 {
-    let dict_ref = dict.map(reovim_features::safe_facade::DictRef::from_ref);
+pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&OwnedDict>) -> i32 {
+    let dict_ref = dict.map(|dict| reovim_features::safe_facade::DictRef::from_ref(dict));
     let mut name_buf = [0u8; 65];
     let owned_name = match name {
         Some(_) => None,
         None => {
-            let Some(d) = dict_ref else {
+            let Some(d) = &dict_ref else {
                 return -1;
             };
             let Some(tv) = d.find("name") else {
@@ -631,7 +633,7 @@ pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) ->
     };
     let mut attr_bufs = [[0u8; 65]; 6];
     let mut attrs: [Option<Vec<u8>>; 6] = [None, None, None, None, None, None];
-    if let Some(d) = dict_ref {
+    if let Some(d) = &dict_ref {
         for (i, key) in ["icon", "linehl", "text", "texthl", "culhl", "numhl"]
             .iter()
             .enumerate()
@@ -660,7 +662,7 @@ pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) ->
     ) - 1
 }
 
-pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut value::ListMut<'_>) {
+pub(crate) fn sign_undefine_multiple(list: Option<&OwnedList>, out: &OwnedList) {
     let Some(list) = list else {
         return;
     };
@@ -971,17 +973,16 @@ pub(crate) fn sign_unplace(
     result
 }
 
-fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> value::owned::OwnedDict {
-    let mut owner = value::owned::OwnedDict::new();
-    let mut dict = value::DictMut::from(&mut *owner);
+fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> value::shared::OwnedDict {
+    let dict = OwnedDict::new();
     dict.add_number(b"id", mark.id as i32 as i64);
     dict.add_number(b"lnum", (mark.pos.row + 1) as i64);
     let sign = placed_sign(mark);
     dict.add_number(b"priority", sign.priority as i64);
-    dict.add_string(b"name", sign_display_name(&sign).unwrap_or_default());
+    dict.add_bytes(b"name", sign_display_name(&sign).unwrap_or_default());
     let group = crate::api::extmark::namespace_name(mark.namespace as i32);
-    dict.add_string(b"group", group.as_deref().unwrap_or_default());
-    owner
+    dict.add_bytes(b"group", group.as_deref().unwrap_or_default());
+    dict
 }
 
 const SIGN_META_FILTER: crate::marktree::KindFilter =
@@ -1036,8 +1037,8 @@ fn buffer_sign_marks(buffer: BufferRef, line: i32, id: i32, ns: i64) -> Vec<crat
     marks
 }
 
-pub(crate) fn get_buffer_signs(buffer: BufferRef) -> value::owned::OwnedList {
-    let mut list = value::owned::OwnedList::with_capacity(-3);
+pub(crate) fn get_buffer_signs(buffer: BufferRef) -> value::shared::OwnedList {
+    let list = value::shared::OwnedList::with_capacity(-3);
     for mark in buffer_sign_marks(buffer, 0, 0, u32::MAX as i64) {
         list.append_dict(sign_get_placed_info_dict(mark));
     }
@@ -1050,12 +1051,11 @@ pub(crate) fn sign_get_placed_in_buf(
     line: i32,
     id: i32,
     group: Option<&CStr>,
-    out: &mut value::ListMut<'_>,
+    out: &OwnedList,
 ) {
     let ns = group_get_ns(group);
     let nr = buffer.live().map_or(0, LiveBuffer::number);
-    let mut owner = value::owned::OwnedDict::new();
-    let mut dict = value::DictMut::from(&mut *owner);
+    let dict = OwnedDict::new();
     dict.add_number(b"bufnr", i64::from(nr));
     let mut signs = Vec::new();
     if buf_has_signs(buffer) && ns >= 0 {
@@ -1067,7 +1067,7 @@ pub(crate) fn sign_get_placed_in_buf(
             list.append_dict(sign_get_placed_info_dict(mark));
         }
     });
-    out.append_dict(owner);
+    out.append_dict(dict);
 }
 
 pub(crate) fn sign_get_placed(
@@ -1075,7 +1075,7 @@ pub(crate) fn sign_get_placed(
     line: i32,
     id: i32,
     group: Option<&CStr>,
-    out: &mut value::ListMut<'_>,
+    out: &OwnedList,
 ) {
     if let Some(buf) = buffer {
         sign_get_placed_in_buf(buf, line, id, group, out);

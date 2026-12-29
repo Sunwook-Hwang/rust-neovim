@@ -1,7 +1,7 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
 use super::{Entry, HeldValue, List, Stack, StackKind, control, input::Source, retired, stacks};
 use crate::safe_facade::{DictRef, TypvalRef};
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List as Values, window};
 use core::{
     ffi::{CStr, c_void},
@@ -69,13 +69,13 @@ fn filewinid_val(w: Option<LiveWindow<'_>>, s: &Stack) -> i32 {
 }
 
 /// Appends the dictionary that describes `ent` to `list`.
-fn entry(ent: &Entry, list: &mut Values) {
+fn entry(ent: &Entry, list: &Values) {
     let buffer = if BufferNumber::from(ent.buffer).is_live() {
         ent.buffer
     } else {
         0
     };
-    let mut d = OwnedDict::new();
+    let d = OwnedDict::new();
     let complete = d.add_number(b"bufnr", i64::from(buffer))
         && d.add_number(b"lnum", i64::from(ent.line))
         && d.add_number(b"end_lnum", i64::from(ent.end_line))
@@ -99,7 +99,7 @@ pub(crate) fn reovim_qf_export_errors(
     stack: &Stack,
     mut index: i32,
     selected: i32,
-    list: &mut Values,
+    list: &Values,
 ) -> i32 {
     if selected < 0 {
         return 1;
@@ -116,7 +116,7 @@ pub(crate) fn reovim_qf_export_errors(
 }
 
 /// Adds entry `selected` of `l` to `list`, or with 0 all of them.
-fn export_entries(l: &List, selected: i32, list: &mut Values) -> i32 {
+fn export_entries(l: &List, selected: i32, list: &Values) -> i32 {
     if l.is_empty() {
         return 0;
     }
@@ -137,18 +137,18 @@ fn export_entries(l: &List, selected: i32, list: &mut Values) -> i32 {
     1
 }
 
-fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
-    if given.as_list_ptr().is_none() {
+fn lines(what: &DictRef, given: TypvalRef<'_>, out: &Dict) -> i32 {
+    if given.as_list().is_none() {
         return 0;
     }
     let format = match what.find("efm") {
-        Some(format) => match format.as_str_ptr().and(format.as_str_bytes()) {
+        Some(format) => match format.as_nonnull_str_bytes() {
             Some(format) => Some(CString::new(format).unwrap_or_default()),
             None => return 0,
         },
         None => None,
     };
-    let mut list = OwnedList::with_capacity(-3);
+    let list = OwnedList::with_capacity(-3);
     let s = Stack::new_scratch();
     if control::reovim_qf_initialize(
         &s,
@@ -162,7 +162,7 @@ fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
         },
     ) > 0
     {
-        reovim_qf_export_errors(&s, 0, 0, &mut list);
+        reovim_qf_export_errors(&s, 0, 0, &list);
     }
     s.clear_lists();
     out.add_list(b"items", list);
@@ -200,7 +200,7 @@ const DEFAULT_KEYS: [(&str, i32); 12] = [
 ];
 
 /// Pure Safe Rust query flag computation over `DictRef`.
-fn query_flags(what: DictRef<'_>, local: bool) -> i32 {
+fn query_flags(what: &DictRef, local: bool) -> i32 {
     let mut flags = if what.contains("all") {
         if local { 4095 } else { 4095 & !512 }
     } else {
@@ -218,7 +218,7 @@ fn query_flags(what: DictRef<'_>, local: bool) -> i32 {
 fn resolve_query_index(
     current: i32,
     count: i32,
-    what: DictRef<'_>,
+    what: &DictRef,
     lookup_id: impl FnOnce(u32) -> i32,
 ) -> i32 {
     let mut result = current;
@@ -252,7 +252,7 @@ fn resolve_query_index(
 fn write_defaults(
     flags: i32,
     local: bool,
-    out: &mut Dict,
+    out: &Dict,
     mut get_winid: impl FnMut() -> i32,
     mut get_bufnr: impl FnMut() -> i32,
 ) -> i32 {
@@ -273,7 +273,7 @@ fn write_defaults(
 }
 
 /// Pure Safe Rust quickfix entry index calculation and insertion.
-fn write_entry_index(l: &List, selected: i32, out: &mut Dict) -> i32 {
+fn write_entry_index(l: &List, selected: i32, out: &Dict) -> i32 {
     let idx = if selected == 0 {
         if l.is_empty() { 0 } else { l.index }
     } else {
@@ -282,14 +282,14 @@ fn write_entry_index(l: &List, selected: i32, out: &mut Dict) -> i32 {
     i32::from(out.add_number(b"idx", idx as i64))
 }
 
-fn write_context(l: &List, out: &mut Dict) -> i32 {
+fn write_context(l: &List, out: &Dict) -> i32 {
     let Some(context) = &l.context else {
         return i32::from(out.add_bytes(b"context", b""));
     };
     i32::from(out.add_copy(b"context", context))
 }
 
-fn write_callback(l: &mut List, out: &mut Dict) -> i32 {
+fn write_callback(l: &mut List, out: &Dict) -> i32 {
     if l.callback.is_none() {
         return i32::from(out.add_bytes(b"quickfixtextfunc", b""));
     }
@@ -302,8 +302,8 @@ fn write_callback(l: &mut List, out: &mut Dict) -> i32 {
 /// Queries quickfix/location-list properties requested in `what_ref` into `out`.
 pub(crate) fn reovim_qf_query_properties(
     w: Option<LiveWindow<'_>>,
-    what_ref: DictRef<'_>,
-    out: &mut Dict,
+    what_ref: &DictRef,
+    out: &Dict,
 ) -> i32 {
     if let Some(given) = what_ref.find("lines") {
         return lines(what_ref, given, out);
@@ -341,8 +341,8 @@ pub(crate) fn reovim_qf_query_properties(
                 4 => i32::from(out.add_number(b"nr", selected.wrapping_add(1) as i64)),
                 8 => i32::from(out.add_number(b"winid", winid(Some(stack)) as i64)),
                 2 => {
-                    let mut list = OwnedList::with_capacity(-3);
-                    reovim_qf_export_errors(stack, selected, eidx, &mut list);
+                    let list = OwnedList::with_capacity(-3);
+                    reovim_qf_export_errors(stack, selected, eidx, &list);
                     out.add_list(b"items", list);
                     1
                 }

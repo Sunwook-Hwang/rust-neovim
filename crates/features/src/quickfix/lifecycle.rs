@@ -5,7 +5,7 @@ use super::{
     stacks,
 };
 use crate::safe_facade::TypvalRef;
-use crate::value::{Value, owned::OwnedDict};
+use crate::value::{Value, shared::OwnedDict};
 use core::ffi::CStr;
 use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{LiveWindow, win};
@@ -95,7 +95,12 @@ pub(crate) fn reovim_qf_set_errors(
         stacks::leave();
         return true;
     }
-    if what.is_some() && items.share_list().is_some_and(|items| !items.is_empty()) {
+    if what.is_some()
+        && items
+            .as_list()
+            .cloned()
+            .is_some_and(|items| !items.is_empty())
+    {
         crate::message::emsg_cstr(
             c"E475: Invalid argument: cannot have both a list and a \"what\" argument",
         );

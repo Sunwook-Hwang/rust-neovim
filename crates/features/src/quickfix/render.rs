@@ -257,7 +257,7 @@ pub(super) fn reovim_qf_render_callback(
     l: &ListHandle,
     win: i32,
     first: i32,
-) -> Option<value::owned::OwnedList> {
+) -> Option<value::shared::OwnedList> {
     let _render_guard = retired::QfRenderRecursiveGuard::try_enter()?;
     // The function can replace the list, and its own callback: it gets a reference of its own.
     let held = l.with(|l| {
@@ -271,9 +271,9 @@ pub(super) fn reovim_qf_render_callback(
     if held.is_none() {
         return None;
     }
-    let mut d = value::owned::OwnedDict::new();
+    let d = value::shared::OwnedDict::new();
     let (kind, id, last) = l.with(|l| (l.kind, l.id, l.count()));
-    d.lock = 2;
+    d.lock.set(2);
     d.add_number(b"quickfix", i64::from(kind == 0));
     d.add_number(b"winid", i64::from(win));
     d.add_number(b"id", i64::from(id));
@@ -283,11 +283,11 @@ pub(super) fn reovim_qf_render_callback(
     let _lock = reovim_base::live_state::TextLock::enter();
     let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
         &held,
-        &mut value::owned::Arguments::from([d.into(), retired::empty_value()]),
+        &mut value::shared::Arguments::from([d.into(), retired::empty_value()]),
         &mut ret,
     );
     // A list keeps its values through the reference that is shared here.
-    called.then(|| ret.share_list()).flatten()
+    ret.as_list().filter(|_| called).cloned()
 }
 
 #[cfg(test)]

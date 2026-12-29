@@ -19,61 +19,57 @@ impl Drop for DictWatcher {
     }
 }
 
-/// The watchers of one dictionary, in the order in which they came. A walk over them holds the one
-/// whose callback runs, since callbacks add and remove watchers.
-#[derive(Default)]
-pub struct Watchers(Vec<Rc<DictWatcher>>);
+/// The watchers of one dictionary, in the order in which they came. Nothing for one that has none, as
+/// nearly all have.
+pub type Watchers = Option<Rc<Vec<Rc<DictWatcher>>>>;
 
 impl Dict {
     /// Whether a watcher waits for changes.
     #[inline]
     pub fn is_watched(&self) -> bool {
-        self.watchers.is_some()
+        self.watchers.borrow().is_some()
     }
 
+    /// The watchers that there are now: callbacks add and remove some.
     #[inline]
-    pub fn watchers(&self) -> &[Rc<DictWatcher>] {
-        self.watchers.as_ref().map_or(&[], |watchers| &watchers.0)
+    pub fn watchers(&self) -> Rc<Vec<Rc<DictWatcher>>> {
+        self.watchers.borrow().clone().unwrap_or_default()
     }
 
     /// Adds a watcher for the items whose names match `pattern`, which takes the callback over.
-    pub fn add_watcher(&mut self, pattern: &[u8], callback: Callback) {
-        let watchers = self.watchers.get_or_insert_default();
-        watchers.0.push(Rc::new(DictWatcher {
+    pub fn add_watcher(&self, pattern: &[u8], callback: Callback) {
+        let watcher = Rc::new(DictWatcher {
             callback,
             pattern: pattern.into(),
             busy: Cell::new(false),
             ended: Cell::new(false),
-        }));
+        });
+        let mut watchers = self.watchers.borrow_mut();
+        Rc::make_mut(watchers.get_or_insert_default()).push(watcher);
     }
 
     /// Removes the watchers for which `is_gone` holds.
-    fn remove_watchers(&mut self, is_gone: impl Fn(&Rc<DictWatcher>) -> bool) {
-        let Some(watchers) = &mut self.watchers else {
-            return;
-        };
-        let gone: Vec<_> = watchers
-            .0
-            .extract_if(.., |watcher| is_gone(watcher))
-            .collect();
-        if watchers.0.is_empty() {
-            self.watchers = None;
-        }
+    fn remove_watchers(&self, is_gone: impl Fn(&Rc<DictWatcher>) -> bool) {
+        let (gone, left): (Vec<_>, Vec<_>) = self.watchers().iter().cloned().partition(is_gone);
+        let left = (!left.is_empty()).then(|| Rc::new(left));
+        let before = self.watchers.replace(left);
         // Releasing a callback can free what refers to this dictionary, which is whole again here.
-        drop(gone);
+        drop((before, gone));
     }
 
     /// Ends the first watcher with this pattern and callback: at once, or after the callback that runs
     /// when it comes at or behind the watcher of that one. False when there is none.
-    pub fn remove_watcher(&mut self, pattern: &[u8], callback: &Callback) -> bool {
+    pub fn remove_watcher(&self, pattern: &[u8], callback: &Callback) -> bool {
         let mut busy = false;
-        let found = self.watchers().iter().find(|watcher| {
+        let watchers = self.watchers();
+        let found = watchers.iter().find(|watcher| {
             busy |= watcher.busy.get();
             watcher.callback.is_same(callback) && *watcher.pattern == *pattern
         });
         let Some(found) = found.cloned() else {
             return false;
         };
+        drop(watchers);
         if busy {
             found.ended.set(true);
         } else {
@@ -83,7 +79,7 @@ impl Dict {
     }
 
     /// Removes the watchers that ended while a callback ran.
-    pub fn remove_ended_watchers(&mut self) {
+    pub fn remove_ended_watchers(&self) {
         self.remove_watchers(|watcher| watcher.ended.get());
     }
 }
@@ -92,14 +88,15 @@ impl Dict {
 mod tests {
     use super::*;
 
-    fn names(dict: &Dict) -> Vec<&[u8]> {
-        let watchers = dict.watchers().iter();
-        watchers.map(|watcher| &*watcher.pattern).collect()
+    fn names(dict: &Dict) -> Vec<Vec<u8>> {
+        let watchers = dict.watchers();
+        let names = watchers.iter().map(|watcher| watcher.pattern.to_vec());
+        names.collect()
     }
 
     #[test]
     fn a_watcher_leaves_at_once_or_after_the_callback_that_runs() {
-        let mut dict = crate::value::owned::OwnedDict::new();
+        let dict = crate::value::shared::OwnedDict::new();
         assert!(!dict.is_watched());
         for name in [&b"a"[..], b"b", b"c", b"b"] {
             dict.add_watcher(name, Callback::None);

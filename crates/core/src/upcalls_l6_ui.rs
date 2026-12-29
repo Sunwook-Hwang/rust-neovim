@@ -48,7 +48,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6u_menu_get(
         path: &core::ffi::CStr,
         modes: i32,
-        list: &mut crate::value::List,
+        list: &crate::value::List,
     ) -> bool;
     pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
     pub safe fn reovim_upcall_l6u_cl_get_redraw_handler(name: &[u8]) -> UiClientHandler;
@@ -407,7 +407,7 @@ mod link_test_stubs {
     pub(crate) fn reovim_upcall_l6u_menu_get(
         _: &core::ffi::CStr,
         _: N,
-        _: &mut crate::value::List,
+        _: &crate::value::List,
     ) -> B {
         false
     }

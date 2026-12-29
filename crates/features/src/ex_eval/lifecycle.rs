@@ -8,7 +8,7 @@ use super::{
     replace_current_exception, set_current_exception,
 };
 pub use crate::value::exception::{Exception, ExceptionKind};
-use crate::value::owned::OwnedList;
+use crate::value::shared::OwnedList;
 use core::{
     cell::{Cell, RefCell},
     ffi::CStr,

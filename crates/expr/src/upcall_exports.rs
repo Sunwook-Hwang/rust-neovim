@@ -28,7 +28,7 @@ macro_rules! e {
 }
 
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict {
+pub fn reovim_upcall_l4e_v_event() -> crate::value::shared::OwnedDict {
     ee::vars::event_dict()
 }
 #[unsafe(no_mangle)]
@@ -59,7 +59,7 @@ pub fn reovim_upcall_l4e_x_user_call_func(
 pub fn reovim_upcall_l4e_e_call_func_retlist(
     name: &core::ffi::CStr,
     args: &mut [Tv],
-) -> Option<crate::value::owned::OwnedList> {
+) -> Option<crate::value::shared::OwnedList> {
     ee::parser::call_for_list(name, args)
 }
 #[unsafe(no_mangle)]
@@ -88,7 +88,7 @@ pub fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8> {
     ee::encode::string(value)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_x_append_lines(list: &mut List, bytes: &[u8]) {
+pub fn reovim_upcall_l4e_x_append_lines(list: &List, bytes: &[u8]) {
     ee::encode::append_lines(list, bytes);
 }
 #[unsafe(no_mangle)]
@@ -235,7 +235,7 @@ mod c6b {
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_v_get_list(index: N) -> Option<crate::value::owned::OwnedList> {
+    pub fn reovim_upcall_l4e_v_get_list(index: N) -> Option<crate::value::shared::OwnedList> {
         ev::share_vim_list(index)
     }
     e!(safe reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
@@ -280,18 +280,18 @@ mod c6b {
         command: &mut reovim_features::ex_command::ExCommand<'_>,
         at: usize,
         script: bool,
-    ) -> Option<crate::value::owned::OwnedList> {
+    ) -> Option<crate::value::shared::OwnedList> {
         ev::heredoc(command, at, script)
     }
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::owned::OwnedDict {
+    pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::shared::OwnedDict {
         ee::eval_host::global_scope()
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_spell_expr(
         word: &core::ffi::CStr,
         expr: &core::ffi::CStr,
-    ) -> Option<crate::value::owned::OwnedList> {
+    ) -> Option<crate::value::shared::OwnedList> {
         ev::spell_expr(word, expr)
     }
     #[unsafe(no_mangle)]
@@ -369,7 +369,7 @@ mod c6b {
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
-        dict: &mut crate::value::Dict,
+        dict: &crate::value::shared::OwnedDict,
         key: &CStr,
         new: Option<&Tv>,
         old: Option<&Tv>,
@@ -395,8 +395,14 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: reovim_base::options_consts::HeldValue, b: B) -> Tv {
         ee::reovim_optval_as_tv(a, b)
     }
-    e!(safe reovim_upcall_l4e_e_prepare_vimvar, (a: N) -> Tv, ee::prepare_vim_variable(a));
-    e!(safe reovim_upcall_l4e_e_restore_vimvar, (a: N, b: Tv), ee::restore_vim_variable(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_prepare_vimvar(index: N) -> Tv {
+        ee::prepare_vim_variable(index)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_restore_vimvar(index: N, value: Tv) {
+        ee::restore_vim_variable(index, value)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv) {
         ee::set_vim_var(index, value);
@@ -478,7 +484,10 @@ mod c6b {
         ee::userfunc::func_unref(name);
     }
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_p_set_selfdict(value: &mut Tv, dict: &mut crate::value::Dict) {
+    pub fn reovim_upcall_l4e_p_set_selfdict(
+        value: &mut Tv,
+        dict: &crate::value::shared::OwnedDict,
+    ) {
         ep2::set_selfdict(value, dict);
     }
     #[unsafe(no_mangle)]

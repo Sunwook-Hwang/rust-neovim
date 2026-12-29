@@ -84,7 +84,7 @@ unsafe extern "Rust" {
         arena: Option<&mut Arena>,
     ) -> Array;
     pub safe fn reovim_upcall_l6a_reovim_api_vim_to_object_native(
-        tv: &mut Value,
+        tv: &Value,
         arena: Option<&mut Arena>,
         reuse: bool,
     ) -> Object;
@@ -127,7 +127,7 @@ unsafe extern "Rust" {
         flags: Option<&[u8]>,
     );
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
-        dict: Option<&crate::value::owned::OwnedDict>,
+        dict: Option<&crate::value::shared::OwnedDict>,
         name: &CStr,
         value: i64,
         error: &mut Error,
@@ -253,7 +253,7 @@ mod rust_test_stubs {
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_vim_to_object_native(
-        _: &mut Value,
+        _: &Value,
         _: Option<&mut Arena>,
         _: bool,
     ) -> Object {
@@ -306,7 +306,7 @@ mod rust_test_stubs {
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
-        _: Option<&crate::value::owned::OwnedDict>,
+        _: Option<&crate::value::shared::OwnedDict>,
         _: &CStr,
         _: i64,
         _: &mut Error,

@@ -17,19 +17,12 @@ pub fn eval_to_text(source: &CStr, join: bool, simple: bool) -> Option<HeapText>
 }
 
 pub(crate) fn set_argv_var(args: &[std::ffi::CString]) {
-    let mut list = crate::value::owned::OwnedList::with_capacity(args.len() as isize);
-    list.lock = 2;
-    for (at, arg) in args.iter().enumerate() {
-        list.append_text(Some(arg));
-        if let Some(value) = list.items.get_mut(at) {
-            value.lock = 2;
-        }
+    let list = crate::value::shared::OwnedList::with_capacity(args.len() as isize);
+    list.lock.set(2);
+    for arg in args {
+        list.append_owned(Value::from(arg.as_c_str()).locked(2));
     }
     set_vim_var(ARGV_INDEX, list.into());
-}
-
-pub(crate) fn is_luafunc(partial: *mut Partial) -> bool {
-    super::vars::lua_partial().is_some_and(|lua| ptr::eq(lua.as_ptr(), partial))
 }
 
 /// Pure Safe Rust formatter for `eval_fmt_source_name_line`: writes `"?"` when `source` is

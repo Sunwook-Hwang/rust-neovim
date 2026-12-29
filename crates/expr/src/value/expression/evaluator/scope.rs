@@ -4,9 +4,12 @@ use super::vars::retired::{
     var_runtime_host,
 };
 use super::{eval_host, safe_tv, userfunc};
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use crate::value::window::{host, scope_vars};
-use crate::value::{Dict, Value, dict_item::DictItem};
+use crate::value::{
+    Dict, Value,
+    dict_item::{DictItem, OwnedItem},
+};
 
 /// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
 const NAME_WITHOUT_SCOPE: &[u8] = b"version";
@@ -70,31 +73,23 @@ pub(super) struct ScopeDict(OwnedDict);
 impl ScopeDict {
     #[inline]
     pub(super) fn is_vim(&self) -> bool {
-        self.0.as_ptr() == eval_host::vim_dict()
+        eval_host::is_vim_scope(&self.0)
     }
 
     #[inline]
     fn is_global(&self) -> bool {
-        self.0.as_ptr() == eval_host::global_dict()
+        eval_host::is_global_scope(&self.0)
     }
 
     /// Whether this is the dictionary that `scope` has now.
     pub(super) fn is_of(&self, scope: VarScope) -> bool {
-        scope
-            .dict()
-            .is_some_and(|dict| dict.0.as_ptr() == self.0.as_ptr())
+        scope.dict().is_some_and(|dict| dict.0.same(&self.0))
     }
 
-    /// Runs `f` on the dictionary, which it only reads.
+    /// Runs `f` on the dictionary.
     #[inline]
-    pub(super) fn with<R>(&self, f: impl FnOnce(&Dict) -> R) -> R {
+    pub(super) fn with<R>(&self, f: impl FnOnce(&OwnedDict) -> R) -> R {
         f(&self.0)
-    }
-
-    /// Runs `f`, which runs no script code and shows no message, on the dictionary.
-    #[inline]
-    pub(super) fn with_mut<R>(&self, f: impl FnOnce(&mut Dict) -> R) -> R {
-        f(&mut self.0.clone())
     }
 
     /// A reference that keeps the dictionary while script code runs.
@@ -113,13 +108,13 @@ impl ScopeDict {
     /// Adds a variable. False, and an internal error, when there is one with this name already.
     #[inline]
     pub(super) fn add(&self, key: &[u8], value: Value, flags: u8) -> bool {
-        self.with_mut(|dict| match dict.add_item(key, value, flags) {
-            Ok(_) => true,
+        match self.0.add_item(key, value, flags) {
+            Ok(()) => true,
             Err(mut value) => {
                 value.clear();
                 false
             }
-        })
+        }
     }
 }
 
@@ -136,10 +131,28 @@ impl Variable {
     /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
     #[inline]
     pub(super) fn with<R>(&self, f: impl FnOnce(&mut DictItem) -> R) -> Option<R> {
-        self.scope.with_mut(|dict| match self.at {
-            Some(at) => dict.item_at_mut(at).map(f),
-            None => Some(f(dict.scope_item())),
-        })
+        match self.at {
+            Some(at) => self.scope.0.change().item_at_mut(at).map(f),
+            None => Some(self.with_scope_item(f)),
+        }
+    }
+
+    /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
+    #[inline]
+    pub(super) fn read<R>(&self, f: impl FnOnce(&DictItem) -> R) -> Option<R> {
+        match self.at {
+            Some(at) => self.scope.0.look().item_at(at).map(f),
+            None => Some(self.with_scope_item(|item| f(item))),
+        }
+    }
+
+    /// Runs `f` on the variable that the scope is itself, which script code cannot change.
+    fn with_scope_item<R>(&self, f: impl FnOnce(&mut DictItem) -> R) -> R {
+        let value = Value::from(self.scope.share()).locked(2);
+        let mut item = OwnedItem::new(b"", value, DictItem::READ_ONLY | DictItem::FIXED);
+        let result = f(&mut item);
+        item.into_value().clear();
+        result
     }
 
     /// The scope that has the variable.
@@ -259,7 +272,8 @@ pub(super) fn read_variable<R>(
     let mut read = Some(read);
     // Nearly every read is of a local variable or of `v:val` and the like: no reference is counted for it.
     let mut find = |key: &[u8], dict: &Dict| {
-        let item = dict.find_item(key)?;
+        let items = dict.look();
+        let item = items.find_item(key)?;
         read.take().map(|read| read(item))
     };
     let hot = match split_name(name)? {
@@ -276,17 +290,17 @@ pub(super) fn read_variable<R>(
     }
     let read = read?;
     if hot.is_some() {
-        return userfunc::find_in_closures(name, autoload)?.with(|item| read(item));
+        return userfunc::find_in_closures(name, autoload)?.read(|item| read(item));
     }
     let (scope, key) = scope_of(name)?;
     if !key.is_empty()
-        && let Some(item) = scope.0.find_item(key)
+        && let Some(item) = scope.0.look().find_item(key)
     {
         return Some(read(item));
     }
     find_missing(name, (scope, key), autoload)
         .or_else(|| userfunc::find_in_closures(name, autoload))?
-        .with(|item| read(item))
+        .read(|item| read(item))
 }
 
 #[cfg(test)]

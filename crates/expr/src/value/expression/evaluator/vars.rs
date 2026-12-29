@@ -4,9 +4,10 @@ use super::option_value::OptionRef;
 use super::scope::{ScopeDict, VarScope, Variable, read_variable, scope_of};
 use super::*;
 use crate::allocation::HeapText;
+use crate::script::bridge_value::LuaDict;
 use crate::value::OwnedPayload;
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::shared::{OwnedDict, OwnedList};
 use core::ffi::CStr;
 use reovim_base::line_source::SourceLine;
 use reovim_features::ex_command::ExCommand;
@@ -223,7 +224,7 @@ fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
         .or_else(|| userfunc::find_in_closures(text, false));
     let place = VarPlace {
         is_vim: scope.is_vim(),
-        watched: scope.with(Dict::is_watched),
+        watched: scope.with(|dict| dict.is_watched()),
         scope,
         key: &name[text.len() - key.len()..],
     };
@@ -275,6 +276,13 @@ fn store_vim_item(
     }
     Some(store)
 }
+/// As [`store_vim_variable`], for the `v:` variable that `name` finds.
+pub fn store_vim_named(name: &[u8], input: &mut Value, copy: bool) -> VimStore {
+    let variable = VarScope::Vim.dict().and_then(|scope| scope.find(name));
+    variable
+        .and_then(|variable| store_vim_item(&variable, name, input, copy))
+        .unwrap_or(VimStore::Assignable)
+}
 /// What becomes of a value of the type `input`. A String is empty from here on.
 fn begin_vim_store(value: &mut Value, input: i32) -> VimStore {
     match value.kind {
@@ -308,7 +316,7 @@ fn vim_value(kind: i32, input: &mut Value, copy: bool) -> OwnedValue {
 fn finish_vim_store(value: &mut Value, new: OwnedValue) -> Option<i64> {
     let number = new.as_ref().as_number();
     // The message may have given the variable a text.
-    if number.is_some() || value.text_ptr().is_null() {
+    if number.is_some() || value.as_text().is_none() {
         value.put(new.into_value());
     }
     number
@@ -400,7 +408,9 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
     if place.watched {
         let change = item.with(|item| watcher_change(Some(&item.value), Some(old.as_ref())));
         if let Some(change) = change {
-            notify_watchers(&mut place.scope.share(), place.key, &change);
+            place
+                .scope
+                .with(|dict| notify_watchers(dict, place.key, &change));
         }
     }
     if constant {
@@ -411,7 +421,9 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
             Some(item)
         };
         if let Some(item) = item {
-            item.with(|item| crate::value::control::item_lock(&mut item.value, 100, true, true));
+            let value =
+                |lock: &mut dyn FnMut(&mut Value)| _ = item.with(|item| lock(&mut item.value));
+            crate::value::control::item_lock(value, 100, true, true);
         }
     }
 }
@@ -454,26 +466,30 @@ pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
 /// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
 /// to immediate per-item unlet for exact C parity.
 pub fn global_actual_cur_needs_immediate_unlet() -> bool {
-    let needs = |dict: &Dict| {
-        dict.lock != 0
+    let needs = |dict: &OwnedDict| {
+        let items = dict.look();
+        dict.lock.get() != 0
             || dict.is_watched()
             || [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()]
                 .into_iter()
-                .filter_map(|name| dict.find_item(name))
+                .filter_map(|name| items.find_item(name))
                 .any(|item| item.value.lock != 0 || item.flags != 0)
     };
     VarScope::Global.dict().is_none_or(|dict| dict.with(needs))
 }
-pub extern "C" fn reovim_vars_get_global_dict() -> *mut Dict {
-    crate::value::expression::evaluator::eval_host::global_dict()
+/// The address of the handle that Lua code has of `g:`; null without one.
+pub fn reovim_vars_get_global_dict() -> *const LuaDict {
+    LuaDict::last_used_for(&super::eval_host::global_scope())
 }
-pub extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
-    crate::value::expression::evaluator::eval_host::vim_dict()
+/// The address of the handle that Lua code has of `v:`; null without one.
+pub fn reovim_vars_get_vim_dict() -> *const LuaDict {
+    LuaDict::last_used_for(&super::eval_host::vim_scope())
 }
-/// Runs `f` on the value of the `v:` variable at `index`; `None` when the table has no such index.
+/// Runs `f`, which runs no script code and shows no message, on the value of the `v:` variable at `index`;
+/// `None` when the table has no such index.
 #[inline]
 pub(super) fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
-    retired::with_vim_items(|mut items| items.with(index, |item| f(&item.value)))
+    retired::read_vim_item(index, |item| f(&item.value))
 }
 /// Runs `f`, which runs no script code, on the `v:` variable at `index` to change it; `None` when
 /// the table has no such index.
@@ -494,39 +510,34 @@ pub fn vim_var_number(index: i32) -> i64 {
 pub extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
     vim_var_number(index)
 }
-/// The List that a `v:` variable holds, null when it holds none.
-pub fn vim_var_list(index: i32) -> *mut List {
-    with_vim_value(index, Value::list_ptr).unwrap_or(ptr::null_mut())
-}
 /// A reference to the List that a `v:` variable holds; `None` when it holds none.
 pub fn share_vim_list(index: i32) -> Option<OwnedList> {
-    with_vim_value(index, |value| value.as_list().map(OwnedList::share)).flatten()
+    with_vim_value(index, |value| value.as_list().cloned()).flatten()
 }
 /// A reference to the dictionary of `g:`.
 pub fn global_variables() -> OwnedDict {
     let globals = VarScope::Global.dict();
     globals.expect("g: always is a dictionary").share()
 }
-/// The Dict that a `v:` variable holds, null when it holds none.
-pub(super) fn vim_var_dict(index: i32) -> *mut Dict {
-    with_vim_value(index, Value::dict_ptr).unwrap_or(ptr::null_mut())
-}
 /// A reference to the dictionary of `v:event`.
-pub fn event_dict() -> crate::value::owned::OwnedDict {
+pub fn event_dict() -> crate::value::shared::OwnedDict {
     with_vim_value(retired::reovim_vars_init_indices[4], |event| {
-        event.as_dict().map(crate::value::owned::OwnedDict::share)
+        event.as_dict().cloned()
     })
     .flatten()
     .expect("v:event always is a dictionary")
 }
 /// The partial that `v:lua` holds, which stands for "a Lua function".
 pub(super) fn lua_partial() -> Option<OwnedPartial> {
-    with_vim_value(VV_LUA_INDEX, Value::share_partial).flatten()
+    with_vim_value(VV_LUA_INDEX, |value| value.as_partial().cloned()).flatten()
 }
 /// Whether `partial` is the one that `v:lua` holds.
 #[inline]
-pub(super) fn is_lua_partial(partial: &Partial) -> bool {
-    with_vim_value(VV_LUA_INDEX, |value| ptr::eq(value.partial_ptr(), partial)).unwrap_or(false)
+pub(super) fn is_lua_partial(partial: &OwnedPartial) -> bool {
+    with_vim_value(VV_LUA_INDEX, |value| {
+        value.as_partial().is_some_and(|lua| lua.same(partial))
+    })
+    .unwrap_or(false)
 }
 /// Stores a copy of `input` in the `v:` variable at `index`.
 pub fn set_vim_value(index: i32, input: &Value) {
@@ -602,7 +613,7 @@ fn list_scope_vars(scope: VarScope, first: &mut i32) {
     };
     let lend = |use_dict: &mut dyn FnMut(&Dict)| {
         if let Some(dict) = scope.dict() {
-            dict.with(use_dict);
+            dict.with(|dict| use_dict(dict));
         }
     };
     list_dict_vars(lend, prefix, unset, first);
@@ -652,9 +663,10 @@ pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
 }
 /// `get_var_value()`: a copy of the text of the variable `name`, `None` when there is no such variable.
 pub fn variable_copy(name: &CStr) -> Option<CString> {
-    read_variable(name.to_bytes(), true, |item| {
-        safe_tv::get_string(&item.value).to_owned()
-    })
+    let value = read_variable(name.to_bytes(), true, |item| {
+        OwnedValue::copy_of(&item.value)
+    })?;
+    Some(safe_tv::get_string(value.as_ref()).to_owned())
 }
 /// Tells the lambda being parsed, if any, that its body names the variable or function in the first
 /// `length` bytes of `text`.
@@ -682,15 +694,15 @@ pub fn spellword(pair: Option<&List>, text: &mut Vec<u8>) -> Option<i32> {
         );
         return None;
     };
-    text.extend_from_slice(safe_tv::get_string_buf(word, &mut [0; 65])?.to_bytes());
+    text.extend_from_slice(safe_tv::get_string_buf(&word, &mut [0; 65])?.to_bytes());
     Some(score.get_number(None) as i32)
 }
 
 /// `evalvars_init()`: fills `g:` and `v:`.
 pub(super) fn init() {
-    let mut vim = super::eval_host::vim_scope();
-    vim.lock = 2;
-    retired::init_vim_items(&mut vim);
+    let vim = super::eval_host::vim_scope();
+    vim.lock.set(2);
+    retired::init_vim_items(&vim);
     let indices = &retired::reovim_vars_init_indices;
     let version = crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version();
     let patch = crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch();
@@ -701,8 +713,8 @@ pub(super) fn init() {
     for &index in &indices[3..=4] {
         with_vim_value_mut(index, |value| {
             value.clear();
-            let mut dict = OwnedDict::new();
-            dict.lock = 2;
+            let dict = OwnedDict::new();
+            dict.lock.set(2);
             *value = dict.into();
         });
     }
@@ -716,8 +728,8 @@ pub(super) fn init() {
             value.clear();
             value.put(match seed.kind {
                 NUMBER => Value::from(seed.value),
-                BOOL => Value::new(TypedPayload::Bool(seed.value as i32)),
-                SPECIAL => Value::new(TypedPayload::Special(seed.value as i32)),
+                BOOL => Value::boolean(seed.value != 0),
+                SPECIAL => Value::null(),
                 kind => Value::empty(kind),
             });
         });
@@ -736,11 +748,11 @@ pub(super) fn init() {
 }
 /// Sets `v:msgpack_types`, whose lists the decoder compares by address.
 fn init_msgpack_types(index: i32) {
-    let mut types = OwnedDict::new();
-    types.lock = 2;
+    let types = OwnedDict::new();
+    types.lock.set(2);
     let lists = retired::msgpack_type_names.map(|name| {
-        let mut list = OwnedList::new();
-        list.lock = 2;
+        let list = OwnedList::new();
+        list.lock.set(2);
         types.insert(name.to_bytes(), list.clone().into());
         list
     });
@@ -957,7 +969,7 @@ fn let_each(
         safe_tv::emit_error(c"E714: List required");
         return false;
     }
-    let length = input.as_list().map_or(0, List::len);
+    let length = input.as_list().map_or(0, |list| list.len());
     if !count.rest && count.names < length {
         safe_tv::emit_error(c"E687: Less targets than List items");
         return false;
@@ -986,11 +998,11 @@ fn let_each(
             b',' | b']' => {}
             b';' => {
                 let mut tail = lvalue::OwnedValue::empty();
-                let Some(mut rest) = tail.as_mut().alloc_list(-1) else {
+                let Some(rest) = tail.as_mut().alloc_list(-1) else {
                     return false;
                 };
                 while let Some(value) = walk.step_to_new(lvalue::OwnedValue::copy_of) {
-                    rest.append_value(value.into_inner());
+                    rest.append_owned(value.into_inner());
                 }
                 cursor.advance_white(1);
                 let within = mode.within_list(b"]");
@@ -1198,7 +1210,7 @@ pub(super) fn list_dict_vars(
     first: &mut i32,
 ) {
     let mut names: Vec<CString> = Vec::new();
-    lend(&mut |dict| names.extend(dict.items().map(|(item, _)| item.name().to_owned())));
+    lend(&mut |dict| names.extend(dict.look().items().map(|(item, _)| item.name().to_owned())));
     for name in names {
         if reovim_base::editor_globals::got_int() {
             break;
@@ -1210,7 +1222,8 @@ pub(super) fn list_dict_vars(
         }
         let mut shown = None;
         lend(&mut |dict| {
-            let Some(item) = dict.find_item(name.to_bytes()) else {
+            let items = dict.look();
+            let Some(item) = items.find_item(name.to_bytes()) else {
                 return;
             };
             let null = crate::value::ScalarSnapshot::NullContainer(STRING);
@@ -1422,8 +1435,8 @@ impl HeredocReader {
     }
 }
 /// Adds a String to the List that `value` holds.
-fn append_text(value: &mut Value, text: &[u8]) {
-    if let Some(list) = value.as_list_mut() {
+fn append_text(value: &Value, text: &[u8]) {
+    if let Some(list) = value.as_list() {
         list.append_bytes(text);
     }
 }
@@ -1628,7 +1641,7 @@ pub fn spell_expr(word: &CStr, expression: &CStr) -> Option<OwnedList> {
             })
         })
     };
-    let list = result.as_ref().share_list().filter(|_| evaluated);
+    let list = result.as_ref().as_list().cloned().filter(|_| evaluated);
     set_vim_string(index, None);
     restore_vim_variable(index, old);
     list
@@ -1664,16 +1677,17 @@ pub fn variable_completion(
                 state.slot + 1
             };
             state.done[scope] += 1;
-            let Some((at, item, _)) = dict.table.entries_from(start).next() else {
+            let items = dict.look();
+            let Some((at, item, _)) = items.table().entries_from(start).next() else {
                 continue;
             };
             state.slot = at;
-            found = Some((completion_prefix(scope), item.name()));
+            found = Some((completion_prefix(scope), Cow::Owned(item.name().to_owned())));
             break;
         }
     }
     if found.is_none() && state.done[4] < retired::VIMVAR_COUNT {
-        found = Some((b'v', retired::vim_name(state.done[4])));
+        found = Some((b'v', Cow::Borrowed(retired::vim_name(state.done[4]))));
         state.done[4] += 1;
     }
     retired::set_completion_state(state);
@@ -1682,9 +1696,9 @@ pub fn variable_completion(
         return false;
     };
     if prefix == b'g' && expand.pattern_head() != *b"g:" {
-        take(key);
+        take(&key);
     } else {
-        retired::give_prefixed_name(prefix, key, take);
+        retired::give_prefixed_name(prefix, &key, take);
     }
     true
 }
@@ -1705,7 +1719,7 @@ pub fn delete_menu_translations() {
 /// `assert_error()`: adds `text` to `v:errors`, which becomes a List when it is none.
 pub fn assert_error(text: &[u8]) {
     with_vim_value_mut(retired::reovim_vars_init_indices[5], |errors| {
-        if errors.list_ptr().is_null() {
+        if errors.as_list().is_none() {
             errors.clear();
             errors.alloc_list(1);
         }
@@ -1764,10 +1778,7 @@ pub(crate) fn completion_dict(
     }
 }
 
-pub use self::{
-    reovim_vars_get_global_dict as get_globvar_dict, set_vim_number as set_vim_var_nr,
-    vim_var_list as get_vim_var_list,
-};
+pub use self::{reovim_vars_get_global_dict as get_globvar_dict, set_vim_number as set_vim_var_nr};
 
 #[cfg(test)]
 mod vars_safe_tests {

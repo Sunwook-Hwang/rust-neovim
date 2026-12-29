@@ -3,7 +3,7 @@ use super::*;
 use crate::allocation::HeapText;
 use crate::value::expression::evaluator::channel_builtins::reovim_f_jobstop;
 use crate::value::expression::evaluator::job_start::reovim_job_start;
-use crate::value::owned::{Arguments, OwnedDict};
+use crate::value::shared::{Arguments, OwnedDict};
 mod retired;
 
 /// `rpcstart()`.
@@ -15,8 +15,11 @@ pub fn f_rpcstart(args: &mut [Value], ret: &mut Value) {
         crate::message::emsg_cstr(reovim_base::errors::E_INVARG);
         return;
     }
-    let words = args.get(1).and_then(Value::as_list);
-    if let Some(index) = words.and_then(|words| words.iter().position(|word| word.kind != STRING)) {
+    let words = args
+        .get(1)
+        .map(|words| words.list_values())
+        .unwrap_or_default();
+    if let Some(index) = words.iter().position(|word| word.kind != STRING) {
         let text = format!("E5010: List item {index} of the second argument is not a string");
         crate::message::semsg_bytes(text.as_bytes());
         return;
@@ -26,9 +29,8 @@ pub fn f_rpcstart(args: &mut [Value], ret: &mut Value) {
         crate::message::emsg_cstr(reovim_base::errors::E_API_SPAWN_FAILED);
         return;
     }
-    let words = words.into_iter().flat_map(List::iter);
     let argv = core::iter::once(program)
-        .chain(words.map(|word| word.as_text().unwrap_or_default()))
+        .chain(words.iter().map(|word| word.as_text().unwrap_or_default()))
         .map(HeapText::from)
         .collect();
     ret.set_number(retired::start_rpc_job(argv));
@@ -75,7 +77,7 @@ pub fn f_termopen(args: &mut [Value], ret: &mut Value) {
         );
         return;
     }
-    if let Some(options) = args[1].as_dict_mut() {
+    if let Some(options) = args[1].as_dict() {
         options.add_bool(b"term", true);
     }
     reovim_job_start(args, ret);

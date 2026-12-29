@@ -1,6 +1,6 @@
 //! Status-line rendering borrows native strings, click arrays and screen storage.
 use crate::screen::Screen;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::window::host::{
     buffers_live_iter, curbuf_live, curwin_live, firstwin_live, is_window_aucmd,
 };
@@ -227,7 +227,7 @@ pub(crate) fn slice_cluster_cells(bytes: &[u8]) -> i32 {
     })
 }
 fn number_value(number: i64) -> crate::value::Value {
-    crate::value::Value::new(TypedPayload::Number(number))
+    crate::value::Value::number(number)
 }
 fn format_decimal_slice(value: i64, trailing_comma: bool, out: &mut [u8]) -> i32 {
     let mut digits = [0u8; 24];

@@ -21,7 +21,7 @@ pub mod script_info;
 pub(crate) mod search;
 pub mod source;
 use crate::value::{
-    self, List, TypedPayload, Value,
+    self, List, Value, ValueView,
     abi_types::ScriptContext,
     execution_stack::{self, Kind, SourceName},
     script_table,
@@ -78,14 +78,14 @@ pub(crate) fn reovim_estack_sfile(which: SourceName) -> Option<CString> {
 }
 
 fn reovim_stacktrace_push_item(
-    list: &mut List,
+    list: &List,
     function_name: Option<&[u8]>,
     event: Option<&CStr>,
     line: i32,
     file: Option<&CStr>,
 ) {
-    let mut d = value::owned::OwnedDict::new();
-    d.lock = 2;
+    let d = value::shared::OwnedDict::new();
+    d.lock.set(2);
     if let Some(name) = function_name {
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let name = &name[..end];
@@ -102,9 +102,9 @@ fn reovim_stacktrace_push_item(
 }
 
 /// The running scripts and functions.
-pub(crate) fn stacktrace() -> value::owned::OwnedList {
+pub(crate) fn stacktrace() -> value::shared::OwnedList {
     let entries = execution_stack::frames();
-    let mut list = value::owned::OwnedList::with_capacity(entries.len() as isize);
+    let mut list = value::shared::OwnedList::with_capacity(entries.len() as isize);
     for entry in &entries {
         match entry.kind {
             Kind::Script => reovim_stacktrace_push_item(

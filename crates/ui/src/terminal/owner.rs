@@ -71,11 +71,11 @@ fn config_string(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Vec<u8>> {
         crate::value::window::scope_vars::of_buffer(buffer),
         Some(crate::value::expression::evaluator::eval_host::global_scope()),
     ];
-    for mut dict in scopes.into_iter().flatten() {
-        let Some(found) = dict.find_value_mut(key) else {
+    for dict in scopes.into_iter().flatten() {
+        let Some(found) = dict.find_value(key) else {
             continue;
         };
-        let value = OwnedObject::of(found);
+        let value = OwnedObject::of(&found);
         let name = match ApiValue::decode(value.get()) {
             Some(ApiValue::String(text)) => Some(text_bytes(text).to_vec()),
             _ => None,
@@ -212,7 +212,7 @@ pub(super) fn close(term: &TermData, status: i32) {
 }
 /// Runs TermClose.
 fn report_close(buffer: LiveBuffer<'_>, status: i32, pos: i32) {
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     event.add_number(b"status", i64::from(status));
     event.set_keys_readonly();
     let mut pair = requests::pair(c"pos", requests::integer(pos.into()));

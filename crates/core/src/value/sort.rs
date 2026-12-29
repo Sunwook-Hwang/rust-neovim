@@ -1,12 +1,12 @@
 //! `sort()` and `uniq()`.
 use super::arg_check::ArgType;
-use super::expr_types::{self, Partial};
+use super::expr_types;
 use super::list_walk::ListWalk;
-use super::owned::OwnedList;
+use super::shared::OwnedList;
 use super::sorting::{compare_in_locale, sort_indices};
 use super::{
-    FUNC, List, ListItems, NUMBER, NumberBuffer, PARTIAL, STRING, TypedPayload, UNKNOWN, Value,
-    refusal,
+    FUNC, List, ListItems, NUMBER, NumberBuffer, PARTIAL, STRING, UNKNOWN, Value, ValueView,
+    Values, refusal,
 };
 use crate::message::emsg_cstr;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_string_of as string_of;
@@ -198,9 +198,9 @@ fn sort_text<'a>(value: &'a Value, other: &Value, buffer: &'a mut NumberBuffer) 
 /// What a value with nothing below it counts as in the mode "n": a Number as itself, a Float as the
 /// digits that `string()` shows, and any other as zero.
 fn numeric_rank(value: &Value) -> f64 {
-    match value.payload() {
-        TypedPayload::Number(number) => number as f64,
-        TypedPayload::Float(float) if float.is_finite() => {
+    match value.view() {
+        ValueView::Number(number) => number as f64,
+        ValueView::Float(float) if float.is_finite() => {
             let float = crate::message::FormatArg::Float(float);
             let text = crate::message::format_message(c"%g", &[float]);
             core::str::from_utf8(&text)
@@ -214,7 +214,7 @@ fn numeric_rank(value: &Value) -> f64 {
 
 /// The rank of every value in the mode "n". `None` when one is a container: its text can raise an
 /// error, and does so at every comparison.
-fn numeric_ranks(list: &List) -> Option<Vec<f64>> {
+fn numeric_ranks(list: &Values) -> Option<Vec<f64>> {
     list.iter()
         .map(|value| value.is_leaf().then(|| numeric_rank(value)))
         .collect()
@@ -227,7 +227,7 @@ struct TextAlone<'a> {
 }
 
 /// The text of every value. `None` when a container is among them, as in [`numeric_ranks`].
-fn texts_alone(list: &List) -> Option<Vec<TextAlone<'_>>> {
+fn texts_alone(list: &Values) -> Option<Vec<TextAlone<'_>>> {
     let alone = |value| match value {
         value if !Value::is_leaf(value) => None,
         value if value.kind == STRING => Some(TextAlone {
@@ -239,7 +239,7 @@ fn texts_alone(list: &List) -> Option<Vec<TextAlone<'_>>> {
             is_string: false,
         }),
     };
-    let mut texts = Vec::with_capacity(list.items.len());
+    let mut texts = Vec::with_capacity(list.len());
     for value in list {
         texts.push(alone(value)?);
     }
@@ -251,13 +251,13 @@ impl Callee<'_> {
     /// releases. `None` when it fails. The function may change the list.
     fn compare(&self, fill: impl FnOnce(&mut [Value; 3])) -> Option<i64> {
         let partial = self.partial.and_then(Value::as_partial);
-        let name = partial.map_or(&*self.name, Partial::name);
+        let name = partial.map_or(&*self.name, |partial| partial.name());
         let mut argv = [const { Value::unknown() }; 3];
         fill(&mut argv);
         let mut value = Value::unknown();
         let mut execution = expr_types::FuncExec {
-            partial: self.partial.and_then(Value::share_partial),
-            selfdict: self.selfdict.and_then(Value::share_dict),
+            partial: self.partial.and_then(Value::as_partial).cloned(),
+            selfdict: self.selfdict.and_then(Value::as_dict).cloned(),
             ..expr_types::FuncExec::evaluated()
         };
         let name = name.to_bytes();
@@ -287,16 +287,31 @@ fn stable(result: Ordering, a: usize, b: usize) -> i32 {
 }
 
 impl List {
-    fn sort(&mut self, by: &SortBy) {
-        let mut order: Vec<usize> = (0..self.items.len()).collect();
-        let ranks = matches!(by, SortBy::Numeric).then(|| numeric_ranks(self));
-        if let Some(ranks) = ranks.flatten() {
+    /// The order for values that are compared without a message; `None` for others.
+    fn plain_order(&self, by: &SortBy) -> Option<Vec<usize>> {
+        let values = self.look();
+        let mut order: Vec<usize> = (0..values.len()).collect();
+        if matches!(by, SortBy::Numeric) {
+            let ranks = numeric_ranks(&values)?;
             let rank = |at: &usize| ranks.get(*at);
             // No rank is NaN, and the two zeros are equal.
             order.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(Ordering::Equal));
-        } else if let Some(texts) = by.is_by_bytes().then(|| texts_alone(self)).flatten() {
+        } else if by.is_by_bytes() {
+            let texts = texts_alone(&values)?;
             order.sort_by(|&a, &b| by.compare_alone(&texts[a], &texts[b]));
-        } else if let SortBy::Function(callee) = by {
+        } else {
+            return None;
+        }
+        Some(order)
+    }
+
+    fn sort(&self, by: &SortBy) {
+        if let Some(order) = self.plain_order(by) {
+            self.items.reorder(&order);
+            return;
+        }
+        let mut order: Vec<usize> = (0..self.items.len()).collect();
+        if let SortBy::Function(callee) = by {
             // The function may change the list. The values it had before are sorted, those that
             // left it meanwhile too, and what came to it does not stay.
             let held = self.items.hold();
@@ -319,13 +334,18 @@ impl List {
                 emsg_cstr(c"E702: Sort compare function failed");
                 return;
             }
-            self.items.settle(&held, &order).release();
+            self.items.settle(&held, &order);
             return;
         } else {
-            let values = self.items.as_slice();
+            // A value of a wrong kind shows a message, which can run script code.
+            let values = self.read();
+            let compare = |a, b| Some(by.compare(values.get(a)?, values.get(b)?));
             sort_indices(&mut order, |a, b| {
-                stable(by.compare(&values[a], &values[b]), a, b)
+                stable(compare(a, b).unwrap_or(Ordering::Equal), a, b)
             });
+            if self.items.len() != order.len() {
+                return;
+            }
         }
         self.items.reorder(&order);
     }
@@ -338,10 +358,12 @@ fn are_same(by: &SortBy, first: &Value, second: &Value) -> bool {
 }
 
 /// uniq() without a function of the script. The list stays as it is while the values are compared.
-fn uniq_plain(items: &mut ListItems, by: &SortBy) {
+fn uniq_plain(items: &ListItems, by: &SortBy) {
     let as_text = by.is_by_bytes();
     let mut same = Vec::new();
-    let mut values = items.iter();
+    // A value of a wrong kind shows a message, which can run script code.
+    let read = items.read();
+    let mut values = read.iter();
     let Some(mut last) = values.next() else {
         return;
     };
@@ -360,8 +382,9 @@ fn uniq_plain(items: &mut ListItems, by: &SortBy) {
             last = value;
         }
     });
-    if !same.is_empty() {
-        items.remove_all(&same).release();
+    drop(read);
+    if same.last().is_some_and(|&last| last < items.len()) {
+        items.remove_all(&same);
     }
 }
 
@@ -378,7 +401,9 @@ fn uniq_by(list: &Value, callee: &Callee) {
         let result = places.map_or(Some(1), |places| {
             callee.compare(|argv| {
                 for (arg, at) in argv.iter_mut().zip(places) {
-                    if let Some(value) = list.as_list().and_then(|list| list.items.get(at)) {
+                    if let Some(list) = list.as_list()
+                        && let Some(value) = list.look().get(at)
+                    {
                         value.clone_into(arg);
                     }
                 }
@@ -405,10 +430,10 @@ fn change_list(
     result: &mut Value,
     name: &CStr,
     what: &[u8],
-    change: impl FnOnce(&mut OwnedList, &SortBy),
+    change: impl FnOnce(&OwnedList, &SortBy),
 ) {
     let list = &args[0];
-    let TypedPayload::List(_) = list.payload() else {
+    let ValueView::List(_) = list.view() else {
         crate::message::semsg_fmt(
             c"E686: Argument of %s must be a List",
             &[crate::message::FormatArg::Str(name)],
@@ -416,14 +441,14 @@ fn change_list(
         return;
     };
     // No list is one that nothing can change.
-    let locked = list.as_list().map_or(2, |list| list.lock);
+    let locked = list.as_list().map_or(2, |list| list.lock.get());
     if refusal::refuse_locked(locked, what) {
         return;
     }
-    let mut list = list.as_list().map(OwnedList::share);
+    let list = list.as_list().cloned();
     let returned = list.clone();
     *result = returned.map_or(Value::empty(super::LIST), Value::from);
-    if let Some(list) = &mut list
+    if let Some(list) = &list
         && list.len() > 1
         && let Some(by) = SortBy::from_args(args)
     {
@@ -445,7 +470,7 @@ pub fn f_uniq(args: &mut [Value], result: &mut Value) {
         b"uniq() argument",
         |list, by| match by {
             SortBy::Function(callee) => uniq_by(&list.as_value(), callee),
-            by => uniq_plain(&mut list.items, by),
+            by => uniq_plain(&list.items, by),
         },
     );
 }

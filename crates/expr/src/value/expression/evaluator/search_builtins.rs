@@ -5,7 +5,7 @@ use super::*;
 use crate::search::patterns::SearchArgs;
 use std::ffi::CString;
 
-const UNKNOWN_VALUE: Value = Value::new(TypedPayload::Unknown);
+const UNKNOWN_VALUE: Value = Value::unknown();
 const NOMOVE: i32 = 1;
 const REPEAT: i32 = 2;
 const COUNT: i32 = 4;
@@ -725,7 +725,7 @@ pub fn reovim_f_searchpos(args: &mut [Value], result: &mut Value) {
     let mut matched = zero();
     let mut flags = 0;
     let n = reovim_search_common(args, Some(&mut matched), &mut flags);
-    if let Some(mut list) =
+    if let Some(list) =
         ValueMut::from_value(result).alloc_list(2 + isize::from(flags & SUBPAT != 0))
     {
         let line = if n > 0 { matched.line } else { 0 };
@@ -764,7 +764,7 @@ mod tests {
     use super::{
         AsciiPairScanConfig, AsciiPairScanState, COLUMN, COUNT, END, KEEP, LineScanOutcome, MARK,
         NOMOVE, NUMBER, REPEAT, SEARCH_COLUMN, SEARCH_END, SEARCH_START, START, STRING, SUBPAT,
-        TypedPayload, TypvalRef, UNKNOWN_VALUE, Value, build_pair_patterns, invalid_pair_flags,
+        TypvalRef, UNKNOWN_VALUE, Value, ValueView, build_pair_patterns, invalid_pair_flags,
         invalid_search_flags, is_multibyte_cluster_at, scan_line_ascii_pair,
         search_options_from_flags, skip_is_trivially_false, skip_is_valid_expr,
     };
@@ -809,8 +809,8 @@ mod tests {
     #[test]
     fn skip_is_trivially_false_checks_none_zero_and_empty_strings() {
         assert!(skip_is_trivially_false(None));
-        let zero_num = Value::new(TypedPayload::Number(0));
-        let nonzero_num = Value::new(TypedPayload::Number(1));
+        let zero_num = Value::number(0);
+        let nonzero_num = Value::number(1);
         assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
             &zero_num
         ))));
@@ -834,7 +834,7 @@ mod tests {
 
     #[test]
     fn skip_is_valid_expr_rejects_unknown_and_empty_strings() {
-        let zero_num = Value::new(TypedPayload::Number(0));
+        let zero_num = Value::number(0);
         let empty_str = Value::empty(crate::value::STRING);
         let empty_nonnull = Value::from(c"");
         let valid_expr = Value::from(c"1");

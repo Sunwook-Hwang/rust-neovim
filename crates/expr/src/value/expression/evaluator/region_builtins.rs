@@ -215,10 +215,9 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
     (first, last) = (of(from), of(to));
     let default_excl = reovim_base::option_values::SELECTION.first_byte() == b'e';
     let mut type_buf = [0u8; 65];
-    let (exclusive, sel_type_cstr) = if let Some(arg2) = args.get(2)
-        && let Some(dict) = safe_tv::dict_ref(arg2)
-    {
-        let dict_ref = FacadeDictRef::from_ref(dict);
+    let dict_ref = args.get(2).and_then(safe_tv::dict_ref);
+    let dict_ref = dict_ref.map(|dict| FacadeDictRef::from_ref(dict));
+    let (exclusive, sel_type_cstr) = if let Some(dict_ref) = &dict_ref {
         let excl = dict_ref.get_bool(b"exclusive", i32::from(default_excl));
         let sel = dict_ref.find("type").map_or(c"v", |tv| {
             safe_tv::get_string_buf(tv.as_raw(), &mut type_buf).unwrap_or(c"")

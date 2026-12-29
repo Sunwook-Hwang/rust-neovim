@@ -75,7 +75,7 @@ fn live_terminal(channel: &ChannelHold) -> Option<TerminalId> {
 }
 /// Reads the options of a job into `request`, and gives `term` and `clear_env`. `None` after the error
 /// message.
-fn read_options(options: &mut Dict, request: &mut JobRequest) -> Option<(bool, bool)> {
+fn read_options(options: &OwnedDict, request: &mut JobRequest) -> Option<(bool, bool)> {
     use job_start_funcs_retired::reovim_job_diagnostic as diagnostic;
     let flag = |key: &[u8]| FacadeDictRef::from_ref(options).get_number_def(key, 0) != 0;
     request.detach = flag(b"detach");
@@ -180,9 +180,9 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         ..JobRequest::default()
     };
     // User code can change the arguments before the last use of the options.
-    let mut options = args.get(1).and_then(Value::share_dict);
+    let options = args.get(1).and_then(Value::as_dict).cloned();
     let (mut term, mut clear) = (false, false);
-    if let Some(options) = options.as_deref_mut() {
+    if let Some(options) = &options {
         let Some(flags) = read_options(options, &mut request) else {
             return;
         };
@@ -202,8 +202,9 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
     } else {
         None
     };
+    let own = options.and_then(|options| options.find_value(b"env"));
     request.env = Some(job_environment::reovim_job_environment(
-        options.and_then(|options| options.find_value(b"env")),
+        own.as_deref(),
         clear,
         request.pty,
         true,

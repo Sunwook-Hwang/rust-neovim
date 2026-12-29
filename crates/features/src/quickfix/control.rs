@@ -8,7 +8,7 @@ use super::{
     parser::{self, Fields},
     retired, stacks,
 };
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use core::ffi::CStr;
 use reovim_base::option_values::OptionTextRef;
 use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, buf, win};

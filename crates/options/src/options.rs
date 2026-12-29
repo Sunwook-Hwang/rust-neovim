@@ -5,7 +5,7 @@ use crate::typed_refs::{
     BufferIter, BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     StringField, SynBlockTag, WindowRef, WindowTag, buf, synblock, win,
 };
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::sync::atomic::Ordering::Relaxed;
@@ -4237,8 +4237,8 @@ fn shows_key_name(index: i32, character: i64) -> bool {
             || crate::keycodes::reovim_find_special_key_in_table(character as i32) >= 0)
 }
 
-pub fn reovim_get_winbuf_options(buffer_options: bool) -> crate::value::owned::OwnedDict {
-    let mut dict = crate::value::owned::OwnedDict::new();
+pub fn reovim_get_winbuf_options(buffer_options: bool) -> crate::value::shared::OwnedDict {
+    let dict = crate::value::shared::OwnedDict::new();
     for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
         let scopes = option.scopes;

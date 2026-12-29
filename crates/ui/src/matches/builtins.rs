@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     value::ex_command::ExCommand,
-    value::{Dict, List, Value, ValueMut, ValueRef},
+    value::{Value, ValueMut, ValueRef},
 };
 use reovim_base::live_state;
 fn number(tv: &Value) -> i32 {
@@ -12,10 +12,6 @@ fn number(tv: &Value) -> i32 {
 /// The string form of `tv`; empty after a type error was reported.
 fn string<'b>(tv: &'b Value, buf: &'b mut [u8; 65]) -> &'b [u8] {
     ValueRef::from_value(tv).str_bytes(buf).unwrap_or(b"")
-}
-
-fn dict_value<'d>(dict: Option<&'d Dict>, key: &[u8]) -> Option<&'d Value> {
-    dict?.find_value(key)
 }
 
 /// `pos{index}`: the `getmatches()`/`setmatches()` key of a position entry.
@@ -73,11 +69,11 @@ impl MatchOptions<'_> {
             return None;
         }
         let dict = tv.as_dict();
-        if let Some(conceal) = dict_value(dict, b"conceal") {
-            self.conceal = conceal_char(string(conceal, &mut [0u8; 65]));
+        if let Some(conceal) = dict.and_then(|dict| dict.find_value(b"conceal")) {
+            self.conceal = conceal_char(string(&conceal, &mut [0u8; 65]));
         }
-        if let Some(window) = dict_value(dict, b"window") {
-            let Some(found) = find_window_mut(window) else {
+        if let Some(window) = dict.and_then(|dict| dict.find_value(b"window")) {
+            let Some(found) = find_window_mut(&window) else {
                 report_match_error(MatchError::InvalidWindow, MatchErrorArg::Plain);
                 return None;
             };
@@ -114,7 +110,7 @@ pub fn f_clearmatches(args: &mut [Value], _ret: &mut Value) {
 
 pub fn f_getmatches(args: &mut [Value], ret: &mut Value) {
     let window = optional_window(args, 0);
-    let Some(mut out) = ret.alloc_list(-3) else {
+    let Some(out) = ret.alloc_list(-3) else {
         return;
     };
     let Some(window) = window else {
@@ -126,13 +122,12 @@ pub fn f_getmatches(args: &mut [Value], ret: &mut Value) {
 }
 
 /// The `getmatches()` dictionary describing `item`.
-fn match_info_dict(item: &Match) -> value::owned::OwnedDict {
-    let mut owner = value::owned::OwnedDict::new();
-    let mut dict = value::DictMut::from(&mut *owner);
+fn match_info_dict(item: &Match) -> value::shared::OwnedDict {
+    let dict = value::shared::OwnedDict::new();
     match &item.matched {
         Matched::Pattern { text, program } => {
             if program.is_ready() {
-                dict.add_string(b"pattern", text.to_bytes());
+                dict.add_bytes(b"pattern", text.to_bytes());
             }
         }
         Matched::Positions { list, .. } => {
@@ -149,63 +144,44 @@ fn match_info_dict(item: &Match) -> value::owned::OwnedDict {
             }
         }
     }
-    dict.add_string(b"group", &group_name(item.group));
+    dict.add_bytes(b"group", &group_name(item.group));
     dict.add_number(b"priority", i64::from(item.priority));
     dict.add_number(b"id", i64::from(item.id));
     if item.conceal != 0 {
         let mut buf = [0u8; 6];
         let len = reovim_base::unicode::char2bytes_slice(item.conceal, &mut buf);
-        dict.add_string(b"conceal", &buf[..len]);
+        dict.add_bytes(b"conceal", &buf[..len]);
     }
-    owner
+    dict
 }
 
-/// One `setmatches()` entry whose required keys were checked.
-struct SavedMatch<'a> {
-    dict: &'a Dict,
-    group: &'a Value,
-    priority: &'a Value,
-    id: &'a Value,
+/// A `setmatches()` entry that has the required keys.
+fn has_match_keys(entry: &DictRef) -> bool {
+    let has = |key| entry.value(key).is_some();
+    has(b"group") && (has(b"pattern") || has(b"pos1")) && has(b"priority") && has(b"id")
 }
 
-impl<'a> SavedMatch<'a> {
-    fn check(dict: &'a Dict) -> Option<Self> {
-        let group = dict.find_value(b"group")?;
-        if dict.find_value(b"pattern").is_none() {
-            dict.find_value(b"pos1")?;
-        }
-        Some(Self {
-            dict,
-            group,
-            priority: dict.find_value(b"priority")?,
-            id: dict.find_value(b"id")?,
-        })
-    }
-
-    /// The values of `pos1` to `pos8`, up to the first missing key; `None` when one is not a List.
-    fn positions(&self) -> Option<Vec<TypvalRef<'a>>> {
-        (1..9)
-            .map_while(|i| self.dict.find_value(&position_key(i)))
-            .map(|pos| (pos.kind == 4).then(|| TypvalRef::from_ref(pos)))
-            .collect()
-    }
+/// The values of `pos1` to `pos8`, up to the first missing key; `None` when one is not a List.
+fn saved_positions(entry: &DictRef) -> Option<Vec<TypvalRef<'_>>> {
+    (1..9)
+        .map_while(|i| entry.value(&position_key(i)))
+        .map(|pos| (pos.kind == 4).then(|| TypvalRef::from_ref(pos)))
+        .collect()
 }
 
 /// The entries of the `setmatches()` list; `None` after an error was reported.
-fn saved_matches(list: Option<&List>) -> Option<Vec<SavedMatch<'_>>> {
+fn saved_matches(list: &Value) -> Option<Vec<DictRef>> {
     let mut saved = Vec::new();
-    let entries = list
-        .into_iter()
-        .flat_map(|list| ListRef::from_ref(list).iter());
-    for (index, entry) in (0i64..).zip(entries) {
-        let Some(dict) = entry.as_raw().as_dict() else {
+    for (index, entry) in (0i64..).zip(list.list_values().iter()) {
+        let Some(dict) = entry.as_dict() else {
             report_match_error(MatchError::ListItemNotDict, MatchErrorArg::Number(index));
             return None;
         };
-        let Some(entry) = SavedMatch::check(dict) else {
+        let entry = DictRef::from_ref(dict);
+        if !has_match_keys(&entry) {
             report_match_error(MatchError::ListItemMissingKey, MatchErrorArg::Number(index));
             return None;
-        };
+        }
         saved.push(entry);
     }
     Some(saved)
@@ -225,27 +201,27 @@ pub fn f_setmatches(args: &mut [Value], ret: &mut Value) {
     let Some(mut window) = window else {
         return;
     };
-    let Some(saved) = saved_matches(list.as_list()) else {
+    let Some(saved) = saved_matches(list) else {
         return;
     };
     clear_matches(&mut window);
     let mut failed = false;
-    for entry in saved {
-        let pattern = entry.dict.find_value(b"pattern");
+    for entry in &saved {
+        let pattern = entry.value(b"pattern");
         let positions = match pattern {
             Some(_) => Vec::new(),
-            None => match entry.positions() {
+            None => match saved_positions(entry) {
                 Some(positions) => positions,
                 None => return,
             },
         };
         let (mut group_buf, mut pattern_buf) = ([0u8; 65], [0u8; 65]);
-        let group = string(entry.group, &mut group_buf);
-        let priority = ValueRef::from_value(entry.priority).number_or_zero() as i32;
-        let id = ValueRef::from_value(entry.id).number_or_zero() as i32;
+        let group = entry.value(b"group");
+        let group = group.map_or(&b""[..], |group| string(group, &mut group_buf));
+        let number = |key| entry.value(key).map_or(0, number);
+        let (priority, id) = (number(b"priority"), number(b"id"));
         let conceal = entry
-            .dict
-            .find_value(b"conceal")
+            .value(b"conceal")
             .map_or(0, |conceal| conceal_char(string(conceal, &mut [0u8; 65])));
         let target = match pattern {
             Some(pattern) => MatchTarget::Pattern(string(pattern, &mut pattern_buf)),
@@ -324,7 +300,8 @@ pub fn f_matchaddpos(args: &[Value], ret: &mut Value) {
         );
         return;
     }
-    let target = MatchTarget::Positions(ListRef::from_ref(list).iter().collect());
+    let values = list.read();
+    let target = MatchTarget::Positions(values.iter().map(TypvalRef::from_ref).collect());
     let added = match_add(&mut window, group, target, priority, id, conceal);
     ret.set_number(i64::from(added));
 }
@@ -336,7 +313,7 @@ pub fn f_matcharg(args: &[Value], ret: &mut Value) {
     let id = number(arg0);
     let valid = (1..=3).contains(&id);
     let mut ret = ValueMut::from_value(ret);
-    let Some(mut out) = ret.alloc_list(if valid { 2 } else { 0 }) else {
+    let Some(out) = ret.alloc_list(if valid { 2 } else { 0 }) else {
         return;
     };
     if !valid {

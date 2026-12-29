@@ -107,7 +107,7 @@ pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool
         return;
     }
     let _guard = ChangingGuard::enter();
-    let mut v_event = EventScope::enter();
+    let v_event = EventScope::enter();
     let Some(scope) = CdScope::from_raw(scope) else {
         std::process::abort();
     };

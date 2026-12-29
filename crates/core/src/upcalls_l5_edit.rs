@@ -2,7 +2,7 @@
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::abi_types::{BlockSpan, Mark, MarkView, OperatorArguments};
 use crate::value::mbyte::Position;
-use crate::value::{DictMut, ListMut};
+use crate::value::shared::{OwnedDict, OwnedList};
 use core::ffi::CStr;
 use reovim_base::allocation::HeapText;
 use reovim_base::typed_refs::{
@@ -113,7 +113,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5e_m_check(mark: Option<&Mark>)
     -> Result<(), Option<&'static CStr>>;
     /// What "g CTRL-G" counts, as a message or into `dict`.
-    pub safe fn reovim_upcall_l5e_op_cursor_pos_info(dict: Option<DictMut<'_>>);
+    pub safe fn reovim_upcall_l5e_op_cursor_pos_info(dict: Option<&OwnedDict>);
     /// Whether `line` starts with a comment that it does not close.
     pub safe fn reovim_upcall_l5e_op_starts_open_comment(line: &CStr) -> bool;
     pub safe fn reovim_upcall_l5e_m_move_to(mark: Option<Mark>, flags: i32) -> i32;
@@ -121,12 +121,9 @@ unsafe extern "Rust" {
     /// `None` when the file is gone.
     pub safe fn reovim_upcall_l5e_m_fm_getname(mark: &Mark, lead: i32) -> Option<HeapText>;
     /// Adds the global marks to the result of `getmarklist()`.
-    pub safe fn reovim_upcall_l5e_m_get_global_marks(list: &mut ListMut<'_>);
+    pub safe fn reovim_upcall_l5e_m_get_global_marks(list: &OwnedList);
     /// Adds the marks of `buffer` to the result of `getmarklist()`.
-    pub safe fn reovim_upcall_l5e_m_get_buf_local_marks(
-        buffer: LiveBuffer<'_>,
-        list: &mut ListMut<'_>,
-    );
+    pub safe fn reovim_upcall_l5e_m_get_buf_local_marks(buffer: LiveBuffer<'_>, list: &OwnedList);
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -155,7 +152,7 @@ mod link_test_stubs {
         Err(None)
     }
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l5e_op_cursor_pos_info(_: Option<DictMut<'_>>) {}
+    fn reovim_upcall_l5e_op_cursor_pos_info(_: Option<&OwnedDict>) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5e_op_starts_open_comment(_: &CStr) -> bool {
         false
@@ -169,9 +166,9 @@ mod link_test_stubs {
         None
     }
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l5e_m_get_global_marks(_: &mut ListMut<'_>) {}
+    fn reovim_upcall_l5e_m_get_global_marks(_: &OwnedList) {}
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l5e_m_get_buf_local_marks(_: LiveBuffer<'_>, _: &mut ListMut<'_>) {}
+    fn reovim_upcall_l5e_m_get_buf_local_marks(_: LiveBuffer<'_>, _: &OwnedList) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5e_i_get_indent_buf(_: LiveBuffer<'_>, _: N) -> N {
         0

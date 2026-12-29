@@ -15,7 +15,7 @@ use reovim_base::allocation::HeapText;
 use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef,
 };
-use reovim_state::value::{DictMut, ListMut};
+use reovim_state::value::shared::{OwnedDict, OwnedList};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -62,11 +62,11 @@ by_value!(reovim_upcall_l5e_m_get, (buffer: BufferRef, window: Option<WindowRef>
 by_value!(reovim_upcall_l5e_m_place, (buffer: BufferRef, window: WindowRef, name: N) -> Option<(Position, i32)>, m::mark_place);
 by_value!(reovim_upcall_l5e_m_get_visual, (buffer: BufferRef, name: N) -> Option<Mark>, m::reovim_mark_get_visual);
 by_value!(reovim_upcall_l5e_m_check, (mark: Option<&Mark>) -> Result<(), Option<&'static CStr>>, m::mark_check);
-by_value!(reovim_upcall_l5e_op_cursor_pos_info, (dict: Option<DictMut<'_>>) -> (), op::cursor_pos_info);
+by_value!(reovim_upcall_l5e_op_cursor_pos_info, (dict: Option<&OwnedDict>) -> (), op::cursor_pos_info);
 by_value!(reovim_upcall_l5e_op_starts_open_comment, (line: &CStr) -> bool, op::starts_open_comment);
 by_value!(reovim_upcall_l5e_m_fm_getname, (mark: &Mark, lead: N) -> Option<HeapText>, m::fm_getname);
-by_value!(reovim_upcall_l5e_m_get_global_marks, (list: &mut ListMut<'_>) -> (), m::get_global_marks);
-by_value!(reovim_upcall_l5e_m_get_buf_local_marks, (buffer: LiveBuffer<'_>, list: &mut ListMut<'_>) -> (), m::get_buf_local_marks);
+by_value!(reovim_upcall_l5e_m_get_global_marks, (list: &OwnedList) -> (), m::get_global_marks);
+by_value!(reovim_upcall_l5e_m_get_buf_local_marks, (buffer: LiveBuffer<'_>, list: &OwnedList) -> (), m::get_buf_local_marks);
 by_value!(reovim_upcall_l5e_m_move_to, (mark: Option<Mark>, flags: N) -> N, m::mark_move_to_opt);
 e!(safe reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
 e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));

@@ -1,7 +1,7 @@
 //! JSON container assembly preserves Native ownership and restart semantics.
 use super::*;
-use crate::value::TypedPayload;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::ValueView;
+use crate::value::shared::{OwnedDict, OwnedList};
 #[repr(C)]
 pub struct JsonValue {
     special: bool,
@@ -224,7 +224,7 @@ impl<'a> JsonDecoder<'a> {
                     || is_null_str
                     || ValueRef::from_value(&object.value)
                         .str_bytes(&mut numbuf)
-                        .is_some_and(|k| dict.find_item(k).is_some());
+                        .is_some_and(|k| dict.contains_key(k));
                 if duplicate {
                     object.value.clear();
                     let closed = self.containers.pop().unwrap();

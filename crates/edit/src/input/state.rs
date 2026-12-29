@@ -324,7 +324,7 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize) {
         return;
     }
     let pattern = build_modechanged_pattern(previous, current);
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     event.add_bytes(b"new_mode", mode);
     event.add_bytes(b"old_mode", &previous_mode);
     event.set_keys_readonly();

@@ -143,7 +143,7 @@ fn win_id2win_live(id: i32) -> i32 {
     0
 }
 /// Pure Safe Rust collector of window handles displaying buffer `bufnr`.
-pub(super) fn win_findbuf_live(arg: Option<ValueRef<'_>>, list: &mut ListMut<'_>) {
+pub(super) fn win_findbuf_live(arg: Option<ValueRef<'_>>, list: &List) {
     let n = arg.map_or(0, ValueRef::number_or_zero) as i32;
     let mut tp_cur = reovim_base::tabpage_store::first();
     while let Some(tp) = tp_cur {
@@ -223,11 +223,9 @@ pub fn find_tabwin_live<'a>(
     find_win_by_nr_live_view(w.number_or_minus_one() as i32, Some(tp))
 }
 /// Pure Safe Rust recursive serializer for `winlayout()` frame trees.
-fn get_framelayout_live(fr: FrameId, list: &mut ListMut<'_>, outer: bool) {
+fn get_framelayout_live(fr: FrameId, list: &OwnedList, outer: bool) {
     if !outer {
-        if let Some(mut inner) = list.append_new_list(2) {
-            get_framelayout_live(fr, &mut inner, true);
-        }
+        get_framelayout_live(fr, &list.append_new_list(2), true);
         return;
     }
     match fr.layout() {
@@ -244,12 +242,11 @@ fn get_framelayout_live(fr: FrameId, list: &mut ListMut<'_>, outer: bool) {
                 b"col"
             };
             list.append_bytes(label);
-            if let Some(mut children) = list.append_new_list(-1) {
-                let mut child = fr.child();
-                while let Some(c) = child {
-                    get_framelayout_live(c, &mut children, false);
-                    child = c.next();
-                }
+            let children = list.append_new_list(-1);
+            let mut child = fr.child();
+            while let Some(c) = child {
+                get_framelayout_live(c, &children, false);
+                child = c.next();
             }
         }
     }
@@ -424,8 +421,8 @@ fn get_win_info_live(
     tab: i16,
     win: i16,
 ) -> Option<OwnedDict> {
-    let mut owner = OwnedDict::new();
-    let mut d = DictMut::from(&mut *owner);
+    let owner = OwnedDict::new();
+    let d = &owner;
     host::validate_botline_win_live(wp);
     let textoff = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp);
     d.add_number(b"tabnr", i64::from(tab));
@@ -463,8 +460,8 @@ fn get_win_info_live(
 
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.
 fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<OwnedDict> {
-    let mut owner = OwnedDict::new();
-    let mut d = DictMut::from(&mut *owner);
+    let owner = OwnedDict::new();
+    let d = &owner;
     d.add_number(b"tabnr", i64::from(index));
     d.add_new_list(b"windows", -2, |list| {
         reovim_base::tabpage_store::visit_windows_of(tp, |win| {
@@ -476,7 +473,7 @@ fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<OwnedDict> {
 }
 
 pub fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut list) = ret.alloc_list(if args.is_empty() { 1 } else { -2 }) else {
+    let Some(list) = ret.alloc_list(if args.is_empty() { 1 } else { -2 }) else {
         return;
     };
     let target = match args.get(0) {
@@ -504,7 +501,7 @@ pub fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 pub fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut list) = ret.alloc_list(-2) else {
+    let Some(list) = ret.alloc_list(-2) else {
         return;
     };
     let target = args.get(0).map(|v| v.number_or_zero() as i32);
@@ -574,7 +571,7 @@ pub fn f_win_id2win(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 pub fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let (tab, win) = win_get_tabwin_live(args.number_or_zero(0) as i32);
-    if let Some(mut l) = ret.alloc_list(2) {
+    if let Some(l) = ret.alloc_list(2) {
         l.append_number(i64::from(tab));
         l.append_number(i64::from(win));
     }
@@ -624,7 +621,7 @@ pub fn f_win_move_statusline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     drag_window(args, ret, true);
 }
 pub fn f_win_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut list) = ret.alloc_list(2) else {
+    let Some(list) = ret.alloc_list(2) else {
         return;
     };
     let (row, col) = match find_win_by_nr_or_id_live(args.get(0)) {
@@ -789,7 +786,7 @@ fn clamp_topline(topline: i32, max_lines: i32) -> i32 {
 }
 
 pub fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut d) = ret.alloc_dict() else {
+    let Some(d) = ret.alloc_dict() else {
         return;
     };
     let Some(wp) = host::curwin_live() else {
@@ -820,35 +817,35 @@ pub fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     };
     let mut pos = wp.read(win::CURSOR);
     let mut cursor_dirty = false;
-    if let Some(n) = d.get_number(b"lnum") {
+    if let Some(n) = d.number(b"lnum") {
         pos.line = n as i32;
         cursor_dirty = true;
     }
-    if let Some(n) = d.get_number(b"col") {
+    if let Some(n) = d.number(b"col") {
         pos.col = n as i32;
         cursor_dirty = true;
     }
-    if let Some(n) = d.get_number(b"coladd") {
+    if let Some(n) = d.number(b"coladd") {
         pos.extra = n as i32;
         cursor_dirty = true;
     }
     if cursor_dirty {
         wp.write(win::CURSOR, pos);
     }
-    if let Some(n) = d.get_number(b"curswant") {
+    if let Some(n) = d.number(b"curswant") {
         wp.write(win::CURSWANT, n as i32);
         wp.write(win::SET_CURSWANT, 0);
     }
-    if let Some(n) = d.get_number(b"topline") {
+    if let Some(n) = d.number(b"topline") {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(wp.as_ref(), n as i32);
     }
-    if let Some(n) = d.get_number(b"topfill") {
+    if let Some(n) = d.number(b"topfill") {
         wp.write(win::TOPFILL, n as i32);
     }
-    if let Some(n) = d.get_number(b"leftcol") {
+    if let Some(n) = d.number(b"leftcol") {
         wp.write(win::LEFTCOL, n as i32);
     }
-    if let Some(n) = d.get_number(b"skipcol") {
+    if let Some(n) = d.number(b"skipcol") {
         wp.write(win::SKIPCOL, n as i32);
     }
     let height = wp.read(win::HEIGHT);
@@ -1132,9 +1129,9 @@ pub fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         let Some(d) = args.check_dict(2) else {
             return;
         };
-        let vertical = d.get_number_or(b"vertical", 0) != 0;
-        let rightbelow = d.get_number(b"rightbelow").map(|v| v != 0);
-        let size = d.get_number_or(b"size", 0) as i32;
+        let vertical = d.number(b"vertical").unwrap_or(0) != 0;
+        let rightbelow = d.number(b"rightbelow").map(|v| v != 0);
+        let size = d.number(b"size").unwrap_or(0) as i32;
         (encode_splitmove_flags(vertical, rightbelow), size)
     } else {
         (0, 0)
@@ -1171,7 +1168,7 @@ pub fn f_getcmdwintype(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_bytes(&bytes);
 }
 pub fn f_getwinpos(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    if let Some(mut l) = ret.alloc_list(2) {
+    if let Some(l) = ret.alloc_list(2) {
         l.append_number(-1);
         l.append_number(-1);
     }

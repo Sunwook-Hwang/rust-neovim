@@ -7,9 +7,8 @@ use crate::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String,
     },
-    value::{
-        Dict as VimDict, DictItem, expression::evaluator::parser::ScriptContext, owned::OwnedDict,
-    },
+    script::bridge_value::{LuaDict, OwnedDict as LuaOwnedDict},
+    value::{expression::evaluator::parser::ScriptContext, shared::OwnedDict},
 };
 macro_rules! callback {
     ($name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
@@ -26,15 +25,21 @@ callback!(reovim_api_direct_copy_array,safe,(value:Array,arena:Option<&mut Arena
 callback!(reovim_api_direct_ns_initialized,safe,(ns:u32)->bool,{extmark::valid(ns)});
 
 /// Checks whether `key` in `dict` can be written or deleted, reporting an API error otherwise.
-pub fn dict_check_writable<'a>(
-    dict: Option<&'a mut VimDict>,
+/// Whether there is one that can.
+pub fn dict_check_writable(
+    dict: Option<&mut LuaDict>,
     key: &[u8],
     delete: bool,
     error: &mut Error,
-) -> Option<&'a mut DictItem> {
-    super::variables::writable_item_in_dict(dict?, key, delete, error)
-        .ok()
-        .flatten()
+) -> Option<()> {
+    let exists = super::variables::has_writable_item(
+        dict?,
+        key,
+        super::variables::until_nul(key),
+        delete,
+        error,
+    );
+    (exists == Ok(true)).then_some(())
 }
 
 callback!(reovim_api_direct_api_set_sctx,safe,(id:u64)->ScriptContext,{helpers::sctx(id)});
@@ -54,9 +59,13 @@ callback!(reovim_api_indirect_reovim_window_create_preview_buffer,safe,(error:&m
 callback!(reovim_api_indirect_reovim_lua_context,safe,()->ScriptContext,{helpers::sctx(crate::api::helpers::helpers_hf::internal_lua())});
 /// The variables of the scope that Lua names by `letter`, `None` when there is no such scope.
 /// `Some(None)` after an invalid handle was reported in `error`.
-pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<Option<OwnedDict>> {
+pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<Option<LuaOwnedDict>> {
     let scope = Scope::from_letter(letter, handle)?;
-    Some(scope.variables(error).map(Variables::into_owned))
+    Some(
+        scope
+            .variables(error)
+            .map(|variables| variables.into_owned().into()),
+    )
 }
 callback!(reovim_api_indirect_reovim_metadata_dictionary,safe,(arena:Option<&mut Arena>,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_string,safe,(arena:Option<&mut Arena>,text:String)->String,{helpers::arena_string(arena,text)});
@@ -74,8 +83,7 @@ pub(crate) fn job_set_variable(
         data: ApiData { integer: value },
     };
     if let Some(dict) = dict {
-        let mut variables = Variables::from(dict.clone());
-        variables.set(&key, object, false, None, error);
+        Variables::from(dict.clone()).set(&key, object, false, None, error);
     }
 }
 

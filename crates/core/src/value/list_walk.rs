@@ -1,15 +1,15 @@
 //! A walk of a list whose body can run script code, which may change the list.
 
 use super::list_items::Watch;
-use super::owned::OwnedList;
+use super::shared::OwnedList;
 use super::{Value, ValueRef};
 
 /// Goes from value to value like a pointer to a linked item would: it stays on its value when others
 /// come or go around it, and goes on with the next one when its own value is taken out. It keeps the
 /// list, so that the list outlives the walk.
 pub struct ListWalk {
-    /// The reference that is counted for this walk; there until the walk is dropped.
-    list: Option<OwnedList>,
+    /// Keeps the list for this walk.
+    list: OwnedList,
     watch: Watch,
 }
 
@@ -25,10 +25,9 @@ impl ListWalk {
     #[inline]
     pub fn starting_at(list: &Value, at: usize) -> Option<Self> {
         let list = list.as_list().filter(|list| at < list.items.len())?;
-        let mut list = OwnedList::share(list);
         Some(Self {
             watch: list.items.watch_from(at),
-            list: Some(list),
+            list: list.clone(),
         })
     }
 
@@ -43,43 +42,40 @@ impl ListWalk {
     /// over once it stood on the last value, also when others are added behind that later on.
     #[inline]
     pub fn step<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        self.list.as_deref()?.items.step(&self.watch).map(read)
+        self.list.items.step(&self.watch, read)
     }
 
     /// As [`Self::step`], but also goes to a value that came behind the last one meanwhile.
     #[inline]
     pub fn step_to_new<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        let list = self.list.as_deref()?;
-        list.items.step_to_new(&self.watch).map(read)
+        self.list.items.step_to_new(&self.watch, read)
     }
 
     /// The index of the value that the walk stands on, while the list has it.
     #[inline]
     pub fn position(&self) -> Option<usize> {
-        self.list.as_deref()?.items.stands_on(&self.watch)
+        self.list.items.stands_on(&self.watch)
     }
 
-    /// Lets `read` look at the value that the walk stands on, while the list has it.
+    /// Lets `read`, which runs no script code, look at the value that the walk stands on, while the list
+    /// has it.
     pub fn current<R>(&self, read: impl FnOnce(&Value) -> R) -> Option<R> {
         let at = self.position()?;
-        self.list.as_deref()?.items.get(at).map(read)
+        self.list.look().get(at).map(read)
     }
 
     /// Whether no value follows the one that the walk stands on.
     pub fn is_on_last(&self) -> bool {
-        let len = self.list.as_ref().map_or(0, |list| list.items.len());
-        self.position().is_none_or(|at| at + 1 == len)
+        self.position()
+            .is_none_or(|at| at + 1 == self.list.items.len())
     }
 
     /// Puts `value` in the place of the one that the walk stands on, and gives that one. Gives
     /// `value` back when the list has no such place any more.
     #[inline]
     pub fn replace(&mut self, value: Value) -> Value {
-        let slot = self
-            .position()
-            .and_then(|at| self.list.as_deref_mut()?.items.get_mut(at));
-        match slot {
-            Some(slot) => std::mem::replace(slot, value),
+        match self.position() {
+            Some(at) => self.list.items.replace(at, value),
             None => value,
         }
     }
@@ -88,7 +84,7 @@ impl ListWalk {
     /// walk when each step ends with this or with [`Self::keep`].
     #[inline]
     pub fn take(&mut self) -> Option<Value> {
-        let items = &mut self.list.as_deref_mut()?.items;
+        let items = &self.list.items;
         items.look_ahead(&self.watch);
         let at = items.stands_on(&self.watch)?;
         items.remove_in_walk(at)
@@ -97,10 +93,8 @@ impl ListWalk {
     /// Leaves the value that the walk stands on where it is; see [`Self::take`].
     #[inline]
     pub fn keep(&mut self) {
-        if let Some(at) = self.position()
-            && let Some(list) = self.list.as_deref_mut()
-        {
-            list.items.keep_in_walk(at);
+        if let Some(at) = self.position() {
+            self.list.items.keep_in_walk(at);
         }
     }
 }
@@ -115,17 +109,14 @@ impl ValueRef<'_> {
 impl Drop for ListWalk {
     #[inline]
     fn drop(&mut self) {
-        let Some(mut list) = self.list.take() else {
-            return;
-        };
-        list.items.unwatch(&self.watch);
+        self.list.items.unwatch(&self.watch);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{List, ScalarSnapshot, owned::OwnedList};
+    use crate::value::{List, ScalarSnapshot, shared::OwnedList};
 
     fn number(n: i64) -> Value {
         Value::from_scalar(ScalarSnapshot::Number(n), 0)
@@ -133,9 +124,7 @@ mod tests {
 
     /// A list that this test holds one reference to.
     fn list_of(numbers: &[i64]) -> (OwnedList, Value) {
-        let mut list = OwnedList::new();
-        // Copy IDs are 0 in this test binary, and a list with the current ID counts as visited.
-        list.copy_id.set(-1);
+        let list = OwnedList::new();
         for &n in numbers {
             list.append_number(n);
         }
@@ -144,12 +133,12 @@ mod tests {
     }
 
     fn numbers(list: &List) -> Vec<Option<i64>> {
-        list.iter().map(Value::as_number).collect()
+        list.look().iter().map(Value::as_number).collect()
     }
 
     #[test]
     fn a_walk_stays_on_its_value() {
-        let (mut list, value) = list_of(&[1, 2, 3]);
+        let (list, value) = list_of(&[1, 2, 3]);
         let mut walk = ListWalk::new(&value).expect("a list");
         assert_eq!(list.references(), 3);
         assert_eq!(walk.step(Value::as_number), Some(Some(1)));
@@ -169,7 +158,7 @@ mod tests {
 
     #[test]
     fn a_walk_can_go_to_added_values() {
-        let (mut list, value) = list_of(&[1]);
+        let (list, value) = list_of(&[1]);
         let mut walk = ListWalk::new(&value).expect("a list");
         assert_eq!(walk.step_to_new(Value::as_number), Some(Some(1)));
         list.append_number(2);
@@ -179,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_walk_takes_and_replaces_values() {
-        let (mut list, value) = list_of(&[1, 2, 3, 4]);
+        let (list, value) = list_of(&[1, 2, 3, 4]);
         let mut walk = ListWalk::new(&value).expect("a list");
         while let Some(n) = walk.step_to_new(Value::as_number) {
             if n == Some(3) {
@@ -207,7 +196,7 @@ mod tests {
 
     #[test]
     fn a_walk_without_a_value_is_none() {
-        let (mut list, value) = list_of(&[]);
+        let (list, value) = list_of(&[]);
         assert!(ListWalk::new(&value).is_none());
         assert_eq!(list.references(), 2);
         list.append_number(1);

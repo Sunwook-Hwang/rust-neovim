@@ -37,7 +37,7 @@ unsafe extern "Rust" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_get_tagstack(
         wp: reovim_base::typed_refs::LiveWindow<'_>,
-        retdict: &mut crate::value::Dict,
+        retdict: &crate::value::Dict,
     );
     /// Gives the window `to` a copy of the location lists of the window `from`.
     pub safe fn reovim_upcall_feat_qf_copy_loclist_stack(
@@ -151,7 +151,7 @@ unsafe extern "Rust" {
     ) -> Option<reovim_base::found_names::FoundNames>;
     /// Adds a dictionary to `list` for each tag that `pattern` matches.
     pub safe fn reovim_upcall_feat_tag_get_tags(
-        list: &mut crate::value::List,
+        list: &crate::value::List,
         pattern: &core::ffi::CStr,
         filename: Option<&core::ffi::CStr>,
     );
@@ -401,7 +401,7 @@ mod test_stubs {
         None
     }
     pub fn reovim_upcall_feat_tag_get_tags(
-        _: &mut crate::value::List,
+        _: &crate::value::List,
         _: &core::ffi::CStr,
         _: Option<&core::ffi::CStr>,
     ) {
@@ -487,7 +487,7 @@ mod test_stubs {
     pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {}
     pub fn reovim_upcall_feat_tag_get_tagstack(
         _: reovim_base::typed_refs::LiveWindow<'_>,
-        _: &mut crate::value::Dict,
+        _: &crate::value::Dict,
     ) {
     }
     pub fn reovim_upcall_feat_tag_set_tagstack(

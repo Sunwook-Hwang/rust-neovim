@@ -504,7 +504,7 @@ pub(super) fn reovim_qf_process_line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::TypedPayload;
+    use crate::value::ValueView;
 
     #[test]
     fn format_prefix_classifies_all_errorformat_codes() {

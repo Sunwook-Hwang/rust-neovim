@@ -8,18 +8,19 @@ use super::{
     },
 };
 use crate::value::expression::evaluator::vars::VimStore;
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use crate::value::window::scope_vars;
 use crate::value::{
-    self, Dict, DictItem, DictMut, FUNC, PARTIAL, Value,
+    self, Dict, DictItems, FUNC, OwnedValue, PARTIAL, Value,
     expression::{self, evaluator, evaluator::eval_host},
 };
 use crate::{
     allocation::Arena,
     decoration::{ApiError as Error, ApiObject as Object, ApiString as String},
 };
-use core::{marker::PhantomData, ptr::NonNull};
+use core::cell::Ref;
 use reovim_state::typed_refs::{buf, win};
+use std::borrow::Cow;
 
 /// The owner of a variable dictionary, by handle.
 #[derive(Clone, Copy)]
@@ -60,16 +61,13 @@ impl Scope {
     /// The value of `key`; nil after a missing key or an invalid handle was reported in `err`.
     #[inline]
     pub(crate) fn get(self, key: &String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
-        let Some(mut variables) = self.variables(err) else {
+        let Some(variables) = self.variables(err) else {
             return nil();
         };
-        match variables.value_mut(string_bytes(key)) {
-            Some(value) => vim_to_object(value, arena, true),
-            None => {
-                report_missing_key(key, err);
-                nil()
-            }
-        }
+        variables.get(key, arena).unwrap_or_else(|| {
+            report_missing_key(key, err);
+            nil()
+        })
     }
 }
 
@@ -101,28 +99,33 @@ pub(crate) fn report_missing_key(key: &String, err: &mut Error) {
     set_error(err, 1, &format_key_not_found(key_text(key)));
 }
 
-/// The entry of `key` in `dict`, if it exists; `Err` after reporting that it cannot be changed
-/// (or deleted).
-pub(crate) fn writable_item_in_dict<'a>(
-    dict: &'a mut Dict,
+/// Whether `dict` has an entry for `key`; `Err` after reporting, with `shown` for the key, that it cannot
+/// be changed (or deleted).
+pub(crate) fn has_writable_item(
+    dict: &Dict,
     key: &[u8],
+    shown: &[u8],
     delete: bool,
     err: &mut Error,
-) -> Result<Option<&'a mut DictItem>, ()> {
-    let locked = dict.lock != 0;
-    match dict.find_item_mut(crate::value::name_found_by(key)) {
-        Some(item) => match check_dict_item_writable(item.flags, delete, until_nul(key)) {
-            Ok(()) => Ok(Some(item)),
-            Err(message) => {
-                set_error(err, 0, &message);
-                Err(())
-            }
+) -> Result<bool, Reported> {
+    let flags = dict.with_item(value::name_found_by(key), |item| item.flags);
+    let refusal = match flags {
+        Some(flags) => match check_dict_item_writable(flags, delete, shown) {
+            Ok(()) => return Ok(true),
+            Err(message) => (0, Cow::Owned(message)),
         },
-        None => check_new_dict_key_writable(locked, key.len())
-            .map(|()| None)
-            .map_err(|(kind, message)| set_error(err, kind, message)),
-    }
+        None => match check_new_dict_key_writable(dict.lock.get() != 0, key.len()) {
+            Ok(()) => return Ok(false),
+            Err((kind, message)) => (kind, Cow::Borrowed(message)),
+        },
+    };
+    set_error(err, refusal.0, &refusal.1);
+    Err(Reported)
 }
+
+/// The caller has the error message.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Reported;
 
 impl Variables {
     /// Unwraps the underlying `OwnedDict`.
@@ -130,24 +133,14 @@ impl Variables {
         self.0
     }
 
-    /// The dictionary for code that still takes its address. The scope keeps it alive.
-    pub(crate) fn as_ptr(&self) -> *mut Dict {
-        self.0.as_ptr()
-    }
-
-    /// The entry of `key`; the borrow keeps scripts from running while it is in use.
+    /// The entries for a short look.
     #[inline]
-    fn item_mut(&mut self, key: &[u8]) -> Option<&mut DictItem> {
-        self.0.find_item_mut(crate::value::name_found_by(key))
-    }
-
-    #[inline]
-    pub(super) fn value_mut(&mut self, key: &[u8]) -> Option<&mut Value> {
-        self.item_mut(key).map(|item| &mut item.value)
+    pub(super) fn items(&self) -> Ref<'_, DictItems> {
+        self.0.look()
     }
 
     /// Moves `value` under the new `key`, or releases it when the key is taken.
-    fn insert(&mut self, key: &[u8], value: Value) {
+    fn insert(&self, key: &[u8], value: Value) {
         self.0.insert(key, value);
     }
 
@@ -156,78 +149,57 @@ impl Variables {
     }
 
     /// Tells the watchers of `key` about a change; their callbacks run scripts.
-    fn notify(&mut self, key: &String, new: Option<&mut Value>, old: Option<&mut Value>) {
+    fn notify(&self, key: &String, new: Option<&Value>, old: Option<&Value>) {
         // They get the key as a C string: up to the first NUL.
         let name = std::ffi::CString::new(until_nul(string_bytes(key))).unwrap_or_default();
-        expression::tell_watchers(&mut self.0, &name, new.as_deref(), old.as_deref());
+        expression::tell_watchers(&self.0, &name, new, old);
     }
 
     /// The value of `key` as an API object.
-    pub(crate) fn get(&mut self, key: &String, arena: Option<&mut Arena>) -> Option<Object> {
-        let value = self.value_mut(string_bytes(key))?;
-        Some(vim_to_object(value, arena, true))
+    #[inline]
+    pub(crate) fn get(&self, key: &String, arena: Option<&mut Arena>) -> Option<Object> {
+        self.object_of(string_bytes(key), arena, true)
     }
 
-    /// The entry of `key`, if it exists; `Err` after reporting that it cannot be changed (or
-    /// deleted).
-    pub(crate) fn writable_item(
-        &mut self,
-        key: &String,
-        delete: bool,
-        err: &mut Error,
-    ) -> Result<Option<&mut DictItem>, ()> {
-        let locked = self.0.lock != 0;
-        match self.item_mut(string_bytes(key)) {
-            Some(item) => match check_dict_item_writable(item.flags, delete, key_text(key)) {
-                Ok(()) => Ok(Some(item)),
-                Err(message) => {
-                    set_error(err, 0, &message);
-                    Err(())
-                }
-            },
-            None => check_new_dict_key_writable(locked, key.size)
-                .map(|()| None)
-                .map_err(|(kind, message)| set_error(err, kind, message)),
-        }
+    #[inline]
+    fn object_of(&self, key: &[u8], arena: Option<&mut Arena>, reuse: bool) -> Option<Object> {
+        let items = self.items();
+        let value = items.find_value(value::name_found_by(key))?;
+        Some(vim_to_object(value, arena, reuse))
     }
 
     /// Deletes `key` and returns its last value when `retval` asks for it.
     pub(crate) fn remove(
-        &mut self,
+        &self,
         key: &String,
         retval: bool,
         arena: Option<&mut Arena>,
         err: &mut Error,
     ) -> Object {
-        let watched = self.has_watchers();
-        let mut item = match self.writable_item(key, true, err) {
-            Err(()) => return nil(),
-            Ok(None) => {
+        let bytes = string_bytes(key);
+        match has_writable_item(&self.0, bytes, key_text(key), true, err) {
+            Err(Reported) => return nil(),
+            Ok(false) => {
                 report_missing_key(key, err);
                 return nil();
             }
-            Ok(Some(item)) => item,
-        };
-        if watched {
-            let mut old = Value::unknown();
-            item.value.clone_into(&mut old);
-            self.notify(key, None, Some(&mut old));
-            old.clear();
+            Ok(true) => {}
+        }
+        let name = value::name_found_by(bytes);
+        if self.has_watchers() {
+            let old = self.0.find_value(name);
+            self.notify(key, None, old.as_deref());
             // A watcher may have deleted the entry.
-            let Some(found) = self.item_mut(string_bytes(key)) else {
+            if !self.0.contains_key(name) {
                 return nil();
-            };
-            item = found;
+            }
         }
         let last = if retval {
-            vim_to_object(&mut item.value, arena, false)
+            self.object_of(bytes, arena, false).unwrap_or_else(nil)
         } else {
             nil()
         };
-        if let Some(mut gone) = self
-            .0
-            .remove(crate::value::name_found_by(string_bytes(key)))
-        {
+        if let Some(mut gone) = self.0.remove(name) {
             gone.clear();
         }
         last
@@ -235,7 +207,7 @@ impl Variables {
 
     /// Stores `object` under `key` and returns the value it replaces when `retval` asks for it.
     pub(crate) fn set(
-        &mut self,
+        &self,
         key: &String,
         mut object: Object,
         retval: bool,
@@ -243,81 +215,84 @@ impl Variables {
         err: &mut Error,
     ) -> Object {
         let watched = self.has_watchers();
-        let checks_type = self.is_vim_scope();
-        let Ok(item) = self.writable_item(key, false, err) else {
+        let bytes = string_bytes(key);
+        let Ok(exists) = has_writable_item(&self.0, bytes, key_text(key), false, err) else {
             return nil();
         };
         let mut new = Value::unknown();
         object_to_vim(&mut object, &mut new, false);
-        let mut old = Value::unknown();
+        let mut old = None;
         let mut replaced = nil();
-        if let Some(item) = item {
+        if exists {
             if retval {
-                replaced = vim_to_object(&mut item.value, arena, false);
+                replaced = self.object_of(bytes, arena, false).unwrap_or_else(nil);
             }
-            if checks_type {
+            let name = value::name_found_by(bytes);
+            if eval_host::is_vim_scope(&self.0) {
                 if watched {
-                    old = item.value.duplicate();
+                    old = self.0.find_value(name);
                 }
-                let name = until_nul(string_bytes(key));
-                let outcome = evaluator::vars::store_vim_variable(item, name, &mut new, true);
+                let outcome = evaluator::vars::store_vim_named(name, &mut new, true);
                 if outcome != VimStore::Assignable {
                     if outcome == VimStore::WrongType {
                         set_error(err, 1, &format_vvar_type_error(key_text(key)));
                     } else if watched {
-                        let mut stored = item.value.duplicate();
-                        self.notify(key, Some(&mut stored), Some(&mut old));
-                        stored.clear();
+                        let stored = self.0.find_value(name);
+                        self.notify(key, stored.as_deref(), old.as_deref());
                     }
-                    old.clear();
+                    drop(old);
                     new.clear();
                     return replaced;
                 }
-                old.clear();
-                old = Value::unknown();
             }
+            let stored = if watched {
+                new.duplicate()
+            } else {
+                core::mem::take(&mut new)
+            };
+            let gone = match self.0.place_of(name) {
+                Some(at) => self.0.replace_at(at, stored),
+                None => stored,
+            };
             if !watched {
-                item.value.clear();
-                item.value = new;
+                drop(OwnedValue(gone));
                 return replaced;
             }
-            core::mem::swap(&mut item.value, &mut old);
-            new.clone_into(&mut item.value);
+            old = Some(OwnedValue(gone));
         } else {
             let stored = if watched {
-                let mut copy = Value::unknown();
-                new.clone_into(&mut copy);
-                copy
+                new.duplicate()
             } else {
                 core::mem::take(&mut new)
             };
             // The table stores the key as a C string.
-            self.insert_any(until_nul(string_bytes(key)), stored);
+            self.insert_any(until_nul(bytes), stored);
         }
         if watched {
-            self.notify(key, Some(&mut new), Some(&mut old));
-            old.clear();
+            self.notify(
+                key,
+                Some(&new),
+                Some(old.as_deref().unwrap_or(&Value::unknown())),
+            );
+            drop(old);
             new.clear();
         }
         replaced
     }
 
     /// Inserts `value` as nvim does here: without the check of function names (E704).
-    fn insert_any(&mut self, key: &[u8], mut value: Value) {
+    fn insert_any(&self, key: &[u8], value: Value) {
         if !matches!(value.kind, FUNC | PARTIAL) {
             return self.insert(key, value);
         }
-        if self.item_mut(key).is_none() {
+        let mut left = value;
+        if !self.0.contains_key(key) {
             self.insert(key, Value::unknown());
-            if let Some(slot) = self.value_mut(key) {
-                core::mem::swap(slot, &mut value);
+            if let Some(at) = self.0.place_of(key) {
+                left = self.0.replace_at(at, left);
             }
         }
-        value.clear();
-    }
-
-    fn is_vim_scope(&self) -> bool {
-        self.0.as_ptr() == eval_host::vim_dict()
+        left.clear();
     }
 }
 

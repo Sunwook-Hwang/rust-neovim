@@ -7,7 +7,7 @@ use crate::filesystem::descriptors;
 use crate::runtime_rs::uv::error::UvError;
 pub use crate::value::abi_types::OperatorArguments;
 use crate::value::mbyte::Position;
-use crate::value::{TypedPayload, Value};
+use crate::value::{Value, ValueView};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_base::key_input::{self, change_redo};
@@ -1080,7 +1080,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
         if options.kind == 5 {
             let dictionary = options.as_dict();
             let flag = |name: &[u8]| dictionary.and_then(|d| d.flag(name)).unwrap_or(1) != 0;
-            let has_number = dictionary.is_some_and(|d| d.find_item(b"number").is_some());
+            let has_number = dictionary.is_some_and(|d| d.contains_key(b"number"));
             if allow_number {
                 allow_number = flag(b"number");
             } else if has_number {

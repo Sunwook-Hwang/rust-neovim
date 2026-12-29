@@ -20,7 +20,7 @@ use reovim_base::window_cursor::{
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win,
 };
-use reovim_state::value::DictMut;
+use reovim_state::value::shared::OwnedDict;
 use retired::{PosInfoCounts, PosInfoMode, ops_hf};
 
 // Compile-time verification that `Command` (`cmdarg_T`) and `OperatorArguments` (`oparg_T`)
@@ -3017,7 +3017,7 @@ pub(crate) fn do_join(
 /// the *_count_cursor variables store running totals for the selection.)
 ///
 /// @param dict  when not NULL, store the info there instead of showing it.
-pub(crate) fn cursor_pos_info(dict: Option<DictMut<'_>>) {
+pub(crate) fn cursor_pos_info(dict: Option<&OwnedDict>) {
     let mut byte_count = 0i64;
     let mut bom_count = 0i64;
     let mut byte_count_cursor = 0i64;
@@ -3212,7 +3212,7 @@ pub(crate) fn cursor_pos_info(dict: Option<DictMut<'_>>) {
             }
         }
 
-        if let Some(mut dict) = dict {
+        if let Some(dict) = dict {
             let counts = [
                 word_count,
                 char_count,

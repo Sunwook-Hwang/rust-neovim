@@ -314,12 +314,9 @@ pub fn win_id2wp(id: i32) -> *mut c_void {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn win_findbuf(args: Option<&Value>, list: Option<&mut List>) {
+pub extern "C" fn win_findbuf(args: Option<&Value>, list: Option<&List>) {
     if let Some(list) = list {
-        super::win_findbuf_live(
-            args.map(super::ValueRef::from_value),
-            &mut super::ListMut::from_mut(list),
-        );
+        super::win_findbuf_live(args.map(super::ValueRef::from_value), list);
     }
 }
 

@@ -1,6 +1,7 @@
 //! Tag stack storage reuses canonical marks and Rust value/container owners.
-use crate::safe_facade::{ListRef, TypvalKind, TypvalRef};
-use crate::value::{self, Dict, abi_types::MarkView, mbyte::Position};
+use crate::safe_facade::ListRef;
+use crate::value::shared::OwnedDict;
+use crate::value::{Dict, LIST, abi_types::MarkView, mbyte::Position};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -21,12 +22,12 @@ fn error(code: i32) {
     crate::message::emsg_cstr(msg);
 }
 
-fn details(tag: &Tag, slot: &TagSlot, out: &mut value::DictMut<'_>) {
-    out.add_string(b"tagname", tag.name.as_bytes());
+fn details(tag: &Tag, slot: &TagSlot, out: &OwnedDict) {
+    out.add_bytes(b"tagname", tag.name.as_bytes());
     out.add_number(b"matchnr", i64::from(slot.current.wrapping_add(1)));
     out.add_number(b"bufnr", i64::from(slot.number));
     if let Some(data) = &tag.user_data {
-        out.add_string(b"user_data", data.as_bytes());
+        out.add_bytes(b"user_data", data.as_bytes());
     }
     out.add_new_list(b"from", 4, |list| {
         let position = slot.position;
@@ -41,7 +42,7 @@ fn details(tag: &Tag, slot: &TagSlot, out: &mut value::DictMut<'_>) {
     });
 }
 
-pub(crate) fn reovim_tag_stack_get(w: LiveWindow<'_>, out: &mut Dict) {
+pub(crate) fn reovim_tag_stack_get(w: LiveWindow<'_>, out: &Dict) {
     let Some(window) = w.id() else {
         return;
     };
@@ -49,17 +50,17 @@ pub(crate) fn reovim_tag_stack_get(w: LiveWindow<'_>, out: &mut Dict) {
     window.with_tags(|tags| {
         out.add_number(b"length", tags.len() as i64);
         out.add_number(b"curidx", tags.index() as i64 + 1);
-        value::DictMut::from(out).add_new_list(b"items", 2, |list| {
+        out.add_new_list(b"items", 2, |list| {
             for (tag, slot) in tags.iter() {
-                let mut item = value::owned::OwnedDict::new();
-                details(tag, slot, &mut value::DictMut::from(&mut *item));
+                let item = OwnedDict::new();
+                details(tag, slot, &item);
                 list.append_dict(item);
             }
         });
     });
 }
 
-fn add_list(window: WindowId, list_ref: ListRef<'_>) {
+fn add_list(window: WindowId, list_ref: ListRef) {
     for tv in list_ref.iter() {
         let Some(d) = tv.as_raw().as_dict() else {
             continue;
@@ -69,7 +70,7 @@ fn add_list(window: WindowId, list_ref: ListRef<'_>) {
         };
         let text = |key: &[u8]| d.with_text(key, CStr::to_owned);
         let number = |key: &[u8]| d.number(key).unwrap_or(0) as i32;
-        if let Some((mut pos, file)) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_list2fpos(from)
+        if let Some((mut pos, file)) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_list2fpos(&from)
             && let Some(name) = text(b"tagname")
         {
             if pos.col > 0 {
@@ -103,20 +104,20 @@ pub(crate) fn reovim_tag_stack_set(w: LiveWindow<'_>, d: &Dict, action: i32) -> 
     }
     let mut list = None;
     if let Some(items) = d.find_value(b"items") {
-        if TypvalRef::from_ref(items).kind() != TypvalKind::List {
+        if items.kind != LIST {
             error(1);
             return 0;
         }
-        list = items.as_list();
+        list = items.as_list().cloned();
     }
     if let Some(index) = d.find_value(b"curidx") {
-        let idx = (TypvalRef::from_ref(index).get_number_or_zero() as i32).wrapping_sub(1);
+        let idx = (index.number_or_zero() as i32).wrapping_sub(1);
         window.with_tags(|tags| tags.set_index(usize::try_from(idx).unwrap_or(0)));
     }
     if action == i32::from(b't') {
         window.with_tags(|tags| tags.truncate_at_index());
     }
-    if let Some(list_ref) = list.map(ListRef::from_ref) {
+    if let Some(list_ref) = list.map(|list| ListRef::from_ref(&list)) {
         if action == i32::from(b'r') {
             window.with_tags(|tags| tags.clear());
         }

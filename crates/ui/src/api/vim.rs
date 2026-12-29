@@ -175,7 +175,7 @@ fn invalid_integer(err: &mut Error, name: &'static CStr, n: i64) {
 /// Non-erroring global variable lookup (zero allocations on miss).
 pub fn try_get_var(name: String, mut arena: Option<&mut Arena>) -> Option<Object> {
     let mut err = helpers::OwnedError::default();
-    let mut variables = Scope::Global.variables(err.slot())?;
+    let variables = Scope::Global.variables(err.slot())?;
     if let Some(found) = variables.get(&name, arena.as_deref_mut()) {
         return Some(found);
     }
@@ -198,19 +198,19 @@ fn autoloaded_variables(name: &String) -> Option<Variables> {
 
 fn get_var(name: String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
     let key = helpers::string_bytes(&name);
-    if let Some(mut variables) = Scope::Global.variables(err)
-        && let Some(value) = variables.value_mut(key)
+    if let Some(variables) = Scope::Global.variables(err)
+        && let Some(value) = variables.items().find_value(key)
     {
         return converter::vim_to_object(value, arena, true);
     }
-    let found = autoloaded_variables(&name).and_then(|mut variables| variables.get(&name, arena));
+    let found = autoloaded_variables(&name).and_then(|variables| variables.get(&name, arena));
     found.unwrap_or_else(|| {
         report_missing_key(&name, err);
         helpers::nil()
     })
 }
 fn set_scope_var(scope: Scope, name: String, o: Object, err: &mut Error) {
-    if let Some(mut variables) = scope.variables(err) {
+    if let Some(variables) = scope.variables(err) {
         variables.set(&name, o, false, None, err);
     }
 }
@@ -218,7 +218,7 @@ fn set_var(name: String, o: Object, err: &mut Error) {
     set_scope_var(Scope::Global, name, o, err);
 }
 fn del_var(name: String, err: &mut Error) {
-    if let Some(mut variables) = Scope::Global.variables(err) {
+    if let Some(variables) = Scope::Global.variables(err) {
         variables.remove(&name, false, None, err);
     }
 }

@@ -310,6 +310,6 @@ pub fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32
     super::controller::grid_line_puts_slice(col, text, true, attr)
 }
 #[unsafe(export_name = "reovim_upcall_l6g_pum_set_event_info")]
-pub fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut Dict>) {
+pub fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&Dict>) {
     pum::reovim_pum_set_event_info(dict);
 }

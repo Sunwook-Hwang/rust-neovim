@@ -8,8 +8,8 @@ use crate::{
     message::emsg_cstr,
     paths::{native::path_tail_slice, retired::has_wildcard},
     value::{
-        BOOL, Callback, LIST, List, STRING, TypedPayload, Value,
-        owned::{Arguments, OwnedList},
+        BOOL, Callback, LIST, List, STRING, Value, ValueView,
+        shared::{Arguments, OwnedList},
     },
 };
 use crate::{
@@ -718,7 +718,7 @@ fn find_callback() -> HeldCallback {
 fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
     let mut args = Arguments::from([
         Value::from(pattern),
-        Value::new(TypedPayload::Bool(i32::from(complete))),
+        Value::boolean(complete),
         Value::unknown(),
     ]);
     let lock = reovim_base::live_state::TextLock::enter();
@@ -733,7 +733,7 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
     if status {
         if result.kind == LIST {
             let copy_id = super::ex_docmd_retired::get_copyID();
-            list = result.as_list_mut().and_then(|names| names.copy(copy_id));
+            list = result.as_list().and_then(|names| names.copy(copy_id));
         } else {
             emsg_cstr(filename_error_cstr(12));
         }
@@ -742,7 +742,7 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
     list
 }
 
-fn collect_list_strings<'a>(list: ListRef<'a>) -> Vec<&'a [u8]> {
+fn collect_list_strings(list: &ListRef) -> Vec<&[u8]> {
     list.iter().filter_map(|item| item.as_str_bytes()).collect()
 }
 
@@ -752,7 +752,7 @@ pub fn reovim_expand_findfunc(pattern: &CStr) -> Option<FoundNames> {
     let names = ListRef::from_ref(&list);
     (!names.is_empty()).then(|| {
         let mut found = FoundNames::with_room(names.len() as usize);
-        for name in collect_list_strings(names) {
+        for name in collect_list_strings(&names) {
             found.push(name);
         }
         found
@@ -789,11 +789,8 @@ pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> Option<CString> {
         }
         return None;
     }
-    let text = list
-        .as_ref()
-        .and_then(|list| list.find(count - 1))
-        .and_then(|found| TypvalRef::from_ref(found).as_str_bytes())?;
-    CString::new(text).ok()
+    let found = list.as_ref().and_then(|list| list.find(count - 1))?;
+    CString::new(TypvalRef::from_ref(&found).as_str_bytes()?).ok()
 }
 pub(crate) fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> Option<OptionError> {
     let buffer = CallbackOwner::Buffer(BufferNumber::of(optset.buffer.as_ref()));
@@ -935,7 +932,7 @@ mod tests {
     #[test]
     fn collect_list_strings_filters_non_strings_without_unsafe() {
         use crate::value::NUMBER;
-        let mut list = crate::value::owned::OwnedList::new();
+        let list = crate::value::shared::OwnedList::new();
         for value in [
             Value::from(c"alpha.rs"),
             Value::from(99),
@@ -944,7 +941,8 @@ mod tests {
         ] {
             list.append_owned(value);
         }
-        let collected = collect_list_strings(ListRef::from_ref(&list));
+        let list = ListRef::from_ref(&list);
+        let collected = collect_list_strings(&list);
         assert_eq!(
             collected,
             vec![

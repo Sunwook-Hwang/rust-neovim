@@ -9,7 +9,7 @@ use crate::value::{
         AutoCommandSave, AutocmdFilter, AutocmdRequest, AutocmdRow, CallbackReader as Reader,
         ChannelFacts, Exarg, JobRequest,
     },
-    owned::OwnedDict,
+    shared::OwnedDict,
 };
 use core::ffi::c_void;
 use reovim_base::autocmd_event::AutoEvent;

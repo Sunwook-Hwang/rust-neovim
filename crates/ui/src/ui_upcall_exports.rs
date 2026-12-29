@@ -463,7 +463,7 @@ pub fn reovim_upcall_l2_buf_has_signs(buffer: reovim_base::typed_refs::LiveBuffe
 #[unsafe(export_name = "reovim_upcall_l2_get_buffer_signs")]
 pub fn reovim_upcall_l2_get_buffer_signs(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-) -> crate::value::owned::OwnedList {
+) -> crate::value::shared::OwnedList {
     crate::signs::get_buffer_signs(buffer.raw())
 }
 
@@ -541,7 +541,7 @@ pub fn reovim_upcall_l6u_menu_get_cmd_modes(command: &core::ffi::CStr, force: bo
 pub fn reovim_upcall_l6u_menu_get(
     path: &core::ffi::CStr,
     modes: i32,
-    list: &mut crate::value::List,
+    list: &crate::value::List,
 ) -> bool {
     crate::menu::metadata::menu_get(path, modes, list)
 }

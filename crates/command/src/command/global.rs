@@ -244,7 +244,7 @@ pub(super) fn old_file(index: i32) -> Option<CString> {
     with_old_files(|list| {
         let value = list.find(index)?;
         let mut numbuf = [0u8; 65];
-        let bytes = ValueRef::from_value(value)
+        let bytes = ValueRef::from_value(&value)
             .str_bytes(&mut numbuf)
             .unwrap_or(b"");
         Some(CString::new(bytes).unwrap_or_default())

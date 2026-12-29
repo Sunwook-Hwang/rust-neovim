@@ -1,6 +1,6 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
 use super::{TagLine, search::Search};
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use crate::value::{Dict, List};
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
@@ -141,8 +141,8 @@ pub(crate) fn complete_tags(pattern: &CStr, flags: i32, minimum: i32) -> Option<
 
 /// Adds a field unless there is one of that name. A part without an end of its own goes to the end
 /// of the line, which is not a part of it.
-fn field(d: &mut Dict, key: &[u8], text: &[u8]) {
-    if d.find_item(key).is_some() {
+fn field(d: &Dict, key: &[u8], text: &[u8]) {
+    if d.contains_key(key) {
         if reovim_base::option_values::VERBOSE.get() > 0 {
             duplicate(Some(key));
         }
@@ -152,7 +152,7 @@ fn field(d: &mut Dict, key: &[u8], text: &[u8]) {
 }
 
 /// Adds a dictionary to `list` for each tag that `pattern` matches.
-pub(crate) fn reovim_tag_get_results(list: &mut List, pattern: &CStr, filename: Option<&CStr>) {
+pub(crate) fn reovim_tag_get_results(list: &List, pattern: &CStr, filename: Option<&CStr>) {
     let Some(found) = super::search::find(&Search {
         pattern,
         flags: 4 | 8,

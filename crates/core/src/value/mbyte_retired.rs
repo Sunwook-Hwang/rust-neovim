@@ -303,10 +303,6 @@ pub extern "C" fn mb_adjust_cursor() {
 
 pub use super::reovim_enc_locale as enc_locale;
 
-fn iter_list(list: &crate::value::List) -> impl Iterator<Item = ValueRef<'_>> {
-    list.iter().map(ValueRef::from_value)
-}
-
 fn parse_cellwidth_row_numbers(
     nums: impl IntoIterator<Item = i64>,
     index: i64,
@@ -339,13 +335,14 @@ pub fn f_setcellwidths(eval_args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
         return;
     };
     let mut rows = Vec::<CellInterval>::with_capacity(list.items.len());
-    for (index, item_val) in iter_list(list).enumerate() {
+    for (index, item_val) in list.read().iter().enumerate() {
         let index = index as i64;
         let Some(row) = item_val.as_list() else {
             mbyte_hf::width_error(1, index);
             return;
         };
-        let nums = iter_list(row).map_while(|v| match v.scalar_snapshot() {
+        let row = row.read();
+        let nums = row.iter().map_while(|v| match v.scalar_snapshot() {
             Some(crate::value::ScalarSnapshot::Number(n)) => Some(n),
             _ => None,
         });

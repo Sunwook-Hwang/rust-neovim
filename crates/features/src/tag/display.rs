@@ -431,7 +431,7 @@ fn parse_tag_location_command(raw_cmd: &[u8], max_cmd_size: usize) -> TagLocatio
 
 /// Puts the matches in a new location list with the name of the tag in its title.
 pub(super) fn set_location_list(tag: &CStr, matches: &TagMatches) {
-    let mut list = value::owned::OwnedList::new();
+    let list = value::shared::OwnedList::new();
     // The pattern of the last match that had one, NUL-terminated. An entry at line 0 gets it
     // too: with a pattern, even an empty one, the entry is valid and :lnext goes there.
     let mut pattern = vec![0];
@@ -442,7 +442,7 @@ pub(super) fn set_location_list(tag: &CStr, matches: &TagMatches) {
         let full = super::files::full_filename(&entry, found.tags_file);
         let full = full.to_bytes();
         let command = entry.command().unwrap_or_else(|| entry.command_and_rest());
-        let mut d = value::owned::OwnedDict::new();
+        let d = value::shared::OwnedDict::new();
         d.add_bytes(b"text", &entry.name()[..entry.name().len().min(128)]);
         d.add_bytes(
             b"filename",

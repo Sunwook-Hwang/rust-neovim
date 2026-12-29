@@ -1,15 +1,16 @@
 //! Insert completion predicates and match ownership borrow the native completion state.
 // Native callbacks can change the interrupt flag through raw host pointers.
 #![allow(clippy::while_immutable_condition)]
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::event::EventScope;
-use crate::value::owned::{Arguments, OwnedDict};
+use crate::value::shared::{Arguments, OwnedDict};
 use crate::{
     cursor::{
         buf_line_count, buf_line_len, check_cursor, curbuf, cursor_pos, curwin, win_flags_and_not,
         win_redraw, with_cursor_mut,
     },
-    value::{Callback, Dict, DictMut, DictRef, EvalArgs, List, ListMut, Value, ValueMut, ValueRef},
+    value::shared::OwnedList,
+    value::{Callback, Dict, EvalArgs, List, Value, ValueMut, ValueRef},
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{
@@ -1222,8 +1223,8 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn clear_completed_item() {
-        let mut item = OwnedDict::new();
-        item.lock = 2;
+        let item = OwnedDict::new();
+        item.lock.set(2);
         completed_item(item);
     }
 
@@ -1257,7 +1258,7 @@ pub(crate) mod host {
     };
 
     #[inline]
-    pub(super) fn popup_event_info(dict: Option<&mut Dict>) {
+    pub(super) fn popup_event_info(dict: Option<&Dict>) {
         crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info(dict);
     }
 
@@ -2163,7 +2164,7 @@ fn get_cpt_sources_count() -> i32 {
     count_cpt_sources_bytes(&source)
 }
 
-fn populate_match_dict(dict: &mut Dict, entry: MatchId, include_match: Option<bool>) {
+fn populate_match_dict(dict: &Dict, entry: MatchId, include_match: Option<bool>) {
     entry.with_all(|text, [abbr, kind, menu, info], user_data| {
         dict.add_bytes(b"word", text);
         dict.add_bytes(b"abbr", abbr);
@@ -2181,9 +2182,9 @@ fn populate_match_dict(dict: &mut Dict, entry: MatchId, include_match: Option<bo
 }
 
 fn ins_compl_dict_alloc(entry: MatchId) -> OwnedDict {
-    let mut dict = OwnedDict::new();
-    dict.lock = 2;
-    populate_match_dict(&mut dict, entry, None);
+    let dict = OwnedDict::new();
+    dict.lock.set(2);
+    populate_match_dict(&dict, entry, None);
     dict
 }
 
@@ -2480,10 +2481,14 @@ fn get_insert_callback(kind: i32) -> CompleteWith {
 }
 
 /// Adds the matches in the list `source`. It is read again for each match, for a message may run code.
-fn ins_compl_add_list(source: ValueRef<'_>) {
+fn ins_compl_add_list(source: &List) {
     let mut direction = compl_state(|s| s.direction.get());
     let mut at = 0;
-    while let Some(value) = source.as_list().and_then(|list| list.items.get(at)) {
+    loop {
+        let values = source.read();
+        let Some(value) = values.get(at) else {
+            break;
+        };
         let rc = ins_compl_add_value(ValueRef::from_value(value), direction, true);
         if rc == 1 {
             direction = 1;
@@ -2497,18 +2502,16 @@ fn ins_compl_add_list(source: ValueRef<'_>) {
 /// `VAR_LIST`.
 const LIST: i32 = 4;
 
-fn ins_compl_add_dict(dref: DictRef<'_>) {
+fn ins_compl_add_dict(dref: &Dict) {
     compl_state(|s| s.refresh_always.set(false));
     if let Some(refresh) = dref.find_value(b"refresh")
-        && refresh.kind() == 2
+        && refresh.kind == 2
+        && refresh.as_text() == Some(c"always")
     {
-        let mut numbuf = [0u8; 65];
-        if refresh.str_bytes(&mut numbuf) == Some(b"always") {
-            compl_state(|s| s.refresh_always.set(true));
-        }
+        compl_state(|s| s.refresh_always.set(true));
     }
     if let Some(words) = dref.find_value(b"words")
-        && words.kind() == LIST
+        && let Some(words) = words.as_list()
     {
         ins_compl_add_list(words);
     }
@@ -2970,9 +2973,11 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
     let mut highlight = [-1i32; 2];
     let mut user_data = Value::unknown();
     let mut numbuf = [0u8; 65];
-    if let Some(dref) = vref.as_dict() {
+    if let Some(dict) = vref.as_dict() {
+        let items = dict.read();
+        let find = |key: &[u8]| items.find_value(key).map(ValueRef::from_value);
         // Every entry is read, and its error given, before an item without a word is refused.
-        let word_val = dref.find_value(b"word");
+        let word_val = find(b"word");
         let wb = word_val
             .and_then(|word| word.str_bytes(&mut numbuf))
             .unwrap_or(&[]);
@@ -2984,10 +2989,10 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
             scratch.extend_from_slice(wb);
             let mut fbuf = [0u8; 65];
             for (slot, val) in [
-                (0usize, dref.find_value(b"abbr")),
-                (2usize, dref.find_value(b"menu")),
-                (1usize, dref.find_value(b"kind")),
-                (3usize, dref.find_value(b"info")),
+                (0usize, find(b"abbr")),
+                (2usize, find(b"menu")),
+                (1usize, find(b"kind")),
+                (3usize, find(b"info")),
             ] {
                 if let Some(val) = val {
                     let sb = val.str_bytes(&mut fbuf).unwrap_or(&[]);
@@ -2999,10 +3004,7 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
                 }
             }
         });
-        let groups = [
-            dref.find_value(b"abbr_hlgroup"),
-            dref.find_value(b"kind_hlgroup"),
-        ];
+        let groups = [find(b"abbr_hlgroup"), find(b"kind_hlgroup")];
         for (index, val) in groups.into_iter().enumerate() {
             if let Some(val) = val {
                 let nb = val.str_bytes(&mut numbuf).unwrap_or(&[]);
@@ -3011,16 +3013,17 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
                 }
             }
         }
-        if let Some(value) = dref.find_value(b"user_data") {
+        if let Some(value) = find(b"user_data") {
             user_data = value.duplicate();
         }
-        if dref.get_number_or(b"icase", 0) != 0 {
+        let number = |key: &[u8]| items.number(key).unwrap_or(0) != 0;
+        if number(b"icase") {
             flags |= 16;
         }
-        let allow_duplicate = dref.get_number_or(b"dup", 0) != 0;
-        let empty = dref.get_number_or(b"empty", 0) != 0;
+        let allow_duplicate = number(b"dup");
+        let empty = number(b"empty");
         // Read as text before it is read as a number: a List gives E730.
-        if let Some(value) = dref.find_value(b"equal") {
+        if let Some(value) = find(b"equal") {
             value.str_bytes(&mut numbuf);
             if value.number_checked().is_some_and(|n| n != 0) {
                 flags |= 8;
@@ -3447,7 +3450,7 @@ pub fn reovim_ins_compl_col_range_attr(line: i32, column: i32) -> i32 {
     }
 }
 fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     let mode_name = host::mode_name_bytes(mode);
     event.add_bytes(b"complete_word", word.unwrap_or(&[]));
     event.add_bytes(b"complete_type", mode_name);
@@ -4556,11 +4559,7 @@ fn ins_compl_mode_bytes<'a>() -> &'a [u8] {
     }
 }
 
-fn collect_complete_info_items(
-    mut list: Option<&mut ListMut<'_>>,
-    items: bool,
-    matches: bool,
-) -> i32 {
+fn collect_complete_info_items(list: Option<&OwnedList>, items: bool, matches: bool) -> i32 {
     let mut selected = -1;
     let Some(first) = first_match() else {
         return selected;
@@ -4571,11 +4570,11 @@ fn collect_complete_info_items(
     while let Some(node) = entry {
         let m = node.get();
         if m.flags & 1 == 0 {
-            if let Some(ref mut out) = list
+            if let Some(out) = list
                 && (items || (matches && m.in_array))
             {
-                let mut d = OwnedDict::new();
-                populate_match_dict(&mut d, node, (matches && items).then_some(m.in_array));
+                let d = OwnedDict::new();
+                populate_match_dict(&d, node, (matches && items).then_some(m.in_array));
                 out.append_dict(d);
             }
             if curr_num == Some(m.number) {
@@ -4594,11 +4593,11 @@ fn collect_complete_info_items(
     selected
 }
 
-fn get_complete_info(what: Option<ValueRef<'_>>, mut dict: DictMut<'_>) {
+fn get_complete_info(what: Option<ValueRef<'_>>, dict: &OwnedDict) {
     let mut flags = 255 & !(32 | 16);
     if let Some(list) = what.and_then(ValueRef::as_list) {
         flags = 0;
-        for value in list.items.iter() {
+        for value in list.read().iter() {
             let mut buffer = [0u8; 65];
             let name = ValueRef::from_value(value)
                 .str_bytes(&mut buffer)
@@ -4688,7 +4687,7 @@ pub fn complete_info(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     get_complete_info(what, dict);
 }
 
-fn set_completion(start: i32, list: ValueRef<'_>) {
+fn set_completion(start: i32, list: Option<&OwnedList>) {
     let flags = completion_flags();
     let longest = flags & host::longest_flag() != 0;
     let no_insert = flags & host::popup_flags()[2] != 0;
@@ -4732,7 +4731,9 @@ fn set_completion(start: i32, list: ValueRef<'_>) {
         return;
     }
     compl_state(|s| s.mode.set(16));
-    ins_compl_add_list(list);
+    if let Some(list) = list {
+        ins_compl_add_list(list);
+    }
     let cyc = ins_compl_make_cyclic();
     compl_state(|s| {
         s.matches.set(cyc);
@@ -4777,7 +4778,7 @@ pub fn complete(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     if let Some(column) = args.get(0) {
         let start = column.number_or_minus_one() as i32;
         if start > 0 {
-            set_completion(start - 1, list);
+            set_completion(start - 1, list.as_list());
         }
     }
 }
@@ -5220,8 +5221,8 @@ fn expand_by_function(kind: i32, base: StateText, callback: Option<CompleteWith>
         crate::input::buffer::host::error(c"E840: Completion function deleted text");
     } else if call_ok {
         let vref = ValueRef::from_value(&result);
-        if vref.kind() == LIST {
-            ins_compl_add_list(vref);
+        if let Some(list) = vref.as_list() {
+            ins_compl_add_list(list);
         } else if let Some(dref) = vref.as_dict() {
             ins_compl_add_dict(dref);
         }

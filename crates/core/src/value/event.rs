@@ -1,16 +1,14 @@
 //! `v:event`, the dictionary that tells the autocommands of an event about it.
 use super::chain::Chained;
-use super::dict_item::OwnedItem;
-use super::owned::OwnedDict;
-use core::ops::{Deref, DerefMut};
-use reovim_base::table::Table;
+use super::{DictItems, shared::OwnedDict};
+use core::ops::Deref;
 
 /// `v:event` of one event, empty at first. When this is dropped, the dictionary has again what the
 /// event around this one had put there.
 pub struct EventScope {
     event: OwnedDict,
     /// The items of the event around this one.
-    outer: Option<Table<OwnedItem>>,
+    outer: Option<DictItems>,
 }
 
 impl EventScope {
@@ -18,9 +16,8 @@ impl EventScope {
         Self::of(crate::upcalls_l4_eval::reovim_upcall_l4e_v_event())
     }
 
-    fn of(mut event: OwnedDict) -> Self {
-        let table = &mut event.table;
-        let outer = (!table.is_empty()).then(|| core::mem::take(table));
+    fn of(event: OwnedDict) -> Self {
+        let outer = (!event.is_empty()).then(|| core::mem::take(&mut *event.change()));
         Self { event, outer }
     }
 }
@@ -33,17 +30,11 @@ impl Deref for EventScope {
     }
 }
 
-impl DerefMut for EventScope {
-    fn deref_mut(&mut self) -> &mut OwnedDict {
-        &mut self.event
-    }
-}
-
 impl Drop for EventScope {
     fn drop(&mut self) {
         self.event.release_items();
         if let Some(outer) = self.outer.take() {
-            self.event.table = outer;
+            *self.event.change() = outer;
         }
     }
 }

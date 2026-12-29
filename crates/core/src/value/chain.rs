@@ -1,236 +1,149 @@
 //! The chain of all lists and the chain of all dictionaries. A container is on its chain from the
-//! moment it is made until it is freed, so the garbage collector finds the ones that only refer to
-//! each other.
-use super::owned::{Container, Last, Owned};
+//! moment it is made until its last reference goes, so the garbage collector finds the ones that only
+//! refer to each other.
 use super::{Dict, List};
-use crate::value::typval_retired::clear_lua;
-use core::cell::RefCell;
-use core::marker::PhantomData;
+use core::cell::{Cell, RefCell};
 use core::mem::ManuallyDrop;
-use core::ptr::NonNull;
-use core::sync::atomic::{AtomicBool, Ordering};
+use std::rc::{Rc, Weak};
 use std::thread::LocalKey;
 
 /// The containers of a thread. Only the thread of the editor has any, and it ends with the process, so
 /// the table is not dropped: a thread-local value with a drop asks at each use whether it still is there.
-pub(super) type Registry<T> = ManuallyDrop<RefCell<SlotChain<T>>>;
+pub type Registry<T> = ManuallyDrop<RefCell<Vec<Weak<T>>>>;
 
 thread_local! {
     pub(super) static DICTS: Registry<Dict> =
-        const { ManuallyDrop::new(RefCell::new(SlotChain::new())) };
+        const { ManuallyDrop::new(RefCell::new(Vec::new())) };
     pub(super) static LISTS: Registry<List> =
-        const { ManuallyDrop::new(RefCell::new(SlotChain::new())) };
-}
-/// The collector is at work: it frees the containers itself, whoever gives up a reference to them.
-static COLLECTING: AtomicBool = AtomicBool::new(false);
-
-/// The slot index of a container on its thread-local GC chain.
-#[derive(Clone, Copy)]
-pub struct Links<T> {
-    slot: usize,
-    _marker: PhantomData<T>,
+        const { ManuallyDrop::new(RefCell::new(Vec::new())) };
 }
 
-impl<T> Links<T> {
-    pub const NONE: Self = Self {
-        slot: usize::MAX,
-        _marker: PhantomData,
-    };
+/// The place of a container on its chain.
+pub struct Slot(Cell<usize>);
+
+impl Slot {
+    /// On no chain: the garbage collector does not visit the container.
+    pub const NONE: Self = Self(Cell::new(usize::MAX));
 }
 
 /// A container that is on a chain.
-pub trait Chained: Container {
-    /// An empty container, for [`add`].
+pub trait Chained: Sized + 'static {
     fn empty() -> Self;
     /// Releases what is in the container, which stays, empty.
-    fn release_items(&mut self);
-    /// The Lua table that stands for this container.
-    fn lua_ref(&mut self) -> &mut i32;
-    fn links(&mut self) -> &mut Links<Self>;
+    fn release_items(&self);
+    fn slot(&self) -> &Slot;
     fn chain() -> &'static LocalKey<Registry<Self>>;
 }
 
-/// Dense slot table tracking live containers of type `T` on the current thread.
-pub struct SlotChain<T> {
-    slots: Vec<NonNull<T>>,
-}
+/// A chain with room for no more than this keeps it.
+const SHRINK_FLOOR: usize = 1024;
 
-impl<T> SlotChain<T> {
-    const SHRINK_FLOOR: usize = 1024;
-
-    const fn new() -> Self {
-        Self { slots: Vec::new() }
-    }
-
-    #[inline]
-    fn insert(&mut self, ptr: NonNull<T>) -> usize {
-        let slot = self.slots.len();
-        self.slots.push(ptr);
-        slot
-    }
-
-    /// Removes `slot` in O(1) via `swap_remove`, returning the pointer that moved into `slot` (if
-    /// another live container was at the tail) so the caller can update its stored slot index.
-    #[inline]
-    fn remove(&mut self, slot: usize) -> Option<NonNull<T>> {
-        if slot >= self.slots.len() {
-            return None;
-        }
-        self.slots.swap_remove(slot);
-        let moved = self.slots.get(slot).copied();
-        if self.slots.capacity() > Self::SHRINK_FLOOR
-            && self.slots.len().saturating_mul(4) <= self.slots.capacity()
-        {
-            self.slots.shrink_to(self.slots.len().saturating_mul(2));
-        }
-        moved
-    }
-}
-
-/// Allocates `container` and registers it in its thread-local GC slot chain. This is the only reference
-/// to it.
+/// Puts `container` on its chain. This is the only reference to it.
 #[inline]
-pub(super) fn add<T: Chained>(container: T) -> Owned<T> {
-    let container = super::owned::place(container);
-    let ptr = NonNull::from(&*container);
-    let slot = T::chain()
-        .try_with(|chain| chain.borrow_mut().insert(ptr))
-        .unwrap_or(usize::MAX);
-    container.links().slot = slot;
-    Owned::share(container)
+pub(super) fn add<T: Chained>(container: T) -> Rc<T> {
+    let container = Rc::new(container);
+    T::chain().with(|chain| {
+        let mut chain = chain.borrow_mut();
+        container.slot().0.set(chain.len());
+        chain.push(Rc::downgrade(&container));
+    });
+    container
 }
 
-/// Visits every live container currently registered in `chain` from the last slot down, dropping
-/// the `RefCell` borrow before invoking `f`. Iterating downward means `swap_remove(idx)` inside
-/// `f` only swaps in an already-visited tail element, so every live container is visited once.
-fn for_each<T: Chained>(chain: &'static LocalKey<Registry<T>>, mut f: impl FnMut(Last<T>)) {
-    let mut idx = chain.try_with(|c| c.borrow().slots.len()).unwrap_or(0);
-    while idx > 0 {
-        idx -= 1;
-        let ptr = chain
-            .try_with(|c| c.borrow().slots.get(idx).copied())
-            .ok()
-            .flatten();
-        if let Some(mut ptr) = ptr {
-            // SAFETY: every slot in `SlotChain` points to a live container on this thread, and no
-            // `RefCell` borrow is held while `f` runs, which only frees what nothing can reach.
-            f(unsafe { Last::new(ptr.as_mut()) });
-        }
-    }
-}
-
-/// Takes an empty container from its chain and frees it. Only containers that go too may still have
-/// its address.
-fn free<T: Chained>(mut container: Last<T>) {
-    let slot = core::mem::replace(&mut container.links().slot, usize::MAX);
-    let moved = T::chain()
-        .try_with(|chain| chain.try_borrow_mut().ok().and_then(|mut c| c.remove(slot)))
-        .ok()
-        .flatten();
-    if let Some(mut moved) = moved {
-        // SAFETY: `moved` is a distinct live container on this thread's chain whose position moved
-        // from the tail into `slot` during `swap_remove`.
-        unsafe { moved.as_mut() }.links().slot = slot;
-    }
-    clear_lua(container.lua_ref());
-    container.free();
-}
-
-/// Empties and frees a container that nothing refers to, unless the collector will do that.
+/// Takes `container`, whose last reference is gone, from its chain. The one at the end of the chain gets
+/// its place. A container leaves before anything else of it goes, so all on a chain are alive.
 #[inline]
-pub(super) fn release<T: Chained>(mut container: Last<T>) {
-    if !COLLECTING.load(Ordering::Relaxed) {
-        container.release_items();
-        free(container);
+pub(super) fn leave<T: Chained>(container: &T) {
+    let slot = container.slot().0.replace(usize::MAX);
+    if slot == usize::MAX {
+        return;
     }
+    T::chain().with(|chain| {
+        let mut chain = chain.borrow_mut();
+        chain.swap_remove(slot);
+        if let Some(moved) = chain.get(slot).and_then(Weak::upgrade) {
+            moved.slot().0.set(slot);
+        }
+        if chain.capacity() > SHRINK_FLOOR && chain.len().saturating_mul(4) <= chain.capacity() {
+            let room = chain.len().saturating_mul(2);
+            chain.shrink_to(room);
+        }
+    });
+}
+
+/// The containers for which `is_gone` holds, the newest first.
+fn gone<T: Chained>(is_gone: impl Fn(&T) -> bool) -> Vec<Rc<T>> {
+    T::chain().with(|chain| {
+        let chain = chain.borrow();
+        let all = chain.iter().rev().filter_map(Weak::upgrade);
+        all.filter(|container| is_gone(container)).collect()
+    })
 }
 
 /// Frees the containers whose copy ID is not one that the last search gave to what it reached. Tells
 /// whether there were any. All of them are emptied first, since they may refer to each other.
 pub fn free_unreachable(is_unreachable: impl Fn(i32) -> bool) -> bool {
-    let dict_is_gone = |dict: &Dict| is_unreachable(dict.copy_id.get());
-    let list_is_gone = |list: &List| is_unreachable(list.copy_id.get()) && !list.items.is_watched();
-    let mut any = false;
-    COLLECTING.store(true, Ordering::Relaxed);
-    for_each(&DICTS, |mut dict| {
-        if dict_is_gone(&dict) {
-            dict.release_items();
-            any = true;
-        }
-    });
-    for_each(&LISTS, |mut list| {
-        if list_is_gone(&list) {
-            list.release_items();
-            any = true;
-        }
-    });
-    for_each(&DICTS, |dict| {
-        if dict_is_gone(&dict) {
-            free(dict);
-        }
-    });
-    for_each(&LISTS, |list| {
-        if list_is_gone(&list) {
-            free(list);
-        }
-    });
-    COLLECTING.store(false, Ordering::Relaxed);
-    any
+    let dicts = gone(|dict: &Dict| is_unreachable(dict.copy_id.get()));
+    let lists = gone(|list: &List| is_unreachable(list.copy_id.get()) && !list.items.is_watched());
+    dicts.iter().for_each(|dict| dict.release_items());
+    lists.iter().for_each(|list| list.release_items());
+    !dicts.is_empty() || !lists.is_empty()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::owned::{OwnedDict, OwnedList};
+    use crate::value::shared::{OwnedDict, OwnedList};
+
+    fn length() -> usize {
+        DICTS.with(|chain| chain.borrow().len())
+    }
 
     #[test]
-    fn slot_chain_stays_dense_shrinks_after_burst_and_drops_cleanly_at_thread_exit() {
-        let handle = std::thread::spawn(|| {
-            thread_local! {
-                static HELD_DICT: RefCell<Option<OwnedDict>> = const { RefCell::new(None) };
-                static HELD_LIST: RefCell<Option<OwnedList>> = const { RefCell::new(None) };
-            }
-            // Register containers in a TLS slot touched before any other container so TLS teardown
-            // exercises `try_with` in `chain::free`.
-            HELD_DICT.with(|d| *d.borrow_mut() = Some(OwnedDict::new()));
-            HELD_LIST.with(|l| *l.borrow_mut() = Some(OwnedList::new()));
+    fn a_chain_has_no_holes_and_shrinks_after_a_burst() {
+        let (first, second) = (OwnedDict::new(), OwnedDict::new());
+        let start = first.slot().0.get();
+        assert_eq!(second.slot().0.get(), start + 1);
+        drop(first);
+        assert_eq!((second.slot().0.get(), length()), (start, start + 1));
+        drop(second);
+        assert_eq!(length(), start);
 
-            let first = OwnedDict::new();
-            let second = OwnedDict::new();
-            let first_slot = first.links.slot;
-            assert_eq!(second.links.slot, first_slot + 1);
-            // Dropping `first` swap-removes `second` into `first_slot` and updates `second.links`.
-            drop(first);
-            assert_eq!(second.links.slot, first_slot);
-            assert_eq!(DICTS.with(|c| c.borrow().slots.len()), first_slot + 1);
-            drop(second);
-            assert_eq!(DICTS.with(|c| c.borrow().slots.len()), first_slot);
+        let mut dicts: Vec<Option<OwnedDict>> = (0..5).map(|_| Some(OwnedDict::new())).collect();
+        for at in [2, 0, 4] {
+            dicts[at] = None;
+        }
+        assert_eq!(length(), start + 2);
+        for dict in dicts.iter().flatten() {
+            let at = dict.slot().0.get();
+            let there = DICTS.with(|chain| chain.borrow()[at].as_ptr());
+            assert_eq!(there.addr(), dict.address());
+        }
+        drop(dicts);
 
-            // Dropping arbitrary middle/first/last elements keeps every slot index exact.
-            let mut items: Vec<Option<OwnedDict>> =
-                (0..5).map(|_| Some(OwnedDict::new())).collect();
-            items[2] = None;
-            items[0] = None;
-            items[4] = None;
-            DICTS.with(|c| {
-                let c = c.borrow();
-                assert_eq!(c.slots.len(), first_slot + 2);
-                for dict in items.iter().flatten() {
-                    assert_eq!(c.slots[dict.links.slot], NonNull::from(&**dict));
-                }
-            });
-            drop(items);
+        let burst: Vec<OwnedDict> = (0..4096).map(|_| OwnedDict::new()).collect();
+        assert!(DICTS.with(|chain| chain.borrow().capacity()) >= 4096);
+        drop(burst);
+        assert_eq!(length(), start);
+        assert!(DICTS.with(|chain| chain.borrow().capacity()) <= SHRINK_FLOOR);
+    }
 
-            // A large burst followed by drops shrinks both `len` and `capacity`.
-            let burst: Vec<OwnedDict> = (0..4096).map(|_| OwnedDict::new()).collect();
-            assert!(DICTS.with(|c| c.borrow().slots.capacity()) >= 4096);
-            drop(burst);
-            DICTS.with(|c| {
-                let c = c.borrow();
-                assert_eq!(c.slots.len(), first_slot);
-                assert!(c.slots.capacity() <= SlotChain::<Dict>::SHRINK_FLOOR);
-            });
-        });
-        handle.join().expect("thread exit must not panic");
+    #[test]
+    fn containers_that_only_refer_to_each_other_are_freed() {
+        let (list, dict) = (OwnedList::new(), OwnedDict::new());
+        let kept = OwnedList::new();
+        for (id, copy_id) in [(1, &list.copy_id), (1, &dict.copy_id), (2, &kept.copy_id)] {
+            copy_id.set(id);
+        }
+        list.append_owned(dict.clone().into());
+        list.append_owned(list.clone().into());
+        list.append_owned(kept.clone().into());
+        dict.add_list(b"list", list.clone());
+        let (list, dict) = (Rc::downgrade(&list.0), Rc::downgrade(&dict.0));
+        assert!(list.strong_count() > 0 && dict.strong_count() > 0);
+        assert!(free_unreachable(|id| id == 1));
+        assert_eq!((list.strong_count(), dict.strong_count()), (0, 0));
+        assert_eq!(kept.references(), 1);
+        assert!(!free_unreachable(|id| id == 1));
     }
 }

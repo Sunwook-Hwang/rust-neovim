@@ -4,7 +4,7 @@ use super::*;
 use crate::event::channel::{ChannelFacts, ChannelKind, JobRequest};
 use crate::os_shell;
 use crate::value::expression::safe_tv;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalRef};
@@ -132,7 +132,7 @@ pub(crate) fn reovim_system_save_string(tv: &Value, endnl: bool, crlf: bool) -> 
         }
         return SystemInput::Text(out);
     }
-    let Some(lref) = safe_tv::list_ref(tv).map(ListRef::from_ref) else {
+    let Some(lref) = safe_tv::list_ref(tv).map(|list| ListRef::from_ref(list)) else {
         return SystemInput::None;
     };
     if lref.is_empty() {
@@ -168,7 +168,7 @@ pub(crate) fn reovim_system_argv(
         return None;
     }
     let Some(lref) = safe_tv::list_ref(tv)
-        .map(ListRef::from_ref)
+        .map(|list| ListRef::from_ref(list))
         .filter(|l| !l.is_empty())
     else {
         emit_system_diag(SystemDiag::EmptyList);
@@ -249,7 +249,7 @@ pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) 
 }
 
 /// Reads the callbacks of a job into `request`. False after the error message.
-pub(crate) fn reovim_system_job_callbacks(options: &mut Dict, request: &mut JobRequest) -> bool {
+pub(crate) fn reovim_system_job_callbacks(options: &OwnedDict, request: &mut JobRequest) -> bool {
     for (key, slot) in [
         (&b"on_stdout"[..], &mut request.out.callback),
         (b"on_stderr", &mut request.err.callback),
@@ -266,7 +266,7 @@ pub(crate) fn reovim_system_job_callbacks(options: &mut Dict, request: &mut JobR
     ] {
         reader.buffered = DictRef::from_ref(options).get_number_def(key, 0) != 0;
         if reader.buffered && reader.callback.is_none() {
-            reader.dict = Some(OwnedDict::share(options));
+            reader.dict = Some(options.clone());
         }
     }
     true

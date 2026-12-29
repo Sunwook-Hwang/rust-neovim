@@ -448,15 +448,14 @@ pub extern "C" fn reovim_utf_find_illegal() {
 
 pub fn f_getcellwidths(_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
     let rows = with_width_table(|table| table.intervals.to_vec());
-    let Some(mut outer) = ret_val.alloc_list(rows.len() as isize) else {
+    let Some(outer) = ret_val.alloc_list(rows.len() as isize) else {
         return;
     };
     for row in rows {
-        if let Some(mut inner) = outer.append_new_list(3) {
-            inner.append_number(row.first);
-            inner.append_number(row.last);
-            inner.append_number(i64::from(row.width));
-        }
+        let inner = outer.append_new_list(3);
+        inner.append_number(row.first);
+        inner.append_number(row.last);
+        inner.append_number(i64::from(row.width));
     }
 }
 /// Pure Safe Rust validation error for `setcellwidths()`.

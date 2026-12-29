@@ -23,10 +23,8 @@ fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
         return done;
     }
     // Snapshot source bytes first in case `a` and `b` alias the same underlying `Blob`.
-    let src_bytes = b.blob_bytes().to_vec();
-    safe_tv::with_blob_mut(a, |dest| {
-        dest.bytes.extend_from_slice(&src_bytes);
-    });
+    let src_bytes = b.blob_bytes();
+    safe_tv::with_blob(a, |dest| dest.change().extend_from_slice(&src_bytes));
     1
 }
 
@@ -38,8 +36,8 @@ fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
         return done;
     }
     // All copies are made before the list changes: `b` may be the same list, or refer to it.
-    let copies = safe_tv::list_values(b).copies();
-    if let Some(list) = a.as_list_mut() {
+    let copies = safe_tv::list_values_from(b, 0, |items| items.copies()).unwrap_or_default();
+    if let Some(list) = a.as_list() {
         list.items.extend(copies);
     }
     1

@@ -85,7 +85,7 @@ impl OwnedObject {
         Self(copy_value(value, None))
     }
     /// The API form of `value`, copied to the editor heap.
-    pub fn of(value: &mut Value) -> Self {
+    pub fn of(value: &Value) -> Self {
         Self(
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native(
                 value, None, false,

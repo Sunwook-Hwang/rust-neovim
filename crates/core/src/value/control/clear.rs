@@ -1,10 +1,11 @@
 //! Iterative value release using an owned typed frame stack (`Vec<ClearFrame>`).
 //!
-//! A container leaves the value that referred to it before its frame is pushed: from then on the
-//! frame has the reference, and a cycle in the data finds an empty value.
+//! A container is taken apart here when the value has the only reference to it: from then on its frame
+//! has that one. So the depth of the data costs no depth of the stack.
 //!
 //! The walk visits only the values that may have others below them. A number, a text or a Blob goes
 //! together with the container that holds it.
+use super::expr_types::Partial;
 use super::*;
 use core::ops::ControlFlow;
 
@@ -30,15 +31,13 @@ enum ClearFrame {
     Dict {
         dict: OwnedDict,
         at: usize,
-        saved_copy_id: i32,
     },
     List {
         list: OwnedList,
         at: usize,
-        saved_copy_id: i32,
     },
     Partial {
-        partial: OwnedPartial,
+        partial: Partial,
         stage: PartialClearStage,
     },
     Arguments(std::vec::IntoIter<Value>),
@@ -52,194 +51,112 @@ impl Value {
         matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
     }
 
-    /// Whether nothing is below this value now: a leaf or a container without items.
+    /// Whether this is a List, a Dictionary or a Blob, which has a lock of its own.
     #[inline]
-    fn holds_nothing(&self) -> bool {
+    pub(in crate::value) fn is_container(&self) -> bool {
+        matches!(self.kind, LIST | DICT | BLOB)
+    }
+
+    /// Whether nothing below this value goes with it: it is a leaf, an empty container or one that others have
+    /// too.
+    ///
+    /// Only a container whose last reference goes is looked into. So nobody can have borrowed it: who does
+    /// has a reference.
+    #[inline]
+    fn takes_nothing_along(&self) -> bool {
         match self.kind {
-            LIST => self.as_list().is_none_or(|list| list.items.is_empty()),
-            DICT => self.as_dict().is_none_or(|dict| dict.is_empty()),
+            LIST => self
+                .as_list()
+                .is_none_or(|list| list.references() > 1 || list.is_empty()),
+            DICT => self
+                .as_dict()
+                .is_none_or(|dict| dict.references() > 1 || dict.is_empty()),
             _ => self.is_leaf(),
         }
     }
 }
 
-/// Gives back one of several references to a container. False when it is the last one, or when the
-/// container has items and this release is already at work on it.
-fn give_back(refs: &Cell<i32>, empty: bool, being_released: bool) -> bool {
-    let shared = refs.get() > 1 && (empty || !being_released);
-    if shared {
-        refs.update(|count| count - 1);
-    }
-    shared
-}
-
-/// Releases the reference to `dict` that the caller took out of a value or partial: at once when
-/// the dictionary is empty, else after its items.
-fn release_dict(stack: &mut Vec<ClearFrame>, dict: OwnedDict, copy_id: i32) {
-    if dict.is_empty() {
-        return;
-    }
-    let saved_copy_id = dict.copy_id.replace(copy_id);
-    stack.push(ClearFrame::Dict {
-        at: 0,
-        dict,
-        saved_copy_id,
-    });
-}
-
-/// Whether none of the values in `list` holds another container. On its own, so that a shared
-/// container does not pay for the loop.
+/// Whether none of the values in `list`, whose last reference goes, takes another container along. On its
+/// own, so that a shared container does not pay for the loop.
 #[inline(never)]
 fn is_flat_list(list: &List) -> bool {
-    list.iter()
-        .try_each(|value| match value.holds_nothing() {
+    list.look()
+        .iter()
+        .try_each(|value| match value.takes_nothing_along() {
             true => ControlFlow::Continue(()),
             false => ControlFlow::Break(()),
         })
         .is_continue()
 }
 
-/// Releases a value when that takes no walk over what is below it: a text, a Blob, a flat List,
-/// an empty Dictionary, or one of several references to a container. False, with nothing done, for
-/// any other.
-/// `walk` is the copy ID of the release that is at work, if one is.
-fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
-    match value.kind {
-        STRING | BLOB => drop(value.take_owned()),
-        LIST => match value.as_list() {
-            Some(list) if !list.items.is_empty() => {
-                if give_back(&list.refs, false, walk == Some(list.copy_id.get())) {
-                    value.forget_payload();
-                } else if is_flat_list(list) {
-                    drop(value.take_owned());
-                } else {
-                    return false;
-                }
-            }
-            _ => drop(value.take_owned()),
-        },
-        DICT => match value.as_dict() {
-            Some(dict) if !dict.is_empty() => {
-                if give_back(&dict.refs, false, walk == Some(dict.copy_id.get())) {
-                    value.forget_payload();
-                } else {
-                    return false;
-                }
-            }
-            _ => drop(value.take_owned()),
-        },
-        _ => return false,
-    }
-    value.lock = 0;
-    true
-}
-
-/// Releases an item of a container.
-fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
-    if !clear_scalar_ref(value) && !release_at_once(value, Some(copy_id)) {
-        release(stack, value, copy_id);
-    }
-}
-
-/// Releases what `value` holds, which [`release_at_once`] left, or pushes the frame that will.
-fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
-    match value.kind {
-        FUNC => drop(value.take_owned()),
-        PARTIAL => {
-            if let OwnedPayload::Partial(Some(partial)) = value.take_owned()
-                && partial.refs.get() <= 1
-            {
-                let stage = PartialClearStage::Args;
-                stack.push(ClearFrame::Partial { partial, stage });
-            }
+/// The frame that takes the container of `payload` apart. `None` when what is there could be dropped as
+/// it is: it has nothing below it, or others refer to that as well.
+fn frame_for(payload: OwnedPayload) -> Option<ClearFrame> {
+    match payload {
+        OwnedPayload::List(Some(list)) if list.references() <= 1 && !is_flat_list(&list) => {
+            Some(ClearFrame::List { list, at: 0 })
         }
-        LIST => {
-            if value
-                .as_list()
-                .is_some_and(|list| list.copy_id.get() == copy_id)
-            {
-                // A cycle: the frame further up releases the list.
-                return;
-            }
-            if let OwnedPayload::List(Some(list)) = value.take_owned() {
-                let saved_copy_id = list.copy_id.replace(copy_id);
-                stack.push(ClearFrame::List {
-                    list,
-                    at: 0,
-                    saved_copy_id,
-                });
-            }
+        OwnedPayload::Dict(Some(dict)) if dict.references() <= 1 && !dict.is_empty() => {
+            Some(ClearFrame::Dict { dict, at: 0 })
         }
-        DICT => {
-            if value
-                .as_dict()
-                .is_some_and(|dict| dict.copy_id.get() == copy_id)
-            {
-                return;
-            }
-            if let OwnedPayload::Dict(Some(dict)) = value.take_owned() {
-                release_dict(stack, dict, copy_id);
-            }
+        OwnedPayload::Partial(Some(partial)) => {
+            let partial = partial.into_last().ok()?;
+            let stage = PartialClearStage::Args;
+            Some(ClearFrame::Partial { partial, stage })
         }
-        _ => unreachable!(),
+        _ => None,
     }
-    value.lock = 0;
 }
 
 /// Releases what `value`, which is no scalar, refers to. The value keeps its kind and is empty.
 #[inline(never)]
 pub(in crate::value) fn release_payload(value: &mut Value) {
-    if !release_at_once(value, None) {
-        let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
-        release_graph(value, copy_id);
+    value.lock = 0;
+    if let Some(frame) = frame_for(value.take_owned()) {
+        release_graph(frame);
     }
 }
 
-/// Releases `value` and what only it refers to. On its own, so that the release of a number or of
-/// a shared container, which is most of them, does not pay for the frame of the loop.
+/// Releases what `first` has and what only that refers to. On its own, so that the release of a number
+/// or of a shared container, which is most of them, does not pay for the frame of the loop.
 #[inline(never)]
-fn release_graph(value: &mut Value, copy_id: i32) {
-    let mut stack = Vec::new();
-    release(&mut stack, value, copy_id);
+fn release_graph(first: ClearFrame) {
+    let mut stack = vec![first];
     // What a failed call left in a container has no kind. It is reported once.
     let mut reported = false;
     while let Some(frame) = stack.last_mut() {
-        let mut cur = match frame {
-            ClearFrame::Dict {
-                dict,
-                at,
-                saved_copy_id,
-            } => {
-                let place = {
-                    let mut entries = dict.table.entries_from(*at);
-                    entries
-                        .find(|(_, item, _)| !item.value.is_leaf())
-                        .map(|entry| entry.0)
+        let mut value = match frame {
+            ClearFrame::Dict { dict, at } => {
+                let next = {
+                    let mut items = dict.change();
+                    let place = {
+                        let mut entries = items.table().entries_from(*at);
+                        let next = entries.find(|(_, item, _)| !item.value.is_leaf());
+                        next.map(|entry| entry.0)
+                    };
+                    *at = place.map_or(0, |place| place + 1);
+                    let item = place.and_then(|place| items.item_at_mut(place));
+                    item.map(|item| core::mem::replace(&mut item.value, Value::number(0)))
                 };
-                let Some(item) = place.and_then(|place| dict.item_at_mut(place)) else {
-                    dict.copy_id.set(*saved_copy_id);
+                let Some(next) = next else {
                     stack.pop();
                     continue;
                 };
-                *at = place.map_or(0, |place| place + 1);
-                core::mem::replace(&mut item.value, Value::new(TypedPayload::Number(0)))
+                next
             }
-            ClearFrame::List {
-                list,
-                at,
-                saved_copy_id,
-            } => {
-                let items = &mut list.items;
-                let skip = items.iter_from(*at).position(|value| !value.is_leaf());
-                let place = skip.map(|skip| *at + skip);
-                let Some((place, slot)) = place.and_then(|at| Some((at, items.get_mut(at)?)))
-                else {
-                    list.copy_id.set(*saved_copy_id);
+            ClearFrame::List { list, at } => {
+                let next = {
+                    let mut values = list.items.change();
+                    let skip = values.iter_from(*at).position(|value| !value.is_leaf());
+                    *at += skip.map_or(0, |skip| skip + 1);
+                    let slot = skip.and_then(|_| values.get_mut(*at - 1));
+                    slot.map(|slot| core::mem::replace(slot, Value::number(0)))
+                };
+                let Some(next) = next else {
                     stack.pop();
                     continue;
                 };
-                *at = place + 1;
-                core::mem::replace(slot, Value::new(TypedPayload::Number(0)))
+                next
             }
             ClearFrame::Partial { partial, stage } => {
                 let cur_stage = *stage;
@@ -254,20 +171,10 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                         }
                     }
                     PartialClearStage::Dict => {
-                        if let Some(dict) = partial.dict.take() {
-                            let empty = dict.is_empty();
-                            let being_released = dict.copy_id.get() == copy_id;
-                            // Of a cycle, the frame further up releases the dictionary.
-                            let cycle = !empty && being_released;
-                            if cycle || give_back(&dict.refs, empty, being_released) {
-                                dict.into_raw();
-                            } else {
-                                release_dict(&mut stack, dict, copy_id);
-                            }
-                        }
+                        let dict = OwnedPayload::Dict(partial.dict.take());
+                        stack.extend(frame_for(dict));
                     }
                     PartialClearStage::End => {
-                        assert!(partial.refs.get() <= 1);
                         stack.pop();
                     }
                 }
@@ -281,22 +188,22 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                 next
             }
         };
-        // Frame borrow is dropped before calling `one` so `stack` may reallocate freely.
-        if cur.kind == UNKNOWN {
+        // Nothing is borrowed from `stack` any more, so it may grow.
+        if value.kind == UNKNOWN {
             if !core::mem::replace(&mut reported, true) {
                 let place = c"_typval_encode_nothing_convert_one_value()";
                 crate::message::internal_error(place);
             }
             continue;
         }
-        one(&mut stack, &mut cur, copy_id);
+        stack.extend(frame_for(value.take_owned()));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PartialClearStage, give_back};
-    use core::cell::Cell;
+    use super::PartialClearStage;
+    use crate::value::{Value, shared::OwnedList};
 
     #[test]
     fn partial_clear_stage_advances_in_order() {
@@ -309,16 +216,15 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_goes_back_unless_it_is_the_last_or_part_of_a_cycle() {
-        for (refs, empty, being_released, left) in [
-            (3, false, false, Some(2)),
-            (3, true, true, Some(2)),
-            (3, false, true, None),
-            (1, true, false, None),
-        ] {
-            let count = Cell::new(refs);
-            assert_eq!(give_back(&count, empty, being_released), left.is_some());
-            assert_eq!(count.get(), left.unwrap_or(refs));
+    fn a_deep_nesting_goes_without_recursion() {
+        let kept = OwnedList::new();
+        let mut value = Value::from(kept.clone());
+        for _ in 0..200_000 {
+            let list = OwnedList::new();
+            list.append_owned(value);
+            value = list.into();
         }
+        value.clear();
+        assert_eq!(kept.references(), 1);
     }
 }

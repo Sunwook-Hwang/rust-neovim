@@ -5,12 +5,13 @@
 //! callers across `reovim-features`, `reovim-expr`, and `reovim-command` can write 100% Safe Rust
 //! logic with 0-unsafe unit tests.
 
-use crate::value::TypedPayload;
+use crate::value::list_items::Values;
 use crate::value::{
-    self, BLOB, BOOL, DICT, Dict, DictItem, FLOAT, FUNC, LIST, List, NUMBER, PARTIAL, SPECIAL,
-    STRING, UNKNOWN, Value,
+    BLOB, BOOL, DICT, Dict, DictItems, FLOAT, FUNC, LIST, List, NUMBER, PARTIAL, SPECIAL, STRING,
+    UNKNOWN, Value,
 };
 use core::ffi::CStr;
+use std::rc::Rc;
 
 /// Typed discriminant for `Value::kind` (`VarType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,15 +108,8 @@ impl<'a> TypvalRef<'a> {
         self.0.as_number()
     }
 
-    /// Returns the non-null string pointer when `kind == STRING` and `data.string` is non-null.
-    #[inline]
-    pub fn as_str_ptr(&self) -> Option<*const u8> {
-        let text = self.0.text_ptr();
-        (self.0.kind == STRING && !text.is_null()).then(|| text.cast_const())
-    }
-
     /// Returns the function name of a `FUNC` value (`None` if not `FUNC` or its name is NULL).
-    /// `STRING` and `FUNC` share the `string` union member; `as_str_ptr` is `STRING`-only.
+    /// `STRING` and `FUNC` share the `string` union member.
     #[inline]
     pub fn as_func_name(&self) -> Option<&'a CStr> {
         self.string_member(FUNC)
@@ -153,31 +147,10 @@ impl<'a> TypvalRef<'a> {
         self.as_nonnull_str_bytes() == Some(b"$")
     }
 
-    /// Returns a borrowed `ListRef` when `kind == LIST` and the pointer is non-null.
+    /// The values of a List that is not null.
     #[inline]
-    pub fn as_list(&self) -> Option<ListRef<'a>> {
-        self.0.as_list().map(ListRef::from_ref)
-    }
-
-    /// Returns the non-null `*mut List` when `kind == LIST`.
-    #[inline]
-    pub fn as_list_ptr(&self) -> Option<*mut List> {
-        let list = self.0.list_ptr();
-        (!list.is_null()).then_some(list)
-    }
-
-    /// Returns the non-null `*mut Dict` when `kind == DICT`.
-    #[inline]
-    pub fn as_dict_ptr(&self) -> Option<*mut Dict> {
-        let dict = self.0.dict_ptr();
-        (!dict.is_null()).then_some(dict)
-    }
-
-    /// Returns the non-null `*mut c_void` (`partial_T*`) when `kind == PARTIAL`.
-    #[inline]
-    pub fn as_partial_ptr(&self) -> Option<*mut core::ffi::c_void> {
-        let partial = self.0.partial_ptr();
-        (!partial.is_null()).then(|| partial.cast())
+    pub fn as_list(&self) -> Option<ListRef> {
+        self.0.as_list().map(|list| ListRef::from_ref(list))
     }
 
     /// Coerces the value to a number using `tv_get_number_chk(tv, &error)`, returning `None` on error.
@@ -266,76 +239,81 @@ impl<'a> TypvalMut<'a> {
     }
 }
 
-/// Safe read-only view over a borrowed Vimscript `Dict` (`dict_T`).
-#[derive(Clone, Copy)]
-pub struct DictRef<'a>(&'a Dict);
+/// The items that a Vimscript `Dict` has now, for a reader that may run script code: later changes do not
+/// show.
+#[derive(Clone)]
+pub struct DictRef {
+    items: Rc<DictItems>,
+    lock: i32,
+}
 
-impl<'a> DictRef<'a> {
-    /// Wraps a safe Rust reference to a `Dict`.
+impl DictRef {
     #[inline]
-    pub const fn from_ref(dict: &'a Dict) -> Self {
-        Self(dict)
+    pub fn from_ref(dict: &Dict) -> Self {
+        Self {
+            items: dict.read(),
+            lock: dict.lock.get(),
+        }
     }
 
     /// Returns the lock level of the dictionary.
     #[inline]
     pub const fn lock(&self) -> i32 {
-        self.0.lock
+        self.lock
     }
 
     /// Looks up `key` and returns a safe `TypvalRef` to its value if present.
     #[inline(always)]
-    pub fn find(&self, key: &str) -> Option<TypvalRef<'a>> {
-        self.0.find_value(key.as_bytes()).map(TypvalRef::from_ref)
+    pub fn find(&self, key: &str) -> Option<TypvalRef<'_>> {
+        self.value(key.as_bytes()).map(TypvalRef::from_ref)
     }
 
     /// Returns `true` if `key` is present in the dictionary.
     #[inline(always)]
     pub fn contains(&self, key: &str) -> bool {
-        self.0.find_item(key.as_bytes()).is_some()
+        self.items.contains_key(key.as_bytes())
     }
 
     /// The number under `key`, or `default` without such a key.
     #[inline(always)]
     pub fn get_number_def(&self, key: &[u8], default: i32) -> i64 {
-        self.0.number(key).unwrap_or(default.into())
+        self.items.number(key).unwrap_or(default.into())
     }
 
     /// Whether the number under `key` is not 0, or `default != 0` without such a key.
     #[inline(always)]
     pub fn get_bool(&self, key: &[u8], default: i32) -> bool {
-        self.0.flag(key).unwrap_or(default.into()) != 0
+        self.items.flag(key).unwrap_or(default.into()) != 0
     }
 
     /// What `read` makes of the text under `key`: of "" for a value that has no text, after the
     /// error message.
     #[inline(always)]
     pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&CStr) -> R) -> Option<R> {
-        self.0.with_text(key, read)
+        self.items.with_text(key, read)
     }
 
     /// The value under `key`.
     #[inline(always)]
-    pub fn value(&self, key: &[u8]) -> Option<&'a Value> {
-        self.0.find_value(key)
+    pub fn value(&self, key: &[u8]) -> Option<&Value> {
+        self.items.find_value(key)
     }
 }
 
-/// Safe read-only view over a borrowed Vimscript `List` (`list_T`).
-#[derive(Clone, Copy)]
-pub struct ListRef<'a>(&'a List);
+/// The values that a Vimscript `List` has now, as [`DictRef`].
+#[derive(Clone)]
+pub struct ListRef(Rc<Values>);
 
-impl<'a> ListRef<'a> {
-    /// Wraps a safe Rust reference to a `List`.
+impl ListRef {
     #[inline]
-    pub const fn from_ref(list: &'a List) -> Self {
-        Self(list)
+    pub fn from_ref(list: &List) -> Self {
+        Self(list.read())
     }
 
     /// Returns the number of items in the list.
     #[inline]
     pub fn len(&self) -> i32 {
-        self.0.len()
+        self.0.len() as i32
     }
 
     /// Returns `true` if the list has zero items.
@@ -344,9 +322,9 @@ impl<'a> ListRef<'a> {
         self.0.is_empty()
     }
 
-    /// Iterates over all items in the list as `TypvalRef<'a>`.
+    /// Iterates over all items in the list.
     #[inline]
-    pub fn iter(&self) -> impl Iterator<Item = TypvalRef<'a>> + use<'a> {
+    pub fn iter(&self) -> impl Iterator<Item = TypvalRef<'_>> {
         self.0.iter().map(TypvalRef::from_ref)
     }
 }
@@ -354,7 +332,7 @@ impl<'a> ListRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::TypedPayload;
+    use crate::value::ValueView;
     use core::ptr;
 
     #[test]
@@ -380,7 +358,7 @@ mod tests {
 
     #[test]
     fn typval_ref_number_and_string() {
-        let num = Value::with_lock(TypedPayload::Number(42), 1);
+        let num = Value::number(42).locked(1);
         let r = TypvalRef::from_ref(&num);
         assert_eq!(r.kind(), TypvalKind::Number);
         assert_eq!(r.lock(), 1);
@@ -402,18 +380,17 @@ mod tests {
         assert_eq!(rns.as_str_bytes(), Some(b"".as_slice()));
         assert!(!rns.is_dollar_string());
 
-        let mut mutable = Value::with_lock(TypedPayload::Unknown, 2);
+        let mut mutable = Value::unknown().locked(2);
         let mut tm = TypvalMut::from_mut(&mut mutable);
         tm.set_number(-7);
         assert_eq!(tm.as_ref().kind(), TypvalKind::Number);
         assert_eq!(tm.as_ref().lock(), 0);
         assert_eq!(tm.as_ref().as_number(), Some(-7));
-        assert_eq!(tm.as_ref().as_partial_ptr(), None);
     }
 
     #[test]
     fn list_ref_iterates_the_values() {
-        let mut list = crate::value::owned::OwnedList::new();
+        let mut list = crate::value::shared::OwnedList::new();
         list.append_number(10);
         list.append_number(20);
         let lref = ListRef::from_ref(&list);

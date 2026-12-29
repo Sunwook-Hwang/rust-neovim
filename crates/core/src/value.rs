@@ -1,9 +1,10 @@
 //! Vimscript values and containers borrow the host's layouts and allocation services.
 use self::chain::Chained;
 use self::function::FunctionName;
-use self::list_items::ListItems;
-use self::owned::{Container, Counted, OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
-use core::cell::Cell;
+use self::kept::Kept;
+use self::list_items::{ListItems, Values};
+use self::shared::{OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
+use core::cell::{Cell, OnceCell, Ref, RefCell};
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, size_of};
 use core::ptr;
@@ -13,6 +14,7 @@ use reovim_base::arena::TabpageId;
 use reovim_base::c_memory::{self, CText, ValueText};
 use reovim_base::hash::hash_bytes;
 use reovim_base::table::Table;
+use std::rc::Rc;
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -26,30 +28,25 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
-/// The third word of a [`Value`]: a number, the bits of a float, or an address. The kind of the value
-/// says which. It is a pointer, since an address stays one only in there.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct Word(*mut c_void);
+/// The third word of a [`Value`]: a number, the bits of a float, a text of C or a container. The kind of
+/// the value says which, and the two change only together.
+#[repr(C)]
+union Word {
+    bits: u64,
+    /// The text of a String or the name of a Funcref, or null.
+    text: *mut u8,
+    list: ManuallyDrop<Option<OwnedList>>,
+    dict: ManuallyDrop<Option<OwnedDict>>,
+    blob: ManuallyDrop<Option<OwnedBlob>>,
+    partial: ManuallyDrop<Option<OwnedPartial>>,
+}
 
 /// A C reader finds `int` in the first bytes of the word and `varnumber_T` in all of it.
-const _: () = assert!(size_of::<usize>() == size_of::<i64>() && cfg!(target_endian = "little"));
+const _: () = assert!(size_of::<Word>() == size_of::<i64>() && cfg!(target_endian = "little"));
 
 impl Word {
-    #[inline(always)]
-    const fn bits(bits: u64) -> Self {
-        Self(ptr::without_provenance_mut(bits as usize))
-    }
-
-    #[inline(always)]
-    const fn small(small: i32) -> Self {
-        Self::bits(small as u32 as u64)
-    }
-
-    #[inline(always)]
-    fn as_bits(self) -> u64 {
-        self.0.addr() as u64
-    }
+    /// Zero, no text or no container.
+    const NOTHING: Self = Self { bits: 0 };
 }
 
 /// `typval_T` of nvim.
@@ -96,18 +93,10 @@ pub enum ValueView<'a> {
     Special(i32),
     Text(Option<&'a core::ffi::CStr>),
     Func(Option<&'a core::ffi::CStr>),
-    List(Option<&'a List>),
-    Dict(Option<&'a Dict>),
-    Blob(Option<&'a Blob>),
-    Partial(Option<&'a expr_types::Partial>),
-}
-
-/// Exclusively borrowed container projection of a [`Value`].
-pub enum ValueViewMut<'a> {
-    List(&'a mut List),
-    Dict(&'a mut Dict),
-    Blob(&'a mut Blob),
-    Other,
+    List(Option<&'a OwnedList>),
+    Dict(Option<&'a OwnedDict>),
+    Blob(Option<&'a OwnedBlob>),
+    Partial(Option<&'a OwnedPartial>),
 }
 
 /// Owned payload moved out of a [`Value`] (which is atomically cleared with `forget_payload`).
@@ -122,7 +111,7 @@ pub enum OwnedPayload {
     Partial(Option<OwnedPartial>),
 }
 
-/// The payload of a [`Value`] by its kind. A null pointer is an empty text or container.
+/// What `crates/lua` puts into a [`Value`] and reads from it.
 #[derive(Debug, Clone, Copy)]
 pub enum TypedPayload {
     Unknown,
@@ -132,55 +121,41 @@ pub enum TypedPayload {
     Special(i32),
     Text(*mut u8),
     Func(*mut u8),
-    List(*mut List),
-    Dict(*mut Dict),
-    Blob(*mut Blob),
-    Partial(*mut expr_types::Partial),
+    /// A container, which only a [`ValueView`] shows.
+    Other,
 }
 
 impl TypedPayload {
-    /// What a value of this kind holds before it is given something: zero, or no text or container.
-    #[inline]
-    pub const fn empty(kind: i32) -> Self {
-        match kind {
-            NUMBER => Self::Number(0),
-            FLOAT => Self::Float(0.0),
-            BOOL => Self::Bool(0),
-            SPECIAL => Self::Special(0),
-            STRING => Self::Text(ptr::null_mut()),
-            FUNC => Self::Func(ptr::null_mut()),
-            LIST => Self::List(ptr::null_mut()),
-            DICT => Self::Dict(ptr::null_mut()),
-            BLOB => Self::Blob(ptr::null_mut()),
-            PARTIAL => Self::Partial(ptr::null_mut()),
-            _ => Self::Unknown,
-        }
-    }
-
-    /// The kind and the word that belong together: the mirror of [`Value::payload`].
+    /// The kind and the word that belong together.
     #[inline]
     const fn sealed(self) -> (i32, Word) {
         match self {
-            Self::Unknown => (UNKNOWN, Word::bits(0)),
-            Self::Number(number) => (NUMBER, Word::bits(number as u64)),
-            Self::Float(float) => (FLOAT, Word::bits(float.to_bits())),
-            Self::Bool(small) => (BOOL, Word::small(small)),
-            Self::Special(small) => (SPECIAL, Word::small(small)),
-            Self::Text(text) => (STRING, Word(text.cast())),
-            Self::Func(name) => (FUNC, Word(name.cast())),
-            Self::List(list) => (LIST, Word(list.cast())),
-            Self::Dict(dict) => (DICT, Word(dict.cast())),
-            Self::Blob(blob) => (BLOB, Word(blob.cast())),
-            Self::Partial(partial) => (PARTIAL, Word(partial.cast())),
+            Self::Unknown | Self::Other => (UNKNOWN, Word::NOTHING),
+            Self::Number(number) => (
+                NUMBER,
+                Word {
+                    bits: number as u64,
+                },
+            ),
+            Self::Float(float) => {
+                let bits = float.to_bits();
+                (FLOAT, Word { bits })
+            }
+            Self::Bool(small) => (
+                BOOL,
+                Word {
+                    bits: small as u32 as u64,
+                },
+            ),
+            Self::Special(small) => (
+                SPECIAL,
+                Word {
+                    bits: small as u32 as u64,
+                },
+            ),
+            Self::Text(text) => (STRING, Word { text }),
+            Self::Func(text) => (FUNC, Word { text }),
         }
-    }
-}
-
-const fn null_container(null: bool, kind: i32) -> Option<ScalarSnapshot> {
-    if null {
-        Some(ScalarSnapshot::NullContainer(kind))
-    } else {
-        None
     }
 }
 
@@ -201,9 +176,7 @@ impl Value {
             ScalarSnapshot::Bool(small) => TypedPayload::Bool(small),
             ScalarSnapshot::Special(small) => TypedPayload::Special(small),
             ScalarSnapshot::NullContainer(kind) => {
-                let data = Word::bits(0);
-                let tag = ValueTag { kind };
-                return Self { tag, lock, data };
+                return Self::empty(kind).locked(lock);
             }
         };
         Self::with_lock(payload, lock)
@@ -230,7 +203,43 @@ impl Value {
     /// A value of this kind that holds nothing: zero, or no text or container.
     #[inline]
     pub const fn empty(kind: i32) -> Self {
-        Self::new(TypedPayload::empty(kind))
+        Self::sealed(kind, Word::NOTHING)
+    }
+
+    #[inline(always)]
+    const fn sealed(kind: i32, data: Word) -> Self {
+        let tag = ValueTag { kind };
+        Self { tag, lock: 0, data }
+    }
+
+    /// A Number that is not locked.
+    #[inline]
+    pub const fn number(number: i64) -> Self {
+        Self::sealed(
+            NUMBER,
+            Word {
+                bits: number as u64,
+            },
+        )
+    }
+
+    /// A Float that is not locked.
+    #[inline]
+    pub const fn float(float: f64) -> Self {
+        let bits = float.to_bits();
+        Self::sealed(FLOAT, Word { bits })
+    }
+
+    /// `v:true` or `v:false`, not locked.
+    #[inline]
+    pub const fn boolean(on: bool) -> Self {
+        Self::sealed(BOOL, Word { bits: on as u64 })
+    }
+
+    /// `v:null`, not locked.
+    #[inline]
+    pub const fn null() -> Self {
+        Self::empty(SPECIAL)
     }
 
     /// A String with a copy of `text`: an empty one without a text.
@@ -247,24 +256,6 @@ impl Value {
         self
     }
 
-    /// Another value for what this one holds, without a reference of its own: how `a:` and the arguments
-    /// of a callback show values of the caller, as in nvim.
-    ///
-    /// # Safety
-    /// The new value must not outlive what `self` holds, and nobody may release what it refers to
-    /// through it: it is forgotten, or replaced by a copy of itself.
-    #[inline]
-    pub const unsafe fn alias(&self) -> Self {
-        let tag = ValueTag {
-            kind: self.tag.kind,
-        };
-        Self {
-            tag,
-            lock: self.lock,
-            data: self.data,
-        }
-    }
-
     /// Takes over what `value` holds and leaves `lock` as it is. What this held before is not released:
     /// clear it first.
     #[inline]
@@ -272,145 +263,109 @@ impl Value {
         (self.tag, self.data) = (value.tag, value.data);
     }
 
-    /// Gives back the reference to a List, Dictionary or Blob that others refer to as well. False, with
-    /// nothing done, for anything else.
-    #[inline]
-    pub fn leave_shared(&mut self) -> bool {
-        let count = match self.view() {
-            ValueView::List(Some(list)) => &list.refs,
-            ValueView::Dict(Some(dict)) => &dict.refs,
-            ValueView::Blob(Some(blob)) => &blob.refs,
-            _ => return false,
-        };
-        let shared = count.get() > 1;
-        if shared {
-            count.update(|refs| refs - 1);
-            self.forget_payload();
-        }
-        shared
-    }
-
     /// Leaves an empty value of the same kind behind, for a payload that has a new owner or is gone.
     #[inline]
     pub const fn forget_payload(&mut self) {
-        self.data = Word::bits(0);
+        self.data = Word::NOTHING;
     }
 
-    /// What the word of this value means by its kind.
+    /// What `crates/lua` reads from a value.
     #[inline(always)]
     pub fn payload(&self) -> TypedPayload {
-        let Word(address) = self.data;
-        let bits = self.data.as_bits();
-        match self.tag.kind {
-            NUMBER => TypedPayload::Number(bits as i64),
-            FLOAT => TypedPayload::Float(f64::from_bits(bits)),
-            BOOL => TypedPayload::Bool(bits as i32),
-            SPECIAL => TypedPayload::Special(bits as i32),
-            STRING => TypedPayload::Text(address.cast()),
-            FUNC => TypedPayload::Func(address.cast()),
-            LIST => TypedPayload::List(address.cast()),
-            DICT => TypedPayload::Dict(address.cast()),
-            BLOB => TypedPayload::Blob(address.cast()),
-            PARTIAL => TypedPayload::Partial(address.cast()),
-            _ => TypedPayload::Unknown,
+        let address = |text: Option<&core::ffi::CStr>| {
+            text.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
+        };
+        match self.view() {
+            ValueView::Unknown => TypedPayload::Unknown,
+            ValueView::Number(number) => TypedPayload::Number(number),
+            ValueView::Float(float) => TypedPayload::Float(float),
+            ValueView::Bool(small) => TypedPayload::Bool(small),
+            ValueView::Special(small) => TypedPayload::Special(small),
+            ValueView::Text(text) => TypedPayload::Text(address(text)),
+            ValueView::Func(name) => TypedPayload::Func(address(name)),
+            _ => TypedPayload::Other,
         }
     }
 
     /// Reads a scalar or null-container payload safely according to `self.kind`.
     #[inline]
     pub fn scalar_snapshot(&self) -> Option<ScalarSnapshot> {
-        match self.payload() {
-            TypedPayload::Number(number) => Some(ScalarSnapshot::Number(number)),
-            TypedPayload::Float(float) => Some(ScalarSnapshot::Float(float)),
-            TypedPayload::Bool(small) => Some(ScalarSnapshot::Bool(small)),
-            TypedPayload::Special(small) => Some(ScalarSnapshot::Special(small)),
-            TypedPayload::Text(text) => null_container(text.is_null(), STRING),
-            TypedPayload::List(list) => null_container(list.is_null(), LIST),
-            TypedPayload::Dict(dict) => null_container(dict.is_null(), DICT),
-            TypedPayload::Blob(blob) => null_container(blob.is_null(), BLOB),
-            TypedPayload::Unknown => Some(ScalarSnapshot::Unknown),
-            TypedPayload::Func(_) | TypedPayload::Partial(_) => None,
+        match self.view() {
+            ValueView::Number(number) => Some(ScalarSnapshot::Number(number)),
+            ValueView::Float(float) => Some(ScalarSnapshot::Float(float)),
+            ValueView::Bool(small) => Some(ScalarSnapshot::Bool(small)),
+            ValueView::Special(small) => Some(ScalarSnapshot::Special(small)),
+            ValueView::Unknown => Some(ScalarSnapshot::Unknown),
+            ValueView::Text(None)
+            | ValueView::List(None)
+            | ValueView::Dict(None)
+            | ValueView::Blob(None) => Some(ScalarSnapshot::NullContainer(self.kind)),
+            _ => None,
         }
     }
 
     /// What `%p` and `id()` show: the address of the text or container, or a scalar as a word.
     #[inline]
     pub fn identity(&self) -> usize {
-        match self.payload() {
-            TypedPayload::Unknown => 0,
-            TypedPayload::Number(number) => number as usize,
-            TypedPayload::Float(float) => float.to_bits() as usize,
-            TypedPayload::Bool(small) | TypedPayload::Special(small) => small as usize,
-            TypedPayload::Text(text) | TypedPayload::Func(text) => text.addr(),
-            TypedPayload::List(list) => list.addr(),
-            TypedPayload::Dict(dict) => dict.addr(),
-            TypedPayload::Blob(blob) => blob.addr(),
-            TypedPayload::Partial(partial) => partial.addr(),
+        match self.view() {
+            ValueView::Unknown => 0,
+            ValueView::Number(number) => number as usize,
+            ValueView::Float(float) => float.to_bits() as usize,
+            ValueView::Bool(small) | ValueView::Special(small) => small as usize,
+            ValueView::Text(text) | ValueView::Func(text) => {
+                text.map_or(0, |text| text.as_ptr().addr())
+            }
+            ValueView::List(list) => list.map_or(0, OwnedList::address),
+            ValueView::Dict(dict) => dict.map_or(0, OwnedDict::address),
+            ValueView::Blob(blob) => blob.map_or(0, OwnedBlob::address),
+            ValueView::Partial(partial) => partial.map_or(0, OwnedPartial::address),
         }
     }
 
-    /// Borrowed, lifetime-tied view of the value's payload.
+    /// What the value holds, by its kind.
     ///
     /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
     #[inline(always)]
     pub fn view(&self) -> ValueView<'_> {
-        // SAFETY: `payload()` reads the word by its kind; any non-null pointer in a live
-        // `Value` refers to a NUL-terminated string or container that lives at least as long as `self`.
+        let data = &self.data;
+        // SAFETY: the kind and the word are only set together, so the field that is read is the one that
+        // was written. A text that is not null ends with a NUL and lives as long as its value.
         unsafe {
-            match self.payload() {
-                TypedPayload::Unknown => ValueView::Unknown,
-                TypedPayload::Number(n) => ValueView::Number(n),
-                TypedPayload::Float(f) => ValueView::Float(f),
-                TypedPayload::Bool(b) => ValueView::Bool(b),
-                TypedPayload::Special(s) => ValueView::Special(s),
-                TypedPayload::Text(p) => {
-                    ValueView::Text((!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast())))
-                }
-                TypedPayload::Func(p) => {
-                    ValueView::Func((!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast())))
-                }
-                TypedPayload::List(p) => ValueView::List(p.as_ref()),
-                TypedPayload::Dict(p) => ValueView::Dict(p.as_ref()),
-                TypedPayload::Blob(p) => ValueView::Blob(p.as_ref()),
-                TypedPayload::Partial(p) => ValueView::Partial(p.as_ref()),
+            let text = |text: *mut u8| {
+                (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast_const().cast()))
+            };
+            match self.tag.kind {
+                NUMBER => ValueView::Number(data.bits as i64),
+                FLOAT => ValueView::Float(f64::from_bits(data.bits)),
+                BOOL => ValueView::Bool(data.bits as i32),
+                SPECIAL => ValueView::Special(data.bits as i32),
+                STRING => ValueView::Text(text(data.text)),
+                FUNC => ValueView::Func(text(data.text)),
+                LIST => ValueView::List(data.list.as_ref()),
+                DICT => ValueView::Dict(data.dict.as_ref()),
+                BLOB => ValueView::Blob(data.blob.as_ref()),
+                PARTIAL => ValueView::Partial(data.partial.as_ref()),
+                _ => ValueView::Unknown,
             }
         }
     }
 
-    /// Exclusively borrowed container view of the value's payload.
-    ///
-    /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
-    #[inline(always)]
-    pub fn view_mut(&mut self) -> ValueViewMut<'_> {
-        // SAFETY: any non-null container pointer in a live `Value` lives as long as `self`,
-        // and no container reference is held while script code runs.
-        unsafe {
-            match self.payload() {
-                TypedPayload::List(p) => p.as_mut().map_or(ValueViewMut::Other, ValueViewMut::List),
-                TypedPayload::Dict(p) => p.as_mut().map_or(ValueViewMut::Other, ValueViewMut::Dict),
-                TypedPayload::Blob(p) => p.as_mut().map_or(ValueViewMut::Other, ValueViewMut::Blob),
-                _ => ValueViewMut::Other,
-            }
-        }
-    }
-
-    /// Moves ownership of any heap text or counted container out of `self` and clears its slot.
+    /// Moves what this holds out of it. The value keeps its kind and holds nothing.
     #[inline]
     pub fn take_owned(&mut self) -> OwnedPayload {
-        let payload = self.payload();
-        self.forget_payload();
-        // SAFETY: `self` owned its heap text or one counted reference to its container,
-        // and `forget_payload()` cleared the slot above so it cannot be released twice.
+        let data = core::mem::replace(&mut self.data, Word::NOTHING);
+        // SAFETY: as in `view`; the word was moved out of the value, so it has one owner.
         unsafe {
-            match payload {
-                TypedPayload::Text(p) => OwnedPayload::Text(CText::from_raw(p)),
-                TypedPayload::Func(p) => {
-                    OwnedPayload::Func(CText::from_raw(p).map(FunctionName::from_heap))
+            match self.tag.kind {
+                STRING => OwnedPayload::Text(CText::from_raw(data.text)),
+                FUNC => {
+                    let name = CText::from_raw(data.text);
+                    OwnedPayload::Func(name.map(FunctionName::from_heap))
                 }
-                TypedPayload::List(p) => OwnedPayload::List(OwnedList::from_raw(p)),
-                TypedPayload::Dict(p) => OwnedPayload::Dict(OwnedDict::from_raw(p)),
-                TypedPayload::Blob(p) => OwnedPayload::Blob(OwnedBlob::from_raw(p)),
-                TypedPayload::Partial(p) => OwnedPayload::Partial(OwnedPartial::from_raw(p)),
+                LIST => OwnedPayload::List(ManuallyDrop::into_inner(data.list)),
+                DICT => OwnedPayload::Dict(ManuallyDrop::into_inner(data.dict)),
+                BLOB => OwnedPayload::Blob(ManuallyDrop::into_inner(data.blob)),
+                PARTIAL => OwnedPayload::Partial(ManuallyDrop::into_inner(data.partial)),
                 _ => OwnedPayload::None,
             }
         }
@@ -425,45 +380,9 @@ impl Value {
         }
     }
 
-    /// The address of the text of a String or Funcref; null for other kinds.
-    #[inline]
-    pub fn text_ptr(&self) -> *mut u8 {
-        match self.payload() {
-            TypedPayload::Text(text) | TypedPayload::Func(text) => text,
-            _ => ptr::null_mut(),
-        }
-    }
-
-    /// The address of the List; null for other kinds.
-    #[inline]
-    pub fn list_ptr(&self) -> *mut List {
-        match self.payload() {
-            TypedPayload::List(list) => list,
-            _ => ptr::null_mut(),
-        }
-    }
-
-    /// The address of the Dictionary; null for other kinds.
-    #[inline]
-    pub fn dict_ptr(&self) -> *mut Dict {
-        match self.payload() {
-            TypedPayload::Dict(dict) => dict,
-            _ => ptr::null_mut(),
-        }
-    }
-
-    /// The address of the Blob; null for other kinds.
-    #[inline]
-    pub fn blob_ptr(&self) -> *mut Blob {
-        match self.payload() {
-            TypedPayload::Blob(blob) => blob,
-            _ => ptr::null_mut(),
-        }
-    }
-
     /// The Partial, unless it is null or this is of another kind.
     #[inline]
-    pub fn as_partial(&self) -> Option<&expr_types::Partial> {
+    pub fn as_partial(&self) -> Option<&OwnedPartial> {
         match self.view() {
             ValueView::Partial(partial) => partial,
             _ => None,
@@ -481,20 +400,11 @@ impl Value {
         }
     }
 
-    /// The address of the Partial; null for other kinds.
-    #[inline]
-    pub fn partial_ptr(&self) -> *mut expr_types::Partial {
-        match self.payload() {
-            TypedPayload::Partial(partial) => partial,
-            _ => ptr::null_mut(),
-        }
-    }
-
     /// The number of a Number.
     #[inline]
     pub fn as_number(&self) -> Option<i64> {
-        match self.payload() {
-            TypedPayload::Number(number) => Some(number),
+        match self.view() {
+            ValueView::Number(number) => Some(number),
             _ => None,
         }
     }
@@ -507,39 +417,29 @@ impl Value {
         }
     }
 
-    /// Returns a borrowed [`List`] if this value is a non-null Vimscript `List`
-    /// (`None` for other kinds and for a NULL list such as `v:_null_list`).
+    /// The List, unless it is null (`v:_null_list`) or this is of another kind. A clone of it is a
+    /// reference of its own.
     #[inline]
-    pub fn as_list(&self) -> Option<&List> {
+    pub fn as_list(&self) -> Option<&OwnedList> {
         match self.view() {
             ValueView::List(list) => list,
             _ => None,
         }
     }
 
-    /// Returns a borrowed [`Dict`] if this value is a non-null Vimscript `Dict`.
+    /// The values of the List as they are now, for a reader that may run anything: none for a null one and
+    /// for other kinds.
     #[inline]
-    pub fn as_dict(&self) -> Option<&Dict> {
+    pub fn list_values(&self) -> Rc<Values> {
+        self.as_list().map_or_else(Rc::default, |list| list.read())
+    }
+
+    /// The Dictionary, unless it is null or this is of another kind. A clone of it is a reference of its
+    /// own.
+    #[inline]
+    pub fn as_dict(&self) -> Option<&OwnedDict> {
         match self.view() {
             ValueView::Dict(dict) => dict,
-            _ => None,
-        }
-    }
-
-    /// As [`Self::as_dict`], to change the dictionary.
-    #[inline]
-    pub fn as_dict_mut(&mut self) -> Option<&mut Dict> {
-        match self.view_mut() {
-            ValueViewMut::Dict(dict) => Some(dict),
-            _ => None,
-        }
-    }
-
-    /// As [`Self::as_list`], to change the list.
-    #[inline]
-    pub fn as_list_mut(&mut self) -> Option<&mut List> {
-        match self.view_mut() {
-            ValueViewMut::List(list) => Some(list),
             _ => None,
         }
     }
@@ -568,25 +468,25 @@ impl Value {
         self.put(Self::string(Some(bytes)));
     }
 
-    /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
+    /// Makes this a new List with room for `len` values.
     #[inline]
-    pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
+    pub fn alloc_list(&mut self, len: isize) -> Option<&OwnedList> {
         *self = OwnedList::with_capacity(len).into();
-        self.as_list_mut().map(ListMut)
+        self.as_list()
     }
 
-    /// Allocates a Vimscript `Dict` into this `Value` slot and returns a mutable handle.
+    /// Makes this a new Dictionary. The lock stays.
     #[inline]
-    pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
+    pub fn alloc_dict(&mut self) -> Option<&OwnedDict> {
         self.put(OwnedDict::new().into());
-        self.as_dict_mut().map(DictMut)
+        self.as_dict()
     }
 
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk` semantics.
     pub fn get_number(&self, error: Option<&mut bool>) -> i64 {
-        match self.payload() {
-            TypedPayload::Number(number) => return number,
-            TypedPayload::Text(_) => {
+        match self.view() {
+            ValueView::Number(number) => return number,
+            ValueView::Text(_) => {
                 let Some(text) = self.as_text() else {
                     return 0;
                 };
@@ -603,9 +503,9 @@ impl Value {
                     value as i64
                 };
             }
-            TypedPayload::Bool(small) => return i64::from(small == 1),
-            TypedPayload::Special(_) => return 0,
-            TypedPayload::Unknown => {
+            ValueView::Bool(small) => return i64::from(small == 1),
+            ValueView::Special(_) => return 0,
+            ValueView::Unknown => {
                 crate::message::semsg_fmt(
                     c"E685: Internal error: %s",
                     &[crate::message::FormatArg::Str(c"tv_get_number(UNKNOWN)")],
@@ -626,12 +526,38 @@ impl Value {
         }
     }
 
+    /// The number, 0 after the error message for a value that has none.
+    #[inline]
+    pub fn number_or_zero(&self) -> i64 {
+        self.get_number(Some(&mut false))
+    }
+
+    /// The number, none after the error message for a value that has none.
+    #[inline]
+    pub fn number_checked(&self) -> Option<i64> {
+        let mut error = false;
+        let number = self.get_number(Some(&mut error));
+        (!error).then_some(number)
+    }
+
+    /// The number, -1 after the error message for a value that has none.
+    #[inline]
+    pub fn number_or_minus_one(&self) -> i64 {
+        self.get_number(None)
+    }
+
+    /// The bytes of [`Self::text`], for a caller that needs the length.
+    #[inline]
+    pub fn str_bytes<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a [u8]> {
+        self.text(buffer).map(core::ffi::CStr::to_bytes)
+    }
+
     /// Converts this value to `f64`: 0.0 after the error message for a value that is no number.
     pub fn get_float(&self) -> f64 {
-        match self.payload() {
-            TypedPayload::Number(number) => return number as f64,
-            TypedPayload::Float(float) => return float,
-            TypedPayload::Unknown => internal_error(c"tv_get_float(UNKNOWN)"),
+        match self.view() {
+            ValueView::Number(number) => return number as f64,
+            ValueView::Float(float) => return float,
+            ValueView::Unknown => internal_error(c"tv_get_float(UNKNOWN)"),
             _ => {
                 if let Some(error) = float_conversion_error(self.kind) {
                     crate::message::emsg_cstr(error);
@@ -652,7 +578,7 @@ impl Value {
     /// Part of its callers, so that one that needs no length does not look for the end of a String.
     #[inline(always)]
     pub fn text<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
-        if let TypedPayload::Text(_) = self.payload() {
+        if let ValueView::Text(_) = self.view() {
             return Some(self.as_text().unwrap_or_default());
         }
         self.text_in(buffer)
@@ -661,16 +587,16 @@ impl Value {
     /// [`Self::text`] of a value that is no String.
     #[inline(never)]
     fn text_in<'a>(&self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
-        if let TypedPayload::Number(number) = self.payload() {
+        if let ValueView::Number(number) = self.view() {
             let length = format_i64_into(buffer, number);
             return core::ffi::CStr::from_bytes_with_nul(&buffer[..=length]).ok();
         }
-        match self.payload() {
-            TypedPayload::Float(float) => {
+        match self.view() {
+            ValueView::Float(float) => {
                 let float = crate::message::FormatArg::Float(float);
                 crate::message::format_to_buf(buffer, c"%g", &[float]);
             }
-            TypedPayload::Bool(small) | TypedPayload::Special(small) => {
+            ValueView::Bool(small) | ValueView::Special(small) => {
                 let name = bool_or_special_name(self.kind, small).unwrap_or(b"\0");
                 buffer[..name.len()].copy_from_slice(name);
             }
@@ -686,85 +612,91 @@ impl Value {
 
     /// `tv2bool()`: whether the value is neither zero nor empty.
     pub fn is_true(&self) -> bool {
-        match self.payload() {
-            TypedPayload::Number(number) => number != 0,
-            TypedPayload::Float(float) => float != 0.0,
-            TypedPayload::Partial(partial) => !partial.is_null(),
-            TypedPayload::Func(_) | TypedPayload::Text(_) => {
+        match self.view() {
+            ValueView::Number(number) => number != 0,
+            ValueView::Float(float) => float != 0.0,
+            ValueView::Partial(partial) => partial.is_some(),
+            ValueView::Func(_) | ValueView::Text(_) => {
                 self.as_text().is_some_and(|text| !text.is_empty())
             }
-            TypedPayload::List(_) => self.as_list().is_some_and(|list| !list.is_empty()),
-            TypedPayload::Dict(_) => self.as_dict().is_some_and(|dict| !dict.is_empty()),
-            TypedPayload::Bool(small) => small == 1,
-            TypedPayload::Special(small) => small != 0,
-            TypedPayload::Blob(_) => self.as_blob().is_some_and(|blob| !blob.is_empty()),
-            TypedPayload::Unknown => false,
+            ValueView::List(list) => list.is_some_and(|list| !list.is_empty()),
+            ValueView::Dict(dict) => dict.is_some_and(|dict| !dict.is_empty()),
+            ValueView::Bool(small) => small == 1,
+            ValueView::Special(small) => small != 0,
+            ValueView::Blob(blob) => blob.is_some_and(|blob| !blob.is_empty()),
+            ValueView::Unknown => false,
         }
     }
 
-    /// Duplicates strings/functions or increments container refcounts after copying non-scalar payload bits.
-    fn dup_non_scalar_payload(&mut self) {
-        match self.payload() {
-            TypedPayload::Text(_) => {
-                if let Some(text) = self.as_text() {
-                    let copy = Self::from(text);
-                    self.put(copy);
-                }
-            }
-            TypedPayload::Func(_) => {
-                if let Some(name) = self.as_text() {
-                    let copy = FunctionName::new(name);
-                    self.put(copy.into());
-                }
-            }
-            // This value has the reference that is counted here.
-            TypedPayload::Partial(_) => {
-                if let Some(partial) = self.as_partial() {
-                    partial.count().update(|refs| refs + 1);
-                }
-            }
-            TypedPayload::Blob(_) => {
-                if let Some(blob) = self.as_blob() {
-                    blob.count().update(|refs| refs + 1);
-                }
-            }
-            TypedPayload::List(_) => {
-                if let Some(list) = self.as_list() {
-                    list.count().update(|refs| refs + 1);
-                }
-            }
-            TypedPayload::Dict(_) => {
-                if let Some(dict) = self.as_dict() {
-                    dict.count().update(|refs| refs + 1);
-                }
-            }
-            TypedPayload::Unknown => {
-                internal_error(c"tv_copy(UNKNOWN)");
-            }
-            _ => {}
-        }
-    }
-
-    /// Clones `self` into a disjoint `to` slot (clearing `lock` and retaining/copying owned payloads).
+    /// Puts a copy into `to`, whose content is not released before.
     #[inline]
     pub fn clone_into(&self, to: &mut Value) {
-        let kind = self.kind;
-        *to = Self {
-            tag: ValueTag { kind },
-            lock: 0,
-            data: self.data,
-        };
-        if !matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-            to.dup_non_scalar_payload();
+        *to = self.duplicate();
+    }
+
+    /// A copy that is not locked: with a text of its own, or one more reference to the container or
+    /// function.
+    #[inline]
+    pub fn duplicate(&self) -> Self {
+        match self.view() {
+            ValueView::Number(number) => Self::number(number),
+            ValueView::Text(text) => Self::string(text.map(core::ffi::CStr::to_bytes)),
+            ValueView::List(Some(list)) => list.clone().into(),
+            ValueView::Dict(Some(dict)) => dict.clone().into(),
+            _ => self.duplicate_other(),
         }
     }
 
-    /// A copy that owns its content and is not locked.
+    fn duplicate_other(&self) -> Self {
+        match self.view() {
+            ValueView::Float(float) => Self::float(float),
+            ValueView::Bool(small) => Self::from_scalar(ScalarSnapshot::Bool(small), 0),
+            ValueView::Special(small) => Self::from_scalar(ScalarSnapshot::Special(small), 0),
+            ValueView::Func(Some(name)) => FunctionName::new(name).into(),
+            ValueView::Blob(Some(blob)) => blob.clone().into(),
+            ValueView::Partial(Some(partial)) => partial.clone().into(),
+            ValueView::Unknown => {
+                internal_error(c"tv_copy(UNKNOWN)");
+                Self::unknown()
+            }
+            _ => Self::empty(self.kind),
+        }
+    }
+}
+
+impl From<OwnedList> for Value {
+    /// The value has the reference from then on and gives it back when it is cleared.
     #[inline]
-    pub fn duplicate(&self) -> Self {
-        let mut copy = Self::unknown();
-        self.clone_into(&mut copy);
-        copy
+    fn from(list: OwnedList) -> Self {
+        let list = ManuallyDrop::new(Some(list));
+        Self::sealed(LIST, Word { list })
+    }
+}
+
+impl From<OwnedDict> for Value {
+    /// As a List.
+    #[inline]
+    fn from(dict: OwnedDict) -> Self {
+        let dict = ManuallyDrop::new(Some(dict));
+        Self::sealed(DICT, Word { dict })
+    }
+}
+
+impl From<OwnedBlob> for Value {
+    /// As a List.
+    #[inline]
+    fn from(blob: OwnedBlob) -> Self {
+        let blob = ManuallyDrop::new(Some(blob));
+        Self::sealed(BLOB, Word { blob })
+    }
+}
+
+impl From<OwnedPartial> for Value {
+    /// As a List.
+    #[inline]
+    fn from(partial: OwnedPartial) -> Self {
+        let partial = ManuallyDrop::new(Some(partial));
+        Self::sealed(PARTIAL, Word { partial })
     }
 }
 
@@ -800,8 +732,32 @@ impl Default for Value {
     }
 }
 
-/// RAII owner for a stack-allocated `Value` that clears any owned payload on drop.
-struct OwnedValue(Value);
+/// A value that is cleared when this is dropped.
+pub struct OwnedValue(pub Value);
+
+impl core::ops::Deref for OwnedValue {
+    type Target = Value;
+
+    #[inline(always)]
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for OwnedValue {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
+}
+
+impl OwnedValue {
+    /// The value, which somebody else clears.
+    #[inline]
+    pub fn into_inner(mut self) -> Value {
+        core::mem::take(&mut self.0)
+    }
+}
 
 impl Default for OwnedValue {
     #[inline]
@@ -857,10 +813,10 @@ impl<'a> ValueRef<'a> {
         self.0.scalar_snapshot()
     }
 
-    /// Returns a borrowed [`DictRef`] if this value is a non-null Vimscript `Dict`.
+    /// See [`Value::as_dict`].
     #[inline]
-    pub fn as_dict(self) -> Option<DictRef<'a>> {
-        self.0.as_dict().map(DictRef)
+    pub fn as_dict(self) -> Option<&'a OwnedDict> {
+        self.0.as_dict()
     }
 
     /// A copy of the value that owns its text or holds a reference of its own.
@@ -871,76 +827,35 @@ impl<'a> ValueRef<'a> {
 
     /// Borrowed list for a non-null `List` value (`None` for other kinds and a NULL list).
     #[inline]
-    pub fn as_list(self) -> Option<&'a List> {
+    pub fn as_list(self) -> Option<&'a OwnedList> {
         self.0.as_list()
     }
 
-    #[inline]
-    fn number_with_error(self, error: Option<&mut bool>) -> i64 {
-        self.0.get_number(error)
-    }
-
-    /// Converts this value to `i64` using Neovim's `tv_get_number_chk` with an error sink
-    /// (returns `0` on conversion failure without aborting).
+    /// See [`Value::number_or_zero`].
     #[inline]
     pub fn number_or_zero(self) -> i64 {
-        let mut error = false;
-        self.number_with_error(Some(&mut error))
+        self.0.number_or_zero()
     }
 
-    /// Converts this value to `i64`, returning `None` if conversion failed.
+    /// See [`Value::number_checked`].
     #[inline]
     pub fn number_checked(self) -> Option<i64> {
-        let mut error = false;
-        let n = self.number_with_error(Some(&mut error));
-        (!error).then_some(n)
+        self.0.number_checked()
     }
 
-    /// Converts this value to `i64` using Neovim's `tv_get_number_chk(tv, NULL)` semantics.
+    /// See [`Value::number_or_minus_one`].
     #[inline]
     pub fn number_or_minus_one(self) -> i64 {
-        self.number_with_error(None)
+        self.0.number_or_minus_one()
     }
 
-    /// Converts this value to a borrowed byte slice using `numbuf` for numeric formatting.
+    /// See [`Value::str_bytes`].
     #[inline]
-    pub fn str_bytes<'b>(self, numbuf: &'b mut [u8; 65]) -> Option<&'b [u8]>
+    pub fn str_bytes<'b>(self, numbuf: &'b mut NumberBuffer) -> Option<&'b [u8]>
     where
         'a: 'b,
     {
-        match self.0.payload() {
-            TypedPayload::Number(number) => {
-                let len = format_i64_into(numbuf, number);
-                Some(&numbuf[..len])
-            }
-            TypedPayload::Float(float) => {
-                let len = crate::message::format_to_buf(
-                    numbuf,
-                    c"%g",
-                    &[crate::message::FormatArg::Float(float)],
-                );
-                Some(&numbuf[..len])
-            }
-            TypedPayload::Text(_) => Some(
-                self.0
-                    .as_text()
-                    .map_or(b"" as &[u8], core::ffi::CStr::to_bytes),
-            ),
-            TypedPayload::Bool(small) | TypedPayload::Special(small) => {
-                if let Some(name) = bool_or_special_name(self.0.kind, small) {
-                    Some(&name[..name.len() - 1])
-                } else {
-                    let end = numbuf.iter().position(|&b| b == 0).unwrap_or(numbuf.len());
-                    Some(&numbuf[..end])
-                }
-            }
-            _ => {
-                if let Some(msg) = string_conversion_error(self.0.kind) {
-                    crate::message::emsg_cstr(msg);
-                }
-                None
-            }
-        }
+        self.0.str_bytes(numbuf)
     }
 }
 
@@ -1008,88 +923,29 @@ impl<'a> EvalArgs<'a> {
     /// The Vimscript `Dict` in argument `idx`, or `None`: with the type error of
     /// `tv_check_for_dict_arg()` for another type, silently for a null `Dict`.
     #[inline]
-    pub fn dict(self, idx: usize) -> Option<DictRef<'a>> {
+    pub fn dict(self, idx: usize) -> Option<&'a OwnedDict> {
         let slot = self.args.get(idx)?;
         if slot.kind == DICT {
-            return slot.as_dict().map(DictRef);
+            return slot.as_dict();
         }
         self.check_dict(idx)
     }
 
     /// Validates that argument `idx` is a non-null Vimscript `Dict` (emitting the standard
-    /// Neovim type error if not) and returns a borrowed [`DictRef`] when valid.
+    /// Neovim type error if not) and returns it when valid.
     #[inline]
-    pub fn check_dict(self, idx: usize) -> Option<DictRef<'a>> {
+    pub fn check_dict(self, idx: usize) -> Option<&'a OwnedDict> {
         let slot = self.args.get(idx)?;
         if !arg_check::ArgType::NonNullDict.check(slot, idx) {
             return None;
         }
-        slot.as_dict().map(DictRef)
+        slot.as_dict()
     }
 
     /// Returns the `idx`-th argument converted via [`ValueRef::number_or_minus_one`], or `0` if absent.
     #[inline]
     pub fn number_or_minus_one(self, idx: usize) -> i64 {
         self.get(idx).map_or(0, ValueRef::number_or_minus_one)
-    }
-}
-
-/// Borrowed mutable view of a live Vimscript `List`.
-pub struct ListMut<'a>(&'a mut List);
-
-impl<'a> ListMut<'a> {
-    /// Wraps a borrowed `&mut List` without `unsafe`.
-    #[inline]
-    pub const fn from_mut(list: &'a mut List) -> Self {
-        Self(list)
-    }
-
-    /// Returns the raw `*mut List` pointer for interop.
-    #[inline]
-    pub fn as_ptr(&mut self) -> *mut List {
-        self.0 as *mut List
-    }
-
-    /// Moves `value` to the end of the list.
-    #[inline]
-    pub fn append_value(&mut self, value: Value) {
-        self.0.append_owned(value);
-    }
-
-    /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns a mutable handle.
-    #[inline]
-    pub fn append_new_list(&mut self, len: isize) -> Option<ListMut<'_>> {
-        Some(ListMut(self.0.append_new_list(len)))
-    }
-}
-
-impl<'a> From<&'a mut List> for ListMut<'a> {
-    #[inline]
-    fn from(list: &'a mut List) -> Self {
-        Self(list)
-    }
-}
-
-impl core::ops::Deref for ListMut<'_> {
-    type Target = List;
-
-    #[inline]
-    fn deref(&self) -> &List {
-        self.0
-    }
-}
-
-impl core::ops::DerefMut for ListMut<'_> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut List {
-        self.0
-    }
-}
-
-impl Extend<Value> for List {
-    #[inline]
-    fn extend<I: IntoIterator<Item = Value>>(&mut self, values: I) {
-        self.items.extend(values);
     }
 }
 
@@ -1117,110 +973,6 @@ impl LiveVarsOwner for TabpageId {
     #[inline]
     fn variables(self) -> Option<OwnedDict> {
         window::scope_vars::of_tab(self)
-    }
-}
-
-/// Borrowed read-only view of a live Vimscript `Dict`.
-#[derive(Clone, Copy)]
-pub struct DictRef<'a>(&'a Dict);
-
-impl<'a> DictRef<'a> {
-    /// Looks up `key` in the dictionary and returns a borrowed [`ValueRef`] if present.
-    #[inline(always)]
-    pub fn find_value(self, key: &[u8]) -> Option<ValueRef<'a>> {
-        self.0.find_value(key).map(ValueRef::from_value)
-    }
-
-    /// Looks up `key` and converts its value to `i64` via [`ValueRef::number_or_zero`].
-    #[inline(always)]
-    pub fn get_number(self, key: &[u8]) -> Option<i64> {
-        self.0.number(key)
-    }
-
-    /// Looks up `key` and returns its numeric value, or `default` if absent.
-    #[inline(always)]
-    pub fn get_number_or(self, key: &[u8], default: i64) -> i64 {
-        self.get_number(key).unwrap_or(default)
-    }
-}
-
-/// Borrowed mutable view of a live Vimscript `Dict`.
-pub struct DictMut<'a>(&'a mut Dict);
-
-impl<'a> DictMut<'a> {
-    /// Returns the raw `*mut Dict` pointer for interop.
-    #[inline]
-    pub fn as_ptr(&mut self) -> *mut Dict {
-        self.0 as *mut Dict
-    }
-
-    /// Borrows the underlying [`Dict`] mutably.
-    #[inline]
-    pub fn dict_mut(&mut self) -> &mut Dict {
-        self.0
-    }
-
-    /// Adds a string entry (`key -> value`) to the dictionary, copying `value` into an owned buffer.
-    #[inline(always)]
-    pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> bool {
-        self.0.add_bytes(key, value)
-    }
-
-    /// Whether the dictionary has an item under `key`.
-    #[inline]
-    pub fn contains_key(&self, key: &[u8]) -> bool {
-        self.0.find_item(key).is_some()
-    }
-
-    /// Moves `value` into the dictionary under `key`, together with the reference that a list or
-    /// dictionary value holds. Returns whether `key` was free; if not, `value` is released.
-    #[inline(always)]
-    pub fn insert_value(&mut self, key: &[u8], value: Value) -> bool {
-        self.0.insert(key, value)
-    }
-
-    /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
-    #[inline]
-    pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> bool {
-        owner
-            .variables()
-            .is_some_and(|vars| self.0.insert(key, vars.into()))
-    }
-
-    /// Allocates a new list with capacity hint `len`, populates it with `fill`, and attaches it under `key`.
-    #[inline]
-    pub fn add_new_list(
-        &mut self,
-        key: &[u8],
-        len: isize,
-        fill: impl FnOnce(&mut ListMut<'_>),
-    ) -> bool {
-        let mut list = OwnedList::with_capacity(len);
-        fill(&mut ListMut(&mut list));
-        self.0.add_list(key, list)
-    }
-}
-
-impl<'a> From<&'a mut Dict> for DictMut<'a> {
-    #[inline]
-    fn from(dict: &'a mut Dict) -> Self {
-        Self(dict)
-    }
-}
-
-impl core::ops::Deref for DictMut<'_> {
-    type Target = Dict;
-
-    #[inline]
-    fn deref(&self) -> &Dict {
-        self.0
-    }
-}
-
-impl core::ops::DerefMut for DictMut<'_> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Dict {
-        self.0
     }
 }
 
@@ -1266,45 +1018,108 @@ impl<'a> ValueMut<'a> {
 
     /// Allocates a Vimscript `List` into this return slot and returns a mutable handle.
     #[inline]
-    pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
+    pub fn alloc_list(&mut self, len: isize) -> Option<&OwnedList> {
         self.0.alloc_list(len)
     }
 
     /// Allocates a Vimscript `Dict` into this return slot and returns a mutable handle.
     #[inline]
-    pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
+    pub fn alloc_dict(&mut self) -> Option<&OwnedDict> {
         self.0.alloc_dict()
     }
 }
+/// The Lua table that a container was made from, for `crates/lua`.
+pub struct LuaTable {
+    /// Its reference, or [`typval_retired::LUA_NOREF`].
+    pub lua_ref: i32,
+}
+
+/// A reference to a Lua table that is set at most once.
+#[derive(Default)]
+struct LuaTableCell(OnceCell<LuaTable>);
+
+impl LuaTableCell {
+    #[inline]
+    fn get(&self) -> &LuaTable {
+        const NONE: &LuaTable = &LuaTable {
+            lua_ref: typval_retired::LUA_NOREF,
+        };
+        self.0.get().unwrap_or(NONE)
+    }
+}
+
+impl Drop for LuaTableCell {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(table) = self.0.get() {
+            typval_retired::clear_lua(table.lua_ref);
+        }
+    }
+}
+
 pub struct List {
     pub items: ListItems,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
-    links: chain::Links<List>,
-    refs: Cell<i32>,
+    slot: chain::Slot,
     pub copy_id: Cell<i32>,
-    pub lock: i32,
-    pub lua_ref: i32,
+    pub lock: Cell<i32>,
+    table: LuaTableCell,
 }
+
+/// The items of a dictionary, by their names.
+#[derive(Default)]
+pub struct DictItems(Table<OwnedItem>);
+
 pub struct Dict {
-    pub lock: i32,
-    pub scope: i32,
-    refs: Cell<i32>,
+    items: Kept<DictItems>,
+    pub lock: Cell<i32>,
+    /// `VAR_NO_SCOPE`, `VAR_SCOPE` or `VAR_DEF_SCOPE` of nvim.
+    pub scope: Cell<i32>,
     pub copy_id: Cell<i32>,
-    pub table: Table<OwnedItem>,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
-    /// The variable that a scope is itself, as `g:`, once someone asked for it.
-    itself: Option<OwnedItem>,
-    links: chain::Links<Dict>,
-    watchers: Option<Box<dict_watch::Watchers>>,
-    pub lua_ref: i32,
+    slot: chain::Slot,
+    watchers: RefCell<dict_watch::Watchers>,
+    table: LuaTableCell,
 }
-impl List {
-    /// How many references there are to this.
+
+/// `lua_ref` of the table that a container was made from.
+impl core::ops::Deref for List {
+    type Target = LuaTable;
+
     #[inline]
-    pub const fn references(&self) -> i32 {
-        self.refs.get()
+    fn deref(&self) -> &LuaTable {
+        self.table.get()
+    }
+}
+
+impl core::ops::Deref for Dict {
+    type Target = LuaTable;
+
+    #[inline]
+    fn deref(&self) -> &LuaTable {
+        self.table.get()
+    }
+}
+
+impl List {
+    /// Notes the Lua table that this list stands for, whose reference it gives back at its end. A list
+    /// that has one keeps that.
+    pub(crate) fn set_lua_table(&self, lua_ref: i32) {
+        let _ = self.table.0.set(LuaTable { lua_ref });
+    }
+
+    /// The values for a short look: see [`kept::Kept::look`].
+    #[inline(always)]
+    pub fn look(&self) -> Ref<'_, Values> {
+        self.items.look()
+    }
+
+    /// The values as they are now, whatever becomes of the list: see [`kept::Kept::read`].
+    #[inline]
+    pub fn read(&self) -> Rc<Values> {
+        self.items.read()
     }
 
     /// The number of values.
@@ -1318,10 +1133,11 @@ impl List {
         self.items.is_empty()
     }
 
-    /// The value at `index`, where a negative index counts from the end.
+    /// A copy of the value at `index`, where a negative index counts from the end.
     #[inline]
-    pub fn find(&self, index: i32) -> Option<&Value> {
-        self.items.get(self.items.position(index.into())?)
+    pub fn find(&self, index: i32) -> Option<OwnedValue> {
+        let copy = |value: &Value| OwnedValue(value.duplicate());
+        self.look().find(index).map(copy)
     }
 
     /// Where a range of values starts. A start before the first value means the first one. The
@@ -1348,206 +1164,96 @@ impl List {
         Ok(end)
     }
 
-    /// Appends an owned `Value` to this list and returns a mutable reference to the stored slot.
+    /// Moves `value` to the end of this list.
     #[inline]
-    pub fn append_owned(&mut self, value: Value) -> &mut Value {
-        self.items.push(value)
+    pub fn append_owned(&self, value: Value) {
+        self.items.push(value);
     }
 
     /// Clones `value` and appends it to this list.
     #[inline]
-    pub fn append_clone(&mut self, value: &Value) {
-        let mut copied = Value::unknown();
-        value.clone_into(&mut copied);
-        self.append_owned(copied);
+    pub fn append_clone(&self, value: &Value) {
+        self.append_owned(value.duplicate());
     }
 
     /// Appends the String `text`, or an empty one.
     #[inline]
-    pub fn append_owned_text(&mut self, text: Option<ValueText>) {
+    pub fn append_owned_text(&self, text: Option<ValueText>) {
         self.append_owned(text.into());
     }
 
     /// Appends an `i64` number to this list.
     #[inline]
-    pub fn append_number(&mut self, number: i64) {
+    pub fn append_number(&self, number: i64) {
         self.append_owned(Value::new(TypedPayload::Number(number)));
     }
 
     /// Appends a copied byte string to this list.
     #[inline]
-    pub fn append_bytes(&mut self, bytes: &[u8]) {
+    pub fn append_bytes(&self, bytes: &[u8]) {
         self.append_owned(Value::string(Some(bytes)));
     }
 
     /// Appends a copy of `text`: an empty string without one.
     #[inline]
-    pub fn append_text(&mut self, text: Option<&core::ffi::CStr>) {
+    pub fn append_text(&self, text: Option<&core::ffi::CStr>) {
         self.append_owned(Value::string(text.map(core::ffi::CStr::to_bytes)));
     }
 
     /// Appends a list to this one.
     #[inline]
-    pub fn append_list(&mut self, inner: OwnedList) {
+    pub fn append_list(&self, inner: OwnedList) {
         self.append_owned(inner.into());
     }
 
-    /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns it.
+    /// Appends a new list with room for `len` values, and gives it.
     #[inline]
-    pub fn append_new_list(&mut self, len: isize) -> &mut List {
-        let inner = self.append_owned(OwnedList::with_capacity(len).into());
-        inner.as_list_mut().expect("it is a list")
+    pub fn append_new_list(&self, len: isize) -> OwnedList {
+        let inner = OwnedList::with_capacity(len);
+        self.append_list(inner.clone());
+        inner
     }
 
     /// Appends a dictionary to this list.
     #[inline]
-    pub fn append_dict(&mut self, dict: OwnedDict) {
+    pub fn append_dict(&self, dict: OwnedDict) {
         self.append_owned(dict.into());
     }
 }
 
 impl Dict {
-    /// How many references there are to this.
-    #[inline]
-    pub const fn references(&self) -> i32 {
-        self.refs.get()
-    }
-
     /// A dictionary for a scope of the kind `scope` that is there for good. The garbage collector does
     /// not visit it.
     pub fn permanent_scope(scope: i32) -> OwnedDict {
-        let dict = Box::leak(Box::new(Self::empty()));
-        dict.start_scope(scope);
-        OwnedDict::share(dict)
+        let dict = <Self as Chained>::empty();
+        dict.scope.set(scope);
+        OwnedDict::of(dict)
     }
 
-    const fn empty() -> Self {
-        Self {
-            lock: 0,
-            scope: 0,
-            refs: Cell::new(0),
-            copy_id: Cell::new(0),
-            table: Table::EMPTY,
-            copy_at: Cell::new(0),
-            itself: None,
-            links: chain::Links::NONE,
-            watchers: None,
-            lua_ref: 0,
-        }
+    /// See [`List::set_lua_table`].
+    pub(crate) fn set_lua_table(&self, lua_ref: i32) {
+        let _ = self.table.0.set(LuaTable { lua_ref });
     }
 
-    /// Returns the number of entries in this dictionary.
+    /// Makes this the dictionary of a scope of the kind `scope`.
     #[inline]
-    pub const fn len(&self) -> usize {
-        self.table.len()
+    pub fn begin_scope(&self, scope: i32) {
+        self.lock.set(0);
+        self.scope.set(scope);
+        self.watchers.take();
     }
 
-    /// Returns `true` if this dictionary contains zero entries.
-    #[inline]
-    pub const fn is_empty(&self) -> bool {
-        self.table.is_empty()
-    }
-
-    /// Makes this the dictionary of a scope of the kind `scope`, at the place where it stays.
-    pub fn start_scope(&mut self, scope: i32) {
-        self.begin_scope(scope);
-        self.refs.set(i32::MAX / 2);
-        self.copy_id.set(0);
-    }
-
-    /// Makes this the dictionary of a scope of the kind `scope`, which lives by its references.
-    #[inline]
-    pub fn begin_scope(&mut self, scope: i32) {
-        self.lock = 0;
-        self.scope = scope;
-        self.watchers = None;
-    }
-
-    /// The variable that this scope is itself: `g:`, `b:` and so on.
-    pub fn scope_item(&mut self) -> &mut DictItem {
-        let me = ptr::from_mut(self);
-        self.itself.get_or_insert_with(|| {
-            // Uncounted: the item is a part of the dictionary, and `into_value` forgets the value.
-            let value = Value::new(TypedPayload::Dict(me)).locked(2);
-            OwnedItem::new(b"", value, DictItem::READ_ONLY | DictItem::FIXED)
-        })
-    }
-
-    /// Takes all items out but those at `places`, which came first of all, and releases no value. False
-    /// when these may have moved since: all stay.
-    #[inline]
-    pub fn keep_first(&mut self, places: &[usize]) -> bool {
-        self.itself.take().map(OwnedItem::into_value);
-        self.table.keep_first(places, |item| {
-            item.into_value();
-        })
-    }
-
-    /// Takes all items out, one after the other, and releases their values when those are `owned`.
-    pub fn clear_variables(&mut self, owned: bool) {
-        self.itself.take().map(OwnedItem::into_value);
+    /// Takes all items out, one after the other, and releases their values. A walk that is under way
+    /// notices it.
+    pub fn clear_variables(&self) {
         let mut at = 0;
-        while let Some(item) = self.table.drain_next(&mut at) {
-            let mut value = item.into_value();
-            if owned {
-                value.clear();
-            }
+        loop {
+            let item = self.change().table_mut().drain_next(&mut at);
+            let Some(item) = item else {
+                return;
+            };
+            item.into_value().clear();
         }
-    }
-
-    /// Gives back the references that keep the dictionary of a scope alive, but for the one that its
-    /// owner has.
-    pub(crate) fn end_scope(&mut self) {
-        self.refs.update(|refs| refs - (i32::MAX / 2 - 1));
-    }
-
-    /// Whether something refers to this dictionary of a scope but its owner and the caller.
-    pub(crate) fn is_scope_shared(&self) -> bool {
-        self.refs.get() > i32::MAX / 2 + 1
-    }
-
-    /// Looks up `key` in this dictionary and returns a borrowed `&Value` if present.
-    #[inline(always)]
-    pub fn find_value(&self, key: &[u8]) -> Option<&Value> {
-        self.find_item(key).map(|item| &item.value)
-    }
-
-    /// The number under `key`. A value that is no number gives an error message and 0.
-    #[inline(always)]
-    pub fn number(&self, key: &[u8]) -> Option<i64> {
-        let mut error = false;
-        Some(self.find_value(key)?.get_number(Some(&mut error)))
-    }
-
-    /// The number under `key`. A value that is no number gives an error message and -1.
-    #[inline(always)]
-    pub fn flag(&self, key: &[u8]) -> Option<i64> {
-        Some(self.find_value(key)?.get_number(None))
-    }
-
-    /// What `read` makes of the text under `key`: of "" for a value that has no text, after the error
-    /// message.
-    #[inline(always)]
-    pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&core::ffi::CStr) -> R) -> Option<R> {
-        let value = self.find_value(key)?;
-        Some(read(value.text(&mut [0; 65]).unwrap_or_default()))
-    }
-
-    /// The callback under `key`, with a reference of its own: no callback without such a key, `None`
-    /// after the error message for a value that is no function. A function that takes the dictionary
-    /// as `self` counts a reference on it.
-    pub fn callback(&mut self, key: &[u8]) -> Option<Callback> {
-        let Some(value) = self.find_value(key) else {
-            return Some(Callback::None);
-        };
-        if !matches!(value.kind, FUNC | PARTIAL | STRING) {
-            crate::message::emsg_cstr(c"E6000: Argument is not a function or function name");
-            return None;
-        }
-        let mut value = OwnedValue(value.duplicate());
-        // SAFETY: the value and the dictionary are live, and no other reference to them is in use.
-        crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(&mut value.0, self);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value.0)
     }
 
     /// Moves `value` under `key`, with the reference that a list or dictionary value holds. Returns
@@ -1555,62 +1261,95 @@ impl Dict {
     ///
     /// The inserters by name are always inlined, down to [`hash_bytes`]: see [`Self::find_item`].
     #[inline(always)]
-    pub fn insert(&mut self, key: &[u8], value: Value) -> bool {
+    pub fn insert(&self, key: &[u8], value: Value) -> bool {
         self.insert_named(key, hash_bytes(key), value)
     }
 
     /// Adds a numeric entry (`key -> n`) to this dictionary.
     #[inline(always)]
-    pub fn add_number(&mut self, key: &[u8], number: i64) -> bool {
+    pub fn add_number(&self, key: &[u8], number: i64) -> bool {
         self.insert(key, Value::new(TypedPayload::Number(number)))
     }
 
     /// Adds a float entry (`key -> float`) to this dictionary.
     #[inline(always)]
-    pub fn add_float(&mut self, key: &[u8], float: f64) -> bool {
+    pub fn add_float(&self, key: &[u8], float: f64) -> bool {
         self.insert(key, Value::new(TypedPayload::Float(float)))
     }
 
     /// Adds `v:true` or `v:false` under `key`.
     #[inline(always)]
-    pub fn add_bool(&mut self, key: &[u8], on: bool) -> bool {
+    pub fn add_bool(&self, key: &[u8], on: bool) -> bool {
         self.insert(key, Value::new(TypedPayload::Bool(i32::from(on))))
     }
 
     /// Adds a copy of `text` under `key`: an empty string without one.
     #[inline(always)]
-    pub fn add_text(&mut self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
+    pub fn add_text(&self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
         self.insert(key, Value::string(text.map(core::ffi::CStr::to_bytes)))
     }
 
     /// Adds a copy of `bytes` up to the first NUL under `key`.
     #[inline(always)]
-    pub fn add_bytes(&mut self, key: &[u8], bytes: &[u8]) -> bool {
+    pub fn add_bytes(&self, key: &[u8], bytes: &[u8]) -> bool {
         self.insert(key, Value::string(Some(bytes)))
     }
 
     /// Adds a copy of `value` under `key`; a list or dictionary counts one more reference.
     #[inline(always)]
-    pub fn add_copy(&mut self, key: &[u8], value: &Value) -> bool {
+    pub fn add_copy(&self, key: &[u8], value: &Value) -> bool {
         self.insert(key, value.duplicate())
     }
 
     /// Adds the String `text`, or an empty one, under `key`.
     #[inline(always)]
-    pub fn add_owned_text(&mut self, key: &[u8], text: Option<ValueText>) -> bool {
+    pub fn add_owned_text(&self, key: &[u8], text: Option<ValueText>) -> bool {
         self.insert(key, text.into())
     }
 
     /// Adds a list entry (`key -> list`) to this dictionary, which counts a reference to it.
     #[inline(always)]
-    pub fn add_list(&mut self, key: &[u8], list: OwnedList) -> bool {
+    pub fn add_list(&self, key: &[u8], list: OwnedList) -> bool {
         self.insert(key, list.into())
+    }
+
+    /// Adds the variables of a live buffer, window or tab page under `key`.
+    #[inline]
+    pub fn add_vars(&self, key: &[u8], owner: impl LiveVarsOwner) -> bool {
+        owner
+            .variables()
+            .is_some_and(|vars| self.insert(key, vars.into()))
+    }
+
+    /// Adds a new list under `key` that has room for `len` values, after `fill` has filled it.
+    #[inline]
+    pub fn add_new_list(&self, key: &[u8], len: isize, fill: impl FnOnce(&OwnedList)) -> bool {
+        let list = OwnedList::with_capacity(len);
+        fill(&list);
+        self.add_list(key, list)
     }
 
     /// Adds a dictionary entry (`key -> dict`) to this dictionary, which counts a reference to it.
     #[inline(always)]
-    pub fn add_dict(&mut self, key: &[u8], dict: OwnedDict) -> bool {
+    pub fn add_dict(&self, key: &[u8], dict: OwnedDict) -> bool {
         self.insert(key, dict.into())
+    }
+}
+
+impl OwnedDict {
+    /// The callback under `key`, with a reference of its own: no callback without such a key, `None`
+    /// after the error message for a value that is no function. A function that takes the dictionary
+    /// as `self` counts a reference on it.
+    pub fn callback(&self, key: &[u8]) -> Option<Callback> {
+        let Some(mut value) = self.find_value(key) else {
+            return Some(Callback::None);
+        };
+        if !matches!(value.kind, FUNC | PARTIAL | STRING) {
+            crate::message::emsg_cstr(c"E6000: Argument is not a function or function name");
+            return None;
+        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(&mut value, self);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value)
     }
 }
 
@@ -1654,57 +1393,39 @@ fn clear_scalar_ref(tv: &mut Value) -> bool {
     true
 }
 
-impl Counted for List {
-    #[inline]
-    fn count(&self) -> &Cell<i32> {
-        &self.refs
-    }
-
-    #[inline(never)]
-    fn dispose(last: owned::Last<Self>) {
-        chain::release(last);
-    }
-}
-
-impl Container for List {
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::List(container)
-    }
-}
-
 impl Chained for List {
     #[inline]
     fn empty() -> Self {
         Self {
             items: ListItems::default(),
             copy_at: Cell::new(0),
-            links: chain::Links::NONE,
-            refs: Cell::new(0),
+            slot: chain::Slot::NONE,
             copy_id: Cell::new(0),
-            lock: 0,
-            lua_ref: crate::value::typval_retired::LUA_NOREF,
+            lock: Cell::new(0),
+            table: LuaTableCell::default(),
         }
     }
 
-    fn release_items(&mut self) {
+    fn release_items(&self) {
         self.items.release();
-        assert!(!self.items.is_watched());
     }
 
     #[inline]
-    fn lua_ref(&mut self) -> &mut i32 {
-        &mut self.lua_ref
-    }
-
-    #[inline]
-    fn links(&mut self) -> &mut chain::Links<Self> {
-        &mut self.links
+    fn slot(&self) -> &chain::Slot {
+        &self.slot
     }
 
     #[inline]
     fn chain() -> &'static std::thread::LocalKey<chain::Registry<Self>> {
         &chain::LISTS
+    }
+}
+
+/// The values go with [`Values`], then the reference to the Lua table.
+impl Drop for List {
+    #[inline]
+    fn drop(&mut self) {
+        chain::leave(self);
     }
 }
 
@@ -1791,48 +1512,29 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
     }
 }
 
-impl Counted for Dict {
-    const ON_C_HEAP: bool = true;
-    #[inline]
-    fn count(&self) -> &Cell<i32> {
-        &self.refs
-    }
-
-    #[inline(never)]
-    fn dispose(last: owned::Last<Self>) {
-        chain::release(last);
-    }
-}
-
-impl Container for Dict {
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::Dict(container)
-    }
-}
-
 impl Chained for Dict {
     #[inline]
     fn empty() -> Self {
         Self {
-            lua_ref: crate::value::typval_retired::LUA_NOREF,
-            ..Self::empty()
+            items: Kept::new(DictItems::EMPTY),
+            lock: Cell::new(0),
+            scope: Cell::new(0),
+            copy_id: Cell::new(0),
+            copy_at: Cell::new(0),
+            slot: chain::Slot::NONE,
+            watchers: RefCell::default(),
+            table: LuaTableCell::default(),
         }
     }
 
-    fn release_items(&mut self) {
-        self.clear_variables(true);
-        self.watchers = None;
+    fn release_items(&self) {
+        self.clear_variables();
+        drop(self.watchers.take());
     }
 
     #[inline]
-    fn lua_ref(&mut self) -> &mut i32 {
-        &mut self.lua_ref
-    }
-
-    #[inline]
-    fn links(&mut self) -> &mut chain::Links<Self> {
-        &mut self.links
+    fn slot(&self) -> &chain::Slot {
+        &self.slot
     }
 
     #[inline]
@@ -1840,6 +1542,15 @@ impl Chained for Dict {
         &chain::DICTS
     }
 }
+
+/// The items go with [`DictItems`], then the watchers and the reference to the Lua table.
+impl Drop for Dict {
+    #[inline]
+    fn drop(&mut self) {
+        chain::leave(self);
+    }
+}
+
 /// A function name held by a [`Callback`]. Copies share the name and its one reference on a numbered
 /// function; `release` of the last copy gives both back. Dropping a copy releases nothing.
 #[repr(transparent)]
@@ -1854,13 +1565,6 @@ impl FuncName {
 
     pub fn as_cstr(&self) -> &core::ffi::CStr {
         &self.0
-    }
-
-    /// This as a Funcref, for a reader of values.
-    #[inline]
-    pub fn as_value(&self) -> owned::LentValue<'_> {
-        let name = self.as_cstr().as_ptr().cast_mut().cast();
-        owned::LentValue::new(self, TypedPayload::Func(name))
     }
 
     /// Takes the reference on the function that `release` gives back.
@@ -1924,7 +1628,7 @@ impl Callback {
         match (self, other) {
             (Self::None, Self::None) => true,
             (Self::Func(a), Self::Func(b)) => a.as_cstr() == b.as_cstr(),
-            (Self::Partial(a), Self::Partial(b)) => a.as_ptr() == b.as_ptr(),
+            (Self::Partial(a), Self::Partial(b)) => a.same(b),
             (Self::Lua(a), Self::Lua(b)) | (Self::Native(a), Self::Native(b)) => a == b,
             _ => false,
         }
@@ -1967,11 +1671,13 @@ pub mod window;
 
 pub mod control;
 
+pub mod kept;
 pub mod list;
 
 pub mod chain;
 pub mod copy;
 pub mod dict_item;
+pub mod dict_items;
 pub mod dict_walk;
 pub mod dict_watch;
 pub mod equal;
@@ -1980,8 +1686,12 @@ pub mod execution_stack;
 pub mod list_change;
 pub mod list_items;
 pub mod list_walk;
-pub mod owned;
 pub mod refusal;
+pub mod shared;
+/// What `crates/lua` calls the owners of containers. Everyone else has [`shared`].
+pub mod owned {
+    pub use crate::script::bridge_value::{OwnedDict, OwnedList};
+}
 pub mod script_table;
 pub mod sort;
 pub use reovim_base::c_sort as sorting;

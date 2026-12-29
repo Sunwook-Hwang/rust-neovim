@@ -120,11 +120,11 @@ pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
     };
     let id = id_num as u64;
     let blob_slice = (arg1.kind == BLOB).then(|| arg1.blob_bytes());
-    if matches!(blob_slice, Some(b) if b.is_empty()) {
+    if blob_slice.as_ref().is_some_and(|bytes| bytes.is_empty()) {
         return;
     }
     let sent = if let Some(bytes) = blob_slice {
-        funcs_retired::native::reovim_channel_send_native(id, bytes)
+        funcs_retired::native::reovim_channel_send_native(id, &bytes)
     } else {
         let crlf = !UNIX && channel::facts(id).is_some_and(|channel| channel.term.is_some());
         let system::SystemInput::Text(input) = system::reovim_system_save_string(arg1, false, crlf)
@@ -234,8 +234,8 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
     let mut reader = CallbackReader::default();
     let mut rpc = false;
-    let mut options = args.get(2).and_then(Value::share_dict);
-    if let Some(dict) = options.as_deref_mut() {
+    let options = args.get(2).and_then(Value::as_dict).cloned();
+    if let Some(dict) = options {
         rpc = dict.number(b"rpc").unwrap_or(0) != 0;
         let Some(on_data) = dict.callback(b"on_data") else {
             return;
@@ -243,7 +243,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
         reader.callback = on_data.into();
         reader.buffered = dict.number(b"data_buffered").unwrap_or(0) != 0;
         if reader.buffered && reader.callback.is_none() {
-            reader.dict = Some(OwnedDict::share(dict));
+            reader.dict = Some(dict);
         }
     }
     let opened =
@@ -262,8 +262,8 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     let mut reader = CallbackReader::default();
     let mut rpc = false;
     set_print_callback(Callback::None);
-    let mut options = arg0.share_dict();
-    if let Some(dict) = options.as_deref_mut() {
+    let options = arg0.as_dict().cloned();
+    if let Some(dict) = options {
         rpc = dict.number(b"rpc").unwrap_or(0) != 0;
         let Some(on_stdin) = dict.callback(b"on_stdin") else {
             return;
@@ -275,7 +275,7 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
         set_print_callback(print);
         reader.buffered = dict.number(b"stdin_buffered").unwrap_or(0) != 0;
         if reader.buffered && reader.callback.is_none() {
-            reader.dict = Some(OwnedDict::share(dict));
+            reader.dict = Some(dict);
         }
     }
     let opened = funcs_retired::native::reovim_channel_from_stdio_native(rpc, reader);

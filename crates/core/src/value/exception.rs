@@ -1,5 +1,5 @@
 //! A thrown exception and the errors it was made from.
-use super::owned::OwnedList;
+use super::shared::OwnedList;
 use core::{cell::Cell, ffi::CStr};
 use std::{borrow::Cow, ffi::CString};
 

@@ -130,7 +130,7 @@ check_rust_upcall_opt!(
 );
 check_rust_upcall_opt!(
     reovim_upcall_opt_reovim_get_winbuf_options,
-    fn(bool) -> crate::value::owned::OwnedDict
+    fn(bool) -> crate::value::shared::OwnedDict
 );
 check_rust_upcall_opt!(reovim_upcall_opt_do_set, fn(&core::ffi::CStr, i32) -> bool);
 check_rust_upcall_opt!(

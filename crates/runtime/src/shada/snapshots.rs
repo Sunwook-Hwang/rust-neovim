@@ -30,6 +30,7 @@ pub(super) struct Layout {
 /// false. They are collected first: an error message about one can run a script that changes `g:`.
 pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(Rc<CStr>, Value) -> bool) -> bool {
     let variables: Vec<Variable> = global_variables()
+        .look()
         .items()
         .filter(|(item, _)| classify_variable_bytes(item.name_bytes()) & flavour != 0)
         .map(|(item, _)| Variable {

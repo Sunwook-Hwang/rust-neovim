@@ -802,7 +802,7 @@ fn wrap_one_line(
     if !as_list {
         return reovim_state::upcalls_l5_input::RegisterContents::Text(text);
     }
-    let mut list = crate::value::owned::OwnedList::with_capacity(1);
+    let list = crate::value::shared::OwnedList::with_capacity(1);
     list.append_owned_text(text);
     reovim_state::upcalls_l5_input::RegisterContents::List(Some(list))
 }
@@ -866,9 +866,10 @@ pub(super) fn register_contents_raw(name: i32, flags: i32) -> *mut c_void {
         reovim_state::upcalls_l5_input::RegisterContents::Text(text) => {
             reovim_base::c_memory::text_or_null(text.as_ref().map(|text| text.to_bytes())).cast()
         }
-        reovim_state::upcalls_l5_input::RegisterContents::List(list) => {
-            list.map_or(ptr::null_mut(), |list| list.into_uncounted().cast())
-        }
+        reovim_state::upcalls_l5_input::RegisterContents::List(list) => list
+            .map_or(ptr::null_mut(), |list| {
+                list.into_address().cast_mut().cast()
+            }),
     }
 }
 
@@ -1015,7 +1016,7 @@ pub(super) fn do_record(character: i32) -> bool {
     text.truncate(length);
     let name = REG_STATE.with(|s| s.recording_name.get());
     {
-        let mut event = EventScope::enter();
+        let event = EventScope::enter();
         event.add_bytes(b"regcontents", &text);
         event.add_bytes(b"regname", &[name as u8]);
         event.set_keys_readonly();

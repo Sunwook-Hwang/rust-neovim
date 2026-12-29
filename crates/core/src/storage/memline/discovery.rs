@@ -147,7 +147,7 @@ pub(super) fn reovim_storage_swap_exists(
     SwapExistsChoice::from_v_swapchoice(choice.to_bytes_with_nul()[0])
 }
 /// Populates `dict` with metadata from swapfile `name` (`swapfile_dict`).
-pub fn swap_dictionary(name: Option<&CStr>, dict: &mut Dict) {
+pub fn swap_dictionary(name: Option<&CStr>, dict: &Dict) {
     let error = match name.map(native::read_zero_block) {
         None | Some(Err(native::SwapReadError::Open)) => Some(c"Cannot open file"),
         Some(Err(native::SwapReadError::Read)) => Some(c"Cannot read file"),
@@ -180,7 +180,7 @@ pub fn swap_dictionary(name: Option<&CStr>, dict: &mut Dict) {
 pub(crate) fn reovim_storage_find_recovery(
     filename: Option<&CStr>,
     listing: bool,
-    mut list: Option<&mut value::List>,
+    list: Option<&value::List>,
     ordinal: i32,
     chosen: &mut Option<CString>,
 ) -> i32 {
@@ -271,7 +271,7 @@ pub(crate) fn reovim_storage_find_recovery(
                 native::recovery_none();
             }
             native::ui_flush();
-        } else if let Some(list) = list.as_deref_mut() {
+        } else if let Some(list) = list {
             for file in found.names() {
                 list.append_bytes(&concat(path, file.to_bytes(), true));
             }

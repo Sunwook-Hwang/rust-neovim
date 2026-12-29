@@ -68,8 +68,8 @@ pub struct FuncExec<'a> {
     /// The call sets this: whether the function takes a range of lines itself.
     pub takes_range: bool,
     pub evaluate: bool,
-    pub partial: Option<owned::OwnedPartial>,
-    pub selfdict: Option<owned::OwnedDict>,
+    pub partial: Option<shared::OwnedPartial>,
+    pub selfdict: Option<shared::OwnedDict>,
     /// The receiver of a `->` method call. It is the first argument while the call runs, and the
     /// caller, who clears it, has it back after that.
     pub base: Option<&'a mut Value>,
@@ -102,29 +102,26 @@ impl FuncExec<'_> {
 }
 
 /// A function with the arguments and the dictionary that a call of it gets.
-#[repr(C)]
 pub struct Partial {
-    pub(super) refs: Cell<i32>,
     pub copy_id: Cell<i32>,
     pub function: PartialFunction,
     /// The dictionary was bound when the function was read from it, not by the script.
     pub auto: bool,
     /// What a call has before its own arguments.
     pub args: Vec<Value>,
-    pub dict: Option<owned::OwnedDict>,
+    pub dict: Option<shared::OwnedDict>,
 }
 
 impl Partial {
-    /// A partial with one reference that binds nothing yet.
-    pub fn of(function: PartialFunction) -> owned::OwnedPartial {
-        owned::Owned::make(Self {
-            refs: Cell::new(0),
+    /// A partial that binds nothing yet. It gets its arguments and its dictionary before it is shared.
+    pub const fn of(function: PartialFunction) -> Self {
+        Self {
             copy_id: Cell::new(0),
             function,
             auto: false,
             args: Vec::new(),
             dict: None,
-        })
+        }
     }
 
     /// The name of the function that this calls.
@@ -136,22 +133,17 @@ impl Partial {
     }
 }
 
-impl owned::Counted for Partial {
+impl From<Partial> for shared::OwnedPartial {
     #[inline]
-    fn count(&self) -> &Cell<i32> {
-        &self.refs
-    }
-
-    #[inline]
-    fn dispose(last: owned::Last<Self>) {
-        last.free();
+    fn from(partial: Partial) -> Self {
+        Self::of(partial)
     }
 }
 
-impl owned::Container for Partial {
+impl From<Partial> for Value {
     #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::Partial(container)
+    fn from(partial: Partial) -> Self {
+        shared::OwnedPartial::from(partial).into()
     }
 }
 

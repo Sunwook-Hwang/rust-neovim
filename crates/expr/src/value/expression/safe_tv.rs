@@ -6,12 +6,13 @@
 use super::*;
 use crate::value::expression::evaluator::{self, retired::hosts};
 use crate::value::{
-    List, ListMut, OwnedPayload, ScalarSnapshot, TypedPayload, ValueMut, ValueRef,
-    list_items::{Items, ListItems},
+    OwnedPayload, ScalarSnapshot, ValueMut, ValueRef, ValueView,
+    list_items::{Items, ListItems, Values},
 };
 use core::ffi::CStr;
 use reovim_base::c_memory::CArray;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 enum ErrorArg<'a> {
@@ -133,10 +134,10 @@ pub(crate) fn get_float_checked(v: &Value) -> Option<f64> {
 
 /// `tv_get_float()`: a value that is no number reports its error and counts as `0.0`.
 pub(crate) fn get_float(v: &Value) -> f64 {
-    match v.payload() {
-        TypedPayload::Number(number) => number as f64,
-        TypedPayload::Float(float) => float,
-        TypedPayload::Unknown => {
+    match v.view() {
+        ValueView::Number(number) => number as f64,
+        ValueView::Float(float) => float,
+        ValueView::Unknown => {
             emit_internal_error(c"tv_get_float(UNKNOWN)");
             0.0
         }
@@ -180,7 +181,7 @@ pub(crate) fn set_number(ret: &mut Value, n: i64) {
 /// Writes a `FLOAT` result into `ret`.
 #[inline]
 pub(crate) fn set_float(ret: &mut Value, f: f64) {
-    ret.put(crate::value::Value::new(TypedPayload::Float(f)));
+    ret.put(crate::value::Value::float(f));
 }
 
 /// Writes an owned heap-allocated copy of `bytes` as a `STRING` into `ret`.
@@ -273,7 +274,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
                 .is_none_or(<[u8]>::is_empty),
             FUNC => v.as_text().is_none_or(CStr::is_empty),
             PARTIAL => false,
-            LIST => list_ref(v).is_none_or(List::is_empty),
+            LIST => list_ref(v).is_none_or(|l| l.is_empty()),
             DICT => dict_ref(v).is_none_or(|d| d.is_empty()),
             BLOB => v.blob_bytes().is_empty(),
             _ => unreachable!(),
@@ -398,7 +399,7 @@ pub(crate) fn dict_has_key(dict_val: &Value, key_val: &Value) -> bool {
     };
     let mut buf = [0u8; 65];
     let key = get_string_buf(key_val, &mut buf).unwrap_or(c"");
-    d.find_item(key.to_bytes()).is_some()
+    d.contains_key(key.to_bytes())
 }
 
 /// Converts a `LIST` of integer codepoints into an owned UTF-8 `Vec<u8>`.
@@ -509,7 +510,7 @@ pub(crate) fn fast_breakcheck() {
 
 /// Safe handle to a newly-allocated return `List` stored inside `ret`.
 pub(crate) struct ListOut<'a> {
-    list: Option<ListMut<'a>>,
+    list: Option<&'a OwnedList>,
 }
 
 impl<'a> ListOut<'a> {
@@ -569,10 +570,12 @@ impl KeyVal {
 
     #[inline(always)]
     fn with<R>(&mut self, at: usize, index: i32, f: impl FnOnce(&mut Value) -> R) -> R {
-        match self.vim.item_at_mut(at) {
-            Some(item) => f(&mut item.value),
-            None => Self::with_parked(index, f),
+        let mut items = self.vim.change();
+        if let Some(item) = items.item_at_mut(at) {
+            return f(&mut item.value);
         }
+        drop(items);
+        Self::with_parked(index, f)
     }
 
     /// [`Self::with`] for a variable that `v:` does not have.
@@ -599,10 +602,10 @@ impl Drop for KeyVal {
     }
 }
 
-/// Runs `f` with a mutable borrow of the `Blob` payload inside `v` when non-null.
+/// Runs `f` on the Blob of `v`, unless that is null.
 #[inline]
-pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Option<R> {
-    v.share_blob().map(|mut blob| f(&mut blob))
+pub(crate) fn with_blob<R>(v: &Value, f: impl FnOnce(&Blob) -> R) -> Option<R> {
+    v.as_blob().map(|blob| f(blob))
 }
 
 /// Inserts `item` into `list_val` before `before` (or at the end when `None`).
@@ -618,68 +621,76 @@ pub(crate) fn list_insert_at(list_val: &Value, item: &Value, before: Option<i64>
     let Some(at) = at else {
         return false;
     };
-    let copy = item.duplicate();
-    with_list_items(list_val, |items| items.insert(at, copy)).is_some()
+    list.items.insert(at, item.duplicate());
+    true
 }
 
-/// Borrows the underlying `&List` of a non-null `LIST` `Value`.
+/// The list of a `LIST` `Value` that is not null.
 #[inline]
-pub(crate) fn list_ref(v: &Value) -> Option<&List> {
+pub(crate) fn list_ref(v: &Value) -> Option<&OwnedList> {
     v.as_list()
 }
 
 /// Runs `f` on the values of a list, unless `v` is no list or a null one. `f` runs no script.
 #[inline]
-pub(crate) fn with_list_items<R>(v: &Value, f: impl FnOnce(&mut ListItems) -> R) -> Option<R> {
-    v.share_list().map(|mut list| f(&mut list.items))
+pub(crate) fn with_list_items<R>(v: &Value, f: impl FnOnce(&ListItems) -> R) -> Option<R> {
+    v.as_list().map(|list| f(&list.items))
 }
 
-/// Walks the values of a list; a value that is no list, or a null list, has none.
+/// The values that a list has now, for a walk that may show a message or run script code. A value that is
+/// no list, or a null list, has none.
 #[inline]
-pub(crate) fn list_values(v: &Value) -> Items<'_> {
-    list_ref(v).map(List::iter).unwrap_or_default()
+pub(crate) fn list_values(v: &Value) -> Rc<Values> {
+    v.list_values()
 }
 
-/// Walks the values of a list from item `idx`. `None` when a list with items has no such item.
+/// Reads the values of a list from item `idx` on; `read` runs no script and shows no message. `None` when
+/// a list with items has no such item.
 #[inline]
-pub(crate) fn list_values_from(v: &Value, idx: i32) -> Option<Items<'_>> {
-    if value_len(v).unwrap_or(0) == 0 {
-        return Some(Items::default());
-    }
-    list_ref(v)?.iter_from(idx)
+pub(crate) fn list_values_from<R>(
+    v: &Value,
+    idx: i32,
+    read: impl FnOnce(Items<'_>) -> R,
+) -> Option<R> {
+    let values = list_ref(v).map(|list| list.look());
+    let Some(values) = values.filter(|values| !values.is_empty()) else {
+        return Some(read(Items::default()));
+    };
+    let at = values.position(i64::from(idx))?;
+    Some(read(values.iter_from(at)))
 }
 
 /// Returns the lock level of a `LIST` `Value` (`2` when null).
 #[inline]
 pub(crate) fn list_lock_val(v: &Value) -> i32 {
-    list_ref(v).map_or(2, |l| l.lock)
+    list_ref(v).map_or(2, |l| l.lock.get())
 }
 
-/// Borrows the underlying `&Dict` of a non-null `DICT` `Value`.
+/// The dictionary of a `DICT` `Value` that is not null.
 #[inline]
-pub(crate) fn dict_ref(v: &Value) -> Option<&Dict> {
+pub(crate) fn dict_ref(v: &Value) -> Option<&OwnedDict> {
     v.as_dict()
 }
 
 /// Runs `f` on a dictionary, unless `v` is no dictionary or a null one. `f` runs no script.
 #[inline]
-pub(crate) fn with_dict_mut<R>(v: &Value, f: impl FnOnce(&mut Dict) -> R) -> Option<R> {
-    v.share_dict().map(|mut dict| f(&mut dict))
+pub(crate) fn with_dict<R>(v: &Value, f: impl FnOnce(&OwnedDict) -> R) -> Option<R> {
+    v.as_dict().map(f)
 }
 
 /// Returns the lock level of a `DICT` `Value` (`2` when null).
 #[inline]
 pub(crate) fn dict_lock_val(v: &Value) -> i32 {
-    dict_ref(v).map_or(2, |d| d.lock)
+    dict_ref(v).map_or(2, |d| d.lock.get())
 }
 
-/// Iterates over entries of a non-null `DICT` `Value` without mutating it.
+/// Visits the entries that a dictionary has now; `visit` may run anything.
 #[inline]
 pub(crate) fn for_each_dict(v: &Value, mut visit: impl FnMut(&CStr, &Value) -> bool) {
     let Some(d) = dict_ref(v) else {
         return;
     };
-    for (item, _) in d.items() {
+    for (item, _) in d.read().items() {
         if !visit(item.name(), &item.value) {
             break;
         }
@@ -688,14 +699,14 @@ pub(crate) fn for_each_dict(v: &Value, mut visit: impl FnMut(&CStr, &Value) -> b
 
 /// Adds a string entry (`key -> val`) to a live mutable Vimscript dictionary.
 #[inline]
-pub(crate) fn dict_add_bytes(dict: &mut crate::value::DictMut<'_>, key: &[u8], val: &[u8]) {
+pub(crate) fn dict_add_bytes(dict: &OwnedDict, key: &[u8], val: &[u8]) {
     let clamped = val.split(|&b| b == 0).next().unwrap_or(val);
-    let _ = dict.add_string(key, clamped);
+    let _ = dict.add_bytes(key, clamped);
 }
 
 /// Adds a NUL-terminated C string entry (`key -> val`) to a live mutable Vimscript dictionary.
 #[inline]
-pub(crate) fn dict_add_cstr(dict: &mut crate::value::DictMut<'_>, key: &[u8], val: &CStr) {
+pub(crate) fn dict_add_cstr(dict: &OwnedDict, key: &[u8], val: &CStr) {
     dict_add_bytes(dict, key, val.to_bytes());
 }
 

@@ -185,6 +185,29 @@ impl<V> Table<V> {
             .take(self.used)
     }
 
+    /// The same table with a copy of each item, in the same slots and as often locked.
+    pub fn copied(&self, mut copy: impl FnMut(&V) -> V) -> Self {
+        let mut slot = |slot: &Slot<V>| Slot {
+            hash: slot.hash,
+            item: slot.item.as_ref().map(&mut copy),
+        };
+        Self {
+            small: core::array::from_fn(|at| slot(&self.small[at])),
+            large: self
+                .large
+                .as_ref()
+                .map(|slots| slots.iter().map(&mut slot).collect()),
+            late: self.late.as_ref().map(|late| {
+                Box::new(Late {
+                    slots: late.slots.iter().map(&mut slot).collect(),
+                    index: late.index.clone(),
+                    free: late.free.clone(),
+                })
+            }),
+            ..*self
+        }
+    }
+
     /// Keeps the slots as they are until [`Self::unlock`], whatever comes and goes.
     #[inline]
     pub const fn lock(&mut self) {

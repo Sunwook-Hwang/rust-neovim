@@ -11,7 +11,7 @@ use crate::script::api_object::ApiString as String;
 use crate::value::Value;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use core::ffi::c_void;
 use reovim_state::typed_refs::LiveBuffer;
 macro_rules! upcall_export {
@@ -59,7 +59,7 @@ upcall_export!(
 );
 upcall_export!(
     reovim_upcall_l6a_reovim_api_vim_to_object_native,
-    rust(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object,
+    rust(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object,
     super::converter::vim_to_object(tv, arena, reuse)
 );
 upcall_export!(

@@ -1,7 +1,7 @@
 //! MessagePack token assembly uses Native traversal with Rust value ownership.
 use super::*;
-use crate::value::TypedPayload;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::ValueView;
+use crate::value::shared::{OwnedDict, OwnedList};
 
 use crate::mpack::{Token, UnpackerReader as TokenBuffer};
 
@@ -171,7 +171,7 @@ fn mpack_scalar_or_empty_value(kind: MpackTokenKind, tok: Token) -> Value {
             ScalarSnapshot::Float(crate::mpack::unpack_float_fast(tok)),
             0,
         ),
-        MpackTokenKind::Array => crate::value::owned::OwnedList::new().into(),
+        MpackTokenKind::Array => crate::value::shared::OwnedList::new().into(),
         MpackTokenKind::Map => {
             let mut v = Value::unknown();
             mpack_exit_map(&mut v, &mut []);
@@ -375,7 +375,7 @@ fn decode_ext_line(line: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     }
 }
 
-fn append_ext_bytes(list: &mut List, bytes: &[u8]) {
+fn append_ext_bytes(list: &List, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
@@ -391,7 +391,7 @@ fn append_ext_bytes(list: &mut List, bytes: &[u8]) {
 fn mpack_exit_ext(result: &mut Value, ext_type: i32, bytes: &[u8]) {
     decode_special_list_with(result, MP_EXT, 2, |list| {
         list.append_number(i64::from(ext_type));
-        append_ext_bytes(list.append_new_list(-3), bytes);
+        append_ext_bytes(&list.append_new_list(-3), bytes);
     });
 }
 
@@ -399,7 +399,7 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
     let pairs = entries.as_chunks_mut::<2>().0;
     if can_build_dict(pairs) {
         *result = Value::unknown();
-        let mut dict = OwnedDict::new();
+        let dict = OwnedDict::new();
         let mut numbuf = [0u8; 65];
         for [key_tv, val_tv] in pairs {
             let key_bytes = ValueRef::from_value(key_tv)

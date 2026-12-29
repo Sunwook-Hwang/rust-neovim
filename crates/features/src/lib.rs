@@ -66,7 +66,7 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tags")]
     pub fn reovim_upcall_feat_tag_get_tags(
-        list: &mut crate::value::List,
+        list: &crate::value::List,
         pattern: &core::ffi::CStr,
         filename: Option<&core::ffi::CStr>,
     ) {
@@ -75,7 +75,7 @@ pub mod upcall_exports {
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagstack")]
     pub fn reovim_upcall_feat_tag_get_tagstack(
         wp: reovim_base::typed_refs::LiveWindow<'_>,
-        retdict: &mut crate::value::Dict,
+        retdict: &crate::value::Dict,
     ) {
         tag::stack::reovim_tag_stack_get(wp, retdict);
     }

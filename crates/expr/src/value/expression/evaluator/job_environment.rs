@@ -1,18 +1,18 @@
 //! Child environment assembly shares Rust dictionary and process-environment logic.
 use self::job_environment_funcs_retired::{PTY_IGNORED_ENV_VARS, REQUIRED_ENV_VARS, job_server};
 use super::*;
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use core::ffi::CStr;
 
 const MICROSOFT: bool = cfg!(windows);
 
 /// Gives `key` the value `text`.
-fn replace(dict: &mut Dict, key: &CStr, text: &CStr) {
+fn replace(dict: &Dict, key: &CStr, text: &CStr) {
     remove(dict, key);
     dict.add_text(key.to_bytes(), Some(text));
 }
 
-fn remove(dict: &mut Dict, key: &CStr) {
+fn remove(dict: &Dict, key: &CStr) {
     if let Some(mut old) = dict.remove(key.to_bytes()) {
         old.clear();
     }
@@ -53,7 +53,7 @@ pub fn reovim_job_environment(
     if let Some((custom, custom_dict)) = custom.and_then(|custom| Some((custom, custom.as_dict()?)))
     {
         if MICROSOFT {
-            for (item, _) in custom_dict.items() {
+            for (item, _) in custom_dict.read().items() {
                 let key = item.name().to_bytes();
                 let key = crate::value::expression::text::strcase_bytes(key, true);
                 let text = safe_tv::get_string(&item.value);
@@ -66,7 +66,7 @@ pub fn reovim_job_environment(
     }
     if pty {
         for key in REQUIRED_ENV_VARS {
-            if env.find_item(key.to_bytes()).is_none()
+            if !env.contains_key(key.to_bytes())
                 && let Some(text) = crate::environment::access::getenv_bytes(key)
             {
                 env.add_bytes(key.to_bytes(), &text);

@@ -9,7 +9,7 @@ use crate::{
         List,
         abi_types::{Mark as EditorMark, MarkView as View},
         mbyte::Position,
-        owned::OwnedList,
+        shared::OwnedList,
         window::{buflist_new, frame::direct::buflist_setfpos},
     },
 };

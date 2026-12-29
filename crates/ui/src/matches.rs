@@ -12,7 +12,7 @@ use core::{
     ptr,
 };
 use reovim_base::arena::WindowId;
-use reovim_features::safe_facade::{ListRef, TypvalKind, TypvalRef};
+use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, WindowRef, win};
 use std::{
     cell::{Cell, RefCell},
@@ -1154,11 +1154,8 @@ enum PositionEntry {
 
 /// Reads the list entry number `index`; `Err` after an error was reported.
 fn parse_position(entry: TypvalRef<'_>, index: i64) -> Result<PositionEntry, ()> {
-    let mut parts = entry
-        .as_raw()
-        .as_list()
-        .into_iter()
-        .flat_map(|list| ListRef::from_ref(list).iter());
+    let values = entry.as_raw().list_values();
+    let mut parts = values.iter().map(TypvalRef::from_ref);
     let Some(first) = parts.next() else {
         report_match_error(MatchError::EmptyListAtPos, MatchErrorArg::Number(index));
         return Err(());

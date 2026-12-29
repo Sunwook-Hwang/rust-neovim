@@ -2,8 +2,9 @@
 use super::*;
 use crate::filesystem::buffered::BufferedFile;
 use crate::message::FormatArg;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::arg_check::ArgType;
+use crate::value::list_items::Values;
 use reovim_base::arena::TabpageId;
 use reovim_base::found_names::FoundNames;
 use reovim_base::typed_refs::buf;
@@ -541,7 +542,7 @@ fn find_file_or_dir(args: &[Value], result: &mut Value, find_what: i32) {
         );
         loop {
             let next = search.as_mut().and_then(|search| search.next(false));
-            let more = if let Some(list) = result.as_list_mut() {
+            let more = if let Some(list) = result.as_list() {
                 if let Some(name) = &next {
                     list.append_text(Some(name));
                 }
@@ -665,7 +666,7 @@ fn append_line_encoded(out: &mut Vec<u8>, line: &[u8]) {
 }
 
 /// Writes the texts of `list` as lines; false after an error, which is shown.
-fn write_list(file: &mut BufferedFile, list: Option<&List>, binary: bool) -> bool {
+fn write_list(file: &mut BufferedFile, list: &Values, binary: bool) -> bool {
     let mut stage = FS_WRITE_STAGE.with(|cell| core::mem::take(&mut *cell.borrow_mut()));
     stage.clear();
     if stage.capacity() < FS_IO_CHUNK_SIZE {
@@ -673,8 +674,8 @@ fn write_list(file: &mut BufferedFile, list: Option<&List>, binary: bool) -> boo
     }
     let mut ok = true;
     let mut number = [0; 65];
-    let mut left = list.map_or(0, List::len);
-    for value in list.map(List::iter).unwrap_or_default() {
+    let mut left = list.len();
+    for value in list {
         left -= 1;
         let Some(text) = value.text(&mut number) else {
             ok = false;
@@ -718,7 +719,7 @@ pub fn f_writefile(args: &[Value], result: &mut Value) {
     let object = &args[0];
     let kind = object.kind;
     if kind == LIST {
-        for value in object.as_list().map(List::iter).unwrap_or_default() {
+        for value in object.list_values().iter() {
             if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(value) {
                 return;
             }
@@ -793,9 +794,9 @@ pub fn f_writefile(args: &[Value], result: &mut Value) {
     let success = match kind {
         BLOB => object
             .as_blob()
-            .is_none_or(|blob| write_data(&mut file, &blob.bytes)),
+            .is_none_or(|blob| write_data(&mut file, &blob.read())),
         STRING => write_data(&mut file, object.as_text().unwrap_or_default().to_bytes()),
-        _ => write_list(&mut file, object.as_list(), binary),
+        _ => write_list(&mut file, &object.list_values(), binary),
     };
     if success {
         result.set_number(0);
@@ -1001,7 +1002,7 @@ fn read_file_or_blob(args: &[Value], result: &mut Value, always_blob: bool) {
         }
     }
     if blob {
-        result.alloc_blob();
+        result.set_blob_bytes(Vec::new());
     } else {
         result.alloc_list(-1);
     }
@@ -1017,13 +1018,16 @@ fn read_file_or_blob(args: &[Value], result: &mut Value, always_blob: bool) {
     } else if let Ok(mut file) = open_readable_file(name.to_bytes()) {
         if blob {
             match read_blob(&mut file, offset, size) {
-                Ok(bytes) => result.set_blob_bytes(bytes),
+                Ok(bytes) => {
+                    result.clear();
+                    result.set_blob_bytes(bytes);
+                }
                 Err(()) => {
                     result.clear();
                     name_error(READ_ERROR);
                 }
             }
-        } else if let Some(list) = result.as_list_mut() {
+        } else if let Some(list) = result.as_list() {
             while maxline < 0 || i64::from(list.len()) < maxline {
                 let mut readlen =
                     read_chunk_eintr(&mut file, &mut buffer[..FS_IO_CHUNK_SIZE]) as isize;
@@ -1144,8 +1148,8 @@ fn readdir_checkitem(expr: Option<&Value>, name: &core::ffi::CStr) -> i64 {
     };
     let saved = eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
     eval::reovim_upcall_l4e_v_set_text(VALUE_INDEX, Some(name.to_bytes()));
-    let mut args = crate::value::owned::Arguments::from([Value::from(name), Value::unknown()]);
-    let mut output = Value::new(TypedPayload::Unknown);
+    let mut args = crate::value::shared::Arguments::from([Value::from(name), Value::unknown()]);
+    let mut output = Value::unknown();
     let mut number = 0;
     if eval::reovim_upcall_l4e_e_eval_expr_tv(expr, false, &mut args, 1, &mut output) {
         let mut error = false;
@@ -1161,7 +1165,7 @@ fn readdir_checkitem(expr: Option<&Value>, name: &core::ffi::CStr) -> i64 {
 }
 /// `readdir({directory} [, {expr}])`
 pub fn f_readdir(args: &[Value], result: &mut Value) {
-    let Some(mut list) = result.alloc_list(-1) else {
+    let Some(list) = result.alloc_list(-1) else {
         return;
     };
     let mut number = [0; 65];
@@ -1219,7 +1223,7 @@ pub fn f_glob(args: &[Value], result: &mut Value) {
             pattern,
             options,
             &mut |matches| {
-                if let Some(mut list) = result.alloc_list(matches.len() as isize) {
+                if let Some(list) = result.alloc_list(matches.len() as isize) {
                     for file in matches {
                         list.append_bytes(file);
                     }
@@ -1262,7 +1266,7 @@ pub fn f_globpath(args: &[Value], result: &mut Value) {
     );
     if !as_list {
         result.set_bytes(&found.joined(b"\n"));
-    } else if let Some(mut list) = result.alloc_list(found.len() as isize) {
+    } else if let Some(list) = result.alloc_list(found.len() as isize) {
         for name in found.names() {
             list.append_bytes(name.to_bytes());
         }

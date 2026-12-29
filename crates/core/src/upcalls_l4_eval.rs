@@ -70,8 +70,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_set_type(a: N, b: N);
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
     pub safe fn reovim_upcall_l4e_v_reset_options();
-    pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
-    pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub safe fn reovim_upcall_l4e_e_eval_init();
     pub safe fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
     pub safe fn reovim_upcall_l4e_e_last_set_msg(a: ScriptContext);
@@ -105,8 +103,10 @@ unsafe extern "Rust" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
+    pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     /// Returns a shared handle to the global `g:` dictionary.
-    pub safe fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::owned::OwnedDict;
+    pub safe fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::shared::OwnedDict;
     pub safe fn reovim_upcall_l4e_e_eval_foldtext(
         window: LiveWindow<'_>,
     ) -> Option<crate::script::api_own::OwnedObject>;
@@ -293,12 +293,12 @@ unsafe extern "Rust" {
         command: &mut crate::value::ex_command::ExCommand<'_>,
         at: usize,
         script: B,
-    ) -> Option<crate::value::owned::OwnedList>;
+    ) -> Option<crate::value::shared::OwnedList>;
     /// The list that `expr` gives with `v:val` set to `word`.
     pub safe fn reovim_upcall_l4e_v_spell_expr(
         word: &core::ffi::CStr,
         expr: &core::ffi::CStr,
-    ) -> Option<crate::value::owned::OwnedList>;
+    ) -> Option<crate::value::shared::OwnedList>;
     /// Adds the word of one item of 'spellsuggest' to `word` and gives its score.
     pub safe fn reovim_upcall_l4e_v_spellword(
         pair: Option<&crate::value::List>,
@@ -311,7 +311,7 @@ unsafe extern "Rust" {
         feature: &core::ffi::CStr,
         throw_fast: B,
     ) -> B;
-    pub safe fn reovim_upcall_l4e_v_get_list(index: N) -> Option<crate::value::owned::OwnedList>;
+    pub safe fn reovim_upcall_l4e_v_get_list(index: N) -> Option<crate::value::shared::OwnedList>;
     /// Gives back what a function has besides its record: the scope around it and script references.
     pub safe fn reovim_upcall_l4e_x_clear_function(function: &Function);
     /// `call_func()` with the first `count` of `args`, which has one place more.
@@ -331,7 +331,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_call_func_retlist(
         name: &core::ffi::CStr,
         args: &mut [Tv],
-    ) -> Option<crate::value::owned::OwnedList>;
+    ) -> Option<crate::value::shared::OwnedList>;
     /// Calls the function `name` with `args`, which it has from now on, when the running one ends.
     pub safe fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &mut [Tv]);
     /// The function `name` with its `s:` or `<SID>` spelled out; `None` when it has none.
@@ -359,7 +359,7 @@ unsafe extern "Rust" {
         flags: N,
     ) -> N;
     /// The dictionary of `v:event`.
-    pub safe fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict;
+    pub safe fn reovim_upcall_l4e_v_event() -> crate::value::shared::OwnedDict;
     pub safe fn reovim_upcall_l4e_p_do_unlet(name: &core::ffi::CStr, force: B) -> B;
     /// A copy of the text of the variable `name`, `None` when there is no such variable.
     pub safe fn reovim_upcall_l4e_v_variable_text(
@@ -371,7 +371,7 @@ unsafe extern "Rust" {
     /// `value` as `string()` gives it.
     pub safe fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8>;
     /// Adds bytes to a List as lines of a file.
-    pub safe fn reovim_upcall_l4e_x_append_lines(list: &mut crate::value::List, bytes: &[u8]);
+    pub safe fn reovim_upcall_l4e_x_append_lines(list: &crate::value::List, bytes: &[u8]);
     pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
     /// Marks what `callback` refers to for the garbage collection with `copy_id`. Gives whether to
     /// stop that.
@@ -392,7 +392,10 @@ unsafe extern "Rust" {
     /// The list of the keys (`what` 0) or values (1) of the dictionary in `args`.
     pub safe fn reovim_upcall_l4e_x_tv_dict2list(args: &[Tv], result: &mut Tv, what: N);
     /// Binds `dict` as `self` to the function that `value` refers to, if that takes one.
-    pub safe fn reovim_upcall_l4e_p_set_selfdict(value: &mut Tv, dict: &mut Dict);
+    pub safe fn reovim_upcall_l4e_p_set_selfdict(
+        value: &mut Tv,
+        dict: &crate::value::shared::OwnedDict,
+    );
     /// `a op b` in the place of `a`, for an operator like `+=`; 0 after an error message.
     pub safe fn reovim_upcall_l4e_e_eexe_mod_op(a: &mut Tv, b: &Tv, op: &core::ffi::CStr) -> N;
     /// Sets what the expression argument of `command` completes to.
@@ -417,7 +420,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_eval_expr(text: &core::ffi::CStr) -> Option<Tv>;
     /// Tells the watchers of `dict` that `key` got the value `new`, or lost its value, which was `old`.
     pub safe fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
-        dict: &mut crate::value::Dict,
+        dict: &crate::value::shared::OwnedDict,
         key: &core::ffi::CStr,
         new: Option<&Tv>,
         old: Option<&Tv>,
@@ -732,8 +735,8 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict {
-        crate::value::owned::OwnedDict::new()
+    fn reovim_upcall_l4e_v_event() -> crate::value::shared::OwnedDict {
+        crate::value::shared::OwnedDict::new()
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {
@@ -787,7 +790,7 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_v_get_list(_: N) -> Option<crate::value::owned::OwnedList> {
+    fn reovim_upcall_l4e_v_get_list(_: N) -> Option<crate::value::shared::OwnedList> {
         None
     }
     #[unsafe(no_mangle)]
@@ -816,7 +819,7 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_p_var_redir_str(_: &[u8]) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
-        _: &mut crate::value::Dict,
+        _: &crate::value::shared::OwnedDict,
         _: &core::ffi::CStr,
         _: Option<&Tv>,
         _: Option<&Tv>,
@@ -895,7 +898,7 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_e_call_func_retlist(
         _: &core::ffi::CStr,
         _: &mut [Tv],
-    ) -> Option<crate::value::owned::OwnedList> {
+    ) -> Option<crate::value::shared::OwnedList> {
         None
     }
 
@@ -912,7 +915,7 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_tv_dict2list(_: &[Tv], _: &mut Tv, _: N) {}
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_p_set_selfdict(_: &mut Tv, _: &mut Dict) {}
+    fn reovim_upcall_l4e_p_set_selfdict(_: &mut Tv, _: &crate::value::shared::OwnedDict) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_eexe_mod_op(_: &mut Tv, _: &Tv, _: &core::ffi::CStr) -> N {
         0

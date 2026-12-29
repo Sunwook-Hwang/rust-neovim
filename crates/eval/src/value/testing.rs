@@ -3,7 +3,7 @@ use super::*;
 use crate::value::arg_check::ArgType;
 use crate::value::execution_stack::{self, SourceName};
 use crate::value::expression::evaluator::{encode, pattern_match};
-use crate::value::owned::{Arguments, OwnedDict};
+use crate::value::shared::{Arguments, OwnedDict};
 use core::ffi::CStr;
 use reovim_base::c_memory::ValueText;
 use std::ffi::CString;
@@ -305,7 +305,8 @@ fn format_shortened_text(text: Option<&[u8]>) -> Vec<u8> {
 }
 /// The items of `left` and `right` that are not the same in both, and how many are.
 fn differing_items(left: &Dict, right: &Dict) -> (OwnedDict, OwnedDict, usize) {
-    let (mut wanted, mut got) = (OwnedDict::new(), OwnedDict::new());
+    let (wanted, got) = (OwnedDict::new(), OwnedDict::new());
+    let (left, right) = (left.read(), right.read());
     let mut omitted = 0;
     for (item, hash) in left.items() {
         let name = item.name().to_bytes();
@@ -711,7 +712,7 @@ pub fn f_assert_fails(args: &mut [Value], ret: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        BOOL, DICT, NUMBER, STRING, TypedPayload, Value, ValueRef, compare_files_for_assert,
+        BOOL, DICT, NUMBER, STRING, Value, ValueRef, ValueView, compare_files_for_assert,
         compare_readers, format_equalfile_diff, format_int_out_of_range, format_shortened_text,
         matches_expected_bool, push_escaped_char,
     };
@@ -720,10 +721,10 @@ mod tests {
 
     #[test]
     fn matches_expected_bool_handles_numbers_bools_and_other_kinds() {
-        let num_zero = Value::new(TypedPayload::Number(0));
-        let num_nonzero = Value::new(TypedPayload::Number(42));
-        let bool_false = Value::new(TypedPayload::Bool(0));
-        let bool_true = Value::new(TypedPayload::Bool(1));
+        let num_zero = Value::number(0);
+        let num_nonzero = Value::number(42);
+        let bool_false = Value::boolean(false);
+        let bool_true = Value::boolean(true);
         let null_dict = Value::empty(crate::value::DICT);
         let empty_str = Value::empty(crate::value::STRING);
 

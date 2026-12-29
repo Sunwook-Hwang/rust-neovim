@@ -1,6 +1,6 @@
 //! An item of a dictionary: a name, a value and what script code may do with it.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use core::ops::{Deref, DerefMut};
 
@@ -11,6 +11,8 @@ use reovim_base::table::Named;
 pub struct DictItem {
     pub value: Value,
     pub flags: u8,
+    /// Tells it from every other item, also from one that got its name and its place later.
+    number: u32,
     name: ItemName,
 }
 
@@ -26,6 +28,7 @@ pub fn item_name(name: &[u8]) -> &[u8] {
 /// The longest name that has its place in the item.
 const SHORT: usize = 21;
 
+#[derive(Clone)]
 enum ItemName {
     /// The length and the text, which ends with a NUL.
     Short(u8, [u8; SHORT + 1]),
@@ -43,6 +46,16 @@ impl ItemName {
         }
         Self::Long(std::ffi::CString::new(name).unwrap_or_default().into())
     }
+}
+
+thread_local! {
+    static LAST_NUMBER: Cell<u32> = const { Cell::new(0) };
+}
+
+fn next_number() -> u32 {
+    let number = LAST_NUMBER.get().wrapping_add(1);
+    LAST_NUMBER.set(number);
+    number
 }
 
 impl DictItem {
@@ -69,6 +82,21 @@ impl DictItem {
             }
             ItemName::Long(_) => false,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// This item with another value, on its own.
+    pub(crate) fn moved_to(&self, value: Value) -> OwnedItem {
+        OwnedItem::hold(Self {
+            value,
+            flags: self.flags,
+            number: self.number,
+            name: self.name.clone(),
+        })
     }
 
     /// The name of the item without the NUL.
@@ -102,8 +130,19 @@ impl OwnedItem {
         let item = DictItem {
             value,
             flags,
+            number: next_number(),
             name: ItemName::new(name),
         };
+        Self::hold(item)
+    }
+
+    /// The same item once more, with a copy of the value.
+    pub(super) fn copied(item: &DictItem) -> Self {
+        item.moved_to(item.value.duplicate().locked(item.value.lock))
+    }
+
+    #[inline]
+    fn hold(item: DictItem) -> Self {
         match SPARE.with_borrow_mut(|spare| spare.0.pop()) {
             Some(mut used) => {
                 *used.0 = item;

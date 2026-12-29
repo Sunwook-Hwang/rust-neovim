@@ -2,7 +2,7 @@
 use super::retired::hosts;
 use super::scope::VarScope;
 use super::*;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::expression::Partial;
 use crate::value::window::scope_vars;
 use core::cell::Cell;
@@ -11,13 +11,13 @@ use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveRef, WindowRef, buf, win};
 
 /// The containers that were marked and whose values are still to be looked at.
-struct Marking<'a> {
+struct Marking {
     id: i32,
-    dicts: Vec<&'a Dict>,
-    lists: Vec<&'a List>,
+    dicts: Vec<OwnedDict>,
+    lists: Vec<OwnedList>,
 }
 
-impl<'a> Marking<'a> {
+impl Marking {
     const fn new(id: i32) -> Self {
         Self {
             id,
@@ -27,7 +27,7 @@ impl<'a> Marking<'a> {
     }
 
     /// Marks the container in `value`, which is new then.
-    fn value(&mut self, value: &'a Value) {
+    fn value(&mut self, value: &Value) {
         match value.kind {
             DICT => {
                 if let Some(dict) = value.as_dict() {
@@ -38,7 +38,7 @@ impl<'a> Marking<'a> {
                 if let Some(list) = value.as_list()
                     && self.is_new(&list.copy_id)
                 {
-                    self.lists.push(list);
+                    self.lists.push(list.clone());
                 }
             }
             FUNC => {
@@ -59,13 +59,13 @@ impl<'a> Marking<'a> {
         copy_id.replace(self.id) != self.id
     }
 
-    fn dict(&mut self, dict: &'a Dict) {
+    fn dict(&mut self, dict: &OwnedDict) {
         if self.is_new(&dict.copy_id) {
-            self.dicts.push(dict);
+            self.dicts.push(dict.clone());
         }
     }
 
-    fn partial(&mut self, partial: &'a Partial) {
+    fn partial(&mut self, partial: &Partial) {
         if !self.is_new(&partial.copy_id) {
             return;
         }
@@ -85,7 +85,7 @@ impl<'a> Marking<'a> {
         }
     }
 
-    fn callback(&mut self, callback: &'a Callback) {
+    fn callback(&mut self, callback: &Callback) {
         match callback {
             Callback::None | Callback::Func(_) => {}
             Callback::Partial(partial) => self.partial(partial),
@@ -94,14 +94,14 @@ impl<'a> Marking<'a> {
         }
     }
 
-    fn items(&mut self, dict: &'a Dict) {
-        for (item, _) in dict.items() {
+    fn items(&mut self, dict: &Dict) {
+        for (item, _) in dict.look().items() {
             self.value(&item.value);
         }
     }
 
-    fn watchers(&mut self, dict: &'a Dict) {
-        for watcher in dict.watchers() {
+    fn watchers(&mut self, dict: &Dict) {
+        for watcher in dict.watchers().iter() {
             self.callback(&watcher.callback);
         }
     }
@@ -110,10 +110,10 @@ impl<'a> Marking<'a> {
     fn finish(mut self) {
         loop {
             if let Some(dict) = self.dicts.pop() {
-                self.items(dict);
-                self.watchers(dict);
+                self.items(&dict);
+                self.watchers(&dict);
             } else if let Some(list) = self.lists.pop() {
-                for value in list.iter() {
+                for value in list.look().iter() {
                     self.value(value);
                 }
             } else {
@@ -237,7 +237,7 @@ pub fn contains_itself(value: &Value) -> bool {
             dict.copy_id.get() == id
         }),
         LIST => value.as_list().is_some_and(|list| {
-            for value in list.iter() {
+            for value in list.look().iter() {
                 mark(value, id);
             }
             list.copy_id.get() == id

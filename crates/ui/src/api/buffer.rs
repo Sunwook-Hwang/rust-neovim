@@ -968,7 +968,7 @@ fn get_var(id: i32, name: String, arena: Option<&mut Arena>, e: &mut Error) -> O
     Scope::Buffer(id).get(&name, arena, e)
 }
 fn mutate_var<const DELETE: bool>(id: i32, name: String, value: Object, e: &mut Error) {
-    let Some(mut variables) = Scope::Buffer(id).variables(e) else {
+    let Some(variables) = Scope::Buffer(id).variables(e) else {
         return;
     };
     if DELETE {

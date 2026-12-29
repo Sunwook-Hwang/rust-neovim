@@ -373,12 +373,12 @@ thread_local! {
     /// Lists of `v:msgpack_types`, compared by address during encoding and shared by the decoder.
     /// Kept in `ManuallyDrop` so thread teardown never races with global container shutdown.
     static MSGPACK_TYPE_LISTS: core::cell::RefCell<
-        core::mem::ManuallyDrop<Option<[crate::value::owned::OwnedList; 8]>>,
+        core::mem::ManuallyDrop<Option<[crate::value::shared::OwnedList; 8]>>,
     > = const { core::cell::RefCell::new(core::mem::ManuallyDrop::new(None)) };
 }
 
 /// Records the eight `v:msgpack_types` sentinel lists created at startup.
-pub fn set_msgpack_type_lists(lists: [crate::value::owned::OwnedList; 8]) {
+pub fn set_msgpack_type_lists(lists: [crate::value::shared::OwnedList; 8]) {
     MSGPACK_TYPE_LISTS.with_borrow_mut(|slot| {
         **slot = Some(lists);
     });
@@ -386,7 +386,7 @@ pub fn set_msgpack_type_lists(lists: [crate::value::owned::OwnedList; 8]) {
 
 /// Shares a counted reference to the `kind`-th `v:msgpack_types` sentinel list.
 #[inline]
-pub fn share_msgpack_type_list(kind: usize) -> Option<crate::value::owned::OwnedList> {
+pub fn share_msgpack_type_list(kind: usize) -> Option<crate::value::shared::OwnedList> {
     MSGPACK_TYPE_LISTS.with_borrow(|slot| slot.as_ref()?.get(kind).cloned())
 }
 
@@ -396,7 +396,7 @@ pub fn msgpack_type_kind(list: &crate::value::List) -> Option<usize> {
     MSGPACK_TYPE_LISTS.with_borrow(|slot| {
         slot.as_ref()?
             .iter()
-            .position(|entry| core::ptr::eq(entry.as_ptr(), list))
+            .position(|entry| core::ptr::eq(&**entry, list))
     })
 }
 
@@ -421,7 +421,7 @@ pub struct AutoCommandSave {
 #[derive(Debug, Default)]
 pub struct CallbackReader {
     pub callback: crate::option_callbacks::HeldCallback,
-    pub dict: Option<crate::value::owned::OwnedDict>,
+    pub dict: Option<crate::value::shared::OwnedDict>,
     pub buffered: bool,
     pub forward_error: bool,
 }
@@ -467,7 +467,7 @@ pub struct JobRequest {
     pub width: u16,
     pub height: u16,
     /// `None` for the environment of the editor.
-    pub env: Option<crate::value::owned::OwnedDict>,
+    pub env: Option<crate::value::shared::OwnedDict>,
 }
 
 #[repr(C)]

@@ -2,7 +2,7 @@
 use super::*;
 use crate::builtin_definitions::DEFINITIONS;
 use crate::value::expression::safe_tv;
-use crate::value::{TypedPayload, ValueMut};
+use crate::value::{ValueMut, ValueView};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
 
@@ -106,7 +106,7 @@ pub(crate) fn reovim_remaining_function_name(
 
 pub fn reovim_remaining_tagfiles(result: &mut Value) {
     let mut ret_val = ValueMut::from_value(result);
-    let Some(mut list) = ret_val.alloc_list(-1) else {
+    let Some(list) = ret_val.alloc_list(-1) else {
         return;
     };
     for name in funcs_retired::native::tag_files() {
@@ -176,7 +176,7 @@ fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
         }
     };
     if want_list {
-        if let Some(mut list) = ValueMut::from_value(result).alloc_list(isize::from(name.is_some()))
+        if let Some(list) = ValueMut::from_value(result).alloc_list(isize::from(name.is_some()))
             && let Some(name) = name
         {
             list.append_bytes(&name);
@@ -236,7 +236,7 @@ pub fn reovim_remaining_expand(args: &mut [Value], result: &mut Value) {
             if want_list {
                 expand_matches(context, text, options, &mut |matches| {
                     let mut output = ValueMut::from_value(result);
-                    if let Some(mut list) = output.alloc_list(matches.len() as isize) {
+                    if let Some(list) = output.alloc_list(matches.len() as isize) {
                         for name in matches {
                             list.append_bytes(name);
                         }

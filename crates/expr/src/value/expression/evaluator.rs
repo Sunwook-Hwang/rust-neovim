@@ -10,9 +10,9 @@ use crate::value::expression::safe_tv;
 use crate::value::function::{FunctionName, FunctionRef, PartialFunction};
 use crate::value::list_items::ListItems;
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::{Arguments, OwnedDict, OwnedPartial};
 use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
-use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef};
+use crate::value::shared::{Arguments, OwnedDict, OwnedPartial};
+use crate::value::{ValueMut, ValueRef};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
@@ -507,13 +507,13 @@ fn check_string_or_number_arg(args: &[Value], idx: usize) -> bool {
 }
 
 #[inline]
-fn as_dict_ref(v: &Value) -> Option<DictRef<'_>> {
+fn as_dict_ref(v: &Value) -> Option<&OwnedDict> {
     ValueRef::from_value(v).as_dict()
 }
 
 #[inline]
-fn as_list_ref(v: &Value) -> Option<ListRef<'_>> {
-    safe_tv::list_ref(v).map(ListRef::from_ref)
+fn as_list_ref(v: &Value) -> Option<ListRef> {
+    safe_tv::list_ref(v).map(|list| ListRef::from_ref(list))
 }
 
 #[inline]
@@ -766,7 +766,7 @@ fn simple_func_call(text: LineText<'_>, ret: &mut Value) -> Option<bool> {
                 return None;
             }
             let name = &bytes[name_start..name_start + name_len];
-            *ret = Value::new(TypedPayload::Number(0));
+            *ret = Value::number(0);
             crate::upcalls::reovim_lua_typval_call(name, &mut [], ret);
             Some(true)
         }
@@ -1350,7 +1350,7 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
         if let Some(list) = safe_tv::list_ref(tv)
             && !list.is_empty()
         {
-            for (i, item) in safe_tv::list_values(tv).enumerate() {
+            for (i, item) in safe_tv::list_values(tv).iter().enumerate() {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
@@ -1547,7 +1547,7 @@ fn eval_list(
         }
         if let Some(list) = &mut list {
             item.lock = 0;
-            list.append_value(item);
+            list.append_owned(item);
         }
         let comma = cursor.peek() == b',';
         if comma {
@@ -1599,7 +1599,7 @@ fn eval_dict(
     // On failure `ret` stays as it is.
     let mut built = empty_value();
     let mut target = ValueMut::from_value(&mut built);
-    let mut dict = if evaluate { target.alloc_dict() } else { None };
+    let dict = if evaluate { target.alloc_dict() } else { None };
     cursor.advance_white(1);
     let complete = loop {
         match cursor.peek() {
@@ -1622,7 +1622,7 @@ fn eval_dict(
         if !parsed {
             break false;
         }
-        let added = eval_dict_value(e, cursor, &key, dict.as_mut(), context.as_deref_mut());
+        let added = eval_dict_value(e, cursor, &key, dict, context.as_deref_mut());
         safe_tv::clear_val(&mut key);
         if !added {
             break false;
@@ -1649,7 +1649,7 @@ fn eval_dict_value(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     key: &Value,
-    dict: Option<&mut DictMut<'_>>,
+    dict: Option<&OwnedDict>,
     context: Option<&mut EvalArg>,
 ) -> bool {
     if cursor.peek() != b':' {
@@ -1677,7 +1677,7 @@ fn eval_dict_value(
         safe_tv::clear_val(&mut value);
         return false;
     }
-    dict.insert_value(key.to_bytes(), value);
+    dict.insert(key.to_bytes(), value);
     true
 }
 /// `$"text{expr}"` or `$'text{expr}'`. A failing part has reported its error; the parts before it
@@ -1733,7 +1733,7 @@ fn eval_expr_callable(expr: &Value, args: &mut [Value], argc: usize, ret: &mut V
         return false;
     };
     let mut call = FuncExec {
-        partial: expr.share_partial(),
+        partial: expr.as_partial().cloned(),
         ..FuncExec::evaluated()
     };
     userfunc::call_func(name.to_bytes(), args, argc, ret, &mut call)
@@ -1912,8 +1912,14 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
         } else {
             n = match container {
                 ContainerKind::Blob => blob_equal(a_ref.as_blob(), b_ref.as_blob()),
-                ContainerKind::List => list_equal(a_ref.as_list(), b_ref.as_list(), ic),
-                ContainerKind::Dict => dict_equal(a_ref.as_dict(), b_ref.as_dict(), ic),
+                ContainerKind::List => {
+                    let (a, b) = (a_ref.as_list(), b_ref.as_list());
+                    list_equal(a.map(|a| &**a), b.map(|b| &**b), ic)
+                }
+                ContainerKind::Dict => {
+                    let (a, b) = (a_ref.as_dict(), b_ref.as_dict());
+                    dict_equal(a.map(|a| &**a), b.map(|b| &**b), ic)
+                }
             };
             if op == Some(CompareOp::Ne) {
                 n = !n;
@@ -1928,8 +1934,8 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
             safe_tv::clear_val(a);
             return false;
         }
-        let a_partial = TypvalRef::from_ref(a_ref).as_partial_ptr();
-        let b_partial = TypvalRef::from_ref(b_ref).as_partial_ptr();
+        let a_partial = a_ref.as_partial().map(|partial| partial.address());
+        let b_partial = b_ref.as_partial().map(|partial| partial.address());
         if (a_ref.kind == PARTIAL && a_partial.is_none())
             || (b_ref.kind == PARTIAL && b_partial.is_none())
         {
@@ -2029,22 +2035,20 @@ fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
 }
 /// Whether a function may not be called `name` in `dict`, for `dict` is a scope; says so.
 pub fn refuses_function_name(dict: &Dict, name: &CStr) -> bool {
-    let in_scope = ptr::eq(dict, eval_host::global_dict())
-        || userfunc::locals_in_view().is_some_and(|locals| ptr::eq(dict, locals.as_ptr()));
+    let in_scope = eval_host::is_global_scope(dict)
+        || userfunc::locals_in_view().is_some_and(|locals| ptr::eq(&raw const *locals, dict));
     in_scope && wrong_func_name(name, true)
 }
 /// Removes the values from `first` to `last`, or to the end.
-fn tv_list_unlet_range(items: &mut ListItems, first: usize, last: Option<usize>) {
+fn tv_list_unlet_range(items: &ListItems, first: usize, last: Option<usize>) {
     let end = last.map_or(items.len(), |last| items.len().min(last + 1));
-    items
-        .remove_range(first, end.saturating_sub(first))
-        .release();
+    drop(items.remove_range(first, end.saturating_sub(first)));
 }
 /// Puts `value` into the `v:` variable at `index`. The script cannot change the keys of a dictionary.
 pub fn set_vim_var(index: i32, value: Value) {
     let old = vars::with_vim_value_mut(index, |slot| {
         let old = core::mem::replace(slot, value);
-        if let Some(dict) = slot.as_dict_mut() {
+        if let Some(dict) = slot.as_dict() {
             dict.set_keys_readonly();
         }
         old
@@ -2420,7 +2424,8 @@ fn callback_of_name(arg: &Value) -> Option<Callback> {
 pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
     let found = match arg.kind {
         PARTIAL => arg
-            .share_partial()
+            .as_partial()
+            .cloned()
             .map(|partial| Callback::Partial(ManuallyDrop::new(partial))),
         FUNC | STRING => callback_of_name(arg),
         SPECIAL => Some(Callback::None),
@@ -2477,7 +2482,7 @@ pub fn callback_call(callback: &Callback, args: &mut [Value], ret: &mut Value) -
         _ => return false,
     };
     // A Lua name with something behind it is no name.
-    let is_lua = partial.as_deref().is_some_and(vars::is_lua_partial);
+    let is_lua = partial.as_ref().is_some_and(vars::is_lua_partial);
     let called = !(is_lua && name.is_empty()) && {
         let mut call = FuncExec {
             partial,
@@ -2541,7 +2546,7 @@ fn call_func_rettv<'a>(
     if evaluate {
         function = core::mem::replace(ret, empty_value());
         if let Some(held) = function.as_partial() {
-            partial = function.share_partial();
+            partial = function.as_partial().cloned();
             name = if parser::is_lua_callable(&function) {
                 let start = site.lua_name.unwrap_or(*cursor);
                 let text = start.rest().to_bytes();
@@ -2587,15 +2592,14 @@ struct ListSource {
 }
 impl LineSource for ListSource {
     fn next_line(&self, _prompt: i32, _indent: i32, _join: bool) -> Option<SourceLine> {
-        self.lines
+        // A value without a text shows a message, so nobody looks at the list then.
+        let value = self
+            .lines
             .borrow_mut()
             .as_mut()?
-            .step(|value| {
-                let mut buf = [0u8; 65];
-                safe_tv::get_string_buf(value, &mut buf)
-                    .map(|text| SourceLine::copy_of(text.to_bytes()))
-            })
-            .flatten()
+            .step(lvalue::OwnedValue::copy_of)?;
+        safe_tv::get_string_buf(value.as_ref(), &mut [0; 65])
+            .map(|text| SourceLine::copy_of(text.to_bytes()))
     }
 }
 #[inline]
@@ -2762,7 +2766,7 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
     } else {
         let out = crate::regex::collect_submatch_lines(
             index,
-            |cap| crate::value::owned::OwnedList::with_capacity(cap as isize),
+            |cap| crate::value::shared::OwnedList::with_capacity(cap as isize),
             |list, line| list.append_bytes(line),
         );
         *ret = out.map_or(Value::empty(LIST), Value::from);
@@ -2775,7 +2779,7 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
 fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
     /// Populates the 10-entry capture list for user functions that accept the match argument.
     fn fill_groups(argument: &mut Value) {
-        if let Some(list) = argument.as_list_mut() {
+        if let Some(list) = argument.as_list() {
             crate::regex::with_submatch_groups(|group| match group {
                 Some(bytes) => list.append_bytes(bytes),
                 None => list.append_text(None),
@@ -2783,8 +2787,8 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
         }
     }
 
-    let mut matched = crate::value::owned::OwnedList::with_capacity(10);
-    matched.lock = 2;
+    let matched = crate::value::shared::OwnedList::with_capacity(10);
+    matched.lock.set(2);
     let mut ret = Value::empty(crate::value::STRING);
     let mut args = Arguments::from([matched.into(), Value::unknown()]);
     let name = expr.as_partial().map_or_else(
@@ -2794,7 +2798,7 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
     if let Some(name) = name {
         let mut call = FuncExec {
             last_argument: Some(fill_groups),
-            partial: expr.share_partial(),
+            partial: expr.as_partial().cloned(),
             ..FuncExec::evaluated()
         };
         let name = name.to_bytes();
@@ -2952,7 +2956,7 @@ pub fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
         return;
     };
-    safe_tv::with_dict_mut(&args[0], |dict| {
+    safe_tv::with_dict(&args[0], |dict| {
         dict.add_watcher(key.to_bytes(), callback);
     });
 }
@@ -2976,7 +2980,7 @@ pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
     let Some(mut callback) = callback_of_value(&args[2]) else {
         return;
     };
-    let removed = safe_tv::with_dict_mut(&args[0], |dict| {
+    let removed = safe_tv::with_dict(&args[0], |dict| {
         dict.remove_watcher(key.to_bytes(), &callback)
     });
     callback_release(&mut callback);
@@ -2986,15 +2990,15 @@ pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
 }
 
 pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
-    if !check_list_arg(args, 1) || TypvalRef::from_ref(&args[1]).as_list_ptr().is_none() {
+    if !check_list_arg(args, 1) || TypvalRef::from_ref(&args[1]).as_list().is_none() {
         return;
     }
     let mut buf = [0u8; 65];
     let registered = lua_table_function(&args[0]);
-    let partial = args[0].share_partial();
+    let partial = args[0].as_partial().cloned();
     let name = match args[0].kind {
         FUNC => args[0].as_text(),
-        PARTIAL => args[0].as_partial().map(Partial::name),
+        PARTIAL => args[0].as_partial().map(|partial| partial.name()),
         // One that can not be called gives nothing, without an error.
         _ if vars::retired::reovim_evaluator_lua_table(&args[0]) => registered.as_deref(),
         _ => safe_tv::get_string_buf(&args[0], &mut buf),
@@ -3015,7 +3019,11 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     };
     let has_dict = args.get(2).is_some_and(|arg| arg.kind != UNKNOWN);
     if !has_dict || safe_tv::check_dict_arg(args, 2) {
-        let selfdict = args.get(2).filter(|_| has_dict).and_then(Value::share_dict);
+        let selfdict = args
+            .get(2)
+            .filter(|_| has_dict)
+            .and_then(Value::as_dict)
+            .cloned();
         parser::func_call(name, &args[1], partial, selfdict, ret);
     }
     if let Some(registered) = &registered {
@@ -3155,14 +3163,7 @@ fn is_valid_rand_seed(arg: &Value) -> bool {
         if l.len() != 4 {
             return false;
         }
-        let mut count = 0usize;
-        for v in safe_tv::list_values(arg) {
-            if v.kind != NUMBER {
-                return false;
-            }
-            count += 1;
-        }
-        count == 4
+        l.look().iter().all(|value| value.kind == NUMBER)
     })
 }
 
@@ -3186,6 +3187,7 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
         Some(arg) => {
             let stepped = if is_valid_rand_seed(arg) {
                 safe_tv::with_list_items(arg, |items| {
+                    let mut items = items.change();
                     let mut seed = [0u32; 4];
                     for (at, word) in seed.iter_mut().enumerate() {
                         *word = items.get(at).map_or(0, safe_tv::number_or_minus_one) as u32;
@@ -3221,7 +3223,7 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
 fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
     let name = lv.name.text();
     let lock_slot = |slot: lvalue::Slot<'_>| {
-        slot.with(|value| item_lock(value, deep, lock, false));
+        item_lock(|change| _ = slot.with(change), deep, lock, false);
     };
     match &lv.target {
         lvalue::Target::Environment => {
@@ -3245,10 +3247,11 @@ fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 } else {
                     item.flags &= !8;
                 }
-                if deep != 0 {
-                    item_lock(&mut item.value, deep, lock, false);
-                }
             });
+            let value = |change: &mut dyn FnMut(&mut Value)| {
+                variable.with(|item| change(&mut item.value));
+            };
+            item_lock(value, deep, lock, false);
         }
         _ if deep == 0 && lv.is_place() => {}
         lvalue::Target::ListRange { list, first, last } => {
@@ -3288,11 +3291,11 @@ const fn coerce_optval_bool(n: i64) -> i32 {
 #[inline]
 fn optval_bool_to_value(boolean: i32, numeric_bool: bool) -> Value {
     if numeric_bool {
-        Value::new(TypedPayload::Number(i64::from(boolean)))
+        Value::number(i64::from(boolean))
     } else if boolean != -1 {
-        Value::new(TypedPayload::Bool(i32::from(boolean == 1)))
+        Value::boolean(boolean == 1)
     } else {
-        Value::new(TypedPayload::Special(0))
+        Value::null()
     }
 }
 
@@ -3381,7 +3384,7 @@ pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
     }
     let mut packed = Vec::new();
     let mut buf = [0u8; 1025];
-    for (index, item) in safe_tv::list_values(&args[0]).enumerate() {
+    for (index, item) in safe_tv::list_values(&args[0]).iter().enumerate() {
         let label =
             safe_tv::format_number(&mut buf, b"msgpackdump() argument, index %i", index as i64);
         if !encode::msgpack(item, label, &mut packed) {
@@ -3455,12 +3458,12 @@ fn emsg_mpack_error(status: i32) {
     };
     safe_tv::emit_string_error(c"E475: Invalid argument: %s", detail);
 }
-fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
+fn msgpackparse_unpack_blob(blob_val: &Value, output: &OwnedList) {
     let bytes = blob_val.blob_bytes();
     if bytes.is_empty() {
         return;
     }
-    let mut rest = bytes;
+    let mut rest = bytes.as_slice();
     while !rest.is_empty() {
         let mut tv = empty_value();
         let status = crate::value::decode::msgpack::mpack_unpack_slice(&mut rest, &mut tv);
@@ -3471,8 +3474,9 @@ fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
         output.append_owned(tv);
     }
 }
-fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
-    let mut lines = safe_tv::list_values(list_val).peekable();
+fn msgpackparse_unpack_list(list_val: &Value, output: &OwnedList) {
+    let values = safe_tv::list_values(list_val);
+    let mut lines = values.iter().peekable();
     let Some(first_item) = lines.next() else {
         return;
     };
@@ -3556,13 +3560,13 @@ impl PartialQuery {
 }
 
 pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
-    let mut source: Option<&Value> = None;
+    let mut source: Option<Value> = None;
     let mut found = false;
     match args[0].kind {
         BLOB => {
             let (idx_i64, error) = safe_tv::get_number_checked(&args[1]);
             if !error {
-                match get_blob_byte(args[0].blob_bytes(), idx_i64) {
+                match get_blob_byte(&args[0].blob_bytes(), idx_i64) {
                     Some(byte) => {
                         ValueMut::from_value(ret).set_number(i64::from(byte));
                         found = true;
@@ -3575,17 +3579,17 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             // nvim does not read the index for a null list.
             if as_list_ref(&args[0]).is_some()
                 && let (idx, false) = safe_tv::get_number_checked(&args[1])
-                && let Some(val) =
-                    safe_tv::list_values_from(&args[0], idx as i32).and_then(|mut it| it.next())
             {
-                source = Some(val);
+                let value = args[0].as_list().and_then(|list| list.find(idx as i32));
+                source = value.map(crate::value::OwnedValue::into_inner);
             }
         }
         DICT => {
             if let Some(dict) = args[0].as_dict() {
                 let mut buf = [0u8; 65];
                 let name = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
-                source = dict.find_item(name.to_bytes()).map(|item| &item.value);
+                let value = dict.find_value(name.to_bytes());
+                source = value.map(crate::value::OwnedValue::into_inner);
             }
         }
         FUNC | PARTIAL => {
@@ -3593,7 +3597,9 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             let what_cstr = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
             let query = PartialQuery::from_bytes(what_cstr.to_bytes());
             let partial = args[0].as_partial();
-            let name = partial.map(Partial::name).or_else(|| args[0].as_text());
+            let name = partial
+                .map(|partial| partial.name())
+                .or_else(|| args[0].as_text());
             // A partial that is null has nothing to tell.
             let of_function = args[0].kind == FUNC || partial.is_some();
             if of_function {
@@ -3616,7 +3622,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                     }
                     Some(PartialQuery::Args) => {
                         let bound = partial.map_or(&[][..], |partial| &partial.args);
-                        if let Some(mut list) =
+                        if let Some(list) =
                             ValueMut::from_value(ret).alloc_list(bound.len() as isize)
                         {
                             for arg in bound {
@@ -3632,7 +3638,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                             optional,
                             partial.map_or(0, |partial| partial.args.len() as i32),
                         );
-                        if let Some(mut dict) = ValueMut::from_value(ret).alloc_dict() {
+                        if let Some(dict) = ValueMut::from_value(ret).alloc_dict() {
                             dict.add_number(b"required", i64::from(required));
                             dict.add_number(b"optional", i64::from(optional));
                             dict.add_bool(b"varargs", varargs);
@@ -3656,13 +3662,10 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             );
         }
     }
-    let src_ref = source.or_else(|| {
-        (!found)
-            .then(|| args.get(2).filter(|v| v.kind != UNKNOWN))
-            .flatten()
-    });
-    if let Some(src) = src_ref {
-        safe_tv::copy_temporary(src, ret);
+    if let Some(value) = source {
+        *ret = value;
+    } else if !found && let Some(default) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+        safe_tv::copy_temporary(default, ret);
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3707,7 +3710,7 @@ fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, Commo
         if args[a_idx].kind != LIST {
             return Err(CommonFuncArgError::NotListOrDict);
         }
-        list_len = safe_tv::list_ref(&args[a_idx]).map_or(0, List::len);
+        list_len = safe_tv::list_ref(&args[a_idx]).map_or(0, |list| list.len());
         if list_len == 0 {
             arg_index = None;
         } else if list_len > 20 {
@@ -3811,10 +3814,10 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                 partial.args.extend(bound.iter().map(Value::duplicate));
                 if let Some(a_idx) = plan.arg_index {
                     let more = safe_tv::list_values(&args[a_idx]);
-                    partial.args.extend(more.map(Value::duplicate));
+                    partial.args.extend(more.iter().map(Value::duplicate));
                 }
                 if let Some(d_idx) = plan.dict_index {
-                    partial.dict = args[d_idx].as_dict().map(OwnedDict::share);
+                    partial.dict = args[d_idx].as_dict().cloned();
                 } else if let Some(old) = arg_partial {
                     partial.dict.clone_from(&old.dict);
                     partial.auto = old.auto;
@@ -3855,7 +3858,7 @@ pub fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
         .filter(|p| !p.to_bytes().is_empty())
         .unwrap_or(c"[\\x01- ]\\+");
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut list) = ret_val.alloc_list(-3) else {
+    let Some(list) = ret_val.alloc_list(-3) else {
         return;
     };
     if error {
@@ -3918,7 +3921,7 @@ fn submatches(opt: Option<&Value>) -> Result<bool, ()> {
 fn get_matches_in_str(
     text: &CStr,
     reg: &mut CompiledRegex,
-    output: &mut ListMut<'_>,
+    output: &OwnedList,
     index: i32,
     submatches: bool,
     buffer: bool,
@@ -3929,12 +3932,11 @@ fn get_matches_in_str(
         let Some((m_start, m_end)) = caps[0] else {
             break;
         };
-        let mut owner = crate::value::owned::OwnedDict::new();
-        let mut dict = DictMut::from(&mut *owner);
+        let dict = crate::value::shared::OwnedDict::new();
         let key: &[u8] = if buffer { b"lnum" } else { b"idx" };
         dict.add_number(key, i64::from(index));
         dict.add_number(b"byteidx", m_start as i64);
-        safe_tv::dict_add_bytes(&mut dict, b"text", &bytes[m_start..m_end]);
+        safe_tv::dict_add_bytes(&dict, b"text", &bytes[m_start..m_end]);
         if submatches {
             dict.add_new_list(b"submatches", 9, |list| {
                 for cap in &caps[1..10] {
@@ -3945,7 +3947,7 @@ fn get_matches_in_str(
                 }
             });
         }
-        output.append_dict(owner);
+        output.append_dict(dict);
         // `\zs` in a look-behind can put a match before `start`, where it comes back for ever.
         let place = m_start.max(start as usize);
         start = m_end as i32;
@@ -3981,7 +3983,7 @@ pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     };
     let mut index = 0i32;
     for item in list.iter() {
-        if item.as_str_ptr().is_some() {
+        if item.as_nonnull_str_bytes().is_some() {
             let text = safe_tv::get_string(item.as_raw());
             get_matches_in_str(&text, &mut reg, &mut output, index, sub, false);
         }
@@ -4072,7 +4074,7 @@ fn write_match_outcome(
 ) {
     match match_kind {
         MatchKind::MatchList => {
-            if let Some(mut out) = ValueMut::from_value(ret).alloc_list(-3)
+            if let Some(out) = ValueMut::from_value(ret).alloc_list(-3)
                 && let Some(hit) = hit
             {
                 let (caps, bytes) = match &hit {
@@ -4093,7 +4095,7 @@ fn write_match_outcome(
         }
         MatchKind::MatchStrPos => {
             let cap_len = if is_nonnull_list { 4 } else { 3 };
-            if let Some(mut out) = ValueMut::from_value(ret).alloc_list(cap_len) {
+            if let Some(out) = ValueMut::from_value(ret).alloc_list(cap_len) {
                 match hit {
                     Some(MatchHit::ListItem {
                         index,
@@ -4156,7 +4158,7 @@ fn write_match_outcome(
 fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kind: i32) {
     let match_kind = MatchKind::from_raw(kind);
     let list_len_opt = (args[0].kind == LIST)
-        .then(|| safe_tv::list_ref(&args[0]).map(List::len))
+        .then(|| safe_tv::list_ref(&args[0]).map(|list| list.len()))
         .flatten();
     let is_nonnull_list = list_len_opt.is_some();
 
@@ -4228,12 +4230,17 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
         None
     };
 
+    let values = if is_nonnull_list {
+        safe_tv::list_values(&args[0])
+    } else {
+        Default::default()
+    };
     let hit = if let Some(reg) = reg_opt.as_mut() {
         if is_nonnull_list {
             let mut matched_hit = None;
             let mut encoded = Vec::new();
-            if let Some(iter) = safe_tv::list_values_from(&args[0], index) {
-                for item in iter {
+            if let Some(at) = values.position(i64::from(index)) {
+                for item in values.iter_from(at) {
                     encoded.clear();
                     encode::append_echo(item, &mut encoded);
                     encoded.push(0);
@@ -4566,12 +4573,12 @@ mod plain_name_tests {
     #[test]
     fn safe_eval_arithmetic_and_validation_helpers() {
         use super::{
-            FLOAT, NUMBER, STRING, TypedPayload, Value, check_can_index_val,
-            eval_addsub_number_val, eval_expr_valid_arg_val, eval_multdiv_number_val,
+            FLOAT, NUMBER, STRING, Value, ValueView, check_can_index_val, eval_addsub_number_val,
+            eval_expr_valid_arg_val, eval_multdiv_number_val,
         };
 
-        let num = |n: i64| Value::new(TypedPayload::Number(n));
-        let flt = |f: f64| Value::new(TypedPayload::Float(f));
+        let num = |n: i64| Value::number(n);
+        let flt = |f: f64| Value::float(f);
 
         let mut a = num(10);
         let mut b = num(25);
@@ -4625,12 +4632,11 @@ mod plain_name_tests {
     fn eval5_lhs_and_lit_string_and_common_func_arg_plan_helpers() {
         use super::{
             BLOB, CommonFuncArgError, CommonFuncArgsPlan, FLOAT, LIST, LitStringOutcome, NUMBER,
-            STRING, TypedPayload, Value, eval5_check_lhs, parse_lit_string,
-            plan_common_function_args,
+            STRING, Value, ValueView, eval5_check_lhs, parse_lit_string, plan_common_function_args,
         };
 
-        let num = Value::new(TypedPayload::Number(1));
-        let flt = Value::new(TypedPayload::Float(1.5));
+        let num = Value::number(1);
+        let flt = Value::float(1.5);
         let null_list = Value::empty(crate::value::LIST);
         let null_blob = Value::empty(crate::value::BLOB);
         let empty_str = Value::empty(crate::value::STRING);
@@ -4704,7 +4710,7 @@ mod plain_name_tests {
     #[test]
     fn safe_name_end_cluster_number_and_blob_helpers() {
         use super::{
-            LIST, NUMBER, NumberLiteralPrefix, TypedPayload, Value, classify_number_literal,
+            LIST, NUMBER, NumberLiteralPrefix, Value, ValueView, classify_number_literal,
             cluster_at, cluster_len_cstr, find_name_end_bytes, format_scoped_var_name,
             get_blob_byte, is_valid_rand_seed, str2float_prefix, strip_option_prefix,
         };
@@ -4783,7 +4789,7 @@ mod plain_name_tests {
         assert_eq!(get_blob_byte(b"\x10\x20\x30", 3), None);
         assert_eq!(get_blob_byte(b"\x10\x20\x30", -4), None);
 
-        let num = Value::new(TypedPayload::Number(1));
+        let num = Value::number(1);
         assert!(!is_valid_rand_seed(&num));
         let null_list = Value::empty(crate::value::LIST);
         assert!(!is_valid_rand_seed(&null_list));
@@ -4792,8 +4798,8 @@ mod plain_name_tests {
     #[test]
     fn exists_target_container_kind_and_partial_query_helpers() {
         use super::{
-            BLOB, CompareOp, ContainerKind, DICT, ExistsTarget, LIST, NUMBER, PartialQuery,
-            TypedPayload, Value, classify_exists_target, compare_number_values,
+            BLOB, CompareOp, ContainerKind, DICT, ExistsTarget, LIST, NUMBER, PartialQuery, Value,
+            ValueView, classify_exists_target, compare_number_values,
         };
 
         assert_eq!(
@@ -4938,7 +4944,7 @@ mod plain_name_tests {
     #[test]
     fn skip_var_list_bytes_and_list2fpos_val_are_pure_safe() {
         use super::{
-            LIST, NUMBER, Position, SkipVarListError, TypedPayload, Value, list2fpos_val,
+            LIST, NUMBER, Position, SkipVarListError, Value, ValueView, list2fpos_val,
             skip_var_list_bytes,
         };
 
@@ -4968,7 +4974,7 @@ mod plain_name_tests {
         );
 
         let mut pos = Position::default();
-        let num = Value::new(TypedPayload::Number(1));
+        let num = Value::number(1);
         let null_list = Value::empty(crate::value::LIST);
         assert!(!list2fpos_val(&num, &mut pos, None, None, 1, None));
         assert!(!list2fpos_val(&null_list, &mut pos, None, None, 1, None));

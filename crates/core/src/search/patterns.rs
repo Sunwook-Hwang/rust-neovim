@@ -1332,7 +1332,7 @@ fn cmdline_search_stat(
     }
 }
 fn parse_searchcount_scalar_opts(
-    dict: crate::value::DictRef<'_>,
+    dict: &crate::value::Dict,
     maxcount: &mut i32,
     timeout: &mut i32,
     recompute: &mut bool,
@@ -1384,7 +1384,7 @@ pub fn f_searchcount(
     let mut maxcount = retired::max_search_count_val() as i32;
     let mut timeout = 40;
     let mut recompute = true;
-    let Some(mut ret_dict) = ret_val.alloc_dict() else {
+    let Some(ret_dict) = ret_val.alloc_dict() else {
         return;
     };
     if !eval_args.is_empty() {
@@ -1401,7 +1401,7 @@ pub fn f_searchcount(
             return;
         }
         if let Some(val) = dict.find_value(b"pos") {
-            if val.kind() != 4 {
+            if val.kind != 4 {
                 invalid_count_pos(c"pos");
                 return;
             }

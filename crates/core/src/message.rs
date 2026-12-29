@@ -1510,7 +1510,7 @@ fn console_bytes(bytes: &[u8]) {
         None => bytes,
     };
     if let Some(callback) = output::print_callback() {
-        let mut arguments = crate::value::owned::Arguments::from([
+        let mut arguments = crate::value::shared::Arguments::from([
             crate::value::Value::string(Some(bytes)),
             crate::value::Value::unknown(),
         ]);

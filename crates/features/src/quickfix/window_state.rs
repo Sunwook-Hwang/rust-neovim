@@ -2,7 +2,7 @@
 use super::stacks;
 use super::{Entry, Stack, lifecycle, open, properties, retired};
 use crate::options::field;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
 use reovim_base::arena::WindowId;

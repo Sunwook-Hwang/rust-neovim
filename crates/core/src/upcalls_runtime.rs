@@ -68,7 +68,7 @@ unsafe extern "Rust" {
     ) -> Array;
     /// `estack_sfile()`: a text for what runs, none where nothing has a name.
     pub safe fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString>;
-    pub safe fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList;
+    pub safe fn reovim_upcall_rt_stacktrace_create() -> crate::value::shared::OwnedList;
 }
 
 #[cfg(test)]
@@ -118,8 +118,8 @@ mod test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
-        crate::value::owned::OwnedList::new()
+    pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::shared::OwnedList {
+        crate::value::shared::OwnedList::new()
     }
 
     #[unsafe(no_mangle)]

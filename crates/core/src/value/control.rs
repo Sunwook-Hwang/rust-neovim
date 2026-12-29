@@ -10,7 +10,7 @@ fn change_lock(value: &mut i32, lock: bool) {
 
 /// Pure Safe Rust guard checking whether a container's lock may be mutated under `check_refs`.
 #[inline]
-fn can_mutate_container_lock(refs: i32, check_refs: bool) -> bool {
+fn can_mutate_container_lock(refs: usize, check_refs: bool) -> bool {
     !(check_refs && refs > 1)
 }
 
@@ -19,47 +19,101 @@ fn can_mutate_container_lock(refs: i32, check_refs: bool) -> bool {
 fn should_recurse_lock(deep: i32) -> bool {
     !(0..=1).contains(&deep)
 }
+
 /// How deep the lock under way is inside containers.
 static DEPTH: AtomicI32 = AtomicI32::new(0);
 
-/// `tv_item_lock()`: locks or unlocks a value, and what is in it `deep` levels down, or all of it when
-/// that is negative. With `check_refs`, a container that others refer to as well stays as it is. A value that
-/// was never set, as a call with too many arguments leaves it, ends nvim here.
-pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
-    if DEPTH.load(Ordering::Relaxed) >= 100 {
+/// `tv_item_lock()`: locks or unlocks the value that `place` gives to its argument, and what is in it `deep`
+/// levels down, or all of it when that is negative. With `check_refs`, a container that others refer to as
+/// well stays as it is. Nothing of the place is borrowed when the containers follow: one of them may be the
+/// one that has the value.
+pub fn item_lock(
+    place: impl FnOnce(&mut dyn FnMut(&mut Value)),
+    deep: i32,
+    lock: bool,
+    check_refs: bool,
+) {
+    if is_too_deep() || deep == 0 {
+        return;
+    }
+    let mut container = None;
+    place(&mut |value| {
+        change_lock(&mut value.lock, lock);
+        container = value.is_container().then(|| OwnedValue(value.duplicate()));
+    });
+    if let Some(container) = container {
+        lock_container(&container, 1, deep, lock, check_refs);
+    }
+}
+
+/// Whether the lock under way is as deep as it may go; says so then.
+fn is_too_deep() -> bool {
+    let is_too_deep = DEPTH.load(Ordering::Relaxed) >= 100;
+    if is_too_deep {
         crate::message::emsg_cstr(c"E743: Variable nested too deep for (un)lock");
-        return;
     }
-    if deep == 0 {
-        return;
-    }
+    is_too_deep
+}
+
+/// The container in `value` and, `deep` levels down, what is in it. `held` references to that container
+/// are ours and do not count.
+fn lock_container(value: &Value, held: usize, deep: i32, lock: bool, check_refs: bool) {
+    let may_change = |references: usize| can_mutate_container_lock(references - held, check_refs);
+    let change = |own: &core::cell::Cell<i32>| {
+        let mut level = own.get();
+        change_lock(&mut level, lock);
+        own.set(level);
+    };
     DEPTH.fetch_add(1, Ordering::Relaxed);
-    change_lock(&mut value.lock, lock);
     let inside = deep.wrapping_sub(1);
-    if let Some(blob) = value.as_blob_mut() {
-        if can_mutate_container_lock(blob.refs.get(), check_refs) {
-            change_lock(&mut blob.lock, lock);
+    // One value in the container. What is below it follows when nobody looks at the container: it may
+    // hold itself.
+    let below = |value: &mut Value| {
+        if DEPTH.load(Ordering::Relaxed) < 100 {
+            change_lock(&mut value.lock, lock);
         }
-    } else if let Some(list) = value.as_list_mut() {
-        if can_mutate_container_lock(list.refs.get(), check_refs) {
-            change_lock(&mut list.lock, lock);
-            let mut at = 0;
-            while should_recurse_lock(deep)
-                && let Some(value) = list.items.get_mut(at)
-            {
-                item_lock(value, inside, lock, check_refs);
-                at += 1;
+        OwnedValue(
+            value
+                .is_container()
+                .then(|| value.duplicate())
+                .unwrap_or_default(),
+        )
+    };
+    let go_below = |value: &OwnedValue| {
+        if !is_too_deep() && value.is_container() {
+            lock_container(value, 1, inside, lock, check_refs);
+        }
+    };
+    match value.view() {
+        ValueView::Blob(Some(blob)) if may_change(blob.references()) => change(&blob.lock),
+        ValueView::List(Some(list)) if may_change(list.references()) => {
+            change(&list.lock);
+            for at in 0.. {
+                if !should_recurse_lock(deep) {
+                    break;
+                }
+                let value = list.items.change().get_mut(at).map(below);
+                let Some(value) = value else { break };
+                go_below(&value);
             }
         }
-    } else if let Some(dict) = value.as_dict_mut()
-        && can_mutate_container_lock(dict.refs.get(), check_refs)
-    {
-        change_lock(&mut dict.lock, lock);
-        if should_recurse_lock(deep) {
-            dict.for_each_item_mut(|item| {
-                item_lock(&mut item.value, inside, lock, check_refs);
-            });
+        ValueView::Dict(Some(dict)) if may_change(dict.references()) => {
+            change(&dict.lock);
+            let mut at = 0;
+            while should_recurse_lock(deep) {
+                let value = {
+                    let mut items = dict.change();
+                    let next = items.table().entries_from(at).next().map(|entry| entry.0);
+                    at = next.unwrap_or(at);
+                    next.and_then(|at| items.item_at_mut(at))
+                        .map(|item| below(&mut item.value))
+                };
+                let Some(value) = value else { break };
+                at += 1;
+                go_below(&value);
+            }
         }
+        _ => {}
     }
     DEPTH.fetch_sub(1, Ordering::Relaxed);
 }
@@ -95,7 +149,7 @@ impl AsRef<core::ffi::CStr> for ValueText<'_> {
 /// (`tv_get_string_chk()`).
 #[inline]
 pub fn value_text_checked(value: &Value) -> Option<ValueText<'_>> {
-    if let TypedPayload::Text(_) = value.payload() {
+    if let ValueView::Text(_) = value.view() {
         return Some(ValueText::Borrowed(value.as_text().unwrap_or_default()));
     }
     let mut buf: NumberBuffer = [0; 65];

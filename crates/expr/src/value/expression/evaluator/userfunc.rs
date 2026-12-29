@@ -5,7 +5,7 @@ use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
 use super::scope::{ScopeDict, find_in_scope, scope_of};
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::ex_command::ExCommand;
 use crate::value::execution_stack;
 use crate::value::expr_types::FunctionProfile;
@@ -14,7 +14,7 @@ use crate::value::expression::safe_tv;
 use crate::value::function::{
     self as functions, FunctionName, FunctionRef, PartialFunction, is_counted_name,
 };
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
@@ -157,14 +157,6 @@ fn error_ends(aborts: bool) -> bool {
     aborts
         && reovim_base::editor_globals::did_emsg() != 0
         && !reovim_features::reovim_upcall_feat_ex_aborted_in_try()
-}
-
-/// Duplicates non-scalar payloads in-place and clears `lock` (equivalent to `tv_copy(v, v)`).
-#[inline]
-fn clone_value_in_place(value: &mut Value) {
-    let mut copied = empty_value();
-    value.clone_into(&mut copied);
-    *value = copied;
 }
 
 #[inline]
@@ -457,13 +449,11 @@ const FIXED_ARGUMENTS: [&[u8]; 4] = [b"0", b"000", b"firstline", b"lastline"];
 
 /// Gives [`FIXED_ARGUMENTS`] their values, before `a:` gets any other variable.
 #[inline]
-fn set_fixed_arguments(call: &Call, args: &mut Dict, values: [Value; 4]) {
+fn set_fixed_arguments(call: &Call, args: &Dict, values: [Value; 4]) {
     if let Some(places) = call.fixed.get() {
         for (at, mut value) in places.into_iter().zip(values) {
             value.lock = 2;
-            if let Some(item) = args.item_at_mut(at) {
-                item.value = value;
-            }
+            args.replace_at(at, value);
         }
         return;
     }
@@ -673,13 +663,16 @@ pub(super) fn find_translated(name: &CStr) -> Option<FunctionRef> {
     functions::find(place.translate(name.to_bytes()).0)
 }
 
-pub(super) fn make_partial(selfdict: &mut Dict, result: &mut Value) {
+pub(super) fn make_partial(selfdict: &OwnedDict, result: &mut Value) {
     let old = result.as_partial();
     let function = old.map(|partial| &partial.function);
     let takes_dict = match function {
         Some(PartialFunction::Bound(function)) => function.flags.get() & FC_DICT != 0,
         _ => {
-            let Some(name) = old.map(Partial::name).or_else(|| result.as_text()) else {
+            let Some(name) = old
+                .map(|partial| partial.name())
+                .or_else(|| result.as_text())
+            else {
                 result.put(crate::value::Value::empty(crate::value::FUNC));
                 return;
             };
@@ -703,7 +696,7 @@ pub(super) fn make_partial(selfdict: &mut Dict, result: &mut Value) {
     };
     let mut partial = Partial::of(function);
     partial.args = args.unwrap_or_default();
-    partial.dict = Some(OwnedDict::share(selfdict));
+    partial.dict = Some(selfdict.clone());
     partial.auto = true;
     result.clear();
     *result = partial.into();
@@ -1077,7 +1070,7 @@ pub fn call_func(
         found_var,
     } = *execution;
     *takes_range = false;
-    let partial = partial.as_deref();
+    let partial = partial.as_ref();
     let bound = match partial.map(|partial| &partial.function) {
         Some(PartialFunction::Bound(function)) => Some(function.clone()),
         _ => None,
@@ -1361,10 +1354,11 @@ struct FunctionDict {
 }
 
 impl FunctionDict {
-    /// The value of the item, if it is still there.
-    fn value(&self) -> Option<&Value> {
+    /// The kind and the lock of the value of the item, if it is still there.
+    fn value(&self) -> Option<(i32, i32)> {
         let item = self.item.as_ref()?;
-        Some(&self.dict.as_ref()?.find_item(item.to_bytes())?.value)
+        let kind = |item: &DictItem| (item.value.kind, item.value.lock);
+        self.dict.as_ref()?.with_item(item.to_bytes(), kind)
     }
 }
 
@@ -1526,27 +1520,28 @@ fn function_of_value<'t>(
     partial: Option<&mut Option<OwnedPartial>>,
 ) -> Option<CString> {
     let mut place = FunctionDict::default();
-    let of_variable = match &lv.target {
-        Target::Lua | Target::Variable => lv
-            .slot()
-            .and_then(|slot| slot.with(|value| OwnedValue::copy_of(value))),
-        _ => None,
-    };
-    let mut value = of_variable.as_ref().map(OwnedValue::as_ref);
+    let mut value = None;
     match &lv.target {
+        Target::Lua | Target::Variable => {
+            let slot = lv.slot();
+            value = slot.and_then(|slot| slot.with(|value| OwnedValue::copy_of(value)));
+        }
         Target::Item { dict, at } => {
-            let item = dict.as_ref().as_dict().and_then(|dict| dict.item_at(*at));
-            place.item = item.map(|item| item.name().to_owned());
-            place.dict = dict.as_ref().share_dict();
-            value = item.map(|item| &item.value);
+            place.dict = dict.as_ref().as_dict().cloned();
+            if let Some(dict) = &place.dict
+                && let Some(item) = dict.look().item_at(*at)
+            {
+                place.item = Some(item.name().to_owned());
+                value = Some(OwnedValue::copy_of(&item.value));
+            }
         }
         Target::NewKey { dict, key } => {
-            place.dict = dict.as_ref().share_dict();
+            place.dict = dict.as_ref().as_dict().cloned();
             place.new_key = Some(key.clone());
         }
         Target::ListItem { list, at } => {
             let list = safe_tv::list_ref(list.as_ref());
-            value = list.and_then(|list| list.items.get(*at));
+            value = list.and_then(|list| list.look().get(*at).map(OwnedValue::copy_of));
         }
         _ => {}
     }
@@ -1555,6 +1550,7 @@ fn function_of_value<'t>(
     if let Some(out) = dict.filter(|_| place.dict.is_some()) {
         *out = place;
     }
+    let value = value.as_ref().map(OwnedValue::as_ref);
     if let Some(value) = value
         && value.kind == FUNC
         && let Some(name) = value.as_text()
@@ -1580,7 +1576,7 @@ fn function_of_value<'t>(
             bound.name().to_owned()
         };
         if let Some(partial) = partial {
-            *partial = value.share_partial();
+            *partial = value.as_partial().cloned();
         }
         return Some(name);
     }
@@ -1854,7 +1850,7 @@ pub fn ex_delfunction(command: &mut ExCommand<'_>) {
         );
         return;
     }
-    if let Some(mut owner) = dict.dict {
+    if let Some(owner) = dict.dict {
         let gone = dict.item.and_then(|item| owner.remove(item.to_bytes()));
         if let Some(mut gone) = gone {
             gone.clear();
@@ -2674,10 +2670,10 @@ fn list_functions_matching_pat(command: &ExCommand<'_>, text: LineText<'_>) -> u
 }
 /// Adds an argument to a scope of a call. When its name is taken, which was said, it is dropped.
 #[inline(always)]
-fn add_argument<'a>(scope: &'a mut Dict, name: &[u8], mut value: Value) -> Option<&'a mut Value> {
-    value.lock = 2;
+fn add_argument(scope: &Dict, name: &[u8], value: Value) -> bool {
     let flags = DictItem::READ_ONLY | DictItem::FIXED;
-    Some(&mut scope.add_item(name, value, flags).ok()?.value)
+    let added = scope.add_item(name, value.locked(2), flags);
+    added.map_err(|mut value| value.clear()).is_ok()
 }
 
 #[repr(C)]
@@ -2796,9 +2792,7 @@ fn call_user_func(
     );
     let given = core::mem::replace(result, empty_value());
     let fc = frames::begin(fp.clone(), state, given);
-    let mut locals = fc.locals.clone();
-    let mut arguments = fc.args.clone();
-    let mut rest = fc.varargs.clone();
+    let (locals, arguments, rest) = (&fc.locals, &fc.args, &fc.varargs);
     let lambda = fp.name.to_bytes().starts_with(b"<lambda>");
     if let Some(selfdict) = selfdict {
         let value: Value = selfdict.clone().into();
@@ -2811,9 +2805,9 @@ fn call_user_func(
             number_value(i64::from(lastline)),
         );
         let values = [number_value(more), rest.clone().into(), first, last];
-        set_fixed_arguments(&fc, &mut arguments, values);
+        set_fixed_arguments(&fc, arguments, values);
     } else if fc.fixed.take().is_some() {
-        arguments.clear_variables(false);
+        arguments.clear_variables();
     }
     // The arguments that got their default value, which nobody else has.
     let mut defaults = 0..0;
@@ -2850,16 +2844,12 @@ fn call_user_func(
         };
         let value = if is_default {
             default
-        } else if local {
-            args[index as usize].duplicate()
         } else {
-            // SAFETY: `a:` is locked. [`frames::finish`] forgets the value before the caller releases
-            // its arguments, or puts a copy in its place.
-            unsafe { args[index as usize].alias() }
+            args[index as usize].duplicate()
         };
         if local {
-            add_argument(&mut locals, key_slice, value);
-        } else if add_argument(&mut arguments, key_slice, value).is_some() && is_default {
+            add_argument(locals, key_slice, value);
+        } else if add_argument(arguments, key_slice, value) && is_default {
             if defaults.is_empty() {
                 defaults.start = index as usize;
             }
@@ -2867,14 +2857,10 @@ fn call_user_func(
         }
         // nvim has places for so many items; a method or a partial can give one argument more.
         if (0..i32::from(crate::builtin_definitions::MAX_FUNC_ARGS)).contains(&argument) {
-            // SAFETY: as for the value in `a:`. The list `a:000` is locked too.
-            let value = unsafe { args[index as usize].alias() };
-            rest.append_owned(value).lock = 2;
+            rest.append_owned(args[index as usize].duplicate().locked(2));
         }
         index += 1;
     }
-    // From here on the counts tell what a script keeps.
-    drop((locals, arguments, rest));
     reovim_base::editor_globals::adjust_redrawing_disabled(1);
     let sandbox = fp.flags.get() & FC_SANDBOX != 0;
     if sandbox {
@@ -3015,10 +3001,14 @@ fn call_user_func(
     );
     fn_host::set_depth(fn_host::depth() - 1);
     if !defaults.is_empty() {
-        let mut arguments = fc.args.clone();
         for name in &fp.args[defaults] {
-            if let Some(value) = arguments.find_value_mut(name.to_bytes()) {
-                TypvalMut::from_mut(value).clear();
+            if let Some(at) = fc.args.place_of(name.to_bytes()) {
+                let kind = fc
+                    .args
+                    .look()
+                    .item_at(at)
+                    .map_or(UNKNOWN, |item| item.value.kind);
+                fc.args.replace_at(at, Value::empty(kind).locked(2)).clear();
             }
         }
     }
@@ -3121,14 +3111,18 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
         if cmd.skip == 0 {
             let holds_function = dictionary
                 .value()
-                .is_some_and(|value| matches!(value.kind, FUNC | PARTIAL));
+                .is_some_and(|(kind, _)| matches!(kind, FUNC | PARTIAL));
             if let Some(key) = key.as_deref().filter(|_| !holds_function)
                 && !is_valid_funcname_suffix(key.to_bytes())
             {
                 emit_funcname_error(c"E475: Invalid argument: %s", key);
                 break 'define;
             }
-            if dictionary.dict.as_ref().is_some_and(|dict| dict.scope == 2) {
+            if dictionary
+                .dict
+                .as_ref()
+                .is_some_and(|dict| dict.scope.get() == 2)
+            {
                 safe_tv::emit_error(c"E862: Cannot use g: here");
                 break 'define;
             }
@@ -3187,7 +3181,7 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
         if let Some(dict) = &dictionary.dict
             && let Some(entry) = dictionary.item.take().or(dictionary.new_key.take())
         {
-            if dict.find_item(entry.to_bytes()).is_some() {
+            if dict.contains_key(entry.to_bytes()) {
                 dictionary.item = Some(entry);
             } else {
                 dictionary.new_key = Some(entry);
@@ -3226,8 +3220,8 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
                 break 'define;
             }
             let lock = match (dictionary.value(), &dictionary.dict) {
-                (Some(value), _) => value.lock,
-                (None, dict) => dict.as_ref().map_or(0, |dict| dict.lock),
+                (Some((_, lock)), _) => lock,
+                (None, dict) => dict.as_ref().map_or(0, |dict| dict.lock.get()),
             };
             if lock != 0 && crate::value::refusal::refuse_locked(lock, cmd.arg()) {
                 break 'define;
@@ -3257,22 +3251,29 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
             }
         }
         let in_dict = dictionary.dict.is_some();
-        if let Some(dict) = &mut dictionary.dict {
-            let value = match (&dictionary.item, &dictionary.new_key) {
-                (Some(item), _) => dict.find_value_mut(item.to_bytes()),
-                (None, Some(new)) => {
-                    let added = dict.add_item(new.to_bytes(), Value::unknown(), 0);
-                    added.ok().map(|item| &mut item.value)
+        if let Some(dict) = &dictionary.dict {
+            let name = FunctionName::from_heap(reovim_base::c_memory::CText::copy_of(key_bytes));
+            let mut value = Value::from(name);
+            let added = match (&dictionary.item, &dictionary.new_key) {
+                (Some(item), _) => {
+                    let mut items = dict.change();
+                    let own = items.find_value_mut(item.to_bytes());
+                    own.map(|own| {
+                        value.lock = own.lock;
+                        core::mem::swap(own, &mut value);
+                    })
+                    .is_some()
                 }
-                (None, None) => None,
+                (None, Some(new)) => dict
+                    .add_item(new.to_bytes(), core::mem::take(&mut value), 0)
+                    .map_err(|taken| value = taken)
+                    .is_ok(),
+                (None, None) => false,
             };
-            let Some(value) = value else {
+            value.clear();
+            if !added {
                 break 'define;
-            };
-            TypvalMut::from_mut(value).clear();
-            value.put(
-                FunctionName::from_heap(reovim_base::c_memory::CText::copy_of(key_bytes)).into(),
-            );
+            }
             flags |= FC_DICT;
         }
         if reovim_base::editor_globals::sandbox() != 0 {

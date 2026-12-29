@@ -115,9 +115,9 @@ pub(super) fn for_each_timer_callback(mut visit: impl FnMut(&Callback)) {
     });
 }
 
-fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
-    let mut owner = crate::value::owned::OwnedDict::new();
-    let mut d = DictMut::from(&mut *owner);
+fn append_timer_info(list: &OwnedList, timer: &TimerRecord) {
+    let owner = crate::value::shared::OwnedDict::new();
+    let d = &owner;
     for (key, number) in [
         (b"id".as_slice(), i64::from(timer.id)),
         (b"time".as_slice(), timer.timeout),
@@ -128,7 +128,7 @@ fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
     }
     let mut callback = empty_value();
     super::super::callback_store(&timer.callback.borrow(), &mut callback);
-    d.insert_value(b"callback", callback);
+    d.insert(b"callback", callback);
     list.append_dict(owner);
 }
 

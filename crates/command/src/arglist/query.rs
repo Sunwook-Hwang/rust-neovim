@@ -69,7 +69,7 @@ pub fn f_arglistid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 
 fn return_names(list: Option<&ArgList>, ret: &mut ValueMut<'_>) {
-    let Some(mut names) = ret.alloc_list(list.map_or(0, ArgList::len) as isize) else {
+    let Some(names) = ret.alloc_list(list.map_or(0, ArgList::len) as isize) else {
         return;
     };
     if let Some(list) = list {

@@ -1,7 +1,7 @@
 //! Clipboard provider conversion and deferred batch ownership compose Rust register/value kernels.
 use super::register::{self, YankRegister};
 use crate::value::expression::evaluator::provider;
-use crate::value::owned::OwnedList;
+use crate::value::shared::OwnedList;
 use crate::{
     allocation::{self},
     decoration::ApiString,
@@ -132,9 +132,9 @@ pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> 
 /// The answer of the provider for `name`. An empty register, whose type is `motion` unless the
 /// answer had one, and false when it is not valid.
 fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
-    let mut args = OwnedList::with_capacity(1);
+    let args = OwnedList::with_capacity(1);
     args.append_bytes(&[name]);
-    let mut result = clipboard_provider(false, &args);
+    let result = clipboard_provider(false, &args);
     let mut show_error = true;
     let asked = motion;
     let register = 'convert: {
@@ -151,7 +151,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
             .and_then(|list| list.front().zip(list.find(1)))
             .filter(|(first, _)| first.kind == 4);
         motion = MOTION_UNKNOWN;
-        if let Some((_, kind)) = pair {
+        if let Some((_, kind)) = &pair {
             motion = match kind
                 .as_text()
                 .filter(|_| kind.kind == 2)
@@ -170,28 +170,33 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
         // A list only this call holds (not the provider's cache) gives its
         // strings to the register instead of being copied line by line.
         let held_alone = result.as_list().is_some_and(|list| list.references() == 1);
-        let lines = if pair.is_some() {
-            let first = result.as_list_mut().and_then(|list| list.items.get_mut(0));
-            first.and_then(Value::as_list_mut)
-        } else {
-            result.as_list_mut()
-        };
+        let answer = pair.map_or_else(
+            || result.as_list().cloned(),
+            |(first, _)| first.as_list().cloned(),
+        );
         let mut texts = Vec::new();
-        if let Some(lines) = lines {
-            let owned = held_alone && lines.references() == 1;
+        if let Some(lines) = answer {
             texts.reserve_exact(lines.items.len());
-            for index in 0..lines.items.len() {
-                let Some(line) = lines.items.get_mut(index) else {
-                    break;
-                };
-                if line.kind != 2 {
+            let is_text = |line: &Value| line.kind == 2;
+            // The answer has the other reference.
+            if held_alone && lines.references() == 2 {
+                let mut lines = lines.items.change();
+                if !lines.iter().all(is_text) {
                     break 'convert None;
                 }
-                texts.push(if owned {
-                    register::taken_text(line)
-                } else {
-                    RegisterLine::new(line.as_text().map_or(b"", CStr::to_bytes))
-                });
+                for index in 0..lines.len() {
+                    texts.extend(lines.get_mut(index).map(register::taken_text));
+                }
+            } else {
+                let lines = lines.look();
+                if !lines.iter().all(is_text) {
+                    break 'convert None;
+                }
+                texts.extend(
+                    lines
+                        .iter()
+                        .map(|line| RegisterLine::new(line.as_text().map_or(b"", CStr::to_bytes))),
+                );
             }
         }
         let mut register = YankRegister::new(motion, 0, 0, texts);
@@ -221,11 +226,11 @@ pub(crate) fn clipboard_set(mut name: i32, slot: Slot) {
         MOTION_BLOCK => b"b",
         _ => std::process::abort(),
     };
-    let mut lines = register::controller::list_of_lines(&register);
+    let lines = register::controller::list_of_lines(&register);
     if register.motion != MOTION_CHAR {
         lines.append_owned_text(None);
     }
-    let mut args = OwnedList::with_capacity(3);
+    let args = OwnedList::with_capacity(3);
     args.append_list(lines);
     args.append_bytes(kind);
     args.append_bytes(&[name as u8]);

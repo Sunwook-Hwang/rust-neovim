@@ -123,9 +123,14 @@ pub(crate) fn reovim_spell_sugdrive_expr_each(
         return;
     };
     let mut word = Vec::new();
-    for item in list.iter().filter(|item| item.kind == crate::value::LIST) {
+    // A pair that is wrong shows a message, which can run script code.
+    for item in list
+        .read()
+        .iter()
+        .filter(|item| item.kind == crate::value::LIST)
+    {
         word.clear();
-        if let Some(score) = entry_get_spellword(item.share_list().as_deref(), &mut word) {
+        if let Some(score) = entry_get_spellword(item.as_list().map(|pair| &**pair), &mut word) {
             visit(&word, score);
         }
     }

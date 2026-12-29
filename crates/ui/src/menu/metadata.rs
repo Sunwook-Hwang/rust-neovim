@@ -1,12 +1,12 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
 use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
 use super::tree::find_menu;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
 use reovim_base::c_memory::ValueText;
 
-fn put_bytes(d: &mut Dict, key: &[u8], text: &[u8]) {
+fn put_bytes(d: &Dict, key: &[u8], text: &[u8]) {
     d.add_bytes(key, text);
 }
 fn first_mode(modes: i32) -> usize {
@@ -37,10 +37,10 @@ fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
         put_bytes(&mut dict, b"tooltip", &tip.keys);
     }
     if !menu.has_children() {
-        let mut commands = OwnedDict::new();
+        let commands = OwnedDict::new();
         for bit in 0..8 {
             if menu.modes.get() & modes & (1 << bit) != 0 {
-                let mut implementation = OwnedDict::new();
+                let implementation = OwnedDict::new();
                 let mapping = menu.mapping(bit);
                 let mapping = mapping.as_ref();
                 let noremap = mapping.map_or(0, |mapping| mapping.noremap);
@@ -62,7 +62,7 @@ fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
         }
         dict.add_dict(b"mappings", commands);
     } else {
-        let mut children = OwnedList::with_capacity(-3);
+        let children = OwnedList::with_capacity(-3);
         for child in menu.children.menus() {
             if let Some(item) = describe(&child, modes)
                 && !item.is_empty()
@@ -75,8 +75,8 @@ fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
     Some(dict)
 }
 
-pub(crate) fn menu_get(path: &CStr, modes: i32, list: &mut List) -> bool {
-    let mut append = |menu: &Menu| {
+pub(crate) fn menu_get(path: &CStr, modes: i32, list: &List) -> bool {
+    let append = |menu: &Menu| {
         if let Some(item) = describe(menu, modes)
             && !item.is_empty()
         {
@@ -94,7 +94,7 @@ pub(crate) fn menu_get(path: &CStr, modes: i32, list: &mut List) -> bool {
 }
 
 /// Puts what `menu_info()` tells of `menu` into `dict`.
-fn put_info(menu: &Menu, modes: i32, dict: &mut Dict) {
+fn put_info(menu: &Menu, modes: i32, dict: &Dict) {
     put_bytes(dict, b"name", menu.name_bytes());
     let displayed = menu.displayed().to_bytes();
     put_bytes(dict, b"display", displayed);
@@ -136,7 +136,7 @@ fn put_info(menu: &Menu, modes: i32, dict: &mut Dict) {
             dict.add_bool(b"enabled", menu.enabled.get() & (1 << bit) != 0);
         }
     } else {
-        let mut list = OwnedList::with_capacity(-3);
+        let list = OwnedList::with_capacity(-3);
         for child in menu.children.menus() {
             list.append_bytes(child.displayed().to_bytes());
         }
@@ -184,12 +184,12 @@ pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
     let Some(menu) = menu.filter(|menu| menu.modes.get() & modes != 0) else {
         return;
     };
-    let dict: &mut Dict = &mut dict;
+    let dict: &Dict = &mut dict;
     if !name.to_bytes().is_empty() {
         put_info(&menu, modes, dict);
         return;
     }
-    let mut list = OwnedList::with_capacity(-3);
+    let list = OwnedList::with_capacity(-3);
     for top in with_root_menus(Level::menus) {
         let displayed = top.displayed().to_bytes();
         if !super::menu_is_hidden_bytes(displayed) {

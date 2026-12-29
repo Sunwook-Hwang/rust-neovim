@@ -1,7 +1,7 @@
 //! The `b:`, `w:` and `t:` variables. The buffer, the window or the tab page owns them; who uses them
 //! has a reference that counts, so that they stay while script code runs.
 
-use crate::value::owned::OwnedDict;
+use crate::value::shared::OwnedDict;
 use core::any::Any;
 use reovim_base::arena::TabpageId;
 use reovim_base::tabpage_store;
@@ -13,20 +13,14 @@ use std::rc::Rc;
 /// `VAR_SCOPE` of nvim: the dictionary belongs to a scope whose name must be written.
 const VAR_SCOPE: i32 = 1;
 
-/// The one owner of a scope. The dictionary counts as shared for good until this is dropped.
+/// The one owner of a scope.
 struct ScopeVars(OwnedDict);
 
 impl ScopeVars {
     fn new() -> Self {
-        let mut dict = OwnedDict::new();
-        dict.start_scope(VAR_SCOPE);
+        let dict = OwnedDict::new();
+        dict.begin_scope(VAR_SCOPE);
         Self(dict)
-    }
-}
-
-impl Drop for ScopeVars {
-    fn drop(&mut self) {
-        self.0.end_scope();
     }
 }
 
@@ -56,8 +50,8 @@ pub(super) fn end_buffer(buffer: &mut LiveBufferMut<'_>) {
 
 /// The window ends: its variables go, and the scope as [`end_buffer`] says.
 pub(super) fn end_window(window: &mut LiveWindowMut<'_>) {
-    if let Some(mut variables) = of_window(window.as_ref()) {
-        variables.clear_variables(true);
+    if let Some(variables) = of_window(window.as_ref()) {
+        variables.clear_variables();
     }
     drop(window.replace(win::VARS, None));
 }
@@ -67,7 +61,7 @@ struct TabVars(ScopeVars);
 
 impl Drop for TabVars {
     fn drop(&mut self) {
-        self.0.0.clear_variables(true);
+        self.0.0.clear_variables();
     }
 }
 

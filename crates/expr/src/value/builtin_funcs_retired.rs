@@ -4,7 +4,6 @@
 use super::*;
 use crate::message::FormatArg;
 use crate::runtime_rs::uv::{error::UvError, os};
-use crate::value::ListMut;
 use crate::value::expression::evaluator::funcs_retired;
 use reovim_state::typed_refs::LiveBuffer;
 
@@ -41,8 +40,8 @@ pub(super) fn builtin_debugbreak_windows(pid: i32) -> bool {
     process.debug_break();
     true
 }
-pub(super) fn reovim_builtin_swap_names(list: &mut ListMut<'_>) {
-    swap_files(Some(&mut *list));
+pub(super) fn reovim_builtin_swap_names(list: &crate::value::shared::OwnedList) {
+    swap_files(Some(list));
 }
 /// `tv_get_buf(arg, diff)`.
 pub(super) fn reovim_builtin_find_buffer<'a>(

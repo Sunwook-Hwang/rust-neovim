@@ -12,7 +12,7 @@ pub mod reader;
 pub(crate) mod script_files;
 pub mod state;
 pub mod tui;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::cell::{Cell, RefCell};

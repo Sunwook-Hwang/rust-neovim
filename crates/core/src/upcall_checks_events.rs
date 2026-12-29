@@ -15,7 +15,7 @@ use reovim_state::value::{
         AutoCommandSave, AutocmdFilter, AutocmdRequest, AutocmdRow, CallbackReader as Reader,
         ChannelFacts, Exarg, JobRequest,
     },
-    owned::OwnedDict,
+    shared::OwnedDict,
 };
 
 macro_rules! check_upcall_ev {

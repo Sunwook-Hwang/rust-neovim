@@ -4,7 +4,7 @@ use crate::script::{
     api_own::OwnedError,
     api_value::{ApiValue, text_or_null},
 };
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::{decoration::VirtChunk, value::Value};
 use reovim_base::typed_refs::{LiveWindow, win};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

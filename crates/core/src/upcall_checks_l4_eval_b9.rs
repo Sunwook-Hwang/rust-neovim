@@ -34,7 +34,7 @@ r!(reovim_upcall_l4e_x_clear_function, (&Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 r!(reovim_upcall_l4e_x_user_call_func, (&[u8], &mut [Tv], usize, &mut Tv, &mut FuncExec<'_>) -> B);
 r!(reovim_upcall_l4e_e_call_func_retstr, (&core::ffi::CStr, &mut [Tv]) -> Option<std::ffi::CString>);
-r!(reovim_upcall_l4e_e_call_func_retlist, (&core::ffi::CStr, &mut [Tv]) -> Option<crate::value::owned::OwnedList>);
+r!(reovim_upcall_l4e_e_call_func_retlist, (&core::ffi::CStr, &mut [Tv]) -> Option<crate::value::shared::OwnedList>);
 r!(
     reovim_upcall_l4e_e_user_add_defer,
     (&core::ffi::CStr, &mut [Tv])
@@ -77,7 +77,7 @@ r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
 r!(reovim_upcall_l4e_x_string_of, (&Tv) -> Vec<u8>);
 r!(
     reovim_upcall_l4e_x_append_lines,
-    (&mut crate::value::List, &[u8])
+    (&crate::value::List, &[u8])
 );
 r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N, &mut reovim_base::expand::TakeName<'_>) -> bool);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
@@ -107,7 +107,7 @@ r!(reovim_upcall_l4e_t_strcase_save, (&[u8], B) -> Vec<u8>);
 r!(reovim_upcall_l4e_t_transstr, (&[u8], B) -> Vec<u8>);
 c!(reovim_upcall_l4e_v_get_nr, (N) -> i64);
 r!(reovim_upcall_l4e_v_get_text, (N) -> std::ffi::CString);
-r!(reovim_upcall_l4e_v_get_list, (N) -> Option<crate::value::owned::OwnedList>);
+r!(reovim_upcall_l4e_v_get_list, (N) -> Option<crate::value::shared::OwnedList>);
 c!(reovim_upcall_l4e_v_set_nr, (N, i64));
 r!(reovim_upcall_l4e_v_set_text, (N, Option<&[u8]>));
 c!(reovim_upcall_l4e_v_set_type, (N, N));
@@ -134,20 +134,23 @@ r!(
     (&core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr) -> B
 );
 c!(reovim_upcall_l4e_v_reset_options, ());
-r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
-r!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::owned::OwnedDict);
+r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::shared::OwnedList>);
+r!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::shared::OwnedDict);
 r!(
     reovim_upcall_l4e_v_internal_str,
     (&core::ffi::CStr, &core::ffi::CStr)
 );
 r!(reovim_upcall_l4e_v_variable_text, (&core::ffi::CStr) -> Option<std::ffi::CString>);
-r!(reovim_upcall_l4e_v_spell_expr, (&core::ffi::CStr, &core::ffi::CStr) -> Option<crate::value::owned::OwnedList>);
+r!(reovim_upcall_l4e_v_spell_expr, (&core::ffi::CStr, &core::ffi::CStr) -> Option<crate::value::shared::OwnedList>);
 r!(reovim_upcall_l4e_v_spellword, (Option<&crate::value::List>, &mut Vec<u8>) -> Option<N>);
 r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
 r!(reovim_upcall_l4e_p_var_redir_str, (&[u8]));
 r!(reovim_upcall_l4e_p_tv_tostring, (&Tv, bool) -> std::ffi::CString);
-r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
-r!(reovim_upcall_l4e_p_set_selfdict, (&mut Tv, &mut Dict));
+r!(reovim_upcall_l4e_v_event, () -> crate::value::shared::OwnedDict);
+r!(
+    reovim_upcall_l4e_p_set_selfdict,
+    (&mut Tv, &crate::value::shared::OwnedDict)
+);
 r!(reovim_upcall_l4e_e_cb_copy, (&Cb) -> Cb);
 r!(reovim_upcall_l4e_e_cb_free, (&mut Cb));
 r!(reovim_upcall_l4e_e_cb_put, (&Cb) -> Tv);
@@ -157,14 +160,19 @@ r!(reovim_upcall_l4e_e_cb_mark, (&Cb, i32) -> bool);
 r!(reovim_upcall_l4e_e_tv_check_str_or_nr, (&Tv) -> B);
 r!(
     reovim_upcall_l4e_e_tv_dict_watcher_notify,
-    (&mut Dict, &core::ffi::CStr, Option<&Tv>, Option<&Tv>)
+    (
+        &crate::value::shared::OwnedDict,
+        &core::ffi::CStr,
+        Option<&Tv>,
+        Option<&Tv>
+    )
 );
 r!(reovim_upcall_l4e_e_tv_get_lnum, (&Tv) -> N);
 r!(reovim_upcall_l4e_e_tv_get_lnum_buf, (&Tv, Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> N);
 r!(reovim_upcall_l4e_e_list2fpos, (&Tv) -> Option<(crate::value::mbyte::Position, N)>);
 r!(reovim_upcall_l4e_e_optval_as_tv, (reovim_base::options_consts::HeldValue, B) -> Tv);
-c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
-c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
+r!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
+r!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv) -> ());
 r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 r!(reovim_upcall_l4e_e_expression_length, (&core::ffi::CStr) -> usize);
 r!(reovim_upcall_l4e_e_eval_foldexpr, (crate::typed_refs::LiveWindow<'_>) -> (i32, i32));

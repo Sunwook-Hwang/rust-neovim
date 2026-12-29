@@ -8,7 +8,7 @@ use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::decoration::ApiString;
 use crate::script::api_own::{ApiOwned, OwnedObject};
-use crate::value::owned::{OwnedDict, OwnedList, OwnedPartial};
+use crate::value::shared::{OwnedDict, OwnedList, OwnedPartial};
 use reovim_base::option_text::StringOption;
 use reovim_state::typed_refs::{LiveWindow, win};
 pub type ParserHost = u8;
@@ -895,12 +895,11 @@ fn eval_index_inner(
                 }
                 return false;
             };
-            if is_lua_callable(value) {
+            if is_lua_callable(&value) {
                 return false;
             }
-            let value = value.duplicate();
             safe_tv::clear_val(ret);
-            *ret = value;
+            *ret = value.into_inner();
         }
         _ => {}
     }
@@ -998,7 +997,7 @@ pub(super) fn handle_subscript(
         match action {
             SubscriptAction::Call => {
                 let site = CallSite {
-                    selfdict: dict.as_ref().share_dict(),
+                    selfdict: dict.as_ref().as_dict().cloned(),
                     base: None,
                     lua_name,
                 };
@@ -1025,7 +1024,7 @@ pub(super) fn handle_subscript(
             }
         }
     }
-    if let Some(dict) = dict.as_mut().as_dict_mut()
+    if let Some(dict) = dict.as_ref().as_dict()
         && matches!(ret.kind, FUNC | PARTIAL)
     {
         set_selfdict(ret, dict);
@@ -1033,8 +1032,8 @@ pub(super) fn handle_subscript(
     ok
 }
 /// Binds `dict` as `self` to the function that `value` refers to, if that takes one and has none yet.
-pub fn set_selfdict(value: &mut Value, dict: &mut Dict) {
-    let bound = |partial: &Partial| !partial.auto && partial.dict.is_some();
+pub fn set_selfdict(value: &mut Value, dict: &OwnedDict) {
+    let bound = |partial: &OwnedPartial| !partial.auto && partial.dict.is_some();
     if !value.as_partial().is_some_and(bound) {
         userfunc::make_partial(dict, value);
     }
@@ -1098,7 +1097,7 @@ pub(crate) fn call_for_list(name: &CStr, args: &mut [Value]) -> Option<OwnedList
     if !call_vim_function(name, args, ret.as_mut_value()) {
         return None;
     }
-    ret.as_value().share_list()
+    ret.as_value().as_list().cloned()
 }
 /// Pure Safe Rust byte-index to character-index conversion on a line slice (`buf_byteidx_to_charidx`).
 pub fn byteidx_to_charidx_bytes(
@@ -1458,19 +1457,18 @@ pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
             if refuse_locked(safe_tv::dict_lock_val(dict.as_ref()), name) {
                 return false;
             }
-            let removed = safe_tv::with_dict_mut(dict.as_ref(), |dict| {
-                let item = dict.item_at(*at)?;
-                let watched_name = dict.is_watched().then(|| item.name().to_owned());
-                Some((watched_name, dict.take_at(*at)?))
-            });
-            let Some(Some((watched_name, mut old))) = removed else {
-                return removed.is_some();
+            let Some(dict) = dict.as_ref().as_dict() else {
+                return false;
             };
-            if let Some(name) = watched_name
-                && let Some(mut dict) = dict.as_ref().share_dict()
-            {
-                let change = watcher_change(None, Some(&old));
-                notify_watchers(&mut dict, &name, &change);
+            let name = dict.is_watched().then(|| {
+                let items = dict.look();
+                items.item_at(*at).map(|item| item.name().to_owned())
+            });
+            let Some(mut old) = dict.change().take_at(*at) else {
+                return true;
+            };
+            if let Some(Some(name)) = name {
+                notify_watchers(dict, &name, &watcher_change(None, Some(&old)));
             }
             old.clear();
             true
@@ -1498,25 +1496,25 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
         }
         return force;
     };
-    let flags = owner.with(|dict| dict.item_at(at).map_or(0, |item| i32::from(item.flags)));
+    let flags = owner.with(|dict| {
+        let items = dict.look();
+        items.item_at(at).map_or(0, |item| i32::from(item.flags))
+    });
     if let Some(message) = fixed_error(flags).or_else(|| read_only_error(flags)) {
         variable_error(message, VarErrName::CStr(name));
         return false;
     }
-    if refuse_locked(scope.with(|dict| dict.lock), bytes) {
+    if refuse_locked(scope.with(|dict| dict.lock.get()), bytes) {
         return false;
     }
     let watched = scope.with(|dict| dict.is_watched());
-    let Some(mut old) = owner.with_mut(|dict| dict.take_at(at)) else {
+    let Some(mut old) = owner.with(|dict| dict.change().take_at(at)) else {
         return true;
     };
     if watched {
         let change = watcher_change(None, Some(&old));
-        notify_watchers(
-            &mut scope.share(),
-            &name[bytes.len() - key.len()..],
-            &change,
-        );
+        let key = &name[bytes.len() - key.len()..];
+        scope.with(|dict| notify_watchers(dict, key, &change));
     }
     old.clear();
     true
@@ -1724,8 +1722,8 @@ pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
         let (name, partial) = match value.kind {
             FUNC => (Some(value.as_text().unwrap_or_default()), None),
             PARTIAL => (
-                Some(value.as_partial().map_or(c"", Partial::name)),
-                value.share_partial(),
+                Some(value.as_partial().map_or(c"", |partial| partial.name())),
+                value.as_partial().cloned(),
             ),
             _ => (None, None),
         };
@@ -1742,7 +1740,7 @@ pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
 fn collect_list_call_args(args: &Value, limit: usize, argv: &mut [Value; 21]) -> (usize, bool) {
     let mut argc = 0;
     let mut valid = true;
-    for item in safe_tv::list_values(args) {
+    for item in safe_tv::list_values(args).iter() {
         if argc == limit {
             safe_tv::emit_error(c"E699: Too many arguments");
             valid = false;
@@ -2353,9 +2351,9 @@ mod fold_option_index_tests {
 
     #[test]
     fn resolve_foldexpr_value_decodes_numbers_strings_and_unknown() {
-        use crate::value::{NUMBER, STRING, TypedPayload, UNKNOWN, Value};
+        use crate::value::{NUMBER, STRING, UNKNOWN, Value, ValueView};
 
-        let num = Value::new(TypedPayload::Number(3));
+        let num = Value::number(3);
         assert_eq!(super::resolve_foldexpr_value(&num), (3, 0));
 
         let str_prefixed = Value::from(c">2");
@@ -2367,7 +2365,7 @@ mod fold_option_index_tests {
         let str_neg = Value::from(c"-1");
         assert_eq!(super::resolve_foldexpr_value(&str_neg), (-1, 0));
 
-        let unk = Value::new(TypedPayload::Unknown);
+        let unk = Value::unknown();
         assert_eq!(super::resolve_foldexpr_value(&unk), (0, 0));
     }
 

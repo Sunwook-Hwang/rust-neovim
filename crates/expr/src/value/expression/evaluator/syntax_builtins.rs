@@ -4,7 +4,7 @@
 use self::syntax_builtins_funcs_retired::*;
 use super::*;
 use crate::value::expression::safe_tv;
-use crate::value::{TypedPayload, ValueMut};
+use crate::value::{ValueMut, ValueView};
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::win;
@@ -211,7 +211,7 @@ pub fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
             }
         }
     }
-    if let Some(mut list) = ValueMut::from_value(ret).alloc_list(3) {
+    if let Some(list) = ValueMut::from_value(ret).alloc_list(3) {
         list.append_number(i64::from(flags & CONCEAL != 0));
         list.append_bytes(&text[..text_length]);
         list.append_number(i64::from(matchid));
@@ -247,7 +247,7 @@ pub fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
         && col >= 0
         && let Some(cw) = crate::value::window::host::curwin_live()
         && let Some(ids) = collect_synstack(cw, line, col)
-        && let Some(mut list) = ValueMut::from_value(ret).alloc_list(-3)
+        && let Some(list) = ValueMut::from_value(ret).alloc_list(-3)
     {
         for id in ids {
             list.append_number(i64::from(id));

@@ -1,7 +1,7 @@
 //! `getbufvar()`, `getwinvar()`, `gettabvar()` and their setters: variables and options of a
 //! buffer, window or tab page other than the current one.
 use super::*;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, scope_vars};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
@@ -35,11 +35,11 @@ impl Scope<'_> {
             safe_tv::copy_temporary(&variables.as_value(), ret);
             return true;
         }
-        let item = variables.find_item(name.to_bytes());
-        if let Some(item) = item {
-            safe_tv::copy_temporary(&item.value, ret);
-        }
-        item.is_some()
+        let Some(value) = variables.find_value(name.to_bytes()) else {
+            return false;
+        };
+        *ret = value.into_inner();
+        true
     }
 
     /// Stores the option `&option` in `ret`, or all local options for a bare `&`.

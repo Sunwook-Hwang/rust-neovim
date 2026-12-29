@@ -913,19 +913,19 @@ pub fn buf_set_changedtick(live_buf: Option<reovim_base::typed_refs::LiveBufferM
     let Some(mut b) = live_buf else {
         return;
     };
-    let number = |tick| Value::with_lock(TypedPayload::Number(tick), 2);
+    let number = |tick| Value::number(tick).locked(2);
     let old = number(b.as_ref().changedtick());
     b.write(buf::CHANGEDTICK, tick);
-    let Some(mut dictionary) = scope_vars::of_buffer(b.as_ref()) else {
+    let Some(dictionary) = scope_vars::of_buffer(b.as_ref()) else {
         return;
     };
-    if let Some(shown) = dictionary.find_known_mut(b"changedtick") {
+    if let Some(shown) = dictionary.change().find_known_mut(b"changedtick") {
         shown.set_number(tick);
     }
     if dictionary.is_watched() {
         b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
-            &mut dictionary,
+            &dictionary,
             c"changedtick",
             Some(&number(tick)),
             Some(&old),
@@ -1112,8 +1112,8 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
                 .replace(reovim_base::typed_refs::synblock::LANGUAGES, None),
         );
     }
-    if let Some(mut variables) = scope_vars::of_buffer(b.as_ref()) {
-        variables.clear_variables(true);
+    if let Some(variables) = scope_vars::of_buffer(b.as_ref()) {
+        variables.clear_variables();
     }
     if flags & 2 != 0 {
         super::host::init_changedtick(b);
@@ -1829,10 +1829,11 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
     };
         reovim_base::buffer_store::unlist_handle(live_buf.read(buf::NUMBER));
         free_buffer_stuff_live(&mut live_buf, 1);
-        if let Some(mut variables) = scope_vars::of_buffer(live_buf.as_ref())
-            && variables.is_scope_shared()
+        if let Some(variables) = scope_vars::of_buffer(live_buf.as_ref())
+            // Someone else than the buffer and this function refers to it.
+            && variables.references() > 2
         {
-            let tick = Value::new(TypedPayload::Number(live_buf.as_ref().changedtick()));
+            let tick = Value::number(live_buf.as_ref().changedtick());
             let _ = variables.add_item(b"changedtick", tick, 0);
         }
         scope_vars::end_buffer(&mut live_buf);

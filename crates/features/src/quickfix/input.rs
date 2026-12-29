@@ -238,7 +238,7 @@ impl State {
         // Values that are no strings are passed over.
         while let Some(found) = walk.step(|value| {
             let value = TypvalRef::from_ref(value);
-            let Some(text) = value.as_str_ptr().and(value.as_str_bytes()) else {
+            let Some(text) = value.as_nonnull_str_bytes() else {
                 return false;
             };
             let src = &text[..text.len().min(limit)];

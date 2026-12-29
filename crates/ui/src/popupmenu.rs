@@ -1260,7 +1260,7 @@ fn ui_flush() {
         }
     });
 }
-pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
+pub fn reovim_pum_set_event_info(dictionary: Option<&crate::value::Dict>) {
     let Some(dictionary) = dictionary else {
         return;
     };

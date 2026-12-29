@@ -64,7 +64,7 @@ pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     }
     let mut selected = funcs_retired::native::prompt_for_input(None, 0, false, Some(&mut mouse));
     if mouse {
-        selected = safe_tv::list_ref(&args[0]).map_or(0, List::len)
+        selected = safe_tv::list_ref(&args[0]).map_or(0, |list| list.len())
             - (reovim_base::editor_globals::cmdline_row()
                 - reovim_base::editor_globals::mouse_row());
     }

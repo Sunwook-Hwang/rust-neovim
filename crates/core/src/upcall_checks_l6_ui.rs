@@ -158,9 +158,9 @@ const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> bool =
     reovim_state::upcalls_l2::reovim_upcall_l2_buf_has_signs;
 const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_buf_has_signs;
-const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> crate::value::owned::OwnedList =
+const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> crate::value::shared::OwnedList =
     reovim_state::upcalls_l2::reovim_upcall_l2_get_buffer_signs;
-const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> crate::value::owned::OwnedList =
+const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> crate::value::shared::OwnedList =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs;
 r!(reovim_upcall_l6u_sign_describe_text, (&mut [u8], &[u32; 2]) -> usize);
 r!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
@@ -179,4 +179,4 @@ r!(
     )
 );
 r!(reovim_upcall_l6u_menu_get_cmd_modes, (&core::ffi::CStr, B) -> N);
-r!(reovim_upcall_l6u_menu_get, (&core::ffi::CStr, N, &mut crate::value::List) -> B);
+r!(reovim_upcall_l6u_menu_get, (&core::ffi::CStr, N, &crate::value::List) -> B);

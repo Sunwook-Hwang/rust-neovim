@@ -6,7 +6,7 @@ pub mod retired;
 use crate::options::{GivenValue, OptionKind, field, ids};
 use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::unicode::{CHARTAB, CharTable};
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::event::EventScope;
 use crate::value::ex_command::ExCommand;
 use crate::value::window::host::{
@@ -2329,7 +2329,7 @@ fn call_user_expand_func<R>(
     let (line, pattern) = (xp.text()?, xp.pattern()?);
     let length = xp.pattern_length.get();
     let pattern = &pattern.to_bytes()[..length.min(pattern.count_bytes())];
-    let mut arguments = crate::value::owned::Arguments::from([
+    let mut arguments = crate::value::shared::Arguments::from([
         crate::value::Value::string(Some(pattern)),
         line.as_c_str().into(),
         crate::value::Value::from(xp.column.get() as i64),
@@ -2407,9 +2407,9 @@ fn expand_user_list(xp: &Expand) -> Option<FoundNames> {
     .map(|list| user_list_names(&list))
 }
 fn expand_user_lua(xp: &Expand) -> Option<FoundNames> {
-    let mut value = crate::value::Value::new(TypedPayload::Unknown);
+    let mut value = crate::value::Value::unknown();
     crate::upcalls::reovim_lua_user_expand(xp, &mut value);
-    let names = value.as_list().map(user_list_names);
+    let names = value.as_list().map(|list| user_list_names(list));
     value.clear();
     names
 }
@@ -4169,7 +4169,7 @@ pub fn reovim_script_get(command: &mut ExCommand<'_>) -> Option<Vec<u8>> {
         return None;
     }
     let mut script = Vec::new();
-    for line in list.iter().filter_map(|line| line.as_text()) {
+    for line in list.look().iter().filter_map(crate::value::Value::as_text) {
         script.extend_from_slice(line.to_bytes());
         script.push(b'\n');
     }
@@ -4381,7 +4381,7 @@ fn reovim_do_autocmd_cmdlinechanged(first: i32) {
         return;
     }
     let mut error = crate::script::api_own::OwnedError::default();
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     let name = [first as u8, 0];
     event.add_bytes(b"cmdtype", &name);
     event.add_number(
@@ -5727,7 +5727,7 @@ fn command_color_error(
     crate::message::smsg_fmt(HLF_E, format, args);
 }
 fn reovim_color_cmdline(line: &CommandLine) -> bool {
-    use crate::value::{Callback, TypedPayload, Value};
+    use crate::value::{Callback, Value, ValueView};
     let prompt = line.prompt_id.get();
     {
         let text = line.terminated_text();
@@ -5748,7 +5748,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
         }
     }
     let mut chunks = Vec::new();
-    let mut value = Value::new(TypedPayload::Unknown);
+    let mut value = Value::unknown();
     // From g:Nvim_color_cmdline: released below, unlike the callback of the prompt.
     let mut global = Callback::None;
     let mut error = crate::script::api_own::OwnedError::default();
@@ -5773,7 +5773,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
             error_kind = 8;
             let mut found = None;
             crate::upcalls_l6_api::reovim_upcall_l6a_try_call(error.slot(), &mut || {
-                let mut dict = crate::options::host::cmdline_color_global_dictionary();
+                let dict = crate::options::host::cmdline_color_global_dictionary();
                 found = dict.callback(b"Nvim_color_cmdline");
             });
             let ok = found.is_some();
@@ -5792,7 +5792,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
         if callback.is_none() {
             break 'work;
         }
-        let mut arguments = crate::value::owned::Arguments::from([
+        let mut arguments = crate::value::shared::Arguments::from([
             {
                 let text = line.text();
                 let len = line.length.get().max(0) as usize;
@@ -5828,7 +5828,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
             failed = true;
             break 'work;
         }
-        let Some(list_ref) = value.as_list().map(ListRef::from_ref) else {
+        let Some(list_ref) = value.as_list().map(|list| ListRef::from_ref(list)) else {
             break 'work;
         };
         let utf8_lengths = crate::options::host::cmdline_color_utf8_lengths();
@@ -5841,13 +5841,14 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
                 break 'work;
             }
             let chunk_ref = item.as_list();
-            let count = chunk_ref.map_or(0, |c| c.len());
+            let count = chunk_ref.as_ref().map_or(0, ListRef::len);
             if count != 3 {
                 command_color_error(2, index, 0, 0, 0, count, crate::message::FormatArg::Null);
                 failed = true;
                 break 'work;
             }
-            let mut chunk_iter = chunk_ref.expect("count == 3 implies non-null chunk").iter();
+            let chunk_ref = chunk_ref.expect("count == 3 implies non-null chunk");
+            let mut chunk_iter = chunk_ref.iter();
             let (Some(first_tv), Some(second_tv), Some(third_tv)) =
                 (chunk_iter.next(), chunk_iter.next(), chunk_iter.next())
             else {
@@ -6486,9 +6487,8 @@ pub(crate) fn reovim_get_user_input(
         }
         let options = arguments[0].as_dict();
         // `Err` after an error message, `Ok(None)` without such an option.
-        let mut option = |name: &[u8]| match options.and_then(|options| options.find_item(name)) {
-            Some(item) => item
-                .value
+        let mut option = |name: &[u8]| match options.and_then(|options| options.find_value(name)) {
+            Some(value) => value
                 .text(&mut number)
                 .map(|text| Some(text.to_owned()))
                 .ok_or(()),
@@ -6505,7 +6505,7 @@ pub(crate) fn reovim_get_user_input(
             return answer;
         };
         completion = kind;
-        if let Some(options) = arguments[0].as_dict_mut() {
+        if let Some(options) = arguments[0].as_dict() {
             let Some(highlight) = options.callback(b"highlight") else {
                 return answer;
             };
@@ -6574,11 +6574,11 @@ pub(crate) fn reovim_get_user_input(
     } else if let Some(text) = &cancel {
         answer = text.as_c_str().into();
     } else if has_options
-        && let Some(item) = arguments[0]
+        && let Some(value) = arguments[0]
             .as_dict()
-            .and_then(|options| options.find_item(b"cancelreturn"))
+            .and_then(|options| options.find_value(b"cancelreturn"))
     {
-        item.value.clone_into(&mut answer);
+        answer = value.into_inner();
     }
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);
@@ -7414,7 +7414,7 @@ fn command_prompt_event(
     leaving: bool,
     error: &mut crate::script::api_own::OwnedError,
 ) {
-    let mut v_event = EventScope::enter();
+    let v_event = EventScope::enter();
     v_event.add_bytes(b"cmdtype", name);
     v_event.add_number(b"cmdlevel", command_line::current().level.get() as i64);
     v_event.set_keys_readonly();

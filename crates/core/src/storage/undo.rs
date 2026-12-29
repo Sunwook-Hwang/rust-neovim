@@ -5,7 +5,7 @@ pub mod retired;
 pub mod metadata {
     use super::{Steps, retired, with_steps};
     use crate::value::Value;
-    use crate::value::owned::{OwnedDict, OwnedList};
+    use crate::value::shared::{OwnedDict, OwnedList};
     use reovim_base::arena::UndoStepId;
     use reovim_base::typed_refs::{LiveBuffer, buf};
     pub use reovim_storage::undo::metadata::{file_name, has_undofile, text_hash};
@@ -13,9 +13,9 @@ pub mod metadata {
     /// The steps from `at` on, each with the other steps from the same text.
     fn eval_tree(live_b: LiveBuffer<'_>, steps: &Steps, mut at: Option<UndoStepId>) -> OwnedList {
         let [newhead, curhead] = [buf::U_NEWHEAD, buf::U_CURHEAD].map(|head| live_b.read(head));
-        let mut list = OwnedList::with_capacity(-3);
+        let list = OwnedList::with_capacity(-3);
         while let Some(h) = steps.get(at) {
-            let mut d = OwnedDict::new();
+            let d = OwnedDict::new();
             d.add_number(b"seq", i64::from(h.sequence));
             d.add_number(b"time", h.time);
             if at == newhead {
@@ -52,7 +52,7 @@ pub mod metadata {
 
     /// `undotree([{buf}])`
     pub fn tree_result(args: &[Value], result: &mut Value) {
-        let Some(mut d) = result.alloc_dict() else {
+        let Some(d) = result.alloc_dict() else {
             return;
         };
         let live_b = match args.first() {

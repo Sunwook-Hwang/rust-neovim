@@ -77,11 +77,13 @@ impl Slot<'_> {
     pub(super) fn with<R>(&self, f: impl FnOnce(&mut Value) -> R) -> Option<R> {
         match *self {
             Self::Variable(ref variable) => variable.with(|item| f(&mut item.value)),
-            Self::Item { dict, at } => safe_tv::with_dict_mut(dict.as_ref(), |dict| {
-                dict.item_at_mut(at).map(|item| f(&mut item.value))
-            })?,
+            Self::Item { dict, at } => {
+                let mut items = dict.as_ref().as_dict()?.change();
+                items.item_at_mut(at).map(|item| f(&mut item.value))
+            }
             Self::ListItem { list, at } => {
-                safe_tv::with_list_items(list.as_ref(), |items| items.get_mut(at).map(f))?
+                let mut values = list.as_ref().as_list()?.items.change();
+                values.get_mut(at).map(f)
             }
         }
     }
@@ -266,11 +268,6 @@ impl OwnedValue {
     }
 
     #[inline]
-    pub(super) fn list_ptr(&self) -> Option<*mut List> {
-        TypvalRef::from_ref(&self.0).as_list_ptr()
-    }
-
-    #[inline]
     pub(crate) fn as_mut(&mut self) -> &mut Value {
         &mut self.0
     }
@@ -314,9 +311,6 @@ impl Drop for OwnedValue {
     fn drop(&mut self) {
         // Most values own nothing, or are not the last reference to their container.
         if matches!(self.0.kind, UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
-            return;
-        }
-        if self.0.leave_shared() {
             return;
         }
         reovim_features::safe_facade::TypvalMut::from_mut(&mut self.0).clear();
@@ -461,7 +455,7 @@ const RANGE_VALUE: &CStr = c"E709: [:] requires a List or Blob value";
 
 /// Whether `[:]` can be assigned `value`: a List or Blob that is not null.
 fn is_range_source(value: &Value) -> bool {
-    value.as_list().is_some() || safe_tv::with_blob_mut(value, |_| ()).is_some()
+    value.as_list().is_some() || value.as_blob().is_some()
 }
 
 fn index_number(value: Option<&OwnedValue>) -> i32 {
@@ -485,17 +479,26 @@ fn dict_target(
     };
     let found = dict.place_of(key);
     if let Purpose::Assign(value) = purpose
-        && dict.scope != 0
+        && dict.scope.get() != 0
     {
         let name = CString::new(key).unwrap_or_default();
-        let function = dict.scope == 2 && matches!(value.kind, FUNC | PARTIAL);
+        let function = dict.scope.get() == 2 && matches!(value.kind, FUNC | PARTIAL);
         if function && wrong_func_name(&name, found.is_none()) || refuse_variable_name(&name) {
             return Err(LvalueError::Invalid);
         }
     }
-    let Some((at, item)) = found.and_then(|at| Some((at, dict.item_at(at)?))) else {
-        if ptr::eq(dict, retired::hosts::get_vimvar_dict())
-            || userfunc::args_in_view().is_some_and(|args| ptr::eq(dict, args.as_ptr()))
+    let found = found.and_then(|at| {
+        let items = dict.look();
+        let item = items.item_at(at)?;
+        Some((
+            at,
+            i32::from(item.flags),
+            parser::is_lua_callable(&item.value),
+        ))
+    });
+    let Some((at, item_flags, is_lua)) = found else {
+        if super::eval_host::is_vim_scope(dict)
+            || userfunc::args_in_view().is_some_and(|args| args.same(dict))
         {
             safe_tv::emit_string_error(reovim_base::errors::E_ILLVAR, start.rest());
             return Err(LvalueError::Invalid);
@@ -510,14 +513,13 @@ fn dict_target(
     };
     if matches!(subscript, Subscript::Index { .. })
         && !matches!(purpose, Purpose::Assign(_))
-        && parser::is_lua_callable(&item.value)
+        && is_lua
     {
         safe_tv::emit_string_error(reovim_base::errors::E_ILLVAR, c"v:['lua']");
         return Err(LvalueError::Invalid);
     }
     let name = cursor.since(start);
     if flags & GLV_READ_ONLY == 0 {
-        let item_flags = i32::from(item.flags);
         if let Some(message) = read_only_error(item_flags).or_else(|| locked_error(item_flags)) {
             variable_error(message, VarErrName::Bytes(name));
             return Err(LvalueError::Invalid);
@@ -537,7 +539,7 @@ fn blob_target(
             safe_tv::emit_number_error(c"E979: Blob index out of range: %lld", i64::from(index));
         })
     };
-    let len = safe_tv::with_blob_mut(blob.as_ref(), |blob| blob.len()).unwrap_or(0);
+    let len = safe_tv::with_blob(blob.as_ref(), |blob| blob.len()).unwrap_or(0);
     if !crate::value::validate_blob_index(len, i64::from(first)) {
         return Err(out_of_range(first));
     }
@@ -615,7 +617,7 @@ fn resolve_subscripts(
     // A variable to change is not looked for in autoload scripts.
     let autoload = flags & GLV_READ_ONLY != 0 && flags & GLV_NO_AUTOLOAD == 0;
     let variable = variable_place(name, autoload, quiet)?;
-    if variable.with(|item| parser::is_lua_callable(&item.value)) == Some(true) {
+    if variable.read(|item| parser::is_lua_callable(&item.value)) == Some(true) {
         return Ok((Target::Lua, false));
     }
     let mut found: Option<(Target, Subscript<'_>)> = None;
@@ -720,7 +722,7 @@ fn resolve_subscripts(
 fn alloc_if_null(container: &mut Value) {
     match container.kind {
         DICT if container.as_dict().is_none() => _ = container.alloc_dict(),
-        BLOB if safe_tv::with_blob_mut(container, |_| ()).is_none() => _ = container.alloc_blob(),
+        BLOB if container.as_blob().is_none() => container.set_blob_bytes(Vec::new()),
         _ => {}
     }
 }
@@ -873,19 +875,20 @@ impl LValue<'_> {
                 assign_variable(name, result, copy, constant, compound);
             }),
             Target::BlobIndex { blob, index } => self.with_terminated_name(|name| {
-                safe_tv::with_blob_mut(blob.as_ref(), |blob| {
+                safe_tv::with_blob(blob.as_ref(), |blob| {
                     assign_blob(blob, *index, None, name, result, compound);
                 });
             }),
             Target::BlobRange { blob, first, last } => self.with_terminated_name(|name| {
-                safe_tv::with_blob_mut(blob.as_ref(), |blob| {
+                safe_tv::with_blob(blob.as_ref(), |blob| {
                     let last = last.unwrap_or(blob.len() - 1);
                     assign_blob(blob, *first, Some(last), name, result, compound);
                 });
             }),
             Target::ListRange { list, first, last } => {
-                let start = safe_tv::list_ref(list.as_ref()).and_then(|l| l.items.get(*first));
-                let Some(lock) = start.map(|start| start.lock) else {
+                let lock = safe_tv::list_ref(list.as_ref())
+                    .and_then(|list| list.look().get(*first).map(|value| value.lock));
+                let Some(lock) = lock else {
                     return;
                 };
                 if is_locked(lock, name) {
@@ -897,16 +900,13 @@ impl LValue<'_> {
                 }
                 // get_lval lets a Blob through for any range, and :redir assigns a String
                 // without asking.
-                let mut dest = OwnedValue::copy_of(list.as_ref());
-                let own = dest.as_ref().list_ptr() == result.list_ptr();
-                let (Some(source), Some(dest)) =
-                    (result.as_list_mut(), dest.as_mut().as_list_mut())
-                else {
+                let dest = list.as_ref().as_list().cloned();
+                let (Some(source), Some(dest)) = (result.as_list(), dest) else {
                     safe_tv::emit_error(RANGE_VALUE);
                     return;
                 };
                 dest.assign_range(
-                    (!own).then_some(source),
+                    Some(&**source).filter(|_| !source.same(&dest)),
                     *first as i32,
                     last.map(|last| last as i32),
                     op,
@@ -951,9 +951,8 @@ fn assign_slot(
             let dict = dict.as_ref();
             dict.as_dict()
                 .filter(|dict| dict.is_watched())
-                .and_then(|dict| dict.item_at(at))
-                .map(|item| item.name().to_owned())
-                .zip(dict.share_dict())
+                .and_then(|dict| Some(dict.look().item_at(at)?.name().to_owned()))
+                .zip(dict.as_dict().cloned())
         }
         _ => None,
     };
@@ -967,11 +966,11 @@ fn assign_slot(
         }
         None => slot.with(|value| store(value, result, copy)),
     };
-    if let Some((key, mut dict)) = watched
+    if let Some((key, dict)) = watched
         && let Some(change) =
             slot.with(|value| watcher_change(Some(value), old.as_ref().map(OwnedValue::as_ref)))
     {
-        notify_watchers(&mut dict, &key, &change);
+        notify_watchers(&dict, &key, &change);
     }
 }
 
@@ -1045,7 +1044,7 @@ fn assign_variable(
 
 /// Sets the byte at `first`, or the bytes from `first` to `last` when that is a range.
 fn assign_blob(
-    blob: &mut Blob,
+    blob: &Blob,
     first: i32,
     last: Option<i32>,
     name: &CStr,
@@ -1056,7 +1055,7 @@ fn assign_blob(
         safe_tv::emit_string_error(reovim_base::errors::E_LETWRONG, op);
         return;
     }
-    if is_locked(blob.lock, name.into()) {
+    if is_locked(blob.lock.get(), name.into()) {
         return;
     }
     if let Some(last) = last
@@ -1094,23 +1093,23 @@ fn add_item(
         safe_tv::emit_string_error(reovim_base::errors::E_DICTKEY, key);
         return;
     }
-    let refused = |dict: &Dict| refuses_function_name(dict, key);
+    let refused = |dict: &OwnedDict| refuses_function_name(dict, key);
     if matches!(result.kind, FUNC | PARTIAL) && dict.as_ref().as_dict().is_some_and(refused) {
         return;
     }
     let mut value = OwnedValue::empty();
     store(value.as_mut(), result, copy);
-    let added = safe_tv::with_dict_mut(dict.as_ref(), |dict| {
+    let added = safe_tv::with_dict(dict.as_ref(), |dict| {
         dict.add_item(key.to_bytes(), value.into_value(), 0)
             .map_err(OwnedValue)
             .is_ok()
     });
     if added == Some(true)
-        && let Some(mut dict) = dict.as_ref().share_dict()
+        && let Some(dict) = dict.as_ref().as_dict()
         && dict.is_watched()
     {
-        let change = watcher_change(dict.find_value(key.to_bytes()), None);
-        notify_watchers(&mut dict, key, &change);
+        let change = watcher_change(dict.find_value(key.to_bytes()).as_deref(), None);
+        notify_watchers(dict, key, &change);
     }
 }
 

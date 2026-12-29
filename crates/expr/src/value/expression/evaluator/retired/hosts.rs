@@ -50,7 +50,6 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_pressedreturn as se
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 
-pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
 
 pub(crate) const VV_KEY: i32 = 36;

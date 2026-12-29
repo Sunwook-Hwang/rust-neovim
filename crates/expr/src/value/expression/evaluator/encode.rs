@@ -8,18 +8,17 @@
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::iter::Peekable;
-use core::ptr;
 use std::ffi::CString;
 use std::io::Write as _;
 
 use super::next_copy_id;
 use crate::message::{FormatArg, semsg_fmt};
 use crate::value::decode::msgpack_type_kind;
-use crate::value::expr_types::Partial;
 use crate::value::expression::safe_tv;
 use crate::value::function::PartialFunction;
 pub use crate::value::list_items::Items;
-use crate::value::{Dict, List, ScalarSnapshot, TypedPayload, Value};
+use crate::value::shared::{OwnedDict, OwnedList, OwnedPartial};
+use crate::value::{Dict, List, ScalarSnapshot, Value, ValueView};
 
 /// Why a value cannot be written.
 pub enum Fault {
@@ -75,6 +74,9 @@ pub enum Shape {
 pub trait Sink {
     /// Whether a Dictionary with `_TYPE` and `_VAL` is written as the msgpack value that it stands for.
     const SPECIALS: bool;
+    /// Whether anything but the walk can run while the sink takes a part, such as a finalizer of Lua. The
+    /// parts then come from the containers as they were.
+    const RUNS_OTHERS: bool = true;
 
     fn nil(&mut self);
     fn boolean(&mut self, value: bool);
@@ -123,37 +125,47 @@ pub trait Sink {
     fn unknown(&self) -> Fault;
 }
 
-/// A container whose values are written now.
-enum Frame<'v> {
+/// A container whose values are written now, and the mark that it had before.
+enum Frame {
     Dict {
-        dict: &'v Dict,
+        dict: OwnedDict,
+        /// The slot after that of the key that was written last.
         slot: usize,
-        /// The key that was written last.
-        key: &'v CStr,
         left: usize,
         saved: i32,
     },
     List {
-        list: &'v List,
-        values: Peekable<Items<'v>>,
+        list: OwnedList,
         /// How many values were taken.
         at: usize,
         saved: i32,
     },
     Map {
-        list: &'v List,
+        list: OwnedList,
         /// How many keys were written.
         at: usize,
         saved: i32,
     },
     Partial {
-        partial: &'v Partial,
+        partial: OwnedPartial,
         stage: Stage,
     },
     Arguments {
-        values: core::slice::Iter<'v, Value>,
+        partial: OwnedPartial,
         at: usize,
     },
+}
+
+impl Frame {
+    /// The container that has a mark while its values are written.
+    fn container(&self) -> Option<(Shape, usize)> {
+        match self {
+            Self::Dict { dict, .. } => Some((Shape::Dict, dict.address())),
+            Self::List { list, .. } => Some((Shape::List, list.address())),
+            Self::Map { list, .. } => Some((Shape::Map, list.address())),
+            Self::Partial { .. } | Self::Arguments { .. } => None,
+        }
+    }
 }
 
 /// What was written of a partial.
@@ -165,7 +177,7 @@ enum Stage {
 }
 
 /// The value that a Dictionary with `_TYPE` and `_VAL` stands for.
-enum Special<'v> {
+enum Special {
     Nil,
     Bool(bool),
     Negative(u64),
@@ -173,16 +185,30 @@ enum Special<'v> {
     Float(f64),
     Text(Vec<u8>),
     Ext(i8, Vec<u8>),
-    List(Option<&'v List>),
-    Map(Option<&'v List>),
+    List(Option<OwnedList>),
+    Map(Option<OwnedList>),
 }
 
-struct Walker<'v, 's, S> {
+/// A value with values in it, which are written next.
+enum Inner {
+    List(OwnedList),
+    /// A list of pairs, each of which was seen to be a list of two.
+    Map(OwnedList),
+    Dict(OwnedDict),
+    Partial(OwnedPartial),
+    Arguments(OwnedPartial),
+}
+
+struct Walker<'s, S> {
     sink: &'s mut S,
-    stack: Vec<Frame<'v>>,
+    /// None of them is borrowed while the sink begins a container: it can show an error then.
+    stack: Vec<Frame>,
     /// The mark of the containers that are written now.
     mark: i32,
 }
+
+/// What follows from a part that was written: the container to go into, if there is one.
+type Next = Result<Option<Inner>, Box<Fault>>;
 
 /// Writes `value` to `sink`.
 pub fn write_value<S: Sink>(value: &Value, sink: &mut S) -> Result<(), Failure> {
@@ -200,7 +226,7 @@ pub fn write_value<S: Sink>(value: &Value, sink: &mut S) -> Result<(), Failure> 
     })
 }
 
-impl<'v, S: Sink> Walker<'v, '_, S> {
+impl<S: Sink> Walker<'_, S> {
     /// Marks a container and gives its old mark; `None` when it is inside itself.
     #[inline]
     fn enter(&self, mark: &Cell<i32>) -> Option<i32> {
@@ -208,148 +234,148 @@ impl<'v, S: Sink> Walker<'v, '_, S> {
     }
 
     #[cold]
-    fn inside_itself(&mut self, shape: Shape, container: *const ()) -> Written {
-        let is_it = |frame: &Frame| match (frame, shape) {
-            (Frame::Dict { dict, .. }, Shape::Dict) => ptr::from_ref(*dict).cast() == container,
-            (Frame::List { list, .. }, Shape::List) | (Frame::Map { list, .. }, Shape::Map) => {
-                ptr::from_ref(*list).cast() == container
-            }
-            _ => false,
-        };
+    fn inside_itself(&mut self, shape: Shape, container: usize) -> Written {
+        let is_it = |frame: &Frame| frame.container() == Some((shape, container));
         let depth = self.stack.iter().position(is_it);
         self.sink
             .inside_itself(shape, depth.unwrap_or(self.stack.len()))
     }
 
-    fn list(&mut self, list: &'v List) -> Written {
-        let Some(saved) = self.enter(&list.copy_id) else {
-            return self.inside_itself(Shape::List, ptr::from_ref(list).cast());
+    /// Writes the start of a container. Its values follow from the stack.
+    fn begin(&mut self, inner: Inner) -> Written {
+        let frame = match inner {
+            Inner::List(list) => {
+                let Some(saved) = self.enter(&list.copy_id) else {
+                    return self.inside_itself(Shape::List, list.address());
+                };
+                self.sink.list(list.items.len())?;
+                Frame::List { list, at: 0, saved }
+            }
+            Inner::Map(list) => {
+                let Some(saved) = self.enter(&list.copy_id) else {
+                    return self.inside_itself(Shape::Map, list.address());
+                };
+                self.sink.dict(list.items.len())?;
+                Frame::Map { list, at: 0, saved }
+            }
+            Inner::Dict(dict) => {
+                let Some(saved) = self.enter(&dict.copy_id) else {
+                    return self.inside_itself(Shape::Dict, dict.address());
+                };
+                let left = dict.len();
+                self.sink.dict(left)?;
+                Frame::Dict {
+                    dict,
+                    slot: 0,
+                    left,
+                    saved,
+                }
+            }
+            Inner::Partial(partial) => {
+                let stage = Stage::Name;
+                Frame::Partial { partial, stage }
+            }
+            Inner::Arguments(partial) => {
+                self.sink.list(partial.args.len())?;
+                Frame::Arguments { partial, at: 0 }
+            }
         };
-        self.sink.list(list.len() as usize)?;
-        let mut values = list.iter().peekable();
-        let at = usize::from(self.sink.leaves(&mut values));
-        self.stack.push(Frame::List {
-            list,
-            values,
-            at,
-            saved,
-        });
+        self.stack.push(frame);
         Ok(())
     }
 
-    /// A list of pairs, each of which was seen to be a list of two.
-    fn map(&mut self, list: &'v List) -> Written {
-        let Some(saved) = self.enter(&list.copy_id) else {
-            return self.inside_itself(Shape::Map, ptr::from_ref(list).cast());
-        };
-        self.sink.dict(list.len() as usize)?;
-        self.stack.push(Frame::Map { list, at: 0, saved });
-        Ok(())
-    }
-
-    fn dict(&mut self, dict: &'v Dict) -> Written {
-        let Some(saved) = self.enter(&dict.copy_id) else {
-            return self.inside_itself(Shape::Dict, ptr::from_ref(dict).cast());
-        };
-        self.sink.dict(dict.len())?;
-        self.stack.push(Frame::Dict {
-            dict,
-            slot: 0,
-            key: c"",
-            left: dict.len(),
-            saved,
-        });
-        Ok(())
-    }
-
-    fn special(&mut self, special: Special<'v>) -> Written {
+    fn special(&mut self, special: Special) -> Next {
         match special {
             Special::Nil => self.sink.nil(),
             Special::Bool(value) => self.sink.boolean(value),
             Special::Negative(magnitude) => self.sink.negative(magnitude),
             Special::Uint(value) => self.sink.unsigned(value),
-            Special::Float(value) => return self.sink.float(value),
-            Special::Text(bytes) => return self.sink.text(&bytes),
-            Special::Ext(kind, bytes) => return self.sink.ext(kind, &bytes),
-            Special::List(Some(list)) => return self.list(list),
+            Special::Float(value) => self.sink.float(value)?,
+            Special::Text(bytes) => self.sink.text(&bytes)?,
+            Special::Ext(kind, bytes) => self.sink.ext(kind, &bytes)?,
+            Special::List(Some(list)) => return Ok(Some(Inner::List(list))),
             Special::List(None) => self.sink.empty_list(),
-            Special::Map(Some(list)) => return self.map(list),
+            Special::Map(Some(list)) => return Ok(Some(Inner::Map(list))),
             Special::Map(None) => self.sink.empty_dict(),
         }
-        Ok(())
+        Ok(None)
     }
 
-    /// Writes a value, or its start when it has values in it: they follow from the stack.
+    /// Writes a value that has none in it, or gives the container to go into.
     #[inline]
-    fn value(&mut self, value: &'v Value) -> Written {
-        match value.payload() {
-            TypedPayload::Number(number) => self.sink.number(number),
-            TypedPayload::Text(_) => {
-                return self
-                    .sink
-                    .string(value.as_text().map_or(&[], CStr::to_bytes));
-            }
-            TypedPayload::Float(float) => return self.sink.float(float),
-            TypedPayload::Bool(small) => match small {
+    fn value(&mut self, value: &Value) -> Next {
+        match value.view() {
+            ValueView::Number(number) => self.sink.number(number),
+            ValueView::Text(text) => self.sink.string(text.map_or(&[], CStr::to_bytes))?,
+            ValueView::Float(float) => self.sink.float(float)?,
+            ValueView::Bool(small) => match small {
                 0 => self.sink.boolean(false),
                 1 => self.sink.boolean(true),
                 _ => {}
             },
-            TypedPayload::Special(0) => self.sink.nil(),
-            TypedPayload::Special(_) => {}
-            TypedPayload::List(_) => match value.as_list().filter(|list| !list.is_empty()) {
-                Some(list) => return self.list(list),
+            ValueView::Special(0) => self.sink.nil(),
+            ValueView::Special(_) => {}
+            ValueView::List(list) => match list.filter(|list| !list.is_empty()) {
+                Some(list) => return Ok(Some(Inner::List(list.clone()))),
                 None => self.sink.empty_list(),
             },
-            TypedPayload::Dict(_) => match value.as_dict().filter(|dict| !dict.is_empty()) {
+            ValueView::Dict(dict) => match dict.filter(|dict| !dict.is_empty()) {
                 Some(dict) => {
                     if S::SPECIALS
                         && let Some(special) = special_value(dict)
                     {
                         return self.special(special);
                     }
-                    return self.dict(dict);
+                    return Ok(Some(Inner::Dict(dict.clone())));
                 }
                 None => self.sink.empty_dict(),
             },
-            TypedPayload::Blob(_) => self.sink.blob(value.blob_bytes()),
-            TypedPayload::Func(_) => {
-                if self.sink.function(value.as_text(), false)? {
+            ValueView::Blob(blob) => match blob {
+                Some(blob) => self.sink.blob(&blob.reading(!S::RUNS_OTHERS)),
+                None => self.sink.blob(&[]),
+            },
+            ValueView::Func(name) => {
+                if self.sink.function(name, false)? {
                     self.sink.arguments(0);
                     self.sink.own_dict(false);
                     self.sink.end_function();
                 }
             }
-            TypedPayload::Partial(_) => return self.partial(value.as_partial()),
-            TypedPayload::Unknown => return refuse(self.sink.unknown()),
+            ValueView::Partial(partial) => return self.partial(partial),
+            ValueView::Unknown => return Err(Box::new(self.sink.unknown())),
         }
-        Ok(())
+        Ok(None)
     }
 
-    fn partial(&mut self, partial: Option<&'v Partial>) -> Written {
+    fn partial(&mut self, partial: Option<&OwnedPartial>) -> Next {
         let Some(partial) = partial else {
             if self.sink.function(None, false)? {
                 self.sink.arguments(0);
                 self.sink.own_dict(false);
                 self.sink.end_function();
             }
-            return Ok(());
+            return Ok(None);
         };
         let name = partial.name();
         let global = matches!(partial.function, PartialFunction::Bound(_))
             && name.to_bytes().first().is_some_and(u8::is_ascii_uppercase);
-        if self.sink.function(Some(name), global)? {
-            let stage = Stage::Name;
-            self.stack.push(Frame::Partial { partial, stage });
-        }
-        Ok(())
+        let follows = self.sink.function(Some(name), global)?;
+        Ok(follows.then(|| Inner::Partial(partial.clone())))
     }
 
-    /// Writes the key of the map on top of the stack. As in nvim, the values in a key that is a
-    /// container itself follow after the value of the map.
-    fn key_of_map(&mut self, key: &'v Value) -> Written {
+    /// Writes a key of the map on top of the stack, whose pair this is. As in nvim, the values in a key
+    /// that is a container itself follow after the value of the map.
+    fn key_of_map(&mut self, pair: &OwnedList) -> Written {
         let map = self.stack.len() - 1;
-        self.value(key)?;
+        let key = {
+            let pair = pair.items.reading(!S::RUNS_OTHERS);
+            let key = pair.iter().next().expect("a key");
+            self.sink.check_map_key(key)?;
+            self.value(key)?
+        };
+        if let Some(key) = key {
+            self.begin(key)?;
+        }
         self.sink.after_key();
         if let Frame::Map { at, .. } = &mut self.stack[map] {
             *at += 1;
@@ -357,128 +383,165 @@ impl<'v, S: Sink> Walker<'v, '_, S> {
         Ok(())
     }
 
-    fn walk(&mut self, root: &'v Value) -> Written {
-        self.value(root)?;
-        while let Some(frame) = self.stack.last_mut() {
-            let next = match frame {
-                Frame::List {
-                    list,
-                    values,
-                    at,
-                    saved,
-                } => {
-                    let Some(value) = values.next() else {
-                        list.copy_id.set(*saved);
-                        self.sink.end_list();
-                        self.stack.pop();
-                        continue;
-                    };
+    /// Writes the values of `list` from number `at` on, up to one to go into.
+    fn values(&mut self, list: &List, at: &mut usize) -> Next {
+        let values = list.items.reading(!S::RUNS_OTHERS);
+        if *at == 0 {
+            let mut leaves = values.iter().peekable();
+            if self.sink.leaves(&mut leaves) {
+                *at = values.len() - leaves.len();
+            }
+        }
+        for value in values.iter_from(*at) {
+            if *at > 0 {
+                self.sink.next_value();
+            }
+            *at += 1;
+            if let Some(inner) = self.value(value)? {
+                return Ok(Some(inner));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Writes the items of `dict` from `slot` on, up to one to go into.
+    fn items(&mut self, dict: &Dict, slot: &mut usize, left: &mut usize) -> Next {
+        let items = dict.reading(!S::RUNS_OTHERS);
+        for (at, item, _) in items.table().entries_from(*slot).take(*left) {
+            if *slot > 0 {
+                self.sink.next_pair();
+            }
+            *slot = at + 1;
+            *left -= 1;
+            self.sink.text(item.name().to_bytes())?;
+            self.sink.after_key();
+            if let Some(inner) = self.value(&item.value)? {
+                return Ok(Some(inner));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Goes on with a container, which is not on the stack meanwhile, up to a value to go into. `None` at
+    /// its end.
+    fn go_on(&mut self, frame: &mut Frame) -> Next {
+        match frame {
+            Frame::List { list, at, saved } => {
+                let next = self.values(list, at)?;
+                if next.is_none() {
+                    list.copy_id.set(*saved);
+                    self.sink.end_list();
+                }
+                Ok(next)
+            }
+            Frame::Dict {
+                dict,
+                slot,
+                left,
+                saved,
+            } => {
+                let next = self.items(dict, slot, left)?;
+                if next.is_none() {
+                    dict.copy_id.set(*saved);
+                    self.sink.end_dict();
+                }
+                Ok(next)
+            }
+            Frame::Arguments { partial, at } => {
+                for value in &partial.args[*at..] {
                     if *at > 0 {
                         self.sink.next_value();
                     }
                     *at += 1;
-                    value
-                }
-                Frame::Dict {
-                    dict,
-                    slot,
-                    key,
-                    left,
-                    saved,
-                } => {
-                    if *left == 0 {
-                        dict.copy_id.set(*saved);
-                        self.sink.end_dict();
-                        self.stack.pop();
-                        continue;
+                    if let Some(inner) = self.value(value)? {
+                        return Ok(Some(inner));
                     }
-                    if *left != dict.len() {
-                        self.sink.next_pair();
-                    }
-                    let item = loop {
-                        *slot += 1;
-                        if let Some(item) = dict.item_at(*slot - 1) {
-                            break item;
-                        }
-                    };
-                    *left -= 1;
-                    *key = item.name();
-                    self.sink.text(key.to_bytes())?;
-                    self.sink.after_key();
-                    &item.value
                 }
-                Frame::Map {
-                    list, at, saved, ..
-                } => {
-                    let pair = list.items.get(*at).and_then(Value::as_list);
-                    let Some((key, value)) = pair.and_then(key_and_value) else {
-                        list.copy_id.set(*saved);
-                        self.sink.end_dict();
-                        self.stack.pop();
-                        continue;
-                    };
-                    if *at > 0 {
-                        self.sink.next_pair();
+                self.sink.end_list();
+                Ok(None)
+            }
+            Frame::Partial { partial, stage } => {
+                if let Stage::Name = stage {
+                    *stage = Stage::Arguments;
+                    self.sink.arguments(partial.args.len());
+                    if !partial.args.is_empty() {
+                        return Ok(Some(Inner::Arguments(partial.clone())));
                     }
-                    self.sink.check_map_key(key)?;
-                    self.key_of_map(key)?;
-                    value
                 }
-                Frame::Partial { partial, stage } => {
-                    let partial = *partial;
-                    match stage {
-                        Stage::Name => {
-                            *stage = Stage::Arguments;
-                            self.sink.arguments(partial.args.len());
-                            if !partial.args.is_empty() {
-                                self.sink.list(partial.args.len())?;
-                                let values = partial.args.iter();
-                                self.stack.push(Frame::Arguments { values, at: 0 });
-                            }
-                        }
-                        Stage::Arguments => {
-                            *stage = Stage::Dict;
-                            self.sink.own_dict(partial.dict.is_some());
-                            match partial.dict.as_deref() {
-                                Some(dict) if dict.is_empty() => self.sink.empty_dict(),
-                                Some(dict) => self.dict(dict)?,
-                                None => {}
-                            }
-                        }
-                        Stage::Dict => {
-                            self.sink.end_function();
-                            self.stack.pop();
-                        }
+                if let Stage::Arguments = stage {
+                    *stage = Stage::Dict;
+                    self.sink.own_dict(partial.dict.is_some());
+                    match &partial.dict {
+                        Some(dict) if dict.is_empty() => self.sink.empty_dict(),
+                        Some(dict) => return Ok(Some(Inner::Dict(dict.clone()))),
+                        None => {}
                     }
-                    continue;
                 }
-                Frame::Arguments { values, at } => {
-                    let Some(value) = values.next() else {
-                        self.sink.end_list();
-                        self.stack.pop();
-                        continue;
-                    };
-                    if *at > 0 {
-                        self.sink.next_value();
-                    }
-                    *at += 1;
-                    value
-                }
+                self.sink.end_function();
+                Ok(None)
+            }
+            Frame::Map { .. } => unreachable!("a map goes on from the stack"),
+        }
+    }
+
+    /// Goes on with the map on top of the stack: its key can be a container that comes above it.
+    fn map(&mut self) -> Written {
+        while let Some(Frame::Map { list, at, saved }) = self.stack.last() {
+            let pair = list.look().get(*at).and_then(Value::as_list).cloned();
+            // The values were pairs when the map began; only the sink of Lua lets anything change them.
+            let Some(pair) = pair.filter(|pair| pair.len() == 2) else {
+                list.copy_id.set(*saved);
+                self.sink.end_dict();
+                self.stack.pop();
+                return Ok(());
             };
-            self.value(next)?;
+            if *at > 0 {
+                self.sink.next_pair();
+            }
+            self.key_of_map(&pair)?;
+            let next = {
+                let pair = pair.items.reading(!S::RUNS_OTHERS);
+                let value = pair.get(1).expect("a value");
+                self.value(value)?
+            };
+            if let Some(next) = next {
+                return self.begin(next);
+            }
+        }
+        Ok(())
+    }
+
+    fn walk(&mut self, root: &Value) -> Written {
+        if let Some(inner) = self.value(root)? {
+            self.begin(inner)?;
+        }
+        while let Some(frame) = self.stack.last() {
+            if let Frame::Map { .. } = frame {
+                self.map()?;
+                continue;
+            }
+            let Some(mut frame) = self.stack.pop() else {
+                break;
+            };
+            match self.go_on(&mut frame) {
+                Ok(None) => {}
+                Ok(Some(inner)) => {
+                    self.stack.push(frame);
+                    self.begin(inner)?;
+                }
+                Err(fault) => {
+                    self.stack.push(frame);
+                    return Err(fault);
+                }
+            }
         }
         Ok(())
     }
 }
 
-fn key_and_value(pair: &List) -> Option<(&Value, &Value)> {
-    let mut values = pair.iter();
-    Some((values.next()?, values.next()?))
-}
-
 /// The way through `stack` to the value that is written now.
 #[cold]
-fn path(stack: &[Frame<'_>]) -> Vec<u8> {
+fn path(stack: &[Frame]) -> Vec<u8> {
     if stack.is_empty() {
         return b"itself".to_vec();
     }
@@ -489,15 +552,17 @@ fn path(stack: &[Frame<'_>]) -> Vec<u8> {
             out.extend_from_slice(b", ");
         }
         match frame {
-            Frame::Dict { key, .. } => {
+            Frame::Dict { dict, slot, .. } => {
+                let items = dict.look();
+                let item = slot.checked_sub(1).and_then(|at| items.item_at(at));
                 out.extend_from_slice(b"key ");
-                quoted(&mut out, key.to_bytes());
+                quoted(&mut out, item.map_or(&[], |item| item.name().to_bytes()));
             }
             Frame::Map { list, at, .. } if *at > 0 => {
-                let pair = list.items.get(*at - 1).and_then(Value::as_list);
+                let pair = list.look().get(*at - 1).and_then(Value::as_list).cloned();
                 out.extend_from_slice(b"key ");
-                if let Some(key) = pair.and_then(List::front) {
-                    append_echo(key, &mut out);
+                if let Some(key) = pair.and_then(|pair| pair.front()) {
+                    append_echo(&key, &mut out);
                 }
                 let _ = write!(out, " at index {} from special map", *at - 1);
             }
@@ -523,13 +588,14 @@ fn msgpack_type(value: &Value) -> Option<usize> {
 }
 
 /// What a Dictionary with only `_TYPE` and `_VAL` stands for; `None` when it is an ordinary one.
-fn special_value(dict: &Dict) -> Option<Special<'_>> {
+fn special_value(dict: &Dict) -> Option<Special> {
     if dict.len() != 2 {
         return None;
     }
-    let kind = msgpack_type(&dict.find_item(b"_TYPE")?.value)?;
-    let value = &dict.find_item(b"_VAL")?.value;
-    let list = || matches!(value.payload(), TypedPayload::List(_)).then(|| value.as_list());
+    let items = dict.look();
+    let kind = msgpack_type(items.find_value(b"_TYPE")?)?;
+    let value = items.find_value(b"_VAL")?;
+    let list = || matches!(value.view(), ValueView::List(_)).then(|| value.as_list());
     Some(match kind {
         0 => Special::Nil,
         1 => Special::Bool(value.as_number()? != 0),
@@ -539,7 +605,7 @@ fn special_value(dict: &Dict) -> Option<Special<'_>> {
                 return None;
             }
             let mut numbers = [0; 4];
-            for (number, part) in numbers.iter_mut().zip(parts.iter()) {
+            for (number, part) in numbers.iter_mut().zip(parts.look().iter()) {
                 *number = part.as_number()?;
             }
             match decode_msgpack_int_parts(numbers)? {
@@ -548,27 +614,28 @@ fn special_value(dict: &Dict) -> Option<Special<'_>> {
             }
         }
         3 => Special::Float(safe_tv::as_float(value)?),
-        4 => Special::Text(list()?.map_or(Some(Vec::new()), lines_to_bytes)?),
-        5 => Special::List(list()?.filter(|list| !list.is_empty())),
+        4 => Special::Text(list()?.map_or(Some(Vec::new()), |list| lines_to_bytes(list))?),
+        5 => Special::List(list()?.filter(|list| !list.is_empty()).cloned()),
         6 => {
             let pairs = list()?.filter(|pairs| !pairs.is_empty());
             let is_pair = |value: &Value| value.as_list().is_some_and(|pair| pair.len() == 2);
-            if pairs.is_some_and(|pairs| !pairs.iter().all(is_pair)) {
+            if pairs.is_some_and(|pairs| !pairs.look().iter().all(is_pair)) {
                 return None;
             }
-            Special::Map(pairs)
+            Special::Map(pairs.cloned())
         }
         _ => {
-            let (kind, lines) = list()?
-                .filter(|pair| pair.len() == 2)
-                .and_then(key_and_value)?;
+            let pair = list()?.filter(|pair| pair.len() == 2)?.look();
+            let (kind, lines) = (pair.get(0)?, pair.get(1)?);
             let kind = i8::try_from(kind.as_number()?).ok()?;
-            let TypedPayload::List(_) = lines.payload() else {
+            let ValueView::List(_) = lines.view() else {
                 return None;
             };
             Special::Ext(
                 kind,
-                lines.as_list().map_or(Some(Vec::new()), lines_to_bytes)?,
+                lines
+                    .as_list()
+                    .map_or(Some(Vec::new()), |lines| lines_to_bytes(lines))?,
             )
         }
     })
@@ -577,24 +644,25 @@ fn special_value(dict: &Dict) -> Option<Special<'_>> {
 /// Whether `json_encode()` takes `key` as the key of a map: a string, or what stands for one.
 fn is_json_key(key: &Value) -> bool {
     const TEXT: usize = 4;
-    if let TypedPayload::Text(_) = key.payload() {
+    if let ValueView::Text(_) = key.view() {
         return true;
     }
     let Some(dict) = key.as_dict().filter(|dict| dict.len() == 2) else {
         return false;
     };
-    let is_text = dict
-        .find_item(b"_TYPE")
-        .is_some_and(|item| msgpack_type(&item.value) == Some(TEXT));
-    let Some(value) = dict.find_item(b"_VAL").map(|item| &item.value) else {
+    let items = dict.look();
+    let is_text = items
+        .find_value(b"_TYPE")
+        .is_some_and(|value| msgpack_type(value) == Some(TEXT));
+    let Some(value) = items.find_value(b"_VAL") else {
         return false;
     };
-    let is_string = |value: &Value| matches!(value.payload(), TypedPayload::Text(_));
+    let is_string = |value: &Value| matches!(value.view(), ValueView::Text(_));
     is_text
-        && matches!(value.payload(), TypedPayload::List(_))
+        && matches!(value.view(), ValueView::List(_))
         && value
             .as_list()
-            .is_none_or(|lines| lines.iter().all(is_string))
+            .is_none_or(|lines| lines.look().iter().all(is_string))
 }
 
 /// How the text differs between the functions that give one.
@@ -630,6 +698,7 @@ impl<const STYLE: u8> TextSink<'_, STYLE> {
 
 impl<const STYLE: u8> Sink for TextSink<'_, STYLE> {
     const SPECIALS: bool = Self::IS_JSON;
+    const RUNS_OTHERS: bool = false;
 
     fn nil(&mut self) {
         self.write(if Self::IS_JSON { b"null" } else { b"v:null" });
@@ -852,7 +921,7 @@ pub fn string(value: &Value) -> Vec<u8> {
 /// Adds `value` to `out` as `:echo` shows it.
 pub fn append_echo(value: &Value, out: &mut Vec<u8>) {
     let start = out.len();
-    if let TypedPayload::Text(_) | TypedPayload::Func(_) = value.payload() {
+    if let ValueView::Text(_) | ValueView::Func(_) = value.view() {
         out.extend_from_slice(value.as_text().map_or(&[], CStr::to_bytes));
     } else {
         write_text::<ECHO>(value, c":echo argument", out);
@@ -889,6 +958,7 @@ impl Msgpack<'_> {
 
 impl Sink for Msgpack<'_> {
     const SPECIALS: bool = true;
+    const RUNS_OTHERS: bool = false;
 
     fn nil(&mut self) {
         self.0.push(0xc0);
@@ -1308,15 +1378,16 @@ pub fn copy_line(text: &[u8], out: &mut [u8]) -> usize {
 /// The bytes of a file that has the values of `list` as its lines; `None` when one is not a String.
 pub fn lines_to_bytes(list: &List) -> Option<Vec<u8>> {
     fn text(value: &Value) -> Option<&[u8]> {
-        matches!(value.payload(), TypedPayload::Text(_))
+        matches!(value.view(), ValueView::Text(_))
             .then(|| value.as_text().map_or(&[][..], CStr::to_bytes))
     }
+    let values = list.look();
     let mut size = 0;
-    for value in list {
+    for value in values.iter() {
         size += text(value)?.len() + 1;
     }
     let mut out = Vec::with_capacity(size);
-    for (at, line) in list.iter().filter_map(text).enumerate() {
+    for (at, line) in values.iter().filter_map(text).enumerate() {
         if at > 0 {
             out.push(b'\n');
         }
@@ -1326,7 +1397,7 @@ pub fn lines_to_bytes(list: &List) -> Option<Vec<u8>> {
 }
 
 /// Adds `bytes` to `list` as lines of a file: the first one continues the last String of the list.
-pub fn append_lines(list: &mut List, bytes: &[u8]) {
+pub fn append_lines(list: &List, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
@@ -1342,7 +1413,7 @@ pub fn append_lines(list: &mut List, bytes: &[u8]) {
     if let Some(last) = list.items.len().checked_sub(1) {
         let end = ends.next().unwrap_or(bytes.len());
         if end > 0
-            && let Some(last) = list.items.get_mut(last)
+            && let Some(last) = list.items.change().get_mut(last)
         {
             let mut text = last.as_text().map_or(&[][..], CStr::to_bytes).to_vec();
             if has_nul {

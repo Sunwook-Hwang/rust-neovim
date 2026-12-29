@@ -1,6 +1,6 @@
 //! The scripts that the editor knows, by their ID. A script stays as long as the editor, and owns its
 //! name, its `s:` variables and what the profiler counted for it.
-use super::{Dict, abi_types::ScriptContext, expr_types::LineProfile, owned::OwnedDict};
+use super::{Dict, abi_types::ScriptContext, expr_types::LineProfile, shared::OwnedDict};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use std::{ffi::CString, rc::Rc};
 
@@ -56,7 +56,6 @@ thread_local! {
 
 /// Adds a script and gives its ID, the next one.
 pub fn add(name: Option<&CStr>, lua: bool) -> i32 {
-    // The scope counts as shared for good, so it is never freed.
     let script = Script {
         name: name.map(Rc::from),
         lua,

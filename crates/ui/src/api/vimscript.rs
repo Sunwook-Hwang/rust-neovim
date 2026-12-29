@@ -1,7 +1,7 @@
 //! Vimscript API execution and AST object conversion share canonical Rust owners.
 use super::helpers::{ApiOwned, try_enter as begin, try_leave as end};
 use super::{converter, helpers};
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::{
     allocation::Arena,
     decoration::{
@@ -221,7 +221,7 @@ fn format_eval_error(expr: &[u8], out: &mut [u8; EVAL_ERROR_BUF_LEN]) -> usize {
 }
 
 const fn empty_value() -> Value {
-    Value::new(TypedPayload::Unknown)
+    Value::unknown()
 }
 
 /// RAII owner that clears a Vimscript `Value` (`typval_T`) on drop when `must_free` is set.
@@ -340,7 +340,7 @@ fn call(
     let mut out = OwnedValue::new(true);
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
     let mut execution = evaluator::FuncExec {
-        selfdict: selfdict.and_then(|value| value.share_dict()),
+        selfdict: selfdict.and_then(|value| value.as_dict().cloned()),
         ..evaluator::FuncExec::at_line(cursor_line())
     };
     let s = begin();
@@ -392,16 +392,19 @@ fn call_dict(
             return helpers::nil();
         }
     };
+    // Keeps the name of the function that is called.
+    let function;
     let Some(dict) = owned.value.as_dict() else {
         helpers::set_error(e, 1, b"dict not found");
         return helpers::nil();
     };
     let key = helpers::string_bytes(&name);
     if is_expression && !key.is_empty() {
-        let Some(function) = dict.find_value(key) else {
+        let Some(found) = dict.find_value(key) else {
             format_prefixed_error(b"Not found: ", helpers::text_bytes(&name), e);
             return helpers::nil();
         };
+        function = found;
         if function.kind == 9 {
             helpers::set_error(e, 1, b"partial function not supported");
             return helpers::nil();
@@ -410,8 +413,7 @@ fn call_dict(
             format_prefixed_error(b"Not a function: ", helpers::text_bytes(&name), e);
             return helpers::nil();
         }
-        // The dictionary keeps the name alive until `owned` is dropped after the call.
-        name = TypvalRef::from_ref(function)
+        name = TypvalRef::from_ref(&function)
             .as_func_name()
             .map_or_else(helpers::empty_string, borrowed);
     }

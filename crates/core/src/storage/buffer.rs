@@ -1,6 +1,6 @@
 //! Complete the remaining buffer predicates, changedtick initialization and thin entry points.
 use crate::value::{
-    TypedPayload, Value,
+    Value,
     dict_item::DictItem,
     window::{buf_set_changedtick, buflist_setfpos, otherfile_buf, reovim_do_buffer_ext},
 };
@@ -36,9 +36,9 @@ pub(super) fn increment_tick(buf: LiveBuffer<'_>) {
 /// `buf_init_changedtick()`: puts the count of changes in the variables of the buffer.
 pub(crate) fn init_changedtick(buf: &LiveBufferMut<'_>) {
     let tick = buf.as_ref().changedtick();
-    let value = Value::with_lock(TypedPayload::Number(tick), 2);
+    let value = Value::number(tick).locked(2);
     let flags = DictItem::READ_ONLY | DictItem::FIXED;
-    if let Some(mut variables) = crate::value::window::scope_vars::of_buffer(buf.as_ref()) {
+    if let Some(variables) = crate::value::window::scope_vars::of_buffer(buf.as_ref()) {
         let _ = variables.add_item(b"changedtick", value, flags);
     }
 }

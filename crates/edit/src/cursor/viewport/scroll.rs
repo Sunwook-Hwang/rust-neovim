@@ -402,7 +402,7 @@ pub fn f_virtcol2col(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 /// `screenpos({winid}, {lnum}, {col})`
 pub fn f_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut dict) = ret.alloc_dict() else {
+    let Some(dict) = ret.alloc_dict() else {
         return;
     };
     let Some(win) = find_win_by_nr_or_id_live(args.get(0)) else {

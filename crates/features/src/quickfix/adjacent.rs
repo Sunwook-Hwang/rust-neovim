@@ -1,6 +1,6 @@
 //! Position comparisons and adjacent-entry selection walk the entries of a list.
 use super::{Entry, List, retired};
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::mbyte::Position;
 
 /// An entry of a list, and the way to the ones around it.

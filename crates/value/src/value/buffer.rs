@@ -197,12 +197,12 @@ fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
 fn get_buffer_info_windows_live(
     live_buf: LiveBuffer<'_>,
     snapshot: Option<&[(usize, usize, i32)]>,
-) -> crate::value::owned::OwnedDict {
-    let mut owner = crate::value::owned::OwnedDict::new();
-    let mut d = DictMut::from(&mut *owner);
+) -> crate::value::shared::OwnedDict {
+    let owner = crate::value::shared::OwnedDict::new();
+    let d = &owner;
     let b = live_buf.as_ptr();
     d.add_number(b"bufnr", i64::from(live_buf.number()));
-    d.add_string(b"name", &live_buf.read_cstr_bytes(buf::FULL_NAME));
+    d.add_bytes(b"name", &live_buf.read_cstr_bytes(buf::FULL_NAME));
     let is_curbuf = crate::value::window::host::curbuf_live() == Some(live_buf);
     let lnum = if is_curbuf {
         crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
@@ -248,7 +248,7 @@ fn get_buffer_info_windows_live(
 }
 
 pub fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let Some(mut list) = ret.alloc_list(-3) else {
+    let Some(list) = ret.alloc_list(-3) else {
         return;
     };
     let mut selected = None;
@@ -331,7 +331,7 @@ fn get_buffer_lines_live(
     let count = live_buf.line_count();
     if retlist {
         let (mut s_line, e_line) = clamp_buf_line_range(start, end, count);
-        let Some(mut list) = ret.alloc_list((e_line - s_line + 1) as isize) else {
+        let Some(list) = ret.alloc_list((e_line - s_line + 1) as isize) else {
             return;
         };
         while s_line <= e_line {
@@ -640,19 +640,16 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         .max(0);
     let lines_kind = arg1.kind();
     let mut live_buf = live_ro.to_mut();
-    let mut owned_list = arg1.value().share_list();
+    let owned_list = arg1.value().as_list();
     let mut replaced_string: Option<Value> = None;
     let mut concatenated = false;
     if !live_buf.read(buf::PROMPT_APPEND) {
-        if let Some(first) = owned_list
-            .as_deref_mut()
-            .and_then(|list| list.items.get_mut(0))
+        if let Some(list) = owned_list
+            && let Some(first) = list.front()
         {
             concatenated = true;
             let mut nbuf = [0u8; 65];
-            let right = ValueRef::from_value(first)
-                .str_bytes(&mut nbuf)
-                .unwrap_or(b"");
+            let right = first.str_bytes(&mut nbuf).unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
                     reovim_base::c_memory::ValueText::concat(&[left, right])
@@ -660,8 +657,8 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             } else {
                 reovim_base::c_memory::ValueText::copy_of(right)
             };
-            first.clear();
-            first.set_owned_string(Some(new));
+            let new = Value::from(Some(new)).locked(first.lock);
+            drop(OwnedValue(list.items.replace(0, new)));
         } else if lines_kind == STRING {
             let mut nbuf = [0u8; 65];
             let right = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
@@ -679,25 +676,12 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     }
     let mut ok = false;
     if reovim_base::editor_globals::did_emsg() == before {
-        if concatenated
-            && owned_list
-                .as_deref()
-                .is_some_and(|list| list.items.len() > 1)
-        {
+        if concatenated && let Some(list) = owned_list.filter(|list| list.len() > 1) {
             // A callback of the change may change the list, so the line is a copy.
-            let mut first = owned_list
-                .as_deref()
-                .and_then(|list| list.front())
-                .map_or_else(Value::default, Value::duplicate);
+            let first = list.front().unwrap_or_default();
             ok = set_buffer_lines(live_ro, number, false, ValueRef::from_value(&first), result);
-            first.clear();
             if ok {
-                if let Some(mut written) = owned_list
-                    .as_deref_mut()
-                    .and_then(|list| list.items.pop_front())
-                {
-                    written.clear();
-                }
+                drop(list.items.pop_front().map(OwnedValue));
                 ok = set_buffer_lines(live_ro, number, true, arg1, result);
             }
         } else {
@@ -714,11 +698,10 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     if ok {
         live_buf.write(buf::PROMPT_APPEND, false);
         let tail_target = match lines_kind {
-            LIST => arg1
-                .as_list()
-                .and_then(|list| list.find(-1))
-                .map(ValueRef::from_value),
-            STRING => Some(replaced_string.as_ref().map_or(arg1, ValueRef::from_value)),
+            LIST => arg1.as_list().and_then(|list| list.find(-1)),
+            STRING => Some(OwnedValue(
+                replaced_string.as_ref().unwrap_or(arg1.value()).duplicate(),
+            )),
             _ => None,
         };
         if let Some(target_ref) = tail_target {

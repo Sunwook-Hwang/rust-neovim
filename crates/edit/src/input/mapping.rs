@@ -8,8 +8,9 @@ use crate::script::{
 };
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::mbyte::utf_head_off_slice;
+use crate::value::shared::OwnedDict;
 use crate::value::window::host::{curbuf_live, curbuf_live_mut};
-use crate::value::{DictMut, TypedPayload, Value, ValueRef};
+use crate::value::{Value, ValueRef, ValueView};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ops::Range;
@@ -1708,7 +1709,7 @@ fn describe(
 
 /// Adds the description of `mapping` for maparg() to `dict`.
 fn add_description(
-    dict: &mut DictMut<'_>,
+    dict: &OwnedDict,
     mapping: &Mapping,
     alternate: Option<&[u8]>,
     local: bool,
@@ -1724,10 +1725,10 @@ fn add_description(
             let key = key.to_bytes();
             match field {
                 MappingField::Text(text) => {
-                    dict.add_string(key, text);
+                    dict.add_bytes(key, text);
                 }
                 MappingField::Number(number) => {
-                    dict.insert_value(key, Value::new(TypedPayload::Number(number)));
+                    dict.insert(key, Value::number(number));
                 }
                 MappingField::Callback(reference) => {
                     let name = crate::value::expression::evaluator::userfunc::register_script_ref(
@@ -1737,7 +1738,7 @@ fn add_description(
                     // The function began with the reference that this name is.
                     let name =
                         crate::value::function::FunctionName::from_heap(name.as_c_str().into());
-                    dict.insert_value(key, name.into());
+                    dict.insert(key, name.into());
                 }
             }
         },
@@ -1833,7 +1834,7 @@ pub fn mapcheck(args: &mut [Value], ret: &mut Value) {
 /// `maplist([{abbr}])`
 pub fn maplist(args: &mut [Value], ret: &mut Value) {
     let abbreviation = args.first().is_some_and(|abbr| abbr.get_number(None) != 0);
-    let Some(mut list) = ret.alloc_list(-1) else {
+    let Some(list) = ret.alloc_list(-1) else {
         return;
     };
     for place in [Place::Global, Place::current()] {
@@ -1844,13 +1845,13 @@ pub fn maplist(args: &mut [Value], ret: &mut Value) {
                 let cpo = reovim_base::option_values::CPOPTIONS.read();
                 replace_termcodes(keys, 0, 3, Some(&mut simplified), cpo.to_bytes())
             });
-            let mut value = Value::new(TypedPayload::Unknown);
+            let mut value = Value::unknown();
             if let Some(mut dict) = value.alloc_dict() {
                 let alternate = simplified.then(|| cstr_prefix_bytes(&left));
                 let local = place != Place::Global;
                 add_description(&mut dict, &mapping, alternate, local, abbreviation);
             }
-            list.append_value(value);
+            list.append_owned(value);
         }
     }
 }
@@ -1967,12 +1968,14 @@ pub fn mapset(args: &mut [Value], _ret: &mut Value) {
     let missing = || crate::message::emsg_cstr(c"E460: Entries missing in mapset() dict argument");
     let mut buffer = [0; 65];
     let unknown = Value::unknown();
+    let mode_value;
     let argument = |at: usize| args.get(at).unwrap_or(&unknown);
     let (mode_text, abbreviation, dictionary) = if argument(0).kind == VAL_DICT {
         let entries = argument(0).as_dict();
         // A mode that is no string is told before a missing "abbr".
-        let mode = entries
-            .and_then(|entries| entries.find_value(b"mode"))
+        mode_value = entries.and_then(|entries| entries.find_value(b"mode"));
+        let mode = mode_value
+            .as_deref()
             .map(|mode| text_or_empty(Some(mode), &mut buffer));
         let abbreviation = entries
             .and_then(|entries| entries.find_value(b"abbr"))
@@ -2003,13 +2006,13 @@ pub fn mapset(args: &mut [Value], _ret: &mut Value) {
     let find = |key: &[u8]| dictionary.and_then(|entries| entries.find_value(key));
     let text = |key: &[u8]| {
         let mut buffer = [0; 65];
-        find(key).map(|value| c_text(text_or_empty(Some(value), &mut buffer).to_vec()))
+        find(key).map(|value| c_text(text_or_empty(Some(&value), &mut buffer).to_vec()))
     };
-    let number = |key: &[u8]| find(key).map_or(0, number_of);
+    let number = |key: &[u8]| find(key).map_or(0, |value| number_of(&value));
     let (lhs, raw, alternate) = (text(b"lhs"), text(b"lhsraw"), text(b"lhsrawalt"));
     let mut right = text(b"rhs");
     let callback = find(b"callback")
-        .and_then(crate::value::expression::evaluator::userfunc::lua_function)
+        .and_then(|value| crate::value::expression::evaluator::userfunc::lua_function(&value))
         .map(LuaCallback::copy_of);
     if callback.is_some() {
         right = Some(CString::default());

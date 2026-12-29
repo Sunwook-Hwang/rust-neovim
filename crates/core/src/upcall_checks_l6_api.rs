@@ -63,7 +63,7 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_vim_to_object_native,
-    rust(&mut Value, Option<&mut Arena>, bool) -> Object
+    rust(&Value, Option<&mut Arena>, bool) -> Object
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_dict_to_key,
@@ -126,7 +126,7 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable,
-    rust(Option<&crate::value::owned::OwnedDict>, &core::ffi::CStr, i64, &mut Error) -> ()
+    rust(Option<&crate::value::shared::OwnedDict>, &core::ffi::CStr, i64, &mut Error) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_echo_progress,

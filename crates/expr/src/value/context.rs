@@ -77,7 +77,9 @@ fn save_functions(script_only: bool) -> Vec<OwnedObject> {
 fn joined_lines(lines: ApiArray, error: &mut ApiError) -> Vec<u8> {
     let mut value = Value::unknown();
     object_to_vim(lines.into(), &mut value);
-    let bytes = value.as_list().and_then(encode::lines_to_bytes);
+    let bytes = value
+        .as_list()
+        .and_then(|list| encode::lines_to_bytes(list));
     bytes.unwrap_or_else(|| {
         let message = b"E474: Failed to convert list to msgpack string buffer";
         set_error(error, EXCEPTION_ERROR, message);

@@ -6,7 +6,7 @@ use crate::{
     allocation::{self, Arena},
     event_args::{self, ApiValue, ContentMut},
     value::{
-        self, TypedPayload, Value,
+        self, Value, ValueView,
         expression::evaluator::{
             encode::{self, Fault, Items, Shape, Sink, Written},
             userfunc,
@@ -88,6 +88,7 @@ fn funcref_object(name: &CStr) -> Object {
 /// The API has ordinary dictionaries only and calls a function by its reference.
 impl Sink for Context<'_> {
     const SPECIALS: bool = false;
+    const RUNS_OTHERS: bool = false;
 
     fn nil(&mut self) {
         self.push(helpers::nil());
@@ -240,13 +241,12 @@ fn leaf_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     if let Some(o) = primitive_object(tv) {
         return o;
     }
-    let bytes = match tv.as_text() {
-        Some(text) => text.to_bytes(),
-        None => tv.blob_bytes(),
-    };
-    bytes_to_object(arena, reuse, bytes)
+    match tv.as_text() {
+        Some(text) => bytes_to_object(arena, reuse, text.to_bytes()),
+        None => bytes_to_object(arena, reuse, &tv.blob_bytes()),
+    }
 }
-pub fn vim_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
+pub fn vim_to_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     if direct_leaf(tv) {
         crate::value::expression::evaluator::next_copy_id();
         return leaf_object(tv, arena, reuse);
@@ -255,7 +255,7 @@ pub fn vim_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> 
 }
 // Do not charge the private container stack frame to primitive return values.
 #[inline(never)]
-fn container_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
+fn container_to_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     let mut context = Context {
         stack: NodeStack::default(),
         arena,
@@ -316,23 +316,23 @@ fn container_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
     *tv = Value::unknown();
     match event_args::content_mut(obj) {
         ContentMut::Elements(elements) => {
-            let Some(mut list) = tv.alloc_list(elements.len() as isize) else {
+            let Some(list) = tv.alloc_list(elements.len() as isize) else {
                 return;
             };
             for element in elements {
                 let mut item = Value::unknown();
                 object_to_vim(element, &mut item, take);
-                list.append_value(item);
+                list.append_owned(item);
             }
         }
         ContentMut::Pairs(pairs) => {
-            let Some(mut dict) = tv.alloc_dict() else {
+            let Some(dict) = tv.alloc_dict() else {
                 return;
             };
             for pair in pairs {
                 let mut item = Value::unknown();
                 object_to_vim(&mut pair.value, &mut item, take);
-                dict.insert_value(helpers::text_bytes(&pair.key), item);
+                dict.insert(helpers::text_bytes(&pair.key), item);
             }
         }
         ContentMut::Scalar(_) => {}
@@ -399,19 +399,19 @@ mod tests {
 
     #[test]
     fn primitive_object_and_direct_leaf_classify_typvals_without_unsafe() {
-        let num = Value::new(TypedPayload::Number(42));
+        let num = Value::number(42);
         assert!(direct_leaf(&num));
         assert_eq!(primitive_object(&num).map(|o| o.kind), Some(2));
 
-        let flt = Value::new(TypedPayload::Float(3.5));
+        let flt = Value::float(3.5);
         assert!(direct_leaf(&flt));
         assert_eq!(primitive_object(&flt).map(|o| o.kind), Some(3));
 
-        let boolean = Value::new(TypedPayload::Bool(1));
+        let boolean = Value::boolean(true);
         assert!(direct_leaf(&boolean));
         assert_eq!(primitive_object(&boolean).map(|o| o.kind), Some(1));
 
-        let nil_val = Value::new(TypedPayload::Special(0));
+        let nil_val = Value::null();
         assert!(direct_leaf(&nil_val));
         assert_eq!(primitive_object(&nil_val).map(|o| o.kind), Some(0));
 

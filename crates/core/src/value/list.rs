@@ -1,37 +1,26 @@
 //! Reading a Vimscript list.
 
-use super::list_items::Items;
-use super::{List, Value};
+use super::{List, OwnedValue, Value};
 
 impl List {
-    /// Walks the values from the first one. A walk that runs script code between two values needs
-    /// an index or a registered walk instead ([`super::list_items::ListItems::watch`]).
+    /// A copy of the first value.
     #[inline]
-    pub fn iter(&self) -> Items<'_> {
-        self.items.iter()
+    pub fn front(&self) -> Option<OwnedValue> {
+        self.find(0)
     }
 
-    /// Walks the values from index `index`; a negative index counts from the end. `None` when the
-    /// list has no such value.
-    #[inline]
-    pub fn iter_from(&self, index: i32) -> Option<Items<'_>> {
-        let at = self.items.position(index.into())?;
-        Some(self.items.iter_from(at))
+    /// Copies of the values, for a reader that runs script code between two of them and wants them as they
+    /// are now.
+    pub fn values(&self) -> Vec<OwnedValue> {
+        self.look()
+            .iter()
+            .map(|value| OwnedValue(value.duplicate()))
+            .collect()
     }
 
-    /// The first value.
+    /// Lets `read`, which runs no script code and shows no message, look at each value.
     #[inline]
-    pub fn front(&self) -> Option<&Value> {
-        self.items.get(0)
-    }
-}
-
-impl<'a> IntoIterator for &'a List {
-    type Item = &'a Value;
-    type IntoIter = Items<'a>;
-
-    #[inline]
-    fn into_iter(self) -> Items<'a> {
-        self.iter()
+    pub fn for_each(&self, read: impl FnMut(&Value)) {
+        self.look().iter().for_each(read);
     }
 }

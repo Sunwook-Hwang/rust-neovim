@@ -59,7 +59,7 @@ pub fn reovim_f_ctxpush(args: &mut [Value], _ret: &mut Value) {
     let flags = match args.first() {
         Some(arg0) if TypvalRef::from_ref(arg0).kind() == TypvalKind::List => {
             let mut mask = 0;
-            for item in safe_tv::list_values(arg0) {
+            for item in safe_tv::list_values(arg0).iter() {
                 if let Some(name) = TypvalRef::from_ref(item).as_nonnull_str_bytes()
                     && let Some(flag) = parse_ctx_flag(name)
                 {

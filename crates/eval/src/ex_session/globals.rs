@@ -56,7 +56,7 @@ fn write_session_float(out: &mut impl Write, key: &[u8], mut value: f64) -> bool
 
 pub(super) fn store_session_globals(out: &mut impl Write) -> bool {
     let globals = crate::value::expression::evaluator::eval_host::global_scope();
-    for (item, _) in globals.items() {
+    for (item, _) in globals.read().items() {
         let (name, value) = (item.name_bytes(), &item.value);
         if crate::value::expression::evaluator::parser::classify_variable_bytes(name) != 2 {
             continue;

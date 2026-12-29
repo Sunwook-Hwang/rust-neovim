@@ -9,8 +9,7 @@ use crate::upcalls::reovim_lua_free_ref;
 pub const LUA_NOREF: i32 = -2;
 
 /// Gives back the reference to a Lua value, if there is one.
-pub(crate) fn clear_lua(reference: &mut i32) {
-    let reference = core::mem::replace(reference, LUA_NOREF);
+pub(crate) fn clear_lua(reference: i32) {
     if reference != LUA_NOREF {
         reovim_lua_free_ref(reference);
     }

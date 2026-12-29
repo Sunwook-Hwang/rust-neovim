@@ -41,7 +41,7 @@ fn optional_dict(args: &[Value], index: usize) -> bool {
         .is_none_or(|arg| ArgType::Dict.check_optional(arg, index))
 }
 
-fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&Dict>> {
+fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&OwnedDict>> {
     let Some(arg) = args.get(index) else {
         return Some(None);
     };
@@ -55,13 +55,13 @@ fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&D
     Some(arg_ref.as_raw().as_dict())
 }
 
-fn append_sign_info_dicts(out: &mut value::ListMut<'_>, name: Option<&[u8]>) {
+fn append_sign_info_dicts(out: &OwnedList, name: Option<&[u8]>) {
     for sign in defined_signs(name) {
         out.append_dict(sign_get_info_dict(&sign));
     }
 }
 
-fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&Dict>) -> i32) {
+fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&OwnedDict>) -> i32) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut out) = ret_val.alloc_list(-3) else {
         return;
@@ -79,9 +79,9 @@ fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&Dict>) -
 /// Appends `f(dict)` for each `Dict` item of `list` to `out`; any other item reports E715 and
 /// appends -1. A null `Dict` item is passed as `None`.
 fn append_dict_results(
-    list: Option<&List>,
-    out: &mut value::ListMut<'_>,
-    mut f: impl FnMut(Option<&Dict>) -> i32,
+    list: Option<&OwnedList>,
+    out: &OwnedList,
+    mut f: impl FnMut(Option<&OwnedDict>) -> i32,
 ) {
     let Some(list) = list else {
         return;
@@ -148,6 +148,7 @@ pub fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
     let mut line = 0;
     let mut id = 0;
     let mut group_buf = [0u8; 65];
+    let d;
     let mut group: Option<&CStr> = None;
 
     if let Some(arg0) = args.first_mut()
@@ -161,7 +162,7 @@ pub fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
             return;
         };
         if let Some(dict) = dict_opt {
-            let d = DictRef::from_ref(dict);
+            d = DictRef::from_ref(dict);
             if let Some(tv) = d.find("lnum") {
                 line = get_lnum(tv);
                 if line <= 0 {
@@ -216,12 +217,12 @@ pub(crate) fn sign_place_from_dict(
     group_tv: Option<&Value>,
     name_tv: Option<&Value>,
     buf_tv: Option<&mut Value>,
-    dict: Option<&Dict>,
+    dict: Option<&OwnedDict>,
 ) -> i32 {
-    let dict_ref = dict.map(DictRef::from_ref);
+    let dict_ref = dict.map(|dict| DictRef::from_ref(dict));
     let id = match id_tv
         .map(TypvalRef::from_ref)
-        .or_else(|| dict_ref.and_then(|d| d.find("id")))
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("id")))
     {
         Some(tv) => {
             let Some(n) = tv.get_number_checked() else {
@@ -240,7 +241,7 @@ pub(crate) fn sign_place_from_dict(
     let mut group_buf = [0u8; 65];
     let group = match group_tv
         .map(TypvalRef::from_ref)
-        .or_else(|| dict_ref.and_then(|d| d.find("group")))
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("group")))
     {
         Some(tv) => {
             let Some(g) = get_cstr(tv, &mut group_buf) else {
@@ -253,7 +254,7 @@ pub(crate) fn sign_place_from_dict(
 
     let Some(name_ref) = name_tv
         .map(TypvalRef::from_ref)
-        .or_else(|| dict_ref.and_then(|d| d.find("name")))
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("name")))
     else {
         return -1;
     };
@@ -265,6 +266,7 @@ pub(crate) fn sign_place_from_dict(
     let buf = match buf_tv {
         Some(v) => resolve_buffer_arg(v),
         None => dict_ref
+            .as_ref()
             .and_then(|d| d.find("buffer"))
             .and_then(resolve_buffer),
     };
@@ -272,7 +274,7 @@ pub(crate) fn sign_place_from_dict(
         return -1;
     };
 
-    let line = match dict_ref.and_then(|d| d.find("lnum")) {
+    let line = match dict_ref.as_ref().and_then(|d| d.find("lnum")) {
         Some(tv) => {
             let l = get_lnum(tv);
             if l <= 0 {
@@ -284,7 +286,7 @@ pub(crate) fn sign_place_from_dict(
         None => 0,
     };
 
-    let priority = match dict_ref.and_then(|d| d.find("priority")) {
+    let priority = match dict_ref.as_ref().and_then(|d| d.find("priority")) {
         Some(tv) => {
             let Some(n) = tv.get_number_checked() else {
                 return -1;
@@ -360,18 +362,18 @@ pub fn f_sign_undefine(args: &[Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn sign_unplace_from_dict(group_tv: Option<&Value>, dict: Option<&Dict>) -> i32 {
-    let dict_ref = dict.map(DictRef::from_ref);
+pub(crate) fn sign_unplace_from_dict(group_tv: Option<&Value>, dict: Option<&OwnedDict>) -> i32 {
+    let dict_ref = dict.map(|dict| DictRef::from_ref(dict));
     let mut group_buf = [0u8; 65];
     let group = group_tv
         .map(TypvalRef::from_ref)
-        .or_else(|| dict_ref.and_then(|d| d.find("group")))
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("group")))
         .and_then(|tv| get_cstr(tv, &mut group_buf))
         .filter(|s| !s.to_bytes().is_empty());
 
     let mut buf = None;
     let mut id = 0;
-    if let Some(d) = dict_ref {
+    if let Some(d) = &dict_ref {
         if let Some(tv) = d.find("buffer") {
             buf = resolve_buffer(tv);
             if buf.is_none() {

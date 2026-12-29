@@ -3,12 +3,12 @@
 //!
 //! A frame is counted. Its scopes `l:` and `a:` and the list `a:000` are counted containers of their
 //! own: what a script keeps of them stays when the frame goes.
-use super::{Call, CallRef, clone_value_in_place, empty_value, fn_host, gc, number_value, safe_tv};
+use super::{Call, CallRef, empty_value, fn_host, gc, number_value, safe_tv};
 use crate::value::Value;
 use crate::value::expr_types::{CALL_SLOTS, Function};
 use crate::value::function::FunctionRef;
 use crate::value::list_items::ListItems;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{Dict, List};
 use core::cell::{Cell, RefCell};
 use core::mem::ManuallyDrop;
@@ -198,8 +198,8 @@ pub(super) fn begin(function: FunctionRef, state: BodyState, result: Value) -> C
         frame.copy_id.set(0);
         frame.locals.begin_scope(2);
         frame.args.begin_scope(1);
-        frame.args.lock = 2;
-        frame.varargs.lock = 2;
+        frame.args.lock.set(2);
+        frame.varargs.lock.set(2);
     }
     CURRENT.with(|current| {
         let caller = current.replace(Some(call.clone()));
@@ -208,21 +208,22 @@ pub(super) fn begin(function: FunctionRef, state: BodyState, result: Value) -> C
     call
 }
 
-/// Gives the values of `a:`, which are the caller's, a reference of their own. `a:000` has one.
-fn own_arguments(args: &mut Dict) {
-    args.for_each_item_mut(|item| {
+/// Takes the locks off the values of `a:` and `a:000`, as nvim does when it copies them for a script that
+/// has one of the two after the call.
+fn unlock_arguments(args: &Dict) {
+    args.change().for_each_item_mut(|item| {
         if !item.is_named(b"000") {
-            clone_value_in_place(&mut item.value);
+            item.value.lock = 0;
         }
     });
 }
 
-fn own_items(list: &mut List) {
-    for at in 0..list.items.len() {
-        list.items
-            .get_mut(at)
-            .into_iter()
-            .for_each(clone_value_in_place);
+fn unlock_items(list: &List) {
+    let mut values = list.items.change();
+    for at in 0..values.len() {
+        if let Some(value) = values.get_mut(at) {
+            value.lock = 0;
+        }
     }
 }
 
@@ -233,8 +234,8 @@ pub(super) fn finish(mut call: CallRef) {
     let emptied = if let Some(frame) = Rc::get_mut(&mut call) {
         empty_scopes(frame)
     } else {
-        own_arguments(&mut call.args.clone());
-        own_items(&mut call.varargs.clone());
+        unlock_arguments(&call.args);
+        unlock_items(&call.varargs);
         false
     };
     if !emptied {
@@ -255,28 +256,32 @@ pub(super) fn finish(mut call: CallRef) {
 fn empty_scopes(frame: &mut Call) -> bool {
     let mut emptied = true;
     if frame.locals.references() == 1 {
-        frame.locals.clear_variables(true);
+        frame.locals.clear_variables();
     } else {
         emptied = false;
     }
     if frame.args.references() == 1 {
-        if let Some(list) = frame.args.find_known_mut(b"000") {
-            drop(core::mem::replace(list, number_value(0)).take_owned());
+        let list = {
+            let mut args = frame.args.change();
+            let list = args.find_known_mut(b"000");
+            list.map(|list| core::mem::replace(list, number_value(0)))
+        };
+        if let Some(mut list) = list {
+            list.clear();
         }
         let places = frame.fixed.get();
-        if !places.is_some_and(|places| frame.args.keep_first(&places)) {
-            frame.args.clear_variables(false);
+        if !places.is_some_and(|places| frame.args.change().keep_first(&places)) {
+            frame.args.clear_variables();
             frame.fixed.set(None);
         }
     } else {
-        own_arguments(&mut frame.args);
+        unlock_arguments(&frame.args);
         emptied = false;
     }
     if frame.varargs.references() == 1 {
-        // They belong to the caller of the function.
-        frame.varargs.items = ListItems::default();
+        frame.varargs.items.release();
     } else {
-        own_items(&mut frame.varargs);
+        unlock_items(&frame.varargs);
         emptied = false;
     }
     emptied
@@ -382,9 +387,9 @@ pub(super) fn let_go(call: CallRef) {
 }
 
 fn empty_kept(call: &Call) {
-    call.locals.clone().clear_variables(true);
-    call.args.clone().clear_variables(true);
-    call.varargs.clone().items.release();
+    call.locals.clear_variables();
+    call.args.clear_variables();
+    call.varargs.items.release();
 }
 
 /// Empties and lets go the calls that are over and that nothing but their own scopes led to.

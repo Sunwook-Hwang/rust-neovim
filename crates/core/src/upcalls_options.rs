@@ -75,7 +75,7 @@ unsafe extern "Rust" {
     /// terminal key and for a name that no option has.
     pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(
         buffer_options: bool,
-    ) -> crate::value::owned::OwnedDict;
+    ) -> crate::value::shared::OwnedDict;
     pub safe fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)>;
     /// The value of the option `index` in the scope of `flags`.
     pub safe fn reovim_upcall_opt_option_value(index: i32, flags: i32) -> HeldValue;

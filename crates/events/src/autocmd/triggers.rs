@@ -95,7 +95,7 @@ pub fn reovim_autocmd_ui(chanid: u64, attached: bool) {
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_ui_recursive) else {
         return;
     };
-    let mut event = EventScope::enter();
+    let event = EventScope::enter();
     debug_assert!(chanid < i64::MAX as u64);
 
     event.add_number(b"chan", chanid as i64);

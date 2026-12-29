@@ -1,6 +1,7 @@
 //! Mark lookup, jump-list maintenance, and cursor context share host-owned slots.
 use super::*;
 use crate::value::mbyte::Position;
+use crate::value::shared::{OwnedDict, OwnedList};
 use core::ffi::CStr;
 use reovim_base::allocation::HeapText;
 use reovim_base::arena::WindowId;
@@ -996,12 +997,11 @@ pub fn mark_mb_adjustpos(buffer: Option<LiveBuffer<'_>>, position: Option<&mut P
 /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
 pub use mark_mb_adjustpos as reovim_mark_mb_adjustpos;
 
-fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Option<&CStr>) -> i32 {
+fn add_mark(l: &OwnedList, name: &CStr, p: &Position, num: i32, fname: Option<&CStr>) -> i32 {
     if p.line <= 0 {
         return 1;
     }
-    let mut owner = crate::value::owned::OwnedDict::new();
-    let mut d = DictMut::from(&mut *owner);
+    let d = OwnedDict::new();
     let complete = d.add_new_list(b"pos", -3, |pos| {
         for n in [
             i64::from(num),
@@ -1013,11 +1013,11 @@ fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Opt
         }
     }) && d.add_text(b"mark", Some(name))
         && fname.is_none_or(|file| d.add_text(b"file", Some(file)));
-    l.append_dict(owner);
+    l.append_dict(d);
     i32::from(complete)
 }
 
-pub(crate) fn get_buf_local_marks(live_b: LiveBuffer<'_>, list: &mut ListMut<'_>) {
+pub(crate) fn get_buf_local_marks(live_b: LiveBuffer<'_>, list: &OwnedList) {
     let num = live_b.number();
     let mut name = [b'\'', b' ', 0];
     for (mark, pos) in BufferMark::named().zip(live_b.named_positions()) {
@@ -1044,7 +1044,7 @@ pub(crate) fn get_buf_local_marks(live_b: LiveBuffer<'_>, list: &mut ListMut<'_>
     }
 }
 
-pub(crate) fn get_global_marks(list: &mut ListMut<'_>) {
+pub(crate) fn get_global_marks(list: &OwnedList) {
     let mut name = [b'\'', b' ', 0];
     for global in GlobalMarkName::all() {
         let m = global_marks::get(global);

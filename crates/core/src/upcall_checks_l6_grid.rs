@@ -111,7 +111,7 @@ check_upcall_l6g!(
 );
 check_upcall_l6g!(
     reovim_upcall_l6g_pum_set_event_info,
-    rust(Option<&mut crate::value::Dict>) -> ()
+    rust(Option<&crate::value::Dict>) -> ()
 );
 check_upcall_l6g!(reovim_upcall_l6g_pum_make_popup, rust (&core::ffi::CStr, i32) -> ());
 check_upcall_l6g!(reovim_upcall_l6g_dump_pum_width_stats, ());

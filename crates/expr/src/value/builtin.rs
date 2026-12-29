@@ -112,7 +112,10 @@ pub fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
-    if TypvalRef::from_ref(&args[0]).as_str_ptr().is_none() {
+    if TypvalRef::from_ref(&args[0])
+        .as_nonnull_str_bytes()
+        .is_none()
+    {
         return;
     }
     let stopped = server::stop(&safe_tv::get_string(&args[0]), false);
@@ -132,7 +135,7 @@ pub fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut dict) = ret_val.alloc_dict() else {
+    let Some(dict) = ret_val.alloc_dict() else {
         return;
     };
     let forward = i64::from(
@@ -141,7 +144,7 @@ pub fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let until =
         i64::from(crate::value::expression::evaluator::funcs_retired::native::last_csearch_until());
     crate::search::patterns::state::with_last_character(|ch| {
-        safe_tv::dict_add_cstr(&mut dict, b"char", ch);
+        safe_tv::dict_add_cstr(&dict, b"char", ch);
     });
     dict.add_number(b"forward", forward);
     dict.add_number(b"until", until);
@@ -300,38 +303,37 @@ pub fn reovim_builtin_pum_getpos(ret: &mut Value) {
 
 pub fn reovim_builtin_swapfilelist(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut list) = ret_val.alloc_list(-1) else {
+    let Some(list) = ret_val.alloc_list(-1) else {
         return;
     };
-    bfr::reovim_builtin_swap_names(&mut list);
+    bfr::reovim_builtin_swap_names(list);
 }
 
 pub fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut dict) = ret_val.alloc_dict() else {
+    let Some(dict) = ret_val.alloc_dict() else {
         return;
     };
     let path = safe_tv::get_string(&args[0]);
-    crate::storage::memline::discovery::swap_dictionary(Some(&path), dict.dict_mut());
+    crate::storage::memline::discovery::swap_dictionary(Some(&path), dict);
 }
 
 fn append_mark_dict(
-    list: &mut ListMut<'_>,
+    list: &crate::value::shared::OwnedList,
     position: mbyte::Position,
     jump: Option<(i32, Option<&CStr>)>,
 ) {
-    let mut owner = crate::value::owned::OwnedDict::new();
-    let mut dict = DictMut::from(&mut *owner);
+    let dict = crate::value::shared::OwnedDict::new();
     dict.add_number(b"lnum", position.line as i64);
     dict.add_number(b"col", position.col as i64);
     dict.add_number(b"coladd", position.extra as i64);
     if let Some((bufnr, filename)) = jump {
         dict.add_number(b"bufnr", i64::from(bufnr));
         if let Some(filename) = filename {
-            safe_tv::dict_add_cstr(&mut dict, b"filename", filename);
+            safe_tv::dict_add_cstr(&dict, b"filename", filename);
         }
     }
-    list.append_dict(owner);
+    list.append_dict(dict);
 }
 
 pub fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
@@ -350,7 +352,7 @@ pub fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut outer) = ret_val.alloc_list(-3) else {
+    let Some(outer) = ret_val.alloc_list(-3) else {
         return;
     };
     let (arg0, arg1) = match args {
@@ -369,11 +371,9 @@ pub fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
         return;
     };
     window.with_jumps(|jumps| {
-        let Some(mut list) = outer.append_new_list(jumps.len() as isize) else {
-            return;
-        };
+        let list = outer.append_new_list(jumps.len() as isize);
         for jump in jumps.jumps().iter().filter(|jump| jump.position.line != 0) {
-            append_mark_dict(&mut list, jump.position, Some((jump.file, jump.name())));
+            append_mark_dict(&list, jump.position, Some((jump.file, jump.name())));
         }
         outer.append_number(jumps.index() as i64);
     });
@@ -388,7 +388,7 @@ fn find_win_change_index(buf_ref: LiveBuffer<'_>, win_ptr: *mut c_void, default:
 
 pub fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut outer) = ret_val.alloc_list(2) else {
+    let Some(outer) = ret_val.alloc_list(2) else {
         return;
     };
     let buf_ref = if let Some(arg0) = args.first_mut() {
@@ -411,12 +411,10 @@ pub fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {
         Some(win_ref) => find_win_change_index(buf_ref, win_ref.as_ptr(), change_count),
         None => change_count,
     };
-    let Some(mut list) = outer.append_new_list(change_count as isize) else {
-        return;
-    };
+    let list = outer.append_new_list(change_count as isize);
     buf_ref.for_each_change(|position| {
         if position.line != 0 {
-            append_mark_dict(&mut list, position, None);
+            append_mark_dict(&list, position, None);
         }
     });
     outer.append_number(i64::from(change_index));
@@ -464,16 +462,15 @@ pub(crate) fn reovim_builtin_region_range(
     let mut pair_val = ScopedValue(Value::unknown());
     {
         let mut pair_out = ValueMut::from_value(&mut pair_val.0);
-        let Some(mut pair) = pair_out.alloc_list(2) else {
+        let Some(pair) = pair_out.alloc_list(2) else {
             return;
         };
         for position in [first, last] {
-            if let Some(mut entry) = pair.append_new_list(4) {
-                entry.append_number(bufnr);
-                entry.append_number(position.line as i64);
-                entry.append_number(position.col as i64);
-                entry.append_number(position.extra as i64);
-            }
+            let entry = pair.append_new_list(4);
+            entry.append_number(bufnr);
+            entry.append_number(position.line as i64);
+            entry.append_number(position.col as i64);
+            entry.append_number(position.extra as i64);
         }
     }
     let _ = safe_tv::list_insert_at(result, &pair_val.0, None);

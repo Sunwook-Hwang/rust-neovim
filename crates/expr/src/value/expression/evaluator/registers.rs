@@ -1,6 +1,6 @@
 //! Register builtins own argument decoding, value construction and temporary strings.
 use super::*;
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::expression::text;
 use reovim_features::safe_facade::DictRef;
 
@@ -186,7 +186,7 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     let RegContents::List(Some(list)) = reg_contents(name, GREG_EXPR_SRC, true) else {
         return;
     };
-    let dict: &mut Dict = &mut dict;
+    let dict: &Dict = &mut dict;
     dict.add_list(b"regcontents", list);
     let mut buf = [0u8; 67];
     let (kind, width) = reg_type(name);
@@ -274,12 +274,13 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
     let empty_dict =
         args[1].kind == DICT && safe_tv::dict_ref(&args[1]).is_none_or(|d| d.is_empty());
 
+    let given = safe_tv::dict_ref(&args[1]).map(|dict| DictRef::from_ref(dict));
+    let listed;
     let write_op = if empty_dict {
         RegWrite::EmptyList
     } else {
         let mut contents = None;
-        if let Some(dict) = safe_tv::dict_ref(&args[1]) {
-            let d = DictRef::from_ref(dict);
+        if let Some(d) = &given {
             if let Some(val) = d.find("regcontents") {
                 contents = Some(val.as_raw());
             }
@@ -331,7 +332,8 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
         match contents {
             Some(contents_val) if contents_val.kind == LIST => {
                 let mut failed = false;
-                for item in safe_tv::list_values(contents_val) {
+                listed = safe_tv::list_values(contents_val);
+                for item in listed.iter() {
                     if item.kind == STRING {
                         list_lines
                             .push(Cow::Borrowed(item.as_text().unwrap_or_default().to_bytes()));

@@ -43,12 +43,12 @@ pub fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0u8; 65];
-    let input = if args[0].kind == BLOB {
-        args[0].blob_bytes()
+    let hex = if args[0].kind == BLOB {
+        sha256::sha256_hex(&args[0].blob_bytes())
     } else {
-        safe_tv::get_string_buf(&args[0], &mut buffer).map_or(&[][..], CStr::to_bytes)
+        let input = safe_tv::get_string_buf(&args[0], &mut buffer);
+        sha256::sha256_hex(input.map_or(&[], CStr::to_bytes))
     };
-    let hex = sha256::sha256_hex(input);
     safe_tv::set_string_bytes(ret, &hex);
 }
 

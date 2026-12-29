@@ -102,7 +102,7 @@ pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
         }
     }
     cw.write(win::SPELL, saved);
-    if let Some(mut list) = ValueMut::from_value(ret).alloc_list(2) {
+    if let Some(list) = ValueMut::from_value(ret).alloc_list(2) {
         list.append_bytes(bad_word);
         list.append_bytes(spell_attr_description(attr).map_or(b"", CStr::to_bytes));
     }
@@ -137,7 +137,7 @@ pub fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
     } else {
         FoundNames::with_room(0)
     };
-    if let Some(mut list) = ValueMut::from_value(ret).alloc_list(found.len() as isize) {
+    if let Some(list) = ValueMut::from_value(ret).alloc_list(found.len() as isize) {
         for word in found.texts() {
             list.append_bytes(word);
         }

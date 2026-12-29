@@ -23,7 +23,7 @@ use crate::{
     storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::{
-        Callback, TypedPayload, Value,
+        Callback, Value, ValueView,
         abi_types::{AutoCommandSave, EvalFuncData, Exarg},
     },
 };
@@ -305,7 +305,7 @@ pub(super) const fn empty_callback() -> Callback {
 
 #[inline]
 pub(super) const fn empty_value() -> Value {
-    Value::new(TypedPayload::Unknown)
+    Value::unknown()
 }
 
 // Static callback shims matching the retired `quickfix.c` helpers.

@@ -1,5 +1,5 @@
 //! Digraph lookup, editing and list construction share Rust kernels directly.
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::{List, Value, ValueRef};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
@@ -490,7 +490,7 @@ fn encode_digraph_pair_strings(entry: &Digraph) -> ([u8; 3], [u8; 8]) {
     (key_buf, char_buf)
 }
 
-fn append_pair(entry: &Digraph, list: &mut List) {
+fn append_pair(entry: &Digraph, list: &List) {
     let (key_buf, char_buf) = encode_digraph_pair_strings(entry);
     let pair = list.append_new_list(2);
     pair.append_text(CStr::from_bytes_until_nul(&key_buf).ok());
@@ -634,21 +634,19 @@ pub fn digraph_getlist(args: &mut [Value], ret: &mut Value) {
 /// `digraph_set({chars}, {digraph})`
 pub fn digraph_set(args: &mut [Value], ret: &mut Value) {
     let done = matches!(&*args, [chars, digraph, ..] if set(chars, digraph));
-    ret.put(crate::value::Value::new(TypedPayload::Bool(i32::from(
-        done,
-    ))));
+    ret.put(crate::value::Value::boolean(done));
 }
 /// `digraph_setlist({digraphlist})`
 pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
-    ret.put(crate::value::Value::new(TypedPayload::Bool(0)));
+    ret.put(crate::value::Value::boolean(false));
     let Some(list) = args.first().filter(|list| list.kind == 4) else {
         error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
         return;
     };
     // Setting a digraph runs no script code.
-    for item in list.as_list().into_iter().flatten() {
-        let pair = item.as_list().filter(|pair| pair.len() == 2);
-        let Some((first, second)) = pair.and_then(|pair| pair.front().zip(pair.find(1))) else {
+    for item in list.list_values().iter() {
+        let pair = item.list_values();
+        let (2, Some(first), Some(second)) = (pair.len(), pair.find(0), pair.find(1)) else {
             error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
             return;
         };
@@ -656,7 +654,7 @@ pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
             return;
         }
     }
-    ret.put(crate::value::Value::new(TypedPayload::Bool(1)));
+    ret.put(crate::value::Value::boolean(true));
 }
 
 #[inline]

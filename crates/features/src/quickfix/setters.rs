@@ -3,7 +3,7 @@ use super::{
     Entry, EntryMark, HeldValue, List, ListHandle, Stack, control, flow, input::Source, retired,
 };
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
-use crate::value::{Value, list_walk::ListWalk, owned::OwnedDict};
+use crate::value::{Value, list_walk::ListWalk, shared::OwnedDict};
 use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 use std::ffi::CString;
@@ -81,7 +81,7 @@ impl SetAction {
 fn resolve_set_index(
     current: i32,
     count: i32,
-    what: DictRef<'_>,
+    what: &DictRef,
     act: SetAction,
     new: &mut bool,
     lookup_id: impl FnOnce(u32) -> i32,
@@ -133,7 +133,7 @@ fn set_callback(l: &mut List, given: &Value) -> bool {
 }
 
 /// Adds the entry that `d` describes, and tells whether it is a valid one.
-fn add_dict(l: &ListHandle, d: DictRef<'_>, first: bool) -> bool {
+fn add_dict(l: &ListHandle, d: &DictRef, first: bool) -> bool {
     if first {
         retired::set_buffer_error_seen(false);
     }
@@ -230,14 +230,14 @@ pub(crate) fn reovim_qf_add_entries(
     let mut walk = ListWalk::new(items);
     while let Some(walk) = &mut walk
         // The entry can be freed while its buffer is made: the walk gives a reference of our own.
-        && let Some(entry) = walk.step_to_new(Value::share_dict)
+        && let Some(entry) = walk.step_to_new(|value| value.as_dict().cloned())
     {
         let Some(entry) = entry else {
             continue;
         };
         valid |= add_dict(
             &place,
-            DictRef::from_ref(&entry),
+            &DictRef::from_ref(&entry),
             walk.position() == Some(0),
         );
         select = place.with(|l| {
@@ -306,7 +306,7 @@ fn set_lines(
     given: &Value,
     act: SetAction,
 ) -> bool {
-    if TypvalRef::from_ref(given).as_list_ptr().is_none() {
+    if TypvalRef::from_ref(given).as_list().is_none() {
         return false;
     }
     let format = match efm {
@@ -376,7 +376,7 @@ pub(super) fn reovim_qf_set_properties(
     let mut new = act == SetAction::New || s.is_empty();
     let (current, count) = (s.current.get(), s.count.get());
     let named = DictRef::from_ref(what);
-    let mut idx = resolve_set_index(current, count, named, act, &mut new, |id| {
+    let mut idx = resolve_set_index(current, count, &named, act, &mut new, |id| {
         s.index_of_id(id).unwrap_or(-1)
     });
     if idx == -1 {
@@ -399,8 +399,8 @@ pub(super) fn reovim_qf_set_properties(
     ] {
         // Autocommands can change the dictionary: each key is looked up when its turn comes, and
         // its value is a copy.
-        let find = |key| DictRef::from_ref(what).find(key);
-        let Some(given) = find(key).map(|given| HeldValue::copy_of(given.as_raw())) else {
+        let given = what.find_value(key.as_bytes());
+        let Some(given) = given.map(|given| HeldValue::copy_of(&given)) else {
             continue;
         };
         // Autocommands of an earlier key may have made the stack smaller: the place of the list
@@ -414,7 +414,11 @@ pub(super) fn reovim_qf_set_properties(
         result = match key {
             "title" => set_title(s, &l, &given),
             "items" => set_items(s, &l, idx, &given, act),
-            "lines" => set_lines(s, &l, idx, find("efm"), &given, act),
+            "lines" => {
+                let format = what.find_value(b"efm");
+                let format = format.as_deref().map(TypvalRef::from_ref);
+                set_lines(s, &l, idx, format, &given, act)
+            }
             "context" => l.with(|l| set_context(l, &given)),
             "idx" => set_current(s, idx, &given),
             _ => l.with(|l| set_callback(l, &given)),
@@ -432,7 +436,7 @@ pub(super) fn reovim_qf_set_properties(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{TypedPayload, UNKNOWN};
+    use crate::value::{UNKNOWN, ValueView};
 
     fn make_entry(buffer: i32, line: i32, column: i32) -> Entry {
         Entry {

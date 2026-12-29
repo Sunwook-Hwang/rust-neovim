@@ -118,7 +118,7 @@ pub fn reovim_upcall_rt_source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
     rt::source::source_runtime_vim_lua(name, flags)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
+pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::shared::OwnedList {
     rt::stacktrace()
 }
 #[unsafe(no_mangle)]

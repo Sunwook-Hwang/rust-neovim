@@ -272,12 +272,12 @@ fn set_clipboard(mask: i32, text: &[u8]) {
     } else {
         b'+'
     };
-    let mut lines = crate::value::owned::OwnedList::with_capacity(-3);
+    let lines = crate::value::shared::OwnedList::with_capacity(-3);
     let bytes = text.split(|&b| b == 0).next().unwrap_or(&[]);
     for line in bytes.split(|&b| b == b'\n') {
         lines.append_bytes(line);
     }
-    let mut args = crate::value::owned::OwnedList::with_capacity(3);
+    let args = crate::value::shared::OwnedList::with_capacity(3);
     args.append_list(lines);
     args.append_bytes(b"v");
     args.append_bytes(&[reg]);

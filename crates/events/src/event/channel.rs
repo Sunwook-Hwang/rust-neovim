@@ -27,12 +27,12 @@ use crate::{
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
     },
     value::{
-        Callback, TypedPayload, Value,
+        Callback, Value,
         abi_types::{
             CallbackReader, ChannelFacts, ChannelKind, JobRequest, TerminalJob, TerminalOptions,
         },
         event::EventScope,
-        owned::{Arguments, OwnedDict, OwnedList},
+        shared::{Arguments, OwnedDict, OwnedList},
     },
 };
 use core::{
@@ -301,7 +301,7 @@ fn next_id() -> u64 {
     retired::next_chan_id()
 }
 fn value() -> Value {
-    Value::new(TypedPayload::Unknown)
+    Value::unknown()
 }
 fn string(p: Option<&CStr>) -> Object {
     let s = match p {
@@ -667,7 +667,7 @@ fn output_to_dict(ch: &Channel, reader: &Reader) {
     let name = reader.name.get();
     let list = buffer_list(&reader.buffer.borrow());
     let added = reader.dict.borrow_mut().as_mut().is_none_or(|dict| {
-        let free = dict.find_item(name.to_bytes()).is_none();
+        let free = !dict.contains_key(name.to_bytes());
         if free {
             dict.add_list(name.to_bytes(), list);
         }
@@ -731,7 +731,7 @@ fn reader_callback(ch: &Channel, reader: &Reader) {
     call(ch, &callback, lines.into(), reader.name.get());
 }
 fn exit_callback(ch: &Channel) {
-    let status = Value::new(TypedPayload::Number(ch.exit_status.get().into()));
+    let status = Value::number(ch.exit_status.get().into());
     let callback = Rc::clone(&ch.on_exit.borrow());
     call(ch, &callback, status, c"exit");
 }
@@ -845,7 +845,7 @@ pub(super) fn info_changed(ch: &Rc<Channel>, new: bool) {
     }
 }
 fn info_event(ch: &Rc<Channel>, event: i32) {
-    let mut v_event = EventScope::enter();
+    let v_event = EventScope::enter();
     let mut arena = Arena::new();
     let info = info(ch.id(), Some(&mut arena));
     let mut tv = value();

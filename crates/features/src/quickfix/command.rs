@@ -128,11 +128,11 @@ pub(crate) fn reovim_qf_command_valid_index(cmdidx: i32) -> i32 {
 
 fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut Value) {
     let Some(what) = what else {
-        if let Some(mut list) = ret.alloc_list(-3)
+        if let Some(list) = ret.alloc_list(-3)
             && (quick || w.is_some())
             && let Some(stack) = properties::stack_for_window(w)
         {
-            properties::reovim_qf_export_errors(&stack, -1, 0, &mut list);
+            properties::reovim_qf_export_errors(&stack, -1, 0, &list);
         }
         return;
     };
@@ -142,10 +142,10 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut V
     }
     if TypvalRef::from_ref(what).kind() != TypvalKind::Dict {
         emit_error(QfCommandError::DictRequired);
-    } else if let Some(what) = what.share_dict()
+    } else if let Some(what) = what.as_dict().cloned()
         && let Some(mut out) = result
     {
-        properties::reovim_qf_query_properties(w, DictRef::from_ref(&what), &mut out);
+        properties::reovim_qf_query_properties(w, &DictRef::from_ref(&what), &mut out);
     }
 }
 
@@ -184,7 +184,7 @@ fn set(w: Option<WindowId>, args: &[Value], ret: &mut Value) {
             if given.kind() == TypvalKind::String {
                 title = given.as_raw().as_text().unwrap_or_default();
             } else {
-                what = given.as_raw().share_dict();
+                what = given.as_raw().as_dict().cloned();
                 if what.is_none() {
                     emit_error(QfCommandError::DictRequired);
                     return;

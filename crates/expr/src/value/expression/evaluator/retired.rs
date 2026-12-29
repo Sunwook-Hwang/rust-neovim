@@ -97,20 +97,19 @@ pub fn ex_execute(command: &mut crate::value::ex_command::ExCommand<'_>) {
 }
 /// `eval_call_provider()` of the retired `eval.c`.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn eval_call_provider(
+pub fn eval_call_provider(
     key: Option<reovim_base::cstr_arg::CStrArg<'_>>,
     method: Option<reovim_base::cstr_arg::CStrArg<'_>>,
-    arguments: Option<&List>,
+    arguments: Option<&crate::value::shared::OwnedList>,
     discard: bool,
 ) -> Value {
     let Some(key) = key else {
         return Value::from_scalar(crate::value::ScalarSnapshot::Number(0), 0);
     };
-    let arguments = arguments.map(crate::value::owned::OwnedList::share);
     super::provider::provider_call(
         key.text(),
         method.map(reovim_base::cstr_arg::CStrArg::text),
-        arguments.as_ref(),
+        arguments,
         discard,
     )
 }

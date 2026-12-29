@@ -1,6 +1,6 @@
 //! Whether two values are equal, as `==` on lists and dictionaries and `assert_equal()` see it.
-use super::expr_types::Partial;
-use super::{Dict, FUNC, List, PARTIAL, TypedPayload, Value, blob_equal};
+use super::shared::OwnedPartial;
+use super::{Dict, FUNC, List, PARTIAL, Value, ValueView, blob_equal};
 use core::ffi::CStr;
 use core::ptr;
 use core::sync::atomic::{AtomicI32, Ordering};
@@ -58,7 +58,8 @@ pub fn list_equal(a: Option<&List>, b: Option<&List>, ic: bool) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return true;
     };
-    a.iter().zip(b).all(|(a, b)| a.equals(b, ic))
+    let (a, b) = (a.look(), b.look());
+    a.iter().zip(&*b).all(|(a, b)| a.equals(b, ic))
 }
 
 /// Whether the dictionaries have the same names with equal values. No dictionary equals an empty one.
@@ -73,6 +74,7 @@ pub fn dict_equal(a: Option<&Dict>, b: Option<&Dict>, ic: bool) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return true;
     };
+    let (a, b) = (a.look(), b.look());
     a.items().all(|(item, hash)| {
         b.find_hashed(item.name().to_bytes(), hash)
             .is_some_and(|other| item.value.equals(&other.value, ic))
@@ -84,14 +86,14 @@ pub fn dict_equal(a: Option<&Dict>, b: Option<&Dict>, ic: bool) -> bool {
 pub fn functions_equal(a: &Value, b: &Value, ic: bool) -> bool {
     // No name and an empty one are the same.
     fn name(value: &Value) -> &[u8] {
-        let partial = value.as_partial().map(Partial::name);
+        let partial = value.as_partial().map(|partial| partial.name());
         partial.or(value.as_text()).unwrap_or_default().to_bytes()
     }
     if name(a) != name(b) {
         return false;
     }
     let (a, b) = (a.as_partial(), b.as_partial());
-    fn self_of(partial: Option<&Partial>) -> Option<&Dict> {
+    fn self_of(partial: Option<&OwnedPartial>) -> Option<&Dict> {
         partial?.dict.as_deref()
     }
     let (self_a, self_b) = (self_of(a), self_of(b));
@@ -121,33 +123,37 @@ impl Value {
             LIMIT.fetch_sub(1, Ordering::Relaxed);
             return true;
         }
-        match (self.payload(), other.payload()) {
-            (TypedPayload::List(_), _) => {
+        match (self.view(), other.view()) {
+            (ValueView::List(_), _) => {
                 let _level = Level::enter();
-                list_equal(self.as_list(), other.as_list(), ic)
+                list_equal(
+                    self.as_list().map(|list| &**list),
+                    other.as_list().map(|list| &**list),
+                    ic,
+                )
             }
-            (TypedPayload::Dict(_), _) => {
+            (ValueView::Dict(_), _) => {
                 let _level = Level::enter();
-                dict_equal(self.as_dict(), other.as_dict(), ic)
+                dict_equal(
+                    self.as_dict().map(|dict| &**dict),
+                    other.as_dict().map(|dict| &**dict),
+                    ic,
+                )
             }
-            (TypedPayload::Partial(partial), _) | (_, TypedPayload::Partial(partial))
-                if partial.is_null() =>
-            {
-                false
-            }
-            (TypedPayload::Partial(_) | TypedPayload::Func(_), _) => {
+            (ValueView::Partial(None), _) | (_, ValueView::Partial(None)) => false,
+            (ValueView::Partial(_) | ValueView::Func(_), _) => {
                 let _level = Level::enter();
                 functions_equal(self, other, ic)
             }
-            (TypedPayload::Blob(_), _) => blob_equal(self.as_blob(), other.as_blob()),
-            (TypedPayload::Number(a), TypedPayload::Number(b)) => a == b,
-            (TypedPayload::Float(a), TypedPayload::Float(b)) => a == b,
-            (TypedPayload::Text(_), _) => {
+            (ValueView::Blob(_), _) => blob_equal(self.as_blob(), other.as_blob()),
+            (ValueView::Number(a), ValueView::Number(b)) => a == b,
+            (ValueView::Float(a), ValueView::Float(b)) => a == b,
+            (ValueView::Text(_), _) => {
                 let (a, b) = (self.as_text(), other.as_text());
                 text_equal(a.unwrap_or_default(), b.unwrap_or_default(), ic)
             }
-            (TypedPayload::Bool(a), TypedPayload::Bool(b))
-            | (TypedPayload::Special(a), TypedPayload::Special(b)) => a == b,
+            (ValueView::Bool(a), ValueView::Bool(b))
+            | (ValueView::Special(a), ValueView::Special(b)) => a == b,
             _ => false,
         }
     }

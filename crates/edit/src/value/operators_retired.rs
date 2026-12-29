@@ -22,7 +22,7 @@ use reovim_base::registers::Slot;
 use reovim_state::typed_refs::{BufferTag, Field, buf, win};
 
 use crate::cursor::CharSize;
-use crate::value::{Value, owned::Arguments};
+use crate::value::{Value, shared::Arguments};
 
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 

@@ -21,7 +21,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6g_schar_from_buf(bytes: &[u8]) -> u32;
     pub safe fn reovim_upcall_l6g_pum_make_popup(path: &core::ffi::CStr, use_mouse_pos: i32);
     /// Puts the place and the size of the popup menu in `dict`, when it is shown.
-    pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut crate::value::Dict>);
+    pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&crate::value::Dict>);
     /// Gives `grid` cells for `rows` and `cols`, with what it showed when `copy` is set.
     pub safe fn reovim_upcall_l6g_grid_alloc(
         grid: &ScreenGrid,
@@ -192,7 +192,7 @@ pub use tui_test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod tui_test_stubs {
     use super::*;
-    pub fn reovim_upcall_l6g_pum_set_event_info(_: Option<&mut crate::value::Dict>) {}
+    pub fn reovim_upcall_l6g_pum_set_event_info(_: Option<&crate::value::Dict>) {}
     pub fn reovim_upcall_l6g_window_line_start(_: LiveWindow<'_>, _: i32) {}
     pub fn reovim_upcall_l6g_pum_display(_: Rc<MenuItems>, _: i32, _: bool, _: i32) {}
     pub fn reovim_upcall_l6g_grid_alloc(_: &ScreenGrid, _: i32, _: i32, _: bool, _: bool) {}

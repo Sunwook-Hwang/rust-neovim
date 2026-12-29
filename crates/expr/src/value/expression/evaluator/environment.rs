@@ -3,7 +3,7 @@
 use self::environment_funcs_retired::*;
 use super::*;
 use crate::environment::stdpaths::{appname_bytes, get_xdg_home_bytes, stdpaths_get_xdg_var_bytes};
-use crate::value::TypedPayload;
+use crate::value::ValueView;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalRef};
@@ -108,7 +108,7 @@ pub fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
     let key = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or_default();
     match crate::environment::vim_getenv(key) {
         Some(value) => ret.set_bytes(&value),
-        None => ret.put(crate::value::Value::new(TypedPayload::Special(0))),
+        None => ret.put(crate::value::Value::null()),
     }
 }
 
@@ -141,7 +141,7 @@ fn join_xdg_entry(dir: &[u8], app: &[u8], path_sep: u8) -> Vec<u8> {
 
 fn xdg_var_list(kind: usize, ret: &mut Value) {
     let mut ret_val = crate::value::ValueMut::from_value(ret);
-    let Some(mut list) = ret_val.alloc_list(-2) else {
+    let Some(list) = ret_val.alloc_list(-2) else {
         return;
     };
     let Some(dirs_bytes) = stdpaths_get_xdg_var_bytes(kind) else {
@@ -269,7 +269,7 @@ pub fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_reltimefloat(args: &mut [Value], ret: &mut Value) {
     let seconds = list_to_proftime(&args[0]).map_or(0.0, proftime_to_seconds);
-    ret.put(crate::value::Value::new(TypedPayload::Float(seconds)));
+    ret.put(crate::value::Value::float(seconds));
 }
 
 #[path = "environment_funcs_retired.rs"]

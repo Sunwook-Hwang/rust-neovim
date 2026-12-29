@@ -83,11 +83,11 @@ pub(super) fn get_fname() -> Option<CString> {
 }
 
 pub(super) fn set_argf_var() {
-    let mut list = crate::value::owned::OwnedList::new();
+    let list = crate::value::shared::OwnedList::new();
     for argument in Args::global().arguments().iter() {
         let name = crate::paths::native::full_name_text(&argument.shown_name(), false);
         list.append_text(Some(&name));
     }
-    list.lock = 2;
+    list.lock.set(2);
     set_vim_var(host::VV_ARGF, list.into());
 }

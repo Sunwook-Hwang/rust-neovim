@@ -235,7 +235,7 @@ pub fn getcompletion(args: &[Value], ret: &mut Value) {
     // WILD_ALL_KEEP
     expand_one(xp, &pattern, None, options, 8);
     with_matches(xp, |matches| {
-        if let Some(mut list) = ret.alloc_list(matches.len() as isize) {
+        if let Some(list) = ret.alloc_list(matches.len() as isize) {
             matches.for_each(|name| list.append_bytes(name));
         }
     });
@@ -256,13 +256,13 @@ pub fn getcompletiontype(args: &[Value], ret: &mut Value) {
 /// `cmdcomplete_info()`
 pub fn cmdcomplete_info(ret: &mut Value) {
     let line = command_line::current();
-    let Some(mut info) = ret.alloc_dict() else {
+    let Some(info) = ret.alloc_dict() else {
         return;
     };
     let Some(xp) = published_expansion(&line).filter(|xp| xp.found_names()) else {
         return;
     };
-    info.add_string(b"cmdline_orig", completed_line().to_bytes());
+    info.add_bytes(b"cmdline_orig", completed_line().to_bytes());
     info.add_number(b"pum_visible", i64::from(host::popup_visible()));
     info.add_number(b"selected", i64::from(xp.selected.get()));
     with_matches(&xp, |matches| {

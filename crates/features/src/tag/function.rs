@@ -1,14 +1,14 @@
 //! Tagfunc arguments and returned dictionaries share canonical Rust value owners.
 use super::{matches::Collector, search::Search};
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
-use crate::value::{self, Callback, TypedPayload, Value, mbyte::Position};
+use crate::value::{self, Callback, Value, ValueView, mbyte::Position};
 use core::ptr;
 use reovim_base::typed_refs::{buf, win};
 use reovim_base::{buffer_store::BufferNumber, typed_refs::Field};
 use std::ffi::CString;
 
 const fn empty_value() -> Value {
-    Value::new(TypedPayload::Unknown)
+    Value::unknown()
 }
 pub(super) const WINDOW_CURSOR: usize = 136;
 fn invalid() {
@@ -100,8 +100,8 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
         return 0;
     }
     let mut flags_string = [0u8; 4];
-    let mut dict = value::owned::OwnedDict::new();
-    dict.lock = 2;
+    let dict = value::shared::OwnedDict::new();
+    dict.lock.set(2);
     if flags & 64 == 0
         && let Some(data) = stack_user_data()
     {
@@ -122,7 +122,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     if flags & 4 != 0 {
         flags_string[n] = b'r';
     }
-    let mut args = value::owned::Arguments::from([
+    let mut args = value::shared::Arguments::from([
         search.pattern.into(),
         crate::value::Value::string(Some(&flags_string)),
         dict.into(),
@@ -141,7 +141,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     if !called {
         return 0;
     }
-    if matches!(returned.payload(), TypedPayload::Special(0)) {
+    if matches!(returned.view(), ValueView::Special(0)) {
         returned.clear();
         return 2;
     }
@@ -151,14 +151,15 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
         return 0;
     }
     let names_only = flags & 2 != 0;
-    for tv in returned.as_list().into_iter().flatten() {
+    for tv in returned.list_values().iter() {
         if tv.kind != 5 {
             invalid();
             break;
         }
         let mut fields: [Option<&[u8]>; 4] = [None; 4];
         let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
-        for (item, _) in tv.as_dict().into_iter().flat_map(value::Dict::items) {
+        let items = tv.as_dict().map(|dict| dict.read()).unwrap_or_default();
+        for (item, _) in items.items() {
             let text = Some(&item.value).filter(|value| value.kind == 2);
             let Some(text) = text.and_then(Value::as_text) else {
                 continue;

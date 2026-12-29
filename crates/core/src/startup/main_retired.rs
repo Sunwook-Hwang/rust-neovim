@@ -406,7 +406,7 @@ fn apply_curbuf_autocmd(event: c_int) {
     crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
 }
 fn init_oldfiles_list() {
-    let none = crate::value::owned::OwnedList::new();
+    let none = crate::value::shared::OwnedList::new();
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(VV_OLDFILES, none.into());
 }
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
