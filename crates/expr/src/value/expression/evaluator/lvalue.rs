@@ -845,7 +845,16 @@ impl LValue<'_> {
 
     /// Assigns `result`, or applies the compound operator `op` with it. Without `copy` the value
     /// is moved out of `result`.
-    pub(super) fn assign(&self, result: &mut Value, copy: bool, constant: bool, op: Option<&CStr>) {
+    ///
+    /// False after an error for a Blob behind which nvim does not find the next target of a `[...]`:
+    /// `set_var_lval()` returns with its NUL still at the end of this one.
+    pub(super) fn assign(
+        &self,
+        result: &mut Value,
+        copy: bool,
+        constant: bool,
+        op: Option<&CStr>,
+    ) -> bool {
         let compound = op.filter(|op| is_compound_op(op.to_bytes().first().copied()));
         // Messages quote the command to its end, except for a variable or a Blob.
         let name = self.name.text();
@@ -853,35 +862,41 @@ impl LValue<'_> {
             Target::Whole | Target::Environment => self.with_terminated_name(|name| {
                 assign_variable(name, result, copy, constant, compound);
             }),
-            Target::BlobIndex { blob, index } => self.with_terminated_name(|name| {
-                safe_tv::with_blob(blob, |blob| {
-                    assign_blob(blob, *index, None, name, result, compound);
+            Target::BlobIndex { blob, index } => {
+                return self.with_terminated_name(|name| {
+                    safe_tv::with_blob(blob, |blob| {
+                        assign_blob(blob, *index, None, name, result, compound)
+                    })
+                    .unwrap_or(true)
                 });
-            }),
-            Target::BlobRange { blob, first, last } => self.with_terminated_name(|name| {
-                safe_tv::with_blob(blob, |blob| {
-                    let last = last.unwrap_or(blob.len() - 1);
-                    assign_blob(blob, *first, Some(last), name, result, compound);
+            }
+            Target::BlobRange { blob, first, last } => {
+                return self.with_terminated_name(|name| {
+                    safe_tv::with_blob(blob, |blob| {
+                        let last = last.unwrap_or(blob.len() - 1);
+                        assign_blob(blob, *first, Some(last), name, result, compound)
+                    })
+                    .unwrap_or(true)
                 });
-            }),
+            }
             Target::ListRange { list, first, last } => {
                 let lock = safe_tv::list_ref(list).and_then(|list| list.items.lock_of(*first));
                 let Some(lock) = lock else {
-                    return;
+                    return true;
                 };
                 if is_locked(lock, name) {
-                    return;
+                    return true;
                 }
                 if constant {
                     safe_tv::emit_error(c"E996: Cannot lock a range");
-                    return;
+                    return true;
                 }
                 // get_lval lets a Blob through for any range, and :redir assigns a String
                 // without asking.
                 let dest = list.as_list().cloned();
                 let (Some(source), Some(dest)) = (result.as_list(), dest) else {
                     safe_tv::emit_error(RANGE_VALUE);
-                    return;
+                    return true;
                 };
                 dest.assign_range(
                     (!source.same(&dest)).then_some(&**source),
@@ -902,6 +917,7 @@ impl LValue<'_> {
                 }
             }
         }
+        true
     }
 }
 
@@ -1004,7 +1020,8 @@ fn assign_variable(
     }
 }
 
-/// Sets the byte at `first`, or the bytes from `first` to `last` when that is a range.
+/// Sets the byte at `first`, or the bytes from `first` to `last` when that is a range. The result
+/// is that of [`LValue::assign`].
 fn assign_blob(
     blob: &Blob,
     first: i32,
@@ -1012,23 +1029,22 @@ fn assign_blob(
     name: &CStr,
     result: &Value,
     compound: Option<&CStr>,
-) {
+) -> bool {
     if let Some(op) = compound {
         safe_tv::emit_string_error(reovim_base::errors::E_LETWRONG, op);
-        return;
+        return false;
     }
     if is_locked(blob.lock.get(), name.into()) {
-        return;
+        return false;
     }
     if let Some(last) = last
         && result.kind() == BLOB
     {
-        crate::value::blob::blob_set_range(blob, first.into(), last.into(), result);
-        return;
+        return crate::value::blob::blob_set_range(blob, first.into(), last.into(), result);
     }
     let (number, failed) = safe_tv::get_number_checked(result);
     if failed {
-        return;
+        return true;
     }
     match blob_byte_from_number(number) {
         Some(byte) => blob.set_or_append(first as usize, byte),
@@ -1036,6 +1052,7 @@ fn assign_blob(
             safe_tv::emit_number_error(reovim_base::errors::E_INVALID_VALUE_FOR_BLOB_NR, number);
         }
     }
+    true
 }
 
 /// Adds `key` with the value `result` to `dict`.

@@ -824,7 +824,8 @@ impl<'o> LetMode<'o> {
 }
 
 /// Assigns `input` to the target at the cursor, moving it out unless `copy`. `origin` is a
-/// walk that stands on the value that `input` is a copy of.
+/// walk that stands on the value that `input` is a copy of. False when that is no target; `true` with
+/// the cursor at the end of the text when nvim loses what is behind the target.
 fn let_one(
     cursor: &mut Cursor<'_>,
     input: &mut Value,
@@ -856,7 +857,9 @@ fn let_one(
         safe_tv::clear_val(input);
         *input = value;
     }
-    target.assign(input, copy, mode.constant, mode.op);
+    if !target.assign(input, copy, mode.constant, mode.op) {
+        cursor.advance(cursor.rest().to_bytes().len());
+    }
     true
 }
 
