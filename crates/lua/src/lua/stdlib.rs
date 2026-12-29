@@ -326,7 +326,8 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_regex_line(lua: LuaStack) -> i32 
     if row >= live_buf.line_count() {
         lua.raise_error("invalid row");
     }
-    let matched = crate::storage::memline::with_buf_line_cstr(
+    // A position can be behind the text, in what `++bad=drop` left: it reads up to the next NUL.
+    let matched = crate::storage::memline::with_stored_line_cstr(
         live_buf,
         row.wrapping_add(1),
         |raw_with_nul| {

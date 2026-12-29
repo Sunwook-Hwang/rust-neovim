@@ -1531,6 +1531,12 @@ pub fn with_buf_line_cstr<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) 
     })
 }
 
+/// [`with_stored_line`] with the NUL that ends the line.
+#[inline]
+pub fn with_stored_line_cstr<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    lend_line(buf, n, |line| f(line.with_nul()))
+}
+
 /// [`with_buf_line`] with all the bytes of the line, also those behind the NUL that ends its text.
 /// For the few that count or give out what is stored, as nvim does with `ml_get_len()`.
 #[inline]

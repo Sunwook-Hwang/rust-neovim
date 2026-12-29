@@ -659,6 +659,7 @@ pub(crate) fn lua_pattern_find(text: &[u8], pat: &[u8]) -> Option<bool> {
 }
 
 /// Reads buffer text for `node` directly from memline without Lua allocations.
+/// It is all that is stored of a line, as for the parser and `get_node_text()`: `++bad=drop` can leave a NUL in it.
 /// Single-line nodes without embedded `\n` (Vim NUL) borrow directly without copying.
 fn with_node_text<R>(
     live_buf: LiveBuffer<'_>,
@@ -674,7 +675,7 @@ fn with_node_text<R>(
         if row < 0 || row >= line_count {
             return f(&[]);
         }
-        return crate::storage::memline::with_buf_line(live_buf, row + 1, |line| {
+        return crate::storage::memline::with_stored_line(live_buf, row + 1, |line| {
             let len = line.len();
             let s_col = (start.column as usize).min(len);
             let e_col = (end.column as usize).min(len);
@@ -709,7 +710,7 @@ fn with_node_text<R>(
         if row < 0 || row >= line_count {
             continue;
         }
-        crate::storage::memline::with_buf_line(live_buf, row + 1, |line| {
+        crate::storage::memline::with_stored_line(live_buf, row + 1, |line| {
             let len = line.len();
             let s_col = if r == start.row {
                 (start.column as usize).min(len)
@@ -788,7 +789,7 @@ fn eval_predicates(
                                 // silently evaluating to false.
                                 return None;
                             };
-                            // Copy LHS out of memline before a second `with_buf_line` call
+                            // Copy LHS out of memline before a second `with_stored_line` call
                             // can evict the first block.
                             let lhs_owned = with_node_text(
                                 live_buf,
