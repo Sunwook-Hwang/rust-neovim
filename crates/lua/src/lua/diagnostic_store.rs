@@ -11,7 +11,7 @@ use reovim_ui::api::extmark::{
     resolve_hl_group_by_name, resolve_lsp_ranges, set_diag_location_extmarks,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 const LUA_REGISTRYINDEX: i32 = -10000;
 const LUA_NOREF: i32 = -2;
@@ -23,7 +23,6 @@ const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
 const LUA_TTABLE: i32 = 5;
 const LUA_TUSERDATA: i32 = 7;
-const LUA_TTHREAD: i32 = 8;
 
 pub(super) const TAG_DEPRECATED: u8 = 1;
 pub(super) const TAG_UNNECESSARY: u8 = 2;
@@ -76,17 +75,17 @@ pub(super) enum DiagCode {
     None,
     Int(i64),
     Span(StrSpan),
-    Ref(i32),
 }
 
-enum UserDataStore {
-    None,
-    /// Arbitrary Lua value held in `LUA_REGISTRYINDEX`.
-    Ref(i32),
-    /// Raw LSP diagnostic table held in `LUA_REGISTRYINDEX`; materialized lazily as `{ lsp = <val> }`.
-    LspRef(i32),
-    /// Parsed directly in Rust on a worker thread; `{ lsp = ... }` is synthesized lazily on `get()`.
-    LspParsed {
+/// The table that the language server sent for a diagnostic, `user_data.lsp`.
+enum LspTable {
+    /// The list is one of `vim.diagnostic.set()`: Lua keeps its tables, and only what is drawn of
+    /// them is here.
+    InLua,
+    /// An item of `NamespaceStore::lsp_items`.
+    Item,
+    /// Read by the worker thread. No table was made yet.
+    Parsed {
         start_char: i32,
         end_char: i32,
         has_severity: bool,
@@ -95,148 +94,72 @@ enum UserDataStore {
     },
 }
 
-/// The values are not ones the store holds or compares exactly as Lua does. It stores nothing, raises
-/// nothing and gives no answer: `vim/diagnostic.lua` runs the Lua code of nvim on them instead, which
-/// has nvim's results and nvim's errors, in nvim's order.
+/// The values are not ones the store holds exactly. It stores nothing, raises nothing and gives no
+/// answer: `vim/diagnostic.lua` runs the Lua code of nvim on them instead, which has nvim's results
+/// and nvim's errors, in nvim's order.
 struct Declined;
 
 struct StoredDiagnostic {
-    bufnr: i32,
-    namespace: i64,
     lnum: i32,
     col: i32,
     end_lnum: i32,
     end_col: i32,
     severity: i32,
     message: StrSpan,
-    message_ref: i32,
     source: StrSpan,
-    source_ref: i32,
     code: DiagCode,
     tags: u8,
-    tags_ref: i32,
+    /// 0: not placed.
     extmark_id: u32,
-    user_data: UserDataStore,
-    extra_ref: i32,
-    mt_ref: i32,
-    /// Raw non-number, non-string truthy `severity` (upstream `to_severity` passes it through).
-    severity_ref: i32,
+    lsp: LspTable,
 }
 
-impl StoredDiagnostic {
-    fn new(bufnr: i32, namespace: i64) -> Self {
-        Self {
-            bufnr,
-            namespace,
-            lnum: 0,
-            col: 0,
-            end_lnum: 0,
-            end_col: 0,
-            severity: 1,
-            message: StrSpan::NONE,
-            message_ref: LUA_NOREF,
-            source: StrSpan::NONE,
-            source_ref: LUA_NOREF,
-            code: DiagCode::None,
-            tags: 0,
-            tags_ref: LUA_NOREF,
-            extmark_id: 0,
-            user_data: UserDataStore::None,
-            extra_ref: LUA_NOREF,
-            mt_ref: LUA_NOREF,
-            severity_ref: LUA_NOREF,
-        }
-    }
-}
-
+#[derive(Default)]
 struct NamespaceStore {
     diags: Vec<StoredDiagnostic>,
     strings: Vec<u8>,
+    /// The reference to a list with the table of the server for each diagnostic (`LspTable::Item`).
+    lsp_items: Option<i32>,
 }
 
-struct DiagnosticStore {
-    owner_state: Option<usize>,
-    bufs: BTreeMap<i32, BTreeMap<i64, NamespaceStore>>,
-    live_refs: usize,
-}
-
-impl DiagnosticStore {
-    fn new() -> Self {
-        Self {
-            owner_state: None,
-            bufs: BTreeMap::new(),
-            live_refs: 0,
-        }
-    }
-
-    fn ensure_state(&mut self, lua: LuaStack) {
-        let state = lua.as_ptr() as usize;
-        match self.owner_state {
-            None => self.owner_state = Some(state),
-            Some(prev) if prev == state => {}
-            Some(_) => {
-                self.bufs.clear();
-                self.live_refs = 0;
-                self.owner_state = Some(state);
-            }
-        }
-    }
-
-    fn unref_one(&mut self, lua: LuaStack, r: &mut i32) {
-        if *r != LUA_NOREF {
-            lua.unref_registry(LUA_REGISTRYINDEX, *r);
-            *r = LUA_NOREF;
-            self.live_refs = self.live_refs.saturating_sub(1);
-        }
-    }
-
-    fn unref_diag(&mut self, lua: LuaStack, d: &mut StoredDiagnostic) {
-        self.unref_one(lua, &mut d.message_ref);
-        self.unref_one(lua, &mut d.source_ref);
-        if let DiagCode::Ref(mut r) = d.code {
-            self.unref_one(lua, &mut r);
-            d.code = DiagCode::None;
-        }
-        self.unref_one(lua, &mut d.tags_ref);
-        match &mut d.user_data {
-            UserDataStore::None | UserDataStore::LspParsed { .. } => {}
-            UserDataStore::Ref(r) | UserDataStore::LspRef(r) => {
-                let mut tmp = *r;
-                self.unref_one(lua, &mut tmp);
-                d.user_data = UserDataStore::None;
-            }
-        }
-        self.unref_one(lua, &mut d.extra_ref);
-        self.unref_one(lua, &mut d.mt_ref);
-        self.unref_one(lua, &mut d.severity_ref);
-    }
-
-    fn unref_vec(&mut self, lua: LuaStack, vec: &mut Vec<StoredDiagnostic>) {
-        for d in vec.iter_mut() {
-            self.unref_diag(lua, d);
-        }
-        vec.clear();
-    }
-
-    fn make_ref(&mut self, lua: LuaStack) -> i32 {
-        let r = lua.ref_registry(LUA_REGISTRYINDEX);
-        if r != LUA_NOREF {
-            self.live_refs += 1;
-        }
-        r
-    }
-}
-
-/// Places location extmarks for `diags` in `bufnr`/`loc_ns` and records each extmark ID on the
-/// corresponding `StoredDiagnostic`. Returns `true` when `diags` is empty or placement succeeds.
-fn place_location_extmarks(
+#[derive(Clone, Copy)]
+struct DiagHookState {
     bufnr: i32,
-    loc_ns: i64,
-    coords: &[(i32, i32, Option<i32>, Option<i32>)],
-    diags: &mut [StoredDiagnostic],
-) -> bool {
+    skip_id: i64,
+    make_list: i32,
+}
+
+thread_local! {
+    static STORE: RefCell<BTreeMap<(i32, i32), NamespaceStore>> = const { RefCell::new(BTreeMap::new()) };
+    /// Active zero-C-marshal `DiagnosticChanged` dispatch state.
+    static DIAG_CHANGED_HOOK: Cell<Option<DiagHookState>> = const { Cell::new(None) };
+}
+
+/// Puts a list in the place of the one of `key`, which is the buffer and the namespace.
+fn replace_list(lua: LuaStack, key: (i32, i32), list: Option<NamespaceStore>) {
+    let old = STORE.with_borrow_mut(|store| match list {
+        Some(list) => store.insert(key, list),
+        None => store.remove(&key),
+    });
+    if let Some(items) = old.and_then(|old| old.lsp_items) {
+        lua.unref_registry(LUA_REGISTRYINDEX, items);
+    }
+}
+
+/// The buffer and the namespace in arguments `at` and `at + 1`.
+fn list_key(lua: LuaStack, at: i32) -> Option<(i32, i32)> {
+    Some((lua.exact_i32(at)?, lua.exact_i32(at + 1)?))
+}
+
+/// Places the extmarks that follow the positions of `diags` and notes their ids. False: a position
+/// needs the code in Lua, and no extmark was changed.
+fn place_location_extmarks(bufnr: i32, loc_ns: i32, diags: &mut [StoredDiagnostic]) -> bool {
+    let coords: Vec<_> = diags
+        .iter()
+        .map(|d| (d.lnum, d.col, Some(d.end_lnum), Some(d.end_col)))
+        .collect();
     let mut ids = Vec::with_capacity(diags.len());
-    if !set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) {
+    if !set_diag_location_extmarks(bufnr, i64::from(loc_ns), &coords, &mut ids) {
         return false;
     }
     for (d, &id) in diags.iter_mut().zip(ids.iter()) {
@@ -245,12 +168,15 @@ fn place_location_extmarks(
     true
 }
 
-/// Resolves UTF-8/UTF-16/UTF-32 LSP `(start_line, start_char, end_line, end_char)` tuples into
+/// `(start_line, start_char, end_line, end_char)`, with the characters as the server counts them.
+type LspRange = (i32, i32, i32, i32);
+
+/// Resolves UTF-8/UTF-16/UTF-32 LSP ranges into
 /// byte columns for `bufnr`. Returns `None` if resolution fails (e.g. unloaded buffer).
 fn resolve_lsp_cols(
     bufnr: i32,
     encoding: OffsetEncoding,
-    raw_ranges: &[(i32, i32, i32, i32)],
+    raw_ranges: &[LspRange],
 ) -> Option<Vec<(i32, i32)>> {
     let mut cols = Vec::with_capacity(raw_ranges.len());
     if !raw_ranges.is_empty() && !resolve_lsp_ranges(bufnr, encoding, raw_ranges, &mut cols) {
@@ -269,20 +195,6 @@ fn fuzzy_score_lua_string(vslice: &[u8], pattern: &std::ffi::CStr) -> Option<Opt
     Some(
         reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(vslice, pattern.to_bytes()),
     )
-}
-
-#[derive(Clone, Copy)]
-struct DiagHookState {
-    bufnr: i32,
-    namespace: i64,
-    skip_id: i64,
-    mat_fn_ref: i32,
-}
-
-thread_local! {
-    static STORE: RefCell<DiagnosticStore> = RefCell::new(DiagnosticStore::new());
-    /// Active zero-C-marshal `DiagnosticChanged` dispatch state.
-    static DIAG_CHANGED_HOOK: Cell<Option<DiagHookState>> = const { Cell::new(None) };
 }
 
 pub(super) struct DiagHookGuard<'l> {
@@ -348,7 +260,7 @@ pub(super) fn maybe_inject_diag_changed_data(lua: LuaStack, tbl_idx: i32) {
     }
 
     lua.get_field(tbl_idx, c"buf");
-    let is_same_buf = lua.type_at(-1) == LUA_TNUMBER && (lua.to_integer(-1) as i32) == hook.bufnr;
+    let is_same_buf = lua.exact_i32(-1) == Some(hook.bufnr);
     lua.set_top(base);
     if !is_same_buf {
         return;
@@ -361,56 +273,13 @@ pub(super) fn maybe_inject_diag_changed_data(lua: LuaStack, tbl_idx: i32) {
         return;
     }
 
-    // Fast path: invoke LuaJIT-compiled template cloner when available.
-    if hook.mat_fn_ref != LUA_NOREF {
-        let _suspend = suspend_diag_changed_hook();
-        lua.raw_geti(LUA_REGISTRYINDEX, hook.mat_fn_ref);
-        if lua.pcall(0, 1, 0) == 0 && lua.type_at(-1) == LUA_TTABLE {
-            let diags_tbl = lua.get_top();
-            lua.create_table(0, 1);
-            lua.push_value(diags_tbl);
-            lua.set_field(-2, c"diagnostics");
-            lua.set_field(tbl_idx, c"data");
-            lua.set_top(base);
-            return;
-        }
-        lua.set_top(base);
-    }
-
-    // Fallback: materialize fresh `{ diagnostics = [...] }` directly from the Rust store.
-    let keys = push_key_slots(lua);
-    let cap: usize = STORE.with(|cell| {
-        cell.borrow()
-            .bufs
-            .get(&hook.bufnr)
-            .and_then(|m| m.get(&hook.namespace))
-            .map_or(0, |ns_store| ns_store.diags.len())
-    });
-    lua.create_table(cap.min(i32::MAX as usize) as i32, 0);
-    let diags_tbl = lua.get_top();
-
-    let res: Result<(), Declined> = STORE.with(|cell| {
-        let store = cell.borrow();
-        if let Some(ns_map) = store.bufs.get(&hook.bufnr)
-            && let Some(ns_store) = ns_map.get(&hook.namespace)
-        {
-            for (idx, d) in ns_store.diags.iter().enumerate() {
-                push_stored_diagnostic(lua, d, &ns_store.strings, &keys, None, true)?;
-                lua.raw_seti(diags_tbl, (idx + 1) as i32);
-            }
-        }
-        Ok(())
-    });
-
-    if res.is_err() {
-        lua.set_top(base);
-        return;
-    }
-
+    let _suspend = suspend_diag_changed_hook();
     lua.create_table(0, 1);
-    lua.push_value(diags_tbl);
-    lua.set_field(-2, c"diagnostics");
-    lua.set_field(tbl_idx, c"data");
+    lua.raw_geti(LUA_REGISTRYINDEX, hook.make_list);
+    if lua.pcall(0, 1, 0) == 0 {
+        lua.set_field(-2, c"diagnostics");
+        lua.set_field(tbl_idx, c"data");
+    }
     lua.set_top(base);
 }
 
@@ -427,15 +296,12 @@ pub(super) fn register(lua: LuaStack) {
     let funcs: &[(&std::ffi::CStr, SafeLuaFn)] = &[
         (c"diag_set", diag_set),
         (c"lsp_diag_set", lsp_diag_set),
-        (c"diag_set_extmark_ids", diag_set_extmark_ids),
         (c"diag_show_bulk", diag_show_bulk),
-        (c"diag_get", diag_get),
+        (c"diag_list", diag_list),
         (c"diag_count", diag_count),
         (c"diag_clear", diag_clear),
-        (c"diag_has", diag_has),
-        (c"diag_buffers", diag_buffers),
-        (c"diag_count_sources", diag_count_sources),
         (c"diag_ref_count", diag_ref_count),
+        (c"is_plain_data", is_plain_data),
         (c"exec_diag_changed", exec_diag_changed),
         (c"semantic_tokens_set", semantic_tokens_set),
         (c"semantic_tokens_apply", semantic_tokens_apply),
@@ -457,14 +323,6 @@ pub(super) fn register(lua: LuaStack) {
     lua.set_top(-2);
 }
 
-fn exact_i32_severity(num: f64) -> Option<i32> {
-    if num.is_finite() && num.fract() == 0.0 && num >= i32::MIN as f64 && num <= i32::MAX as f64 {
-        Some(num as i32)
-    } else {
-        None
-    }
-}
-
 fn parse_severity_str(s: &[u8]) -> Option<i32> {
     if s.eq_ignore_ascii_case(b"ERROR") || s.eq_ignore_ascii_case(b"E") {
         Some(1)
@@ -479,7 +337,6 @@ fn parse_severity_str(s: &[u8]) -> Option<i32> {
     }
 }
 
-/// Lua type name for `lua_type()` codes, as produced by `type()` / `vim.validate`.
 fn parse_encoding_bytes(s: &[u8]) -> Option<OffsetEncoding> {
     match s {
         b"utf-8" => Some(OffsetEncoding::Utf8),
@@ -487,295 +344,6 @@ fn parse_encoding_bytes(s: &[u8]) -> Option<OffsetEncoding> {
         b"utf-32" => Some(OffsetEncoding::Utf32),
         _ => None,
     }
-}
-
-const SEEN_LNUM: u16 = 1 << 0;
-const SEEN_COL: u16 = 1 << 1;
-const SEEN_END_LNUM: u16 = 1 << 2;
-const SEEN_END_COL: u16 = 1 << 3;
-const SEEN_SEVERITY: u16 = 1 << 4;
-const SEEN_MESSAGE: u16 = 1 << 5;
-const SEEN_SOURCE: u16 = 1 << 6;
-const SEEN_CODE: u16 = 1 << 7;
-const SEEN_TAGS: u16 = 1 << 8;
-const SEEN_USER_DATA: u16 = 1 << 9;
-
-/// Applies a single known diagnostic field whose value is at the top of the Lua stack (`-1`).
-/// Returns `Ok(true)` if handled as a known field, `Ok(false)` if it should be preserved as an
-/// extra key, or `Err(msg)` on validation failure. Leaves stack height unchanged.
-#[allow(clippy::too_many_arguments)]
-fn apply_diag_known_field(
-    lua: LuaStack,
-    store: &mut DiagnosticStore,
-    arena: &mut Vec<u8>,
-    last_src: &mut StrSpan,
-    d: &mut StoredDiagnostic,
-    seen: &mut u16,
-    kbytes: &[u8],
-) -> Result<bool, Declined> {
-    let vtype = lua.type_at(-1);
-    match kbytes {
-        b"lnum" => store_position(lua, &mut d.lnum, seen, SEEN_LNUM),
-        b"col" => store_position(lua, &mut d.col, seen, SEEN_COL),
-        b"end_lnum" => store_position(lua, &mut d.end_lnum, seen, SEEN_END_LNUM),
-        b"end_col" => store_position(lua, &mut d.end_col, seen, SEEN_END_COL),
-        b"severity" => {
-            *seen |= SEEN_SEVERITY;
-            match vtype {
-                LUA_TNIL => d.severity = 1,
-                LUA_TNUMBER => {
-                    let num = lua.to_number(-1);
-                    if let Some(sev) = exact_i32_severity(num) {
-                        d.severity = sev;
-                    } else if num.is_nan() {
-                        // No table key: counting it raises in Lua.
-                        return Err(Declined);
-                    } else {
-                        lua.push_value(-1);
-                        d.severity_ref = store.make_ref(lua);
-                        d.severity = 0;
-                    }
-                }
-                LUA_TSTRING => {
-                    let sb = lua.bytes_at(-1);
-                    if let Some(sev) = parse_severity_str(sb) {
-                        d.severity = sev;
-                    } else {
-                        return Err(Declined);
-                    }
-                }
-                // Upstream: `d.severity and to_severity(d.severity) or ERROR`; `false` maps
-                // to ERROR and other values pass through unchanged.
-                LUA_TBOOLEAN if !lua.to_bool(-1) => d.severity = 1,
-                _ => {
-                    lua.push_value(-1);
-                    d.severity_ref = store.make_ref(lua);
-                    d.severity = 0;
-                }
-            }
-            Ok(true)
-        }
-        b"message" => {
-            *seen |= SEEN_MESSAGE;
-            if vtype == LUA_TSTRING {
-                d.message = arena_push(arena, lua.bytes_at(-1));
-            } else if vtype != LUA_TNIL {
-                lua.push_value(-1);
-                d.message_ref = store.make_ref(lua);
-            }
-            Ok(true)
-        }
-        b"source" => {
-            *seen |= SEEN_SOURCE;
-            if vtype == LUA_TSTRING {
-                d.source = arena_push_dedup(arena, lua.bytes_at(-1), last_src);
-            } else if vtype != LUA_TNIL {
-                lua.push_value(-1);
-                d.source_ref = store.make_ref(lua);
-            }
-            Ok(true)
-        }
-        b"code" => {
-            *seen |= SEEN_CODE;
-            match vtype {
-                LUA_TNUMBER => {
-                    let n = lua.to_number(-1);
-                    let i = n as i64;
-                    if (i as f64) == n {
-                        d.code = DiagCode::Int(i);
-                    } else {
-                        lua.push_value(-1);
-                        d.code = DiagCode::Ref(store.make_ref(lua));
-                    }
-                }
-                LUA_TSTRING => {
-                    d.code = DiagCode::Span(arena_push(arena, lua.bytes_at(-1)));
-                }
-                LUA_TNIL => {}
-                _ => {
-                    lua.push_value(-1);
-                    d.code = DiagCode::Ref(store.make_ref(lua));
-                }
-            }
-            Ok(true)
-        }
-        b"_tags" => {
-            *seen |= SEEN_TAGS;
-            if vtype == LUA_TTABLE {
-                let tags_tbl = lua.get_top();
-                let mut bits = 0u8;
-                let mut simple = is_plain_table_lua(lua, tags_tbl);
-                if simple {
-                    lua.push_nil();
-                    while lua.next(tags_tbl) {
-                        if lua.type_at(-2) == LUA_TSTRING && lua.type_at(-1) == LUA_TBOOLEAN {
-                            // Only `true` values are representable as bits; a `false`
-                            // entry must round-trip through `get()`, so keep the table.
-                            let tk = lua.bytes_at(-2);
-                            let tv = lua.to_bool(-1);
-                            if tv && tk == b"deprecated" {
-                                bits |= TAG_DEPRECATED;
-                            } else if tv && tk == b"unnecessary" {
-                                bits |= TAG_UNNECESSARY;
-                            } else {
-                                simple = false;
-                            }
-                        } else {
-                            simple = false;
-                        }
-                        lua.set_top(-2);
-                        if !simple {
-                            lua.set_top(-2);
-                            break;
-                        }
-                    }
-                }
-                if simple {
-                    d.tags = bits;
-                } else {
-                    lua.push_value(tags_tbl);
-                    d.tags_ref = store.make_ref(lua);
-                }
-            } else if vtype != LUA_TNIL {
-                lua.push_value(-1);
-                d.tags_ref = store.make_ref(lua);
-            }
-            Ok(true)
-        }
-        b"user_data" => {
-            *seen |= SEEN_USER_DATA;
-            if vtype != LUA_TNIL {
-                lua.push_value(-1);
-                d.user_data = UserDataStore::Ref(store.make_ref(lua));
-            }
-            Ok(true)
-        }
-        b"bufnr" | b"namespace" | b"_extmark_id" => Ok(true),
-        _ => Ok(false),
-    }
-}
-
-/// Stores the value on top of the stack as an optional position. Upstream `norm_diag` replaces `nil`
-/// and `false` by a default; only a number that is an `i32` has a slot here.
-fn store_position(
-    lua: LuaStack,
-    slot: &mut i32,
-    seen: &mut u16,
-    flag: u16,
-) -> Result<bool, Declined> {
-    match lua.type_at(-1) {
-        LUA_TNUMBER => {
-            *slot = lua.exact_i32(-1).ok_or(Declined)?;
-            *seen |= flag;
-            Ok(true)
-        }
-        LUA_TNIL => Ok(true),
-        LUA_TBOOLEAN if !lua.to_bool(-1) => Ok(true),
-        _ => Err(Declined),
-    }
-}
-
-/// Parses a single Lua diagnostic table at `tbl_idx` into `StoredDiagnostic`, appending string
-/// bytes into `arena`.
-fn parse_diagnostic_table(
-    lua: LuaStack,
-    store: &mut DiagnosticStore,
-    arena: &mut Vec<u8>,
-    last_src: &mut StrSpan,
-    bufnr: i32,
-    namespace: i64,
-    tbl_idx: i32,
-) -> Result<StoredDiagnostic, Declined> {
-    let base_top = lua.get_top();
-    let mut d = StoredDiagnostic::new(bufnr, namespace);
-    let mut seen: u16 = 0;
-    let mut has_extra = false;
-
-    if lua.get_metatable(tbl_idx) {
-        d.mt_ref = store.make_ref(lua);
-    }
-
-    lua.push_nil();
-    while lua.next(tbl_idx) {
-        let ktype = lua.type_at(-2);
-        let is_known = if ktype == LUA_TSTRING {
-            let kbytes = lua.bytes_at(-2);
-            match apply_diag_known_field(lua, store, arena, last_src, &mut d, &mut seen, kbytes) {
-                Ok(known) => known,
-                Err(Declined) => {
-                    lua.set_top(base_top);
-                    store.unref_diag(lua, &mut d);
-                    return Err(Declined);
-                }
-            }
-        } else {
-            false
-        };
-
-        if !is_known {
-            if !has_extra {
-                lua.create_table(0, 2);
-                d.extra_ref = store.make_ref(lua);
-                has_extra = true;
-            }
-            lua.raw_geti(LUA_REGISTRYINDEX, d.extra_ref);
-            lua.push_value(-3);
-            lua.push_value(-3);
-            lua.raw_set(-3);
-            lua.set_top(-2);
-        }
-
-        lua.set_top(-2);
-    }
-
-    // When the diagnostic table has a metatable, resolve any known fields not present as raw
-    // keys through `lua_getfield` so `__index` tables/functions work identically to Neovim.
-    if d.mt_ref != LUA_NOREF {
-        const MT_FIELDS: &[(u16, &std::ffi::CStr, &[u8])] = &[
-            (SEEN_LNUM, c"lnum", b"lnum"),
-            (SEEN_COL, c"col", b"col"),
-            (SEEN_END_LNUM, c"end_lnum", b"end_lnum"),
-            (SEEN_END_COL, c"end_col", b"end_col"),
-            (SEEN_SEVERITY, c"severity", b"severity"),
-            (SEEN_MESSAGE, c"message", b"message"),
-            (SEEN_SOURCE, c"source", b"source"),
-            (SEEN_CODE, c"code", b"code"),
-            (SEEN_TAGS, c"_tags", b"_tags"),
-            (SEEN_USER_DATA, c"user_data", b"user_data"),
-        ];
-        for &(flag, cname, kbytes) in MT_FIELDS {
-            if seen & flag != 0 {
-                continue;
-            }
-            lua.get_field(tbl_idx, cname);
-            if lua.type_at(-1) != LUA_TNIL
-                && let Err(Declined) =
-                    apply_diag_known_field(lua, store, arena, last_src, &mut d, &mut seen, kbytes)
-            {
-                lua.set_top(base_top);
-                store.unref_diag(lua, &mut d);
-                return Err(Declined);
-            }
-            lua.set_top(base_top);
-        }
-    }
-
-    lua.set_top(base_top);
-
-    if seen & SEEN_LNUM == 0 {
-        store.unref_diag(lua, &mut d);
-        return Err(Declined);
-    }
-    if seen & SEEN_COL == 0 {
-        d.col = 0;
-    }
-    if seen & SEEN_END_LNUM == 0 {
-        d.end_lnum = d.lnum;
-    }
-    if seen & SEEN_END_COL == 0 {
-        d.end_col = d.col;
-    }
-    Ok(d)
 }
 
 #[inline]
@@ -790,2151 +358,896 @@ fn is_plain_table_lua(lua: LuaStack, idx: i32) -> bool {
     true
 }
 
-#[inline]
-fn table_geti_lua(lua: LuaStack, tbl_idx: i32, i: i32, plain: bool) {
-    if plain {
-        lua.raw_geti(tbl_idx, i);
-    } else {
-        lua.push_integer(i as isize);
-        lua.get_table(tbl_idx);
+/// Whether the value on top of the stack counts as absent in Lua: `nil` or `false`.
+fn is_absent(lua: LuaStack) -> bool {
+    match lua.type_at(-1) {
+        LUA_TNIL => true,
+        LUA_TBOOLEAN => !lua.to_bool(-1),
+        _ => false,
     }
 }
 
-/// Sets `tbl[key] = val` (popping key and value), using `lua_rawset` for plain tables and
-/// `lua_settable` when `tbl` has a metatable.
-#[inline]
-fn table_set(lua: LuaStack, tbl_idx: i32, plain: bool) {
-    if plain {
-        lua.raw_set(tbl_idx);
-    } else {
-        lua.set_table(tbl_idx);
-    }
+/// The field `key` (a stack index) of the plain table at `table`: a number that is an `i32`, or
+/// `None` for one that is absent. Everything else is declined.
+fn position_field(lua: LuaStack, table: i32, key: i32) -> Result<Option<i32>, Declined> {
+    lua.push_value(key);
+    lua.raw_get(table);
+    let position = match lua.exact_i32(-1) {
+        Some(position) => Ok(Some(position)),
+        None if is_absent(lua) => Ok(None),
+        None => Err(Declined),
+    };
+    lua.set_top(-2);
+    position
 }
 
-/// `vim.rvim.diag_set(bufnr, namespace, location_ns_or_nil, diagnostics_tbl, mutate_input)`
-/// Returns `(ok, extmarks_placed, err_msg_or_nil)`.
+/// `vim.rvim.diag_set(bufnr, namespace, location_ns_or_nil, diagnostics) -> ok, extmarks_placed`
+///
+/// Does what `norm_diag()` does to each table, and keeps what is drawn of it. Declined diagnostics
+/// are left as they are.
 extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || lua.type_at(4) != LUA_TTABLE
-    {
+    let Some(key) = list_key(lua, 1).filter(|_| is_plain_table_lua(lua, 4)) else {
         lua.push_bool(false);
         return 1;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let namespace = lua.to_integer(2) as i64;
-    let location_ns = if lua.type_at(3) == LUA_TNUMBER {
-        Some(lua.to_integer(3) as i64)
-    } else {
-        None
     };
-    let mutate_input = lua.to_bool(5);
-    let count = lua.obj_len(4);
-
-    let mut parsed = Vec::with_capacity(count);
-    let mut strings = Vec::with_capacity(count.saturating_mul(32));
-    let mut last_src = StrSpan::NONE;
-    let mut coords = if location_ns.is_some() {
-        Vec::with_capacity(count)
-    } else {
-        Vec::new()
-    };
-
-    let parse_res: Result<(), Declined> = STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        store.ensure_state(lua);
-        let plain_list = is_plain_table_lua(lua, 4);
-        for i in 1..=count {
-            table_geti_lua(lua, 4, i as i32, plain_list);
-            let etype = lua.type_at(-1);
-            if etype != LUA_TTABLE {
-                lua.set_top(-2);
-                store.unref_vec(lua, &mut parsed);
-                return Err(Declined);
-            }
-            let tbl_idx = lua.get_top();
-            match parse_diagnostic_table(
-                lua,
-                &mut store,
-                &mut strings,
-                &mut last_src,
-                bufnr,
-                namespace,
-                tbl_idx,
-            ) {
-                Ok(d) => {
-                    if location_ns.is_some() {
-                        coords.push((d.lnum, d.col, Some(d.end_lnum), Some(d.end_col)));
-                    }
-                    parsed.push(d);
-                }
-                Err(Declined) => {
-                    lua.set_top(-2);
-                    store.unref_vec(lua, &mut parsed);
-                    return Err(Declined);
-                }
-            }
-            lua.set_top(-2);
-        }
-        Ok(())
-    });
-
-    if parse_res.is_err() {
-        lua.push_bool(false);
-        return 1;
-    }
-
-    let extmarks_placed = location_ns
-        .is_some_and(|loc_ns| place_location_extmarks(bufnr, loc_ns, &coords, &mut parsed));
-
-    if mutate_input && !parsed.is_empty() {
-        let k_base = lua.get_top();
-        lua.push_bytes(b"bufnr");
-        lua.push_bytes(b"namespace");
-        lua.push_bytes(b"severity");
-        lua.push_bytes(b"col");
-        lua.push_bytes(b"end_lnum");
-        lua.push_bytes(b"end_col");
-        lua.push_bytes(b"_extmark_id");
-        let k_bufnr = k_base + 1;
-        let k_ns = k_base + 2;
-        let k_sev = k_base + 3;
-        let k_col = k_base + 4;
-        let k_elnum = k_base + 5;
-        let k_ecol = k_base + 6;
-        let k_eid = k_base + 7;
-
-        let plain_list = is_plain_table_lua(lua, 4);
-        for (idx, d) in parsed.iter().enumerate() {
-            table_geti_lua(lua, 4, (idx + 1) as i32, plain_list);
-            let plain_elem = d.mt_ref == LUA_NOREF;
-            lua.push_value(k_bufnr);
-            lua.push_integer(d.bufnr as isize);
-            table_set(lua, -3, plain_elem);
-            lua.push_value(k_ns);
-            lua.push_integer(d.namespace as isize);
-            table_set(lua, -3, plain_elem);
-            lua.push_value(k_sev);
-            if d.severity_ref != LUA_NOREF {
-                lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-            } else {
-                lua.push_integer(d.severity as isize);
-            }
-            table_set(lua, -3, plain_elem);
-            lua.push_value(k_col);
-            lua.push_integer(d.col as isize);
-            table_set(lua, -3, plain_elem);
-            lua.push_value(k_elnum);
-            lua.push_integer(d.end_lnum as isize);
-            table_set(lua, -3, plain_elem);
-            lua.push_value(k_ecol);
-            lua.push_integer(d.end_col as isize);
-            table_set(lua, -3, plain_elem);
-            if extmarks_placed && d.extmark_id != 0 {
-                lua.push_value(k_eid);
-                lua.push_integer(d.extmark_id as isize);
-                table_set(lua, -3, plain_elem);
-            }
-            lua.set_top(-2);
-        }
-        lua.set_top(k_base);
-    }
-
-    let mut is_simple = true;
-    for d in &parsed {
-        if d.mt_ref != LUA_NOREF
-            || d.extra_ref != LUA_NOREF
-            || d.message_ref != LUA_NOREF
-            || d.source_ref != LUA_NOREF
-            || matches!(d.code, DiagCode::Ref(_))
-            || d.tags_ref != LUA_NOREF
-            || d.severity_ref != LUA_NOREF
-        {
-            is_simple = false;
-            break;
-        }
-    }
-    // Any Lua-owned value may be unconvertible to an API `Object` (mixed or cyclic tables),
-    // so `DiagnosticChanged` must convert the input exactly like upstream to raise the same error.
-    let needs_convert = !is_simple
-        || parsed
-            .iter()
-            .any(|d| matches!(d.user_data, UserDataStore::Ref(_)));
-
-    let push_ids = is_simple && extmarks_placed && !parsed.is_empty();
-    let ids_snapshot: Vec<u32> = if push_ids {
-        parsed.iter().map(|d| d.extmark_id).collect()
-    } else {
-        Vec::new()
-    };
-
-    STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        store.ensure_state(lua);
-        if let Some(ns_map) = store.bufs.get_mut(&bufnr)
-            && let Some(mut old) = ns_map.remove(&namespace)
-        {
-            store.unref_vec(lua, &mut old.diags);
-        }
-        if parsed.is_empty() {
-            if let Some(ns_map) = store.bufs.get(&bufnr)
-                && ns_map.is_empty()
-            {
-                store.bufs.remove(&bufnr);
-            }
-        } else {
-            store.bufs.entry(bufnr).or_default().insert(
-                namespace,
-                NamespaceStore {
-                    diags: parsed,
-                    strings,
-                },
-            );
-        }
-    });
-
-    lua.push_bool(true);
-    lua.push_bool(extmarks_placed);
-    lua.push_bool(is_simple);
-    if push_ids {
-        lua.create_table(ids_snapshot.len() as i32, 0);
-        for (idx, &id) in ids_snapshot.iter().enumerate() {
-            lua.push_integer(id as isize);
-            lua.raw_seti(-2, (idx + 1) as i32);
-        }
-    } else {
-        lua.push_nil();
-    }
-    lua.push_bool(needs_convert);
-    5
-}
-
-/// Fast path for `vim.lsp.diagnostic.on_publish_diagnostics`: converts LSP `lsp.Diagnostic[]`
-/// directly into the Rust diagnostic store + location extmarks in one pass without allocating
-/// intermediate Lua tables or buffer line strings.
-///
-/// `vim.rvim.lsp_diag_set(bufnr, namespace, location_ns_or_nil, lsp_diags_tbl, encoding_str)`
-/// Returns `(ok, extmarks_placed)`. Returns `(false, false)` to trigger the Lua fallback.
-extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || lua.type_at(4) != LUA_TTABLE
-        || lua.type_at(5) != LUA_TSTRING
-    {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let namespace = lua.to_integer(2) as i64;
-    let location_ns = if lua.type_at(3) == LUA_TNUMBER {
-        Some(lua.to_integer(3) as i64)
-    } else {
-        None
-    };
-    let Some(encoding) = parse_encoding_bytes(lua.bytes_at(5)) else {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    };
-
-    let count = lua.obj_len(4);
-    let mut parsed = Vec::with_capacity(count);
-    let mut strings = Vec::with_capacity(count.saturating_mul(32));
-    let mut last_src = StrSpan::NONE;
-    let mut raw_ranges = Vec::with_capacity(count);
-    let mut is_simple_lsp = true;
-
-    // Cache interned LSP key strings once to avoid 100k+ C-string hashes on 10k bursts.
-    lua.check_stack(24);
-    let k_base = lua.get_top();
-    let push_k = |b: &[u8]| -> i32 {
-        lua.push_bytes(b);
+    lua.check_stack(20);
+    let keys = [
+        c"lnum",
+        c"col",
+        c"end_lnum",
+        c"end_col",
+        c"severity",
+        c"_tags",
+        c"bufnr",
+        c"namespace",
+        c"_extmark_id",
+    ]
+    .map(|name| {
+        lua.push_cstr(name);
         lua.get_top()
-    };
-    let k_range = push_k(b"range");
-    let k_start = push_k(b"start");
-    let k_end = push_k(b"end");
-    let k_line = push_k(b"line");
-    let k_char = push_k(b"character");
-    let k_message = push_k(b"message");
-    let k_severity = push_k(b"severity");
-    let k_source = push_k(b"source");
-    let k_code = push_k(b"code");
-    let k_tags = push_k(b"tags");
-
-    let ok = STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        store.ensure_state(lua);
-        let base = lua.get_top();
-        // Fall back to Lua if the diagnostics list or any nested table has a metatable.
-        if !is_plain_table_lua(lua, 4) {
-            lua.set_top(base);
-            return false;
-        }
-        for i in 1..=count {
-            lua.raw_geti(4, i as i32);
-            if !is_plain_table_lua(lua, -1) {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            }
-            let diag_idx = lua.get_top();
-
-            // range.start.{line, character} and range.end.{line, character}
-            lua.push_value(k_range);
-            lua.raw_get(diag_idx);
-            if !is_plain_table_lua(lua, -1) {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            }
-            let range_idx = lua.get_top();
-
-            lua.push_value(k_start);
-            lua.raw_get(range_idx);
-            if !is_plain_table_lua(lua, -1) {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            }
-            let start_idx = lua.get_top();
-            lua.push_value(k_line);
-            lua.raw_get(start_idx);
-            let Some(start_line) = lua.exact_i32(-1).filter(|line| *line >= 0) else {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            };
-            lua.set_top(start_idx);
-            lua.push_value(k_char);
-            lua.raw_get(start_idx);
-            let Some(start_char) = lua.exact_i32(-1) else {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            };
-            lua.set_top(range_idx);
-
-            lua.push_value(k_end);
-            lua.raw_get(range_idx);
-            if !is_plain_table_lua(lua, -1) {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            }
-            let end_idx = lua.get_top();
-            lua.push_value(k_line);
-            lua.raw_get(end_idx);
-            let Some(end_line) = lua.exact_i32(-1).filter(|line| *line >= 0) else {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            };
-            lua.set_top(end_idx);
-            lua.push_value(k_char);
-            lua.raw_get(end_idx);
-            let Some(end_char) = lua.exact_i32(-1) else {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            };
-            lua.set_top(diag_idx);
-
-            // message must be string on fast path
-            lua.push_value(k_message);
-            lua.raw_get(diag_idx);
-            if lua.type_at(-1) != LUA_TSTRING {
-                lua.set_top(base);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            }
-            let msg_span = arena_push(&mut strings, lua.bytes_at(-1));
-            lua.set_top(diag_idx);
-
-            let mut d = StoredDiagnostic::new(bufnr, namespace);
-            d.lnum = start_line;
-            d.end_lnum = end_line;
-            d.message = msg_span;
-
-            // severity
-            lua.push_value(k_severity);
-            lua.raw_get(diag_idx);
-            match lua.type_at(-1) {
-                LUA_TNIL => d.severity = 1,
-                LUA_TNUMBER => {
-                    let num = lua.to_number(-1);
-                    if let Some(sev) = exact_i32_severity(num) {
-                        d.severity = sev;
-                    } else {
-                        lua.push_value(-1);
-                        d.severity_ref = store.make_ref(lua);
-                        d.severity = 0;
-                    }
-                }
-                LUA_TSTRING => {
-                    let sb = lua.bytes_at(-1);
-                    let sev = if sb == b"Error" {
-                        Some(1)
-                    } else if sb == b"Warning" {
-                        Some(2)
-                    } else if sb == b"Information" {
-                        Some(3)
-                    } else if sb == b"Hint" {
-                        Some(4)
-                    } else {
-                        None
-                    };
-                    let Some(sev) = sev else {
-                        lua.set_top(base);
-                        store.unref_vec(lua, &mut parsed);
-                        return false;
-                    };
-                    d.severity = sev;
-                }
-                _ => {
-                    lua.set_top(base);
-                    store.unref_vec(lua, &mut parsed);
-                    return false;
-                }
-            }
-            lua.set_top(diag_idx);
-
-            // source
-            lua.push_value(k_source);
-            lua.raw_get(diag_idx);
-            if lua.type_at(-1) == LUA_TSTRING {
-                d.source = arena_push_dedup(&mut strings, lua.bytes_at(-1), &mut last_src);
-            } else if lua.type_at(-1) != LUA_TNIL {
-                lua.push_value(-1);
-                d.source_ref = store.make_ref(lua);
-            }
-            lua.set_top(diag_idx);
-
-            // code
-            lua.push_value(k_code);
-            lua.raw_get(diag_idx);
-            match lua.type_at(-1) {
-                LUA_TNIL => {}
-                LUA_TSTRING => {
-                    d.code = DiagCode::Span(arena_push(&mut strings, lua.bytes_at(-1)));
-                }
-                LUA_TNUMBER => {
-                    let n = lua.to_number(-1);
-                    let iv = n as i64;
-                    if (iv as f64) == n {
-                        d.code = DiagCode::Int(iv);
-                    } else {
-                        lua.push_value(-1);
-                        d.code = DiagCode::Ref(store.make_ref(lua));
-                    }
-                }
-                _ => {
-                    lua.push_value(-1);
-                    d.code = DiagCode::Ref(store.make_ref(lua));
-                }
-            }
-            lua.set_top(diag_idx);
-
-            // tags
-            lua.push_value(k_tags);
-            lua.raw_get(diag_idx);
-            if lua.type_at(-1) == LUA_TTABLE {
-                let tags_idx = lua.get_top();
-                if !is_plain_table_lua(lua, tags_idx) {
-                    lua.set_top(base);
-                    store.unref_diag(lua, &mut d);
-                    store.unref_vec(lua, &mut parsed);
-                    return false;
-                }
-                let tlen = lua.obj_len(tags_idx);
-                for ti in 1..=tlen {
-                    lua.raw_geti(tags_idx, ti as i32);
-                    if lua.type_at(-1) != LUA_TNUMBER {
-                        lua.set_top(base);
-                        store.unref_diag(lua, &mut d);
-                        store.unref_vec(lua, &mut parsed);
-                        return false;
-                    }
-                    match lua.to_integer(-1) {
-                        1 => d.tags |= TAG_UNNECESSARY,
-                        2 => d.tags |= TAG_DEPRECATED,
-                        _ => {
-                            lua.set_top(base);
-                            store.unref_diag(lua, &mut d);
-                            store.unref_vec(lua, &mut parsed);
-                            return false;
-                        }
-                    }
-                    lua.set_top(-2);
-                }
-            } else if lua.type_at(-1) != LUA_TNIL {
-                lua.set_top(base);
-                store.unref_diag(lua, &mut d);
-                store.unref_vec(lua, &mut parsed);
-                return false;
-            }
-            lua.set_top(diag_idx);
-
-            lua.push_value(diag_idx);
-            d.user_data = UserDataStore::LspRef(store.make_ref(lua));
-
-            if is_simple_lsp {
-                // `diag_idx` is already verified plain (`is_plain_table`); verify only standard LSP fields.
-                lua.push_nil();
-                while lua.next(diag_idx) {
-                    if lua.type_at(-2) != LUA_TSTRING {
-                        is_simple_lsp = false;
-                        lua.set_top(diag_idx);
-                        break;
-                    }
-                    let kb = lua.bytes_at(-2);
-                    if !matches!(
-                        kb,
-                        b"range" | b"severity" | b"code" | b"source" | b"message" | b"tags"
-                    ) {
-                        is_simple_lsp = false;
-                        lua.set_top(diag_idx);
-                        break;
-                    }
-                    lua.set_top(-2);
-                }
-            }
-
-            raw_ranges.push((start_line, start_char, end_line, end_char));
-            parsed.push(d);
-            lua.set_top(base);
-        }
-        true
     });
+    let [
+        k_lnum,
+        k_col,
+        k_end_lnum,
+        k_end_col,
+        k_severity,
+        k_tags,
+        k_bufnr,
+        k_namespace,
+        k_id,
+    ] = keys;
+    let base = lua.get_top();
 
-    lua.set_top(k_base);
+    let count = lua.obj_len(4);
+    let parse = |i: usize| -> Result<StoredDiagnostic, Declined> {
+        lua.raw_geti(4, i as i32);
+        if !is_plain_table_lua(lua, -1) {
+            return Err(Declined);
+        }
+        let item = lua.get_top();
+        let lnum = position_field(lua, item, k_lnum)?.ok_or(Declined)?;
+        let col = position_field(lua, item, k_col)?.unwrap_or(0);
+        let end_lnum = position_field(lua, item, k_end_lnum)?.unwrap_or(lnum);
+        let end_col = position_field(lua, item, k_end_col)?.unwrap_or(col);
+        lua.push_value(k_severity);
+        lua.raw_get(item);
+        let severity = match lua.type_at(-1) {
+            LUA_TNUMBER => lua.exact_i32(-1).ok_or(Declined)?,
+            LUA_TSTRING => parse_severity_str(lua.bytes_at(-1)).ok_or(Declined)?,
+            _ if is_absent(lua) => 1,
+            _ => return Err(Declined),
+        };
+        // Tags that are no table raise when they are drawn: Lua sees that, and does not ask the store.
+        lua.push_value(k_tags);
+        lua.raw_get(item);
+        let mut tags = 0;
+        if lua.type_at(-1) == LUA_TTABLE {
+            let table = lua.get_top();
+            for (name, bit) in [
+                (c"deprecated", TAG_DEPRECATED),
+                (c"unnecessary", TAG_UNNECESSARY),
+            ] {
+                lua.push_cstr(name);
+                lua.raw_get(table);
+                if lua.to_bool(-1) {
+                    tags |= bit;
+                }
+            }
+        }
+        lua.set_top(base);
+        Ok(StoredDiagnostic {
+            lnum,
+            col,
+            end_lnum,
+            end_col,
+            severity,
+            message: StrSpan::NONE,
+            source: StrSpan::NONE,
+            code: DiagCode::None,
+            tags,
+            extmark_id: 0,
+            lsp: LspTable::InLua,
+        })
+    };
+    let Ok(mut diags) = (1..=count)
+        .map(parse)
+        .collect::<Result<Vec<StoredDiagnostic>, Declined>>()
+    else {
+        lua.push_bool(false);
+        return 1;
+    };
 
-    if !ok {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
+    let extmarks_placed = lua
+        .exact_i32(3)
+        .is_some_and(|loc_ns| place_location_extmarks(key.0, loc_ns, &mut diags));
+
+    for (i, d) in diags.iter().enumerate() {
+        lua.raw_geti(4, (i + 1) as i32);
+        let item = lua.get_top();
+        let set = |key: i32, value: i32| {
+            lua.push_value(key);
+            lua.push_integer(value as isize);
+            lua.raw_set(item);
+        };
+        set(k_severity, d.severity);
+        set(k_end_lnum, d.end_lnum);
+        set(k_col, d.col);
+        set(k_end_col, d.end_col);
+        set(k_namespace, key.1);
+        set(k_bufnr, key.0);
+        if extmarks_placed {
+            set(k_id, d.extmark_id as i32);
+        }
+        lua.set_top(base);
     }
 
-    let Some(cols) = resolve_lsp_cols(bufnr, encoding, &raw_ranges) else {
-        STORE.with(|cell| {
-            let mut store = cell.borrow_mut();
-            store.unref_vec(lua, &mut parsed);
-        });
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    };
-
-    let mut coords = if location_ns.is_some() {
-        Vec::with_capacity(parsed.len())
-    } else {
-        Vec::new()
-    };
-    for (d, &(scol, ecol)) in parsed.iter_mut().zip(cols.iter()) {
-        d.col = scol;
-        d.end_col = ecol;
-        if location_ns.is_some() {
-            coords.push((d.lnum, d.col, Some(d.end_lnum), Some(d.end_col)));
-        }
-    }
-
-    let extmarks_placed = location_ns
-        .is_some_and(|loc_ns| place_location_extmarks(bufnr, loc_ns, &coords, &mut parsed));
-
-    let push_meta = is_simple_lsp && extmarks_placed && !parsed.is_empty();
-    let meta_snapshot: Vec<(i32, i32, u32)> = if push_meta {
-        parsed
-            .iter()
-            .map(|d| (d.col, d.end_col, d.extmark_id))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        store.ensure_state(lua);
-        if let Some(ns_map) = store.bufs.get_mut(&bufnr)
-            && let Some(mut old) = ns_map.remove(&namespace)
-        {
-            store.unref_vec(lua, &mut old.diags);
-        }
-        if parsed.is_empty() {
-            if let Some(ns_map) = store.bufs.get(&bufnr)
-                && ns_map.is_empty()
-            {
-                store.bufs.remove(&bufnr);
-            }
-        } else {
-            store.bufs.entry(bufnr).or_default().insert(
-                namespace,
-                NamespaceStore {
-                    diags: parsed,
-                    strings,
-                },
-            );
-        }
+    let list = (!diags.is_empty()).then(|| NamespaceStore {
+        diags,
+        ..NamespaceStore::default()
     });
-
+    replace_list(lua, key, list);
     lua.push_bool(true);
     lua.push_bool(extmarks_placed);
-    lua.push_bool(is_simple_lsp);
-    if push_meta {
-        lua.create_table((meta_snapshot.len() * 3) as i32, 0);
-        for (idx, &(scol, ecol, eid)) in meta_snapshot.iter().enumerate() {
-            let base_i = (idx * 3) as i32;
-            lua.push_integer(scol as isize);
-            lua.raw_seti(-2, base_i + 1);
-            lua.push_integer(ecol as isize);
-            lua.raw_seti(-2, base_i + 2);
-            lua.push_integer(eid as isize);
-            lua.raw_seti(-2, base_i + 3);
-        }
-    } else {
-        lua.push_nil();
-    }
-    4
+    2
 }
 
-/// `vim.rvim.diag_set_extmark_ids(bufnr, namespace, ids_tbl)`
-extern "C-unwind" fn diag_set_extmark_ids(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || lua.type_at(3) != LUA_TTABLE
-    {
-        return 0;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let namespace = lua.to_integer(2) as i64;
-    STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        let plain_ids = is_plain_table_lua(lua, 3);
-        if let Some(ns_map) = store.bufs.get_mut(&bufnr)
-            && let Some(ns_store) = ns_map.get_mut(&namespace)
-        {
-            for (idx, d) in ns_store.diags.iter_mut().enumerate() {
-                table_geti_lua(lua, 3, (idx + 1) as i32, plain_ids);
-                if lua.type_at(-1) == LUA_TNUMBER {
-                    d.extmark_id = lua.to_integer(-1) as u32;
-                }
-                lua.set_top(-2);
-            }
-        }
-    });
-    0
-}
-
-fn parse_hl_name_array(lua: LuaStack, tbl_idx: i32, field: &std::ffi::CStr) -> Option<[i32; 5]> {
-    let mut ids = [0i32; 5];
-    lua.get_field(tbl_idx, field);
-    if lua.type_at(-1) != LUA_TTABLE {
-        lua.set_top(-2);
-        return Some(ids);
-    }
-    let arr = lua.get_top();
-    let plain = is_plain_table_lua(lua, arr);
-    for (sev, slot) in ids.iter_mut().enumerate().skip(1) {
-        table_geti_lua(lua, arr, sev as i32, plain);
-        if lua.type_at(-1) == LUA_TSTRING {
-            let s = String::from_utf8_lossy(lua.bytes_at(-1));
-            if !s.is_empty() {
-                let Some(id) = resolve_hl_group_by_name(&s) else {
-                    lua.set_top(arr - 1);
-                    return None;
-                };
-                *slot = id;
-            }
-        }
-        lua.set_top(arr);
-    }
-    lua.set_top(arr - 1);
-    Some(ids)
-}
-
-fn parse_u16_array(lua: LuaStack, tbl_idx: i32, field: &std::ffi::CStr, default: u16) -> [u16; 5] {
-    let mut vals = [default; 5];
-    lua.get_field(tbl_idx, field);
-    if lua.type_at(-1) != LUA_TTABLE {
-        lua.set_top(-2);
-        return vals;
-    }
-    let arr = lua.get_top();
-    let plain = is_plain_table_lua(lua, arr);
-    for (sev, slot) in vals.iter_mut().enumerate().skip(1) {
-        table_geti_lua(lua, arr, sev as i32, plain);
-        if lua.type_at(-1) == LUA_TNUMBER {
-            *slot = (lua.to_integer(-1).clamp(0, u16::MAX as isize)) as u16;
-        }
-        lua.set_top(arr);
-    }
-    lua.set_top(arr - 1);
-    vals
-}
-
-fn parse_cstr_array(lua: LuaStack, tbl_idx: i32, field: &std::ffi::CStr) -> [Vec<u8>; 5] {
-    let mut vals: [Vec<u8>; 5] = Default::default();
-    lua.get_field(tbl_idx, field);
-    if lua.type_at(-1) != LUA_TTABLE {
-        lua.set_top(-2);
-        return vals;
-    }
-    let arr = lua.get_top();
-    let plain = is_plain_table_lua(lua, arr);
-    for (sev, slot) in vals.iter_mut().enumerate().skip(1) {
-        table_geti_lua(lua, arr, sev as i32, plain);
-        if lua.type_at(-1) == LUA_TSTRING {
-            let b = lua.bytes_at(-1);
-            if !b.is_empty() {
-                let mut v = Vec::with_capacity(b.len() + 1);
-                v.extend_from_slice(b);
-                v.push(0);
-                *slot = v;
-            }
-        }
-        lua.set_top(arr);
-    }
-    lua.set_top(arr - 1);
-    vals
-}
-
-/// `vim.rvim.diag_show_bulk(bufnr, namespace, cfg_tbl) -> ok`
-///
-/// Draws the built-in `underline` and/or `signs` extmarks of the whole stored list, in the order of
-/// the list, without materializing Lua diagnostic tables. The caller has cleared the namespaces.
-/// `ok == false`: nothing was drawn, and the handlers in Lua have to do it.
-extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || lua.type_at(3) != LUA_TTABLE
-    {
-        lua.push_bool(false);
-        return 1;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let namespace = lua.to_integer(2) as i64;
-    let base = lua.get_top();
-
-    let severity_sort = {
-        lua.get_field(3, c"severity_sort");
-        let v = if lua.type_at(-1) == LUA_TNUMBER {
-            lua.to_integer(-1) as i32
-        } else {
-            0
-        };
-        lua.set_top(base);
-        v
-    };
-
-    let ul_spec = {
-        lua.get_field(3, c"ul_ns");
-        let ul_ns_opt = if lua.type_at(-1) == LUA_TNUMBER {
-            Some(lua.to_integer(-1) as i64)
-        } else {
-            None
-        };
-        lua.set_top(base);
-        if let Some(ul_ns) = ul_ns_opt {
-            lua.get_field(3, c"ul_sev_mask");
-            let sev_mask = if lua.type_at(-1) == LUA_TNUMBER {
-                lua.to_integer(-1) as u8
-            } else {
-                0b11110
-            };
-            lua.set_top(base);
-            let Some(hl_ids) = parse_hl_name_array(lua, 3, c"ul_hl") else {
-                lua.set_top(base);
-                lua.push_bool(false);
-                return 1;
-            };
-            let priorities = parse_u16_array(lua, 3, c"ul_prio", 200);
-            let [deprecated_hl_id, unnecessary_hl_id] =
-                ["DiagnosticDeprecated", "DiagnosticUnnecessary"]
-                    .map(|name| resolve_hl_group_by_name(name).unwrap_or(0));
-            Some(DiagUnderlineSpec {
-                ns: ul_ns,
-                sev_mask,
-                hl_ids,
-                deprecated_hl_id,
-                unnecessary_hl_id,
-                priorities,
-            })
-        } else {
-            None
-        }
-    };
-
-    let sign_spec = {
-        lua.get_field(3, c"sign_ns");
-        let sign_ns_opt = if lua.type_at(-1) == LUA_TNUMBER {
-            Some(lua.to_integer(-1) as i64)
-        } else {
-            None
-        };
-        lua.set_top(base);
-        if let Some(sign_ns) = sign_ns_opt {
-            lua.get_field(3, c"sign_sev_mask");
-            let sev_mask = if lua.type_at(-1) == LUA_TNUMBER {
-                lua.to_integer(-1) as u8
-            } else {
-                0b11110
-            };
-            lua.set_top(base);
-            let texts = parse_cstr_array(lua, 3, c"sign_text");
-            let Some(sign_hl_ids) = parse_hl_name_array(lua, 3, c"sign_hl") else {
-                lua.set_top(base);
-                lua.push_bool(false);
-                return 1;
-            };
-            let Some(num_hl_ids) = parse_hl_name_array(lua, 3, c"sign_numhl") else {
-                lua.set_top(base);
-                lua.push_bool(false);
-                return 1;
-            };
-            let Some(line_hl_ids) = parse_hl_name_array(lua, 3, c"sign_linehl") else {
-                lua.set_top(base);
-                lua.push_bool(false);
-                return 1;
-            };
-            let priorities = parse_u16_array(lua, 3, c"sign_prio", 10);
-            Some(DiagSignSpec {
-                ns: sign_ns,
-                sev_mask,
-                priorities,
-                texts,
-                sign_hl_ids,
-                num_hl_ids,
-                line_hl_ids,
-            })
-        } else {
-            None
-        }
-    };
-
-    if ul_spec.is_none() && sign_spec.is_none() {
-        lua.push_bool(true);
-        return 1;
-    }
-
-    if buf_loaded_line_count(bufnr).is_none() {
-        lua.push_bool(false);
-        return 1;
-    }
-
-    let ok = STORE.with(|cell| {
-        let store = cell.borrow();
-        let Some(ns_store) = store.bufs.get(&bufnr).and_then(|m| m.get(&namespace)) else {
-            return true;
-        };
-        let diags = &ns_store.diags;
-        // Any diagnostic with custom Lua `tags_ref` falls back to Lua.
-        if ul_spec.is_some() && diags.iter().any(|d| d.tags_ref != LUA_NOREF) {
-            return false;
-        }
-        let mut items: Vec<DiagShowItem> = diags
-            .iter()
-            .map(|d| DiagShowItem {
-                lnum: d.lnum,
-                col: d.col,
-                end_lnum: d.end_lnum,
-                end_col: d.end_col,
-                severity: d.severity,
-                tags: d.tags,
-            })
-            .collect();
-        let key = |i: &DiagShowItem| (i.severity, i.lnum, i.col, i.end_lnum, i.end_col);
-        match severity_sort {
-            // `severity_sort = true` -> upstream `diagnostic_cmp(..., 'severity', true)` (descending)
-            1 => items.sort_by_key(|i| std::cmp::Reverse(key(i))),
-            // `severity_sort = { reverse = true }` -> upstream `diagnostic_cmp(..., 'severity', false)`
-            2 => items.sort_by_key(key),
-            _ => {}
-        }
-        // Which of two equal diagnostics comes first is up to `table.sort`; it shows if tags differ.
-        if severity_sort != 0
-            && items
-                .windows(2)
-                .any(|w| w[0].tags != w[1].tags && key(&w[0]) == key(&w[1]))
-        {
-            return false;
-        }
-        apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref())
-    });
-
-    lua.push_bool(ok);
-    1
-}
-
-enum SeverityFilter {
-    Any,
-    ExactNum(f64),
-    /// Stack index holding a truthy non-number, non-string, non-table severity filter.
-    ExactRef(i32),
-    Range {
-        min: f64,
-        max: f64,
-    },
-    Set {
-        nums: Vec<f64>,
-        /// Optional stack index of a Lua table mapping non-number truthy severities -> true.
-        ref_tbl: Option<i32>,
-    },
-}
-
-impl SeverityFilter {
-    fn matches_entry(&self, lua: LuaStack, d: &StoredDiagnostic) -> Result<bool, Declined> {
-        match self {
-            SeverityFilter::Any => Ok(true),
-            SeverityFilter::ExactNum(want) => {
-                if d.severity_ref == LUA_NOREF {
-                    Ok((d.severity as f64) == *want)
-                } else {
-                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-                    let matched = lua.type_at(-1) == LUA_TNUMBER && lua.to_number(-1) == *want;
-                    lua.set_top(-2);
-                    Ok(matched)
-                }
-            }
-            SeverityFilter::ExactRef(slot) => {
-                if d.severity_ref == LUA_NOREF {
-                    Ok(false)
-                } else {
-                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-                    let matched = lua.raw_equal(-1, *slot);
-                    lua.set_top(-2);
-                    Ok(matched)
-                }
-            }
-            SeverityFilter::Range { min, max } => {
-                let severity = if d.severity_ref == LUA_NOREF {
-                    d.severity as f64
-                } else {
-                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-                    let number = (lua.type_at(-1) == LUA_TNUMBER).then(|| lua.to_number(-1));
-                    lua.set_top(-2);
-                    number.ok_or(Declined)?
-                };
-                Ok(severity <= *min && severity >= *max)
-            }
-            SeverityFilter::Set { nums, ref_tbl } => {
-                if d.severity_ref == LUA_NOREF {
-                    let s = d.severity as f64;
-                    Ok(nums.contains(&s))
-                } else {
-                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-                    let dt = lua.type_at(-1);
-                    let matched = if dt == LUA_TNUMBER {
-                        let s = lua.to_number(-1);
-                        lua.set_top(-2);
-                        nums.contains(&s)
-                    } else if let Some(tbl_slot) = ref_tbl {
-                        lua.raw_get(*tbl_slot);
-                        let found = lua.to_bool(-1);
-                        lua.set_top(-2);
-                        found
-                    } else {
-                        lua.set_top(-2);
-                        false
-                    };
-                    Ok(matched)
-                }
-            }
-        }
-    }
-}
-
-struct QueryOpts {
-    namespaces: Option<Vec<i64>>,
-    lnum: Option<f64>,
-    severity: SeverityFilter,
-    enabled: Option<bool>,
-}
-
-fn exact_i64(num: f64) -> Option<i64> {
-    if num.is_finite() && num.fract() == 0.0 && num >= i64::MIN as f64 && num <= i64::MAX as f64 {
-        Some(num as i64)
-    } else {
-        None
-    }
-}
-
-fn parse_severity_bound(lua: LuaStack, idx: i32) -> Result<Option<f64>, Declined> {
-    match lua.type_at(idx) {
-        LUA_TNIL => Ok(None),
-        LUA_TBOOLEAN if !lua.to_bool(idx) => Ok(None),
-        LUA_TNUMBER => Ok(Some(lua.to_number(idx))),
-        LUA_TSTRING => {
-            let severity = parse_severity_str(lua.bytes_at(idx)).ok_or(Declined)?;
-            Ok(Some(severity as f64))
-        }
-        _ => Err(Declined),
-    }
-}
-
-fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, Declined> {
-    let mut q = QueryOpts {
-        namespaces: None,
-        lnum: None,
-        severity: SeverityFilter::Any,
-        enabled: None,
-    };
-    if lua.type_at(opts_idx) != LUA_TTABLE {
-        return Ok(q);
-    }
-    let base = lua.get_top();
-
-    lua.get_field(opts_idx, c"namespace");
-    match lua.type_at(-1) {
-        LUA_TNIL => {}
-        LUA_TBOOLEAN if !lua.to_bool(-1) => {}
-        LUA_TNUMBER => {
-            q.namespaces = Some(match exact_i64(lua.to_number(-1)) {
-                Some(ns) => vec![ns],
-                None => Vec::new(),
-            });
-        }
-        LUA_TTABLE => {
-            let ns_tbl = lua.get_top();
-            let plain = is_plain_table_lua(lua, ns_tbl);
-            let mut v = Vec::new();
-            let mut i = 1i32;
-            loop {
-                table_geti_lua(lua, ns_tbl, i, plain);
-                let et = lua.type_at(-1);
-                if et == LUA_TNIL {
-                    lua.set_top(-2);
-                    break;
-                }
-                if et == LUA_TNUMBER
-                    && let Some(ns) = exact_i64(lua.to_number(-1))
-                {
-                    v.push(ns);
-                }
-                lua.set_top(-2);
-                i += 1;
-            }
-            q.namespaces = Some(v);
-        }
-        _ => {
-            lua.set_top(base);
-            return Err(Declined);
-        }
-    }
-    lua.set_top(base);
-
-    lua.get_field(opts_idx, c"lnum");
-    match lua.type_at(-1) {
-        LUA_TNIL => {}
-        LUA_TBOOLEAN if !lua.to_bool(-1) => {}
-        LUA_TNUMBER => {
-            q.lnum = Some(lua.to_number(-1));
-        }
-        _ => {
-            lua.set_top(base);
-            return Err(Declined);
-        }
-    }
-    lua.set_top(base);
-
-    lua.get_field(opts_idx, c"enabled");
-    if lua.type_at(-1) != LUA_TNIL {
-        q.enabled = Some(lua.to_bool(-1));
-    }
-    lua.set_top(base);
-
-    lua.get_field(opts_idx, c"severity");
-    let stype = lua.type_at(-1);
-    match stype {
-        LUA_TNIL => {
-            lua.set_top(base);
-        }
-        LUA_TBOOLEAN if !lua.to_bool(-1) => {
-            lua.set_top(base);
-        }
-        LUA_TNUMBER => {
-            q.severity = SeverityFilter::ExactNum(lua.to_number(-1));
-            lua.set_top(base);
-        }
-        LUA_TSTRING => {
-            let sb = lua.bytes_at(-1);
-            match parse_severity_str(sb) {
-                Some(v) => {
-                    q.severity = SeverityFilter::ExactNum(v as f64);
-                    lua.set_top(base);
-                }
-                None => {
-                    lua.set_top(base);
-                    return Err(Declined);
-                }
-            }
-        }
-        LUA_TTABLE => {
-            let sev_tbl = lua.get_top();
-            lua.get_field(sev_tbl, c"min");
-            let min_v = parse_severity_bound(lua, -1)?;
-            lua.set_top(sev_tbl);
-            lua.get_field(sev_tbl, c"max");
-            let max_v = parse_severity_bound(lua, -1)?;
-            lua.set_top(sev_tbl);
-            if min_v.is_some() || max_v.is_some() {
-                q.severity = SeverityFilter::Range {
-                    min: min_v.unwrap_or(4.0),
-                    max: max_v.unwrap_or(1.0),
-                };
-                lua.set_top(base);
-            } else {
-                let plain = is_plain_table_lua(lua, sev_tbl);
-                let mut nums = Vec::new();
-                let mut ref_tbl: Option<i32> = None;
-                let mut i = 1i32;
-                loop {
-                    table_geti_lua(lua, sev_tbl, i, plain);
-                    let et = lua.type_at(-1);
-                    if et == LUA_TNIL {
-                        lua.set_top(-2);
-                        break;
-                    }
-                    match et {
-                        LUA_TNUMBER => {
-                            let n = lua.to_number(-1);
-                            if n.is_nan() {
-                                lua.set_top(base);
-                                return Err(Declined);
-                            }
-                            nums.push(n);
-                            lua.set_top(-2);
-                        }
-                        LUA_TSTRING => {
-                            let sb = lua.bytes_at(-1);
-                            match parse_severity_str(sb) {
-                                Some(v) => {
-                                    nums.push(v as f64);
-                                    lua.set_top(-2);
-                                }
-                                None => {
-                                    lua.set_top(base);
-                                    return Err(Declined);
-                                }
-                            }
-                        }
-                        LUA_TBOOLEAN if !lua.to_bool(-1) => {
-                            lua.set_top(base);
-                            return Err(Declined);
-                        }
-                        _ => {
-                            let tbl_slot = match ref_tbl {
-                                Some(s) => s,
-                                None => {
-                                    lua.create_table(0, 4);
-                                    lua.insert(-2);
-                                    let s = lua.get_top() - 1;
-                                    ref_tbl = Some(s);
-                                    s
-                                }
-                            };
-                            lua.push_bool(true);
-                            lua.raw_set(tbl_slot);
-                        }
-                    }
-                    i += 1;
-                }
-                if ref_tbl.is_some() {
-                    lua.replace(sev_tbl);
-                    lua.set_top(sev_tbl);
-                    q.severity = SeverityFilter::Set {
-                        nums,
-                        ref_tbl: Some(sev_tbl),
-                    };
-                } else {
-                    lua.set_top(base);
-                    q.severity = SeverityFilter::Set {
-                        nums,
-                        ref_tbl: None,
-                    };
-                }
-            }
-        }
-        _ => {
-            // Keep the truthy non-number/non-string/non-table filter value on stack at `base + 1`.
-            let slot = lua.get_top();
-            q.severity = SeverityFilter::ExactRef(slot);
-        }
-    }
-    Ok(q)
-}
-
-fn push_deepcopy_value(
-    lua: LuaStack,
-    val_idx: i32,
-    vim_nil_idx: i32,
-    seen_idx: i32,
-    depth: u32,
-) -> Result<(), Declined> {
-    if !lua.check_stack(16) {
-        return Err(Declined);
-    }
-    let vt = lua.type_at(val_idx);
-    match vt {
-        LUA_TTABLE => {
-            // Lazily allocate a cycle-tracking `seen` table only once depth >= 4 so shallow
-            // JSON/LSP tables avoid allocating and probing a per-diagnostic `seen` table.
-            let mut local_seen = seen_idx;
-            let mut created_seen = false;
-            if local_seen == 0 && depth >= 4 {
-                lua.create_table(0, 4);
-                local_seen = lua.get_top();
-                created_seen = true;
-            }
-            if local_seen != 0 {
-                lua.push_value(val_idx);
-                lua.raw_get(local_seen);
-                if lua.type_at(-1) != LUA_TNIL {
-                    if created_seen {
-                        lua.remove(local_seen);
-                    }
-                    return Ok(());
-                }
-                lua.set_top(-2);
-            }
-
-            lua.create_table(0, 4);
-            let copy_idx = lua.get_top();
-
-            if local_seen != 0 {
-                lua.push_value(val_idx);
-                lua.push_value(copy_idx);
-                lua.raw_set(local_seen);
-            }
-
-            lua.push_nil();
-            while lua.next(val_idx) {
-                let k_abs = lua.get_top() - 1;
-                let v_abs = lua.get_top();
-                // Fast path: scalar keys (strings/numbers/booleans) don't need recursive deepcopy.
-                let kt = lua.type_at(k_abs);
-                if kt == LUA_TSTRING || kt == LUA_TNUMBER || kt == LUA_TBOOLEAN {
-                    lua.push_value(k_abs);
-                } else {
-                    push_deepcopy_value(lua, k_abs, vim_nil_idx, local_seen, depth + 1)?;
-                }
-                let vkt = lua.type_at(v_abs);
-                if vkt == LUA_TSTRING || vkt == LUA_TNUMBER || vkt == LUA_TBOOLEAN {
-                    lua.push_value(v_abs);
-                } else {
-                    push_deepcopy_value(lua, v_abs, vim_nil_idx, local_seen, depth + 1)?;
-                }
-                lua.raw_set(copy_idx);
-                lua.set_top(k_abs);
-            }
-
-            if lua.get_metatable(val_idx) {
-                lua.set_metatable(copy_idx);
-            }
-            if created_seen {
-                lua.remove(local_seen);
-            }
-            Ok(())
-        }
-        LUA_TUSERDATA | LUA_TLIGHTUSERDATA => {
-            if vim_nil_idx != 0 && lua.raw_equal(val_idx, vim_nil_idx) {
-                lua.push_value(vim_nil_idx);
-                Ok(())
-            } else {
-                Err(Declined)
-            }
-        }
-        LUA_TTHREAD => Err(Declined),
-        _ => {
-            lua.push_value(val_idx);
-            Ok(())
-        }
-    }
-}
-
-struct KeySlots {
-    bufnr: i32,
-    namespace: i32,
-    lnum: i32,
-    col: i32,
-    end_lnum: i32,
-    end_col: i32,
-    severity: i32,
+/// The stack slots of the names of the fields a language server sends.
+struct LspKeys {
+    range: i32,
+    start: i32,
+    end: i32,
+    line: i32,
+    character: i32,
     message: i32,
+    severity: i32,
     source: i32,
     code: i32,
     tags: i32,
-    deprecated: i32,
-    unnecessary: i32,
-    extmark_id: i32,
-    user_data: i32,
-    lsp: i32,
-    line: i32,
-    character: i32,
-    start: i32,
-    end: i32,
-    range: i32,
-    lsp_tags: i32,
-    vim_nil: i32,
 }
 
-fn push_key_slots(lua: LuaStack) -> KeySlots {
-    lua.check_stack(44);
-    let push_s = |b: &[u8]| -> i32 {
-        lua.push_bytes(b);
-        lua.get_top()
-    };
-    let bufnr = push_s(b"bufnr");
-    let namespace = push_s(b"namespace");
-    let lnum = push_s(b"lnum");
-    let col = push_s(b"col");
-    let end_lnum = push_s(b"end_lnum");
-    let end_col = push_s(b"end_col");
-    let severity = push_s(b"severity");
-    let message = push_s(b"message");
-    let source = push_s(b"source");
-    let code = push_s(b"code");
-    let tags = push_s(b"_tags");
-    let deprecated = push_s(b"deprecated");
-    let unnecessary = push_s(b"unnecessary");
-    let extmark_id = push_s(b"_extmark_id");
-    let user_data = push_s(b"user_data");
-    let lsp = push_s(b"lsp");
-    let line = push_s(b"line");
-    let character = push_s(b"character");
-    let start = push_s(b"start");
-    let end = push_s(b"end");
-    let range = push_s(b"range");
-    let lsp_tags = push_s(b"tags");
-
-    lua.get_field(-10002, c"vim");
-    if lua.type_at(-1) == LUA_TTABLE {
-        lua.get_field(-1, c"NIL");
-        lua.remove(-2);
-    } else {
-        lua.set_top(-2);
-        lua.push_nil();
+impl LspKeys {
+    fn push(lua: LuaStack) -> Self {
+        let push = |name: &[u8]| {
+            lua.push_bytes(name);
+            lua.get_top()
+        };
+        Self {
+            range: push(b"range"),
+            start: push(b"start"),
+            end: push(b"end"),
+            line: push(b"line"),
+            character: push(b"character"),
+            message: push(b"message"),
+            severity: push(b"severity"),
+            source: push(b"source"),
+            code: push(b"code"),
+            tags: push(b"tags"),
+        }
     }
-    let vim_nil = lua.get_top();
+}
 
-    KeySlots {
-        bufnr,
-        namespace,
+/// Pushes the field `key` (a stack index) of the plain table at `table`. Returns its type.
+fn push_raw_field(lua: LuaStack, table: i32, key: i32) -> i32 {
+    lua.push_value(key);
+    lua.raw_get(table);
+    lua.type_at(-1)
+}
+
+/// The line and the character of the plain table `key` in `range`.
+fn lsp_position(
+    lua: LuaStack,
+    keys: &LspKeys,
+    range: i32,
+    key: i32,
+) -> Result<(i32, i32), Declined> {
+    push_raw_field(lua, range, key);
+    if !is_plain_table_lua(lua, -1) {
+        return Err(Declined);
+    }
+    let position = lua.get_top();
+    push_raw_field(lua, position, keys.line);
+    let line = lua
+        .exact_i32(-1)
+        .filter(|line| *line >= 0)
+        .ok_or(Declined)?;
+    push_raw_field(lua, position, keys.character);
+    let character = lua.exact_i32(-1).ok_or(Declined)?;
+    lua.set_top(range);
+    Ok((line, character))
+}
+
+/// Reads the `lsp.Diagnostic` at `item` as `diagnostic_lsp_to_vim()` does, and its range. The
+/// columns are not known yet.
+fn parse_lsp_diagnostic(
+    lua: LuaStack,
+    keys: &LspKeys,
+    item: i32,
+    strings: &mut Vec<u8>,
+    last_source: &mut StrSpan,
+) -> Result<(StoredDiagnostic, LspRange), Declined> {
+    if !is_plain_table_lua(lua, item) {
+        return Err(Declined);
+    }
+    push_raw_field(lua, item, keys.range);
+    if !is_plain_table_lua(lua, -1) {
+        return Err(Declined);
+    }
+    let range = lua.get_top();
+    let (lnum, start_char) = lsp_position(lua, keys, range, keys.start)?;
+    let (end_lnum, end_char) = lsp_position(lua, keys, range, keys.end)?;
+    lua.set_top(item);
+
+    if push_raw_field(lua, item, keys.message) != LUA_TSTRING {
+        return Err(Declined);
+    }
+    let message = arena_push(strings, lua.bytes_at(-1));
+
+    let severity = match push_raw_field(lua, item, keys.severity) {
+        LUA_TNIL => 1,
+        LUA_TNUMBER => lua.exact_i32(-1).ok_or(Declined)?,
+        LUA_TSTRING => match lua.bytes_at(-1) {
+            b"Error" => 1,
+            b"Warning" => 2,
+            b"Information" => 3,
+            b"Hint" => 4,
+            _ => return Err(Declined),
+        },
+        _ => return Err(Declined),
+    };
+    let source = match push_raw_field(lua, item, keys.source) {
+        LUA_TNIL => StrSpan::NONE,
+        LUA_TSTRING => arena_push_dedup(strings, lua.bytes_at(-1), last_source),
+        _ => return Err(Declined),
+    };
+    let code = match push_raw_field(lua, item, keys.code) {
+        LUA_TNIL => DiagCode::None,
+        LUA_TSTRING => DiagCode::Span(arena_push(strings, lua.bytes_at(-1))),
+        _ => DiagCode::Int(i64::from(lua.exact_i32(-1).ok_or(Declined)?)),
+    };
+    let mut tags = 0;
+    if push_raw_field(lua, item, keys.tags) != LUA_TNIL {
+        if !is_plain_table_lua(lua, -1) {
+            return Err(Declined);
+        }
+        let table = lua.get_top();
+        for i in 1..=lua.obj_len(table) {
+            lua.raw_geti(table, i as i32);
+            tags |= match lua.exact_i32(-1) {
+                Some(1) => TAG_UNNECESSARY,
+                Some(2) => TAG_DEPRECATED,
+                _ => return Err(Declined),
+            };
+            lua.set_top(table);
+        }
+    }
+    lua.set_top(item);
+    let d = StoredDiagnostic {
         lnum,
-        col,
+        col: 0,
         end_lnum,
-        end_col,
+        end_col: 0,
         severity,
         message,
         source,
         code,
         tags,
-        deprecated,
-        unnecessary,
-        extmark_id,
-        user_data,
-        lsp,
-        line,
-        character,
-        start,
-        end,
-        range,
-        lsp_tags,
-        vim_nil,
+        extmark_id: 0,
+        lsp: LspTable::Item,
+    };
+    Ok((d, (lnum, start_char, end_lnum, end_char)))
+}
+
+/// Finds the columns of `diags`, places the extmarks at the positions, and keeps the list.
+/// Returns whether the extmarks are placed.
+fn keep_lsp_list(
+    lua: LuaStack,
+    key: (i32, i32),
+    location_ns: Option<i32>,
+    encoding: OffsetEncoding,
+    ranges: &[LspRange],
+    mut list: NamespaceStore,
+) -> Result<bool, Declined> {
+    let cols = resolve_lsp_cols(key.0, encoding, ranges).ok_or(Declined)?;
+    for (d, &(col, end_col)) in list.diags.iter_mut().zip(cols.iter()) {
+        d.col = col;
+        d.end_col = end_col;
+    }
+    let extmarks_placed =
+        location_ns.is_some_and(|loc_ns| place_location_extmarks(key.0, loc_ns, &mut list.diags));
+    replace_list(lua, key, (!list.diags.is_empty()).then_some(list));
+    Ok(extmarks_placed)
+}
+
+/// `vim.rvim.lsp_diag_set(bufnr, namespace, location_ns_or_nil, lsp_diagnostics, encoding)`
+/// `-> ok, extmarks_placed, is_plain`
+///
+/// `vim.lsp.diagnostic.on_publish_diagnostics` without the tables of `vim.Diagnostic`, which are made
+/// when something asks for them. `is_plain`: see `is_plain_data()`.
+extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
+    let set = || -> Result<(bool, bool), Declined> {
+        let key = list_key(lua, 1).ok_or(Declined)?;
+        let location_ns = lua.exact_i32(3);
+        if !is_plain_table_lua(lua, 4) || lua.type_at(5) != LUA_TSTRING {
+            return Err(Declined);
+        }
+        let encoding = parse_encoding_bytes(lua.bytes_at(5)).ok_or(Declined)?;
+        let count = lua.obj_len(4);
+        let mut list = NamespaceStore {
+            diags: Vec::with_capacity(count),
+            strings: Vec::with_capacity(count.saturating_mul(32)),
+            lsp_items: None,
+        };
+        let mut last_source = StrSpan::NONE;
+        let mut ranges = Vec::with_capacity(count);
+        let mut is_plain = true;
+        // `next()` gives an item behind a hole, which `#` does not count.
+        lua.push_nil();
+        let mut entries = 0;
+        while lua.next(4) {
+            entries += 1;
+            lua.set_top(-2);
+        }
+        if entries != count {
+            return Err(Declined);
+        }
+        lua.check_stack(24);
+        let keys = LspKeys::push(lua);
+        lua.create_table(count as i32, 0);
+        let items = lua.get_top();
+        for i in 1..=count {
+            lua.raw_geti(4, i as i32);
+            let item = lua.get_top();
+            let (d, range) =
+                parse_lsp_diagnostic(lua, &keys, item, &mut list.strings, &mut last_source)?;
+            list.diags.push(d);
+            ranges.push(range);
+            is_plain = is_plain && is_plain_value(lua, item, 0);
+            lua.set_top(item);
+            lua.raw_seti(items, i as i32);
+        }
+        if count > 0 {
+            list.lsp_items = Some(lua.ref_registry(LUA_REGISTRYINDEX));
+        }
+        let reference = list.lsp_items;
+        let placed = keep_lsp_list(lua, key, location_ns, encoding, &ranges, list);
+        if let (Err(Declined), Some(reference)) = (&placed, reference) {
+            lua.unref_registry(LUA_REGISTRYINDEX, reference);
+        }
+        Ok((placed?, is_plain))
+    };
+    let base = lua.get_top();
+    let result = set();
+    lua.set_top(base);
+    lua.push_bool(result.is_ok());
+    let (extmarks_placed, is_plain) = result.unwrap_or_default();
+    lua.push_bool(extmarks_placed);
+    lua.push_bool(is_plain);
+    3
+}
+
+/// Whether `vim.deepcopy(value, true)` of the value at `idx` is what a callback gets of it as `data`
+/// of `nvim_exec_autocmds()`: tables without a metatable that are a list or have only names as
+/// keys, and no function, thread or userdata.
+fn is_plain_value(lua: LuaStack, idx: i32, depth: u32) -> bool {
+    match lua.type_at(idx) {
+        LUA_TSTRING | LUA_TBOOLEAN => return true,
+        LUA_TNUMBER => {
+            let number = lua.to_number(idx);
+            return number != 0.0 || number.is_sign_positive();
+        }
+        LUA_TUSERDATA | LUA_TLIGHTUSERDATA => {
+            lua.push_nil_ref();
+            let is_nil = lua.raw_equal(idx, -1);
+            lua.set_top(-2);
+            return is_nil;
+        }
+        LUA_TTABLE => {}
+        _ => return false,
+    }
+    // A table in itself ends here too: nvim has an error for it.
+    if depth >= 60 || !lua.check_stack(8) {
+        return false;
+    }
+    let top = lua.get_top();
+    if lua.get_metatable(idx) {
+        lua.push_empty_dict_ref();
+        let is_empty_dict = lua.raw_equal(-1, -2);
+        lua.set_top(top);
+        lua.push_nil();
+        let is_plain = is_empty_dict && !lua.next(idx);
+        lua.set_top(top);
+        return is_plain;
+    }
+    let len = lua.obj_len(idx);
+    let (mut names, mut numbers) = (0, 0);
+    lua.push_nil();
+    while lua.next(idx) {
+        match lua.type_at(-2) {
+            // The API ends a name at its first NUL.
+            LUA_TSTRING if !lua.bytes_at(-2).contains(&0) => names += 1,
+            _ if lua
+                .exact_i32(-2)
+                .is_some_and(|n| n >= 1 && n as usize <= len) =>
+            {
+                numbers += 1
+            }
+            _ => {
+                lua.set_top(top);
+                return false;
+            }
+        }
+        if !is_plain_value(lua, lua.get_top(), depth + 1) {
+            lua.set_top(top);
+            return false;
+        }
+        lua.set_top(-2);
+    }
+    (names == 0 || numbers == 0) && numbers == len
+}
+
+/// `vim.rvim.is_plain_data(value) -> bool`
+extern "C-unwind" fn is_plain_data(lua: LuaStack) -> i32 {
+    let is_plain = is_plain_value(lua, 1, 0);
+    lua.push_bool(is_plain);
+    1
+}
+
+/// The four entries, one for each severity, of the plain list `field` in the table at argument 3,
+/// for the severities in `used`. `read` declines what `nvim_buf_set_extmark()` raises for.
+fn severity_entries<T: Default>(
+    lua: LuaStack,
+    field: &std::ffi::CStr,
+    used: u8,
+    read: impl Fn() -> Option<T>,
+) -> Result<[T; 5], Declined> {
+    let mut values: [T; 5] = Default::default();
+    let base = lua.get_top();
+    lua.get_field(3, field);
+    for (severity, value) in values.iter_mut().enumerate().skip(1) {
+        if used & (1 << severity) != 0 {
+            lua.raw_geti(base + 1, severity as i32);
+            *value = read().ok_or(Declined)?;
+            lua.set_top(base + 1);
+        }
+    }
+    lua.set_top(base);
+    Ok(values)
+}
+
+/// `vim.rvim.diag_show_bulk(bufnr, namespace, options) -> ok`
+///
+/// Draws the built-in `underline` or `signs` extmarks of the whole stored list, in the order of the
+/// list, without materializing Lua diagnostic tables. The caller has cleared the namespaces.
+/// `ok == false`: nothing was drawn, and the handler in Lua has to do it.
+extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
+    let base = lua.get_top();
+    let is_drawn = draw_stored(lua).unwrap_or(false);
+    lua.set_top(base);
+    lua.push_bool(is_drawn);
+    1
+}
+
+fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
+    let key = list_key(lua, 1).ok_or(Declined)?;
+    let number = |field: &std::ffi::CStr| {
+        lua.get_field(3, field);
+        let number = lua.exact_i32(-1);
+        lua.set_top(-2);
+        number
+    };
+    let severity_sort = number(c"severity_sort").ok_or(Declined)?;
+    let sev_mask = number(c"severities").ok_or(Declined)? as u8;
+    let ns = i64::from(number(c"ns").ok_or(Declined)?);
+    let is_signs = number(c"is_signs") == Some(1);
+    if buf_loaded_line_count(key.0).is_none() {
+        return Err(Declined);
+    }
+
+    let mut items: Vec<DiagShowItem> = STORE
+        .with_borrow(|store| {
+            let list = store.get(&key)?;
+            Some(list.diags.iter().map(DiagShowItem::from).collect())
+        })
+        .ok_or(Declined)?;
+    let order = |i: &DiagShowItem| (i.severity, i.lnum, i.col, i.end_lnum, i.end_col);
+    match severity_sort {
+        // `severity_sort = true` -> upstream `diagnostic_cmp(..., 'severity', true)` (descending)
+        1 => items.sort_by_key(|i| std::cmp::Reverse(order(i))),
+        // `severity_sort = { reverse = true }` -> upstream `diagnostic_cmp(..., 'severity', false)`
+        2 => items.sort_by_key(order),
+        _ => {}
+    }
+    // Which of two equal diagnostics comes first is up to `table.sort`; it shows if tags differ.
+    if severity_sort != 0
+        && items
+            .windows(2)
+            .any(|w| w[0].tags != w[1].tags && order(&w[0]) == order(&w[1]))
+    {
+        return Err(Declined);
+    }
+
+    // nvim reads an option when it draws a diagnostic of its severity.
+    let used = items
+        .iter()
+        .filter(|i| (1..=4).contains(&i.severity))
+        .fold(0, |used, i| used | 1u8 << i.severity)
+        & sev_mask;
+    let priorities = severity_entries(lua, c"priority", used, || lua.priority(-1))?;
+    let group = || match lua.type_at(-1) {
+        LUA_TNIL => Some(0),
+        LUA_TSTRING => match lua.bytes_at(-1) {
+            b"" => Some(0),
+            name => resolve_hl_group_by_name(plain_group_name(name)?),
+        },
+        _ => None,
+    };
+    let (mut underline, mut signs) = (None, None);
+    if is_signs {
+        let texts = severity_entries(lua, c"text", used, || {
+            (lua.type_at(-1) == LUA_TSTRING).then(|| lua.bytes_at(-1).to_vec())
+        })?;
+        // A text or a name that is refused comes before a group is made.
+        for field in [c"numhl", c"linehl"] {
+            severity_entries(lua, field, used, || {
+                let is_name = lua.type_at(-1) == LUA_TSTRING
+                    && (lua.bytes_at(-1).is_empty()
+                        || plain_group_name(lua.bytes_at(-1)).is_some());
+                (is_name || lua.type_at(-1) == LUA_TNIL).then_some(())
+            })?;
+        }
+        signs = Some(DiagSignSpec {
+            ns,
+            sev_mask: used,
+            priorities,
+            texts,
+            sign_hl_ids: severity_entries(lua, c"hl", used, group)?,
+            num_hl_ids: severity_entries(lua, c"numhl", used, group)?,
+            line_hl_ids: severity_entries(lua, c"linehl", used, group)?,
+        });
+    } else {
+        let has_tag = |bit| {
+            let severities = items.iter().filter(|i| i.tags & bit != 0);
+            severities.fold(0, |all, i| all | 1u32.unbounded_shl(i.severity as u32))
+                & u32::from(used)
+                != 0
+        };
+        let tag_group = |bit, name| {
+            (has_tag(bit).then(|| resolve_hl_group_by_name(name)))
+                .flatten()
+                .unwrap_or(0)
+        };
+        underline = Some(DiagUnderlineSpec {
+            ns,
+            sev_mask: used,
+            hl_ids: severity_entries(lua, c"hl", used, group)?,
+            deprecated_hl_id: tag_group(TAG_DEPRECATED, "DiagnosticDeprecated"),
+            unnecessary_hl_id: tag_group(TAG_UNNECESSARY, "DiagnosticUnnecessary"),
+            priorities,
+        });
+    }
+    Ok(apply_diag_show_batch(
+        key.0,
+        &items,
+        underline.as_ref(),
+        signs.as_ref(),
+    ))
+}
+
+/// `name` if a highlight group can have it. nvim has a message for each other name.
+fn plain_group_name(name: &[u8]) -> Option<&str> {
+    let is_plain = name.len() <= 200
+        && name
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'@' | b'-'));
+    is_plain.then(|| core::str::from_utf8(name).ok())?
+}
+
+impl From<&StoredDiagnostic> for DiagShowItem {
+    fn from(d: &StoredDiagnostic) -> Self {
+        Self {
+            lnum: d.lnum,
+            col: d.col,
+            end_lnum: d.end_lnum,
+            end_col: d.end_col,
+            severity: d.severity,
+            tags: d.tags,
+        }
     }
 }
 
-fn push_stored_diagnostic(
-    lua: LuaStack,
-    d: &StoredDiagnostic,
-    arena: &[u8],
-    keys: &KeySlots,
-    clamp_max_line: Option<i32>,
-    deepcopy_ud: bool,
-) -> Result<(), Declined> {
-    let mut lnum = d.lnum;
-    let mut end_lnum = d.end_lnum;
-    let mut col = d.col;
-    let mut end_col = d.end_col;
-    let clamped = clamp_max_line.filter(|&max_line| {
-        lnum > max_line || end_lnum > max_line || lnum < 0 || end_lnum < 0 || col < 0 || end_col < 0
-    });
-    if let Some(max_line) = clamped {
-        lnum = lnum.min(max_line).max(0);
-        end_lnum = end_lnum.min(max_line).max(0);
-        col = col.max(0);
-        end_col = end_col.max(0);
+/// Names for the fields of tables, in stack slots: a name is looked up once for a whole list.
+struct FieldNames<'l> {
+    lua: LuaStack<'l>,
+    first: i32,
+}
+
+/// The fields of a `vim.Diagnostic`, then those of a `lsp.Diagnostic`.
+const FIELD_NAMES: [&[u8]; 22] = [
+    b"bufnr",
+    b"namespace",
+    b"lnum",
+    b"col",
+    b"end_lnum",
+    b"end_col",
+    b"severity",
+    b"message",
+    b"source",
+    b"code",
+    b"_tags",
+    b"deprecated",
+    b"unnecessary",
+    b"_extmark_id",
+    b"user_data",
+    b"lsp",
+    b"line",
+    b"character",
+    b"start",
+    b"end",
+    b"range",
+    b"tags",
+];
+
+impl<'l> FieldNames<'l> {
+    fn push(lua: LuaStack<'l>) -> Self {
+        let first = lua.get_top() + 1;
+        for name in FIELD_NAMES {
+            lua.push_bytes(name);
+        }
+        Self { lua, first }
     }
 
-    lua.create_table(0, 12);
-    let tbl = lua.get_top();
-
-    lua.push_value(keys.bufnr);
-    lua.push_integer(d.bufnr as isize);
-    lua.raw_set(tbl);
-
-    lua.push_value(keys.namespace);
-    lua.push_integer(d.namespace as isize);
-    lua.raw_set(tbl);
-
-    lua.push_value(keys.lnum);
-    lua.push_integer(lnum as isize);
-    lua.raw_set(tbl);
-
-    lua.push_value(keys.col);
-    lua.push_integer(col as isize);
-    lua.raw_set(tbl);
-
-    lua.push_value(keys.end_lnum);
-    lua.push_integer(end_lnum as isize);
-    lua.raw_set(tbl);
-
-    lua.push_value(keys.end_col);
-    lua.push_integer(end_col as isize);
-    lua.raw_set(tbl);
-
-    lua.push_value(keys.severity);
-    if d.severity_ref != LUA_NOREF {
-        lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-    } else {
-        lua.push_integer(d.severity as isize);
-    }
-    lua.raw_set(tbl);
-
-    if d.message.is_some() {
-        let s = d.message.as_slice(arena);
-        lua.push_value(keys.message);
-        lua.push_bytes(s);
-        lua.raw_set(tbl);
-    } else if d.message_ref != LUA_NOREF {
-        lua.push_value(keys.message);
-        lua.raw_geti(LUA_REGISTRYINDEX, d.message_ref);
-        if deepcopy_ud {
-            let v_abs = lua.get_top();
-            push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-            lua.remove(v_abs);
-        }
-        lua.raw_set(tbl);
+    /// Sets the field `name` of the table below the value on top of the stack to that value.
+    fn set(&self, name: &[u8]) {
+        let slot = FIELD_NAMES.iter().position(|field| *field == name);
+        let slot = slot.expect("a name of FIELD_NAMES") as i32;
+        self.lua.push_value(self.first + slot);
+        self.lua.insert(-2);
+        self.lua.raw_set(-3);
     }
 
-    if d.source.is_some() {
-        let s = d.source.as_slice(arena);
-        lua.push_value(keys.source);
-        lua.push_bytes(s);
-        lua.raw_set(tbl);
-    } else if d.source_ref != LUA_NOREF {
-        lua.push_value(keys.source);
-        lua.raw_geti(LUA_REGISTRYINDEX, d.source_ref);
-        if deepcopy_ud {
-            let v_abs = lua.get_top();
-            push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-            lua.remove(v_abs);
-        }
-        lua.raw_set(tbl);
+    fn set_integer(&self, name: &[u8], value: i32) {
+        self.lua.push_integer(value as isize);
+        self.set(name);
     }
 
-    match d.code {
-        DiagCode::None => {}
-        DiagCode::Int(iv) => {
-            lua.push_value(keys.code);
-            lua.push_integer(iv as isize);
-            lua.raw_set(tbl);
-        }
-        DiagCode::Span(sp) => {
-            let s = sp.as_slice(arena);
-            lua.push_value(keys.code);
-            lua.push_bytes(s);
-            lua.raw_set(tbl);
-        }
-        DiagCode::Ref(r) => {
-            lua.push_value(keys.code);
-            lua.raw_geti(LUA_REGISTRYINDEX, r);
-            if deepcopy_ud {
-                let v_abs = lua.get_top();
-                push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-                lua.remove(v_abs);
+    fn set_true(&self, name: &[u8]) {
+        self.lua.push_bool(true);
+        self.set(name);
+    }
+
+    /// Sets the message, the source and the code of the table on top of the stack.
+    fn set_texts(&self, d: &StoredDiagnostic, strings: &[u8]) {
+        for (name, text) in [(&b"message"[..], d.message), (b"source", d.source)] {
+            if text.is_some() {
+                self.lua.push_bytes(text.as_slice(strings));
+                self.set(name);
             }
-            lua.raw_set(tbl);
         }
+        match d.code {
+            DiagCode::None => return,
+            DiagCode::Int(number) => self.lua.push_integer(number as isize),
+            DiagCode::Span(text) => self.lua.push_bytes(text.as_slice(strings)),
+        }
+        self.set(b"code");
     }
+}
 
-    if d.tags_ref != LUA_NOREF {
-        lua.push_value(keys.tags);
-        lua.raw_geti(LUA_REGISTRYINDEX, d.tags_ref);
-        if deepcopy_ud {
-            let v_abs = lua.get_top();
-            push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-            lua.remove(v_abs);
-        }
-        lua.raw_set(tbl);
-    } else if d.tags != 0 {
-        lua.push_value(keys.tags);
+/// Pushes the `vim.Diagnostic` that `diagnostic_lsp_to_vim()` and `vim.diagnostic.set()` make of what
+/// the server sent.
+fn push_stored_diagnostic(
+    names: &FieldNames,
+    key: (i32, i32),
+    list: &NamespaceStore,
+    index: usize,
+    lsp_items: i32,
+) {
+    let lua = names.lua;
+    let d = &list.diags[index];
+    lua.create_table(0, 12);
+    names.set_integer(b"bufnr", key.0);
+    names.set_integer(b"namespace", key.1);
+    names.set_integer(b"lnum", d.lnum);
+    names.set_integer(b"col", d.col);
+    names.set_integer(b"end_lnum", d.end_lnum);
+    names.set_integer(b"end_col", d.end_col);
+    names.set_integer(b"severity", d.severity);
+    names.set_texts(d, &list.strings);
+    if d.tags != 0 {
         lua.create_table(0, 2);
         if d.tags & TAG_DEPRECATED != 0 {
-            lua.push_value(keys.deprecated);
-            lua.push_bool(true);
-            lua.raw_set(-3);
+            names.set_true(b"deprecated");
         }
         if d.tags & TAG_UNNECESSARY != 0 {
-            lua.push_value(keys.unnecessary);
-            lua.push_bool(true);
-            lua.raw_set(-3);
+            names.set_true(b"unnecessary");
         }
-        lua.raw_set(tbl);
+        names.set(b"_tags");
     }
-
     if d.extmark_id != 0 {
-        lua.push_value(keys.extmark_id);
-        lua.push_integer(d.extmark_id as isize);
-        lua.raw_set(tbl);
+        names.set_integer(b"_extmark_id", d.extmark_id as i32);
     }
-
-    match d.user_data {
-        UserDataStore::None => {}
-        UserDataStore::Ref(r) => {
-            lua.push_value(keys.user_data);
-            lua.raw_geti(LUA_REGISTRYINDEX, r);
-            if deepcopy_ud {
-                let v_abs = lua.get_top();
-                let vt = lua.type_at(v_abs);
-                if vt == LUA_TTABLE
-                    || vt == LUA_TUSERDATA
-                    || vt == LUA_TLIGHTUSERDATA
-                    || vt == LUA_TTHREAD
-                {
-                    push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-                    lua.remove(v_abs);
-                }
-            }
-            lua.raw_set(tbl);
-        }
-        UserDataStore::LspRef(r) => {
-            lua.push_value(keys.user_data);
-            lua.create_table(0, 1);
-            lua.push_value(keys.lsp);
-            lua.raw_geti(LUA_REGISTRYINDEX, r);
-            if deepcopy_ud {
-                let v_abs = lua.get_top();
-                if lua.type_at(v_abs) == LUA_TTABLE {
-                    push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-                    lua.remove(v_abs);
-                }
-            }
-            lua.raw_set(-3);
-            lua.raw_set(tbl);
-        }
-        UserDataStore::LspParsed {
+    lua.create_table(0, 1);
+    match &d.lsp {
+        LspTable::InLua => lua.push_nil(),
+        LspTable::Item => lua.raw_geti(lsp_items, (index + 1) as i32),
+        LspTable::Parsed {
             start_char,
             end_char,
             has_severity,
             has_tags,
-            ref raw_tags,
+            raw_tags,
         } => {
-            lua.push_value(keys.user_data);
-            lua.create_table(0, 1);
-            lua.push_value(keys.lsp);
             lua.create_table(0, 6);
-            let lsp_tbl = lua.get_top();
-
-            // range = { start = { line, character }, ['end'] = { line, character } }
-            lua.push_value(keys.range);
             lua.create_table(0, 2);
-
-            lua.push_value(keys.start);
-            lua.create_table(0, 2);
-            lua.push_value(keys.line);
-            lua.push_integer(d.lnum as isize);
-            lua.raw_set(-3);
-            lua.push_value(keys.character);
-            lua.push_integer(start_char as isize);
-            lua.raw_set(-3);
-            lua.raw_set(-3);
-
-            lua.push_value(keys.end);
-            lua.create_table(0, 2);
-            lua.push_value(keys.line);
-            lua.push_integer(d.end_lnum as isize);
-            lua.raw_set(-3);
-            lua.push_value(keys.character);
-            lua.push_integer(end_char as isize);
-            lua.raw_set(-3);
-            lua.raw_set(-3);
-            lua.raw_set(lsp_tbl);
-
-            if has_severity {
-                lua.push_value(keys.severity);
-                lua.push_integer(d.severity as isize);
-                lua.raw_set(lsp_tbl);
+            for (name, line, character) in [
+                (&b"start"[..], d.lnum, *start_char),
+                (b"end", d.end_lnum, *end_char),
+            ] {
+                lua.create_table(0, 2);
+                names.set_integer(b"line", line);
+                names.set_integer(b"character", character);
+                names.set(name);
             }
-            if d.message.is_some() {
-                lua.push_value(keys.message);
-                lua.push_value(keys.message);
-                lua.raw_get(tbl);
-                lua.raw_set(lsp_tbl);
+            names.set(b"range");
+            if *has_severity {
+                names.set_integer(b"severity", d.severity);
             }
-            if d.source.is_some() {
-                lua.push_value(keys.source);
-                lua.push_value(keys.source);
-                lua.raw_get(tbl);
-                lua.raw_set(lsp_tbl);
-            }
-            match d.code {
-                DiagCode::Int(iv) => {
-                    lua.push_value(keys.code);
-                    lua.push_integer(iv as isize);
-                    lua.raw_set(lsp_tbl);
+            names.set_texts(d, &list.strings);
+            if *has_tags {
+                let unnecessary = (d.tags & TAG_UNNECESSARY != 0).then_some(1);
+                let deprecated = (d.tags & TAG_DEPRECATED != 0).then_some(2);
+                let known: Vec<i32> = unnecessary.into_iter().chain(deprecated).collect();
+                let tags = raw_tags.as_deref().unwrap_or(&known);
+                lua.create_table(tags.len() as i32, 0);
+                for (i, &tag) in tags.iter().enumerate() {
+                    lua.push_integer(tag as isize);
+                    lua.raw_seti(-2, (i + 1) as i32);
                 }
-                DiagCode::Span(_) => {
-                    lua.push_value(keys.code);
-                    lua.push_value(keys.code);
-                    lua.raw_get(tbl);
-                    lua.raw_set(lsp_tbl);
-                }
-                DiagCode::None | DiagCode::Ref(_) => {}
-            }
-            if has_tags {
-                lua.push_value(keys.lsp_tags);
-                if let Some(rt) = raw_tags.as_deref() {
-                    lua.create_table(rt.len().min(i32::MAX as usize) as i32, 0);
-                    for (i, &tv) in rt.iter().enumerate() {
-                        lua.push_integer(tv as isize);
-                        lua.raw_seti(-2, (i + 1) as i32);
-                    }
-                } else {
-                    lua.create_table(2, 0);
-                    let mut ti = 1i32;
-                    if d.tags & TAG_UNNECESSARY != 0 {
-                        lua.push_integer(1);
-                        lua.raw_seti(-2, ti);
-                        ti += 1;
-                    }
-                    if d.tags & TAG_DEPRECATED != 0 {
-                        lua.push_integer(2);
-                        lua.raw_seti(-2, ti);
-                    }
-                }
-                lua.raw_set(lsp_tbl);
-            }
-
-            lua.raw_set(-3);
-            lua.raw_set(tbl);
-        }
-    }
-
-    if d.extra_ref != LUA_NOREF {
-        lua.raw_geti(LUA_REGISTRYINDEX, d.extra_ref);
-        let extra_abs = lua.get_top();
-        lua.push_nil();
-        while lua.next(extra_abs) {
-            let k_abs = lua.get_top() - 1;
-            let v_abs = lua.get_top();
-            if deepcopy_ud {
-                push_deepcopy_value(lua, k_abs, keys.vim_nil, 0, 0)?;
-                push_deepcopy_value(lua, v_abs, keys.vim_nil, 0, 0)?;
-                lua.raw_set(tbl);
-                lua.set_top(k_abs);
-            } else {
-                lua.push_value(k_abs);
-                lua.push_value(v_abs);
-                lua.raw_set(tbl);
-                lua.set_top(k_abs);
-            }
-        }
-        lua.set_top(extra_abs - 1);
-        if clamped.is_some() {
-            let positions = [
-                (keys.lnum, lnum, true),
-                (keys.end_lnum, end_lnum, true),
-                (keys.col, col, d.col < 0),
-                (keys.end_col, end_col, d.end_col < 0),
-            ];
-            for (key, value, _) in positions.into_iter().filter(|&(_, _, moved)| moved) {
-                lua.push_value(key);
-                lua.push_integer(value as isize);
-                lua.raw_set(tbl);
+                names.set(b"tags");
             }
         }
     }
-
-    if d.mt_ref != LUA_NOREF {
-        lua.raw_geti(LUA_REGISTRYINDEX, d.mt_ref);
-        lua.set_metatable(tbl);
-    }
-
-    Ok(())
+    names.set(b"lsp");
+    names.set(b"user_data");
 }
 
-fn check_enabled(
-    lua: LuaStack,
-    fn_idx: i32,
-    bufnr: i32,
-    ns: i64,
-    want: bool,
-) -> Result<bool, Declined> {
-    lua.push_value(fn_idx);
-    lua.push_integer(bufnr as isize);
-    lua.push_integer(ns as isize);
-    if lua.pcall(2, 1, 0) != 0 {
-        lua.set_top(-2);
-        return Err(Declined);
-    }
-    let is_en = lua.to_bool(-1);
-    lua.set_top(-2);
-    Ok(is_en == want)
-}
-
-/// `vim.rvim.diag_get(bufnr_or_nil, opts_or_nil, clamp, deepcopy_ud, is_enabled_fn_or_nil)`
-extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
-    let filter_buf = if lua.type_at(1) == LUA_TNUMBER {
-        Some(lua.to_integer(1) as i32)
-    } else {
-        None
-    };
-    let q = match parse_query_opts(lua, 2) {
-        Ok(q) => q,
-        Err(Declined) => return 0,
-    };
-    let clamp = lua.to_bool(3);
-    let deepcopy_ud = lua.to_bool(4);
-    let has_enabled_fn = lua.type_at(5) == 6;
-
-    let keys = push_key_slots(lua);
-
-    let est_cap: usize = STORE.with(|cell| {
-        let store = cell.borrow();
-        match (filter_buf, &q.namespaces) {
-            (Some(b), Some(nss)) => store.bufs.get(&b).map_or(0, |m| {
-                nss.iter()
-                    .filter_map(|n| m.get(n))
-                    .map(|ns| ns.diags.len())
-                    .sum()
-            }),
-            (Some(b), None) => store
-                .bufs
-                .get(&b)
-                .map_or(0, |m| m.values().map(|ns| ns.diags.len()).sum()),
-            (None, _) => 16,
-        }
-    });
-    lua.create_table(est_cap.min(i32::MAX as usize) as i32, 0);
-    let out_tbl = lua.get_top();
-    let mut out_idx = 0i32;
-
-    let candidate_pairs: Vec<(i32, i64)> = STORE.with(|cell| {
-        let store = cell.borrow();
-        let mut pairs = Vec::new();
-        let push_buf =
-            |b: i32, ns_map: &BTreeMap<i64, NamespaceStore>, out: &mut Vec<(i32, i64)>| {
-                if let Some(ref nss) = q.namespaces {
-                    for &ns in nss {
-                        if ns_map.contains_key(&ns) {
-                            out.push((b, ns));
-                        }
-                    }
-                } else {
-                    for &ns in ns_map.keys() {
-                        out.push((b, ns));
-                    }
-                }
-            };
-        if let Some(b) = filter_buf {
-            if let Some(ns_map) = store.bufs.get(&b) {
-                push_buf(b, ns_map, &mut pairs);
-            }
-        } else {
-            for (&b, ns_map) in &store.bufs {
-                push_buf(b, ns_map, &mut pairs);
-            }
-        }
-        pairs
-    });
-
-    let mut active_pairs = Vec::with_capacity(candidate_pairs.len());
-    if let Some(want_enabled) = q.enabled
-        && has_enabled_fn
-    {
-        for (b, ns) in candidate_pairs {
-            match check_enabled(lua, 5, b, ns, want_enabled) {
-                Ok(true) => active_pairs.push((b, ns)),
-                Ok(false) => {}
-                Err(Declined) => return 0,
-            }
-        }
-    } else {
-        active_pairs = candidate_pairs;
-    }
-
-    let res: Result<(), Declined> = STORE.with(|cell| {
-        let store = cell.borrow();
-        let mut clamp_cache: BTreeMap<i32, Option<i32>> = BTreeMap::new();
-        for (b, ns) in active_pairs {
-            let Some(ns_map) = store.bufs.get(&b) else {
-                continue;
-            };
-            let Some(ns_store) = ns_map.get(&ns) else {
-                continue;
-            };
-            let clamp_max_line = if clamp {
-                *clamp_cache
-                    .entry(b)
-                    .or_insert_with(|| buf_loaded_line_count(b).map(|n| n - 1))
-            } else {
-                None
-            };
-            for d in &ns_store.diags {
-                if !q.severity.matches_entry(lua, d)? {
-                    continue;
-                }
-                if q.lnum
-                    .is_some_and(|l| !(l >= d.lnum as f64 && l <= d.end_lnum as f64))
-                {
-                    continue;
-                }
-                push_stored_diagnostic(
-                    lua,
-                    d,
-                    &ns_store.strings,
-                    &keys,
-                    clamp_max_line,
-                    deepcopy_ud,
-                )?;
-                out_idx += 1;
-                lua.raw_seti(out_tbl, out_idx);
-            }
-        }
-        Ok(())
-    });
-
-    if let Err(Declined) = res {
-        return 0;
-    }
-
-    1
-}
-
-/// How a diagnostic names its severity: a number, or a reference to another Lua value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Number(i32),
-    Reference(i32),
-}
-
-/// `vim.rvim.diag_count(bufnr_or_nil, opts_or_nil, is_enabled_fn_or_nil, counts) -> true`
+/// `vim.rvim.diag_list(bufnr, namespace, only_fresh) -> vim.Diagnostic[]?`
 ///
-/// Adds the diagnostics of each severity to the table `counts`.
+/// Makes the tables of a list from a language server. `only_fresh`: nil if a table in them is one that
+/// something else has too.
+extern "C-unwind" fn diag_list(lua: LuaStack) -> i32 {
+    let Some(key) = list_key(lua, 1) else {
+        return 0;
+    };
+    STORE.with_borrow(|store| {
+        let Some(list) = store.get(&key) else {
+            return 0;
+        };
+        if lua.to_bool(3) && list.lsp_items.is_some() {
+            return 0;
+        }
+        lua.check_stack(40);
+        let names = FieldNames::push(lua);
+        match list.lsp_items {
+            Some(items) => lua.raw_geti(LUA_REGISTRYINDEX, items),
+            None => lua.push_nil(),
+        }
+        let lsp_items = lua.get_top();
+        lua.create_table(list.diags.len() as i32, 0);
+        for index in 0..list.diags.len() {
+            push_stored_diagnostic(&names, key, list, index, lsp_items);
+            lua.raw_seti(-2, (index + 1) as i32);
+        }
+        1
+    })
+}
+
+/// `vim.rvim.diag_count(bufnr, namespace, counts)`
+///
+/// Adds the diagnostics of each severity in the list to the table `counts`.
 extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
-    let filter_buf = if lua.type_at(1) == LUA_TNUMBER {
-        Some(lua.to_integer(1) as i32)
-    } else {
-        None
-    };
-    let q = match parse_query_opts(lua, 2) {
-        Ok(q) => q,
-        Err(Declined) => return 0,
-    };
-    let has_enabled_fn = lua.type_at(3) == 6;
-
-    let candidate_pairs: Vec<(i32, i64)> = STORE.with(|cell| {
-        let store = cell.borrow();
-        let mut pairs = Vec::new();
-        let push_buf =
-            |b: i32, ns_map: &BTreeMap<i64, NamespaceStore>, out: &mut Vec<(i32, i64)>| {
-                if let Some(ref nss) = q.namespaces {
-                    for &ns in nss {
-                        if ns_map.contains_key(&ns) {
-                            out.push((b, ns));
-                        }
-                    }
-                } else {
-                    for &ns in ns_map.keys() {
-                        out.push((b, ns));
-                    }
-                }
-            };
-        if let Some(b) = filter_buf {
-            if let Some(ns_map) = store.bufs.get(&b) {
-                push_buf(b, ns_map, &mut pairs);
-            }
-        } else {
-            for (&b, ns_map) in &store.bufs {
-                push_buf(b, ns_map, &mut pairs);
-            }
-        }
-        pairs
-    });
-
-    let mut active_pairs = Vec::with_capacity(candidate_pairs.len());
-    if let Some(want_enabled) = q.enabled
-        && has_enabled_fn
-    {
-        for (b, ns) in candidate_pairs {
-            match check_enabled(lua, 3, b, ns, want_enabled) {
-                Ok(true) => active_pairs.push((b, ns)),
-                Ok(false) => {}
-                Err(Declined) => return 0,
-            }
-        }
-    } else {
-        active_pairs = candidate_pairs;
-    }
-
     // In the order of the diagnostics: nvim fills its table in it, which decides the order of
     // `pairs()` over the counts, so of the default 'statusline'.
-    let mut counts: Vec<(Severity, isize)> = Vec::new();
-    let res: Result<(), Declined> = STORE.with(|cell| {
-        let store = cell.borrow();
-        for (b, ns) in active_pairs {
-            let Some(ns_map) = store.bufs.get(&b) else {
-                continue;
-            };
-            let Some(ns_store) = ns_map.get(&ns) else {
-                continue;
-            };
-            for d in &ns_store.diags {
-                if !q.severity.matches_entry(lua, d)? {
-                    continue;
-                }
-                if q.lnum
-                    .is_some_and(|l| !(l >= d.lnum as f64 && l <= d.end_lnum as f64))
-                {
-                    continue;
-                }
-                let severity = if d.severity_ref != LUA_NOREF {
-                    Severity::Reference(d.severity_ref)
-                } else {
-                    Severity::Number(d.severity)
-                };
-                match counts.iter_mut().find(|(seen, _)| *seen == severity) {
+    let mut counts: Vec<(i32, isize)> = Vec::new();
+    if let Some(key) = list_key(lua, 1) {
+        STORE.with_borrow(|store| {
+            for d in store.get(&key).map_or(&[][..], |list| &list.diags) {
+                match counts.iter_mut().find(|(seen, _)| *seen == d.severity) {
                     Some((_, count)) => *count += 1,
-                    None => counts.push((severity, 1)),
+                    None => counts.push((d.severity, 1)),
                 }
             }
-        }
-        Ok(())
-    });
-
-    if let Err(Declined) = res {
-        return 0;
+        });
     }
-
     for (severity, count) in counts {
-        match severity {
-            Severity::Number(number) => lua.push_integer(number as isize),
-            Severity::Reference(reference) => lua.raw_geti(LUA_REGISTRYINDEX, reference),
-        }
+        lua.push_integer(severity as isize);
         lua.push_value(-1);
-        lua.raw_get(4);
-        let before = if lua.type_at(-1) == LUA_TNUMBER {
-            lua.to_integer(-1)
-        } else {
-            0
-        };
+        lua.raw_get(3);
+        // 0 for the nil of a severity that is new.
+        let before = lua.to_integer(-1);
         lua.set_top(-2);
         lua.push_integer(before + count);
-        lua.raw_set(4);
+        lua.raw_set(3);
     }
-    lua.push_bool(true);
-    1
-}
-
-/// `vim.rvim.diag_clear(bufnr_or_nil, namespace_or_nil)`
-extern "C-unwind" fn diag_clear(lua: LuaStack) -> i32 {
-    let filter_buf = if lua.type_at(1) == LUA_TNUMBER {
-        Some(lua.to_integer(1) as i32)
-    } else {
-        None
-    };
-    let filter_ns = if lua.type_at(2) == LUA_TNUMBER {
-        Some(lua.to_integer(2) as i64)
-    } else {
-        None
-    };
-
-    STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        store.ensure_state(lua);
-        match (filter_buf, filter_ns) {
-            (Some(b), Some(ns)) => {
-                let mut removed = None;
-                let mut empty_buf = false;
-                if let Some(ns_map) = store.bufs.get_mut(&b) {
-                    removed = ns_map.remove(&ns);
-                    empty_buf = ns_map.is_empty();
-                }
-                if let Some(mut v) = removed {
-                    store.unref_vec(lua, &mut v.diags);
-                }
-                if empty_buf {
-                    store.bufs.remove(&b);
-                }
-            }
-            (Some(b), None) => {
-                if let Some(ns_map) = store.bufs.remove(&b) {
-                    for mut v in ns_map.into_values() {
-                        store.unref_vec(lua, &mut v.diags);
-                    }
-                }
-            }
-            (None, Some(ns)) => {
-                let bufs: Vec<i32> = store.bufs.keys().copied().collect();
-                for b in bufs {
-                    let mut removed = None;
-                    let mut empty_buf = false;
-                    if let Some(ns_map) = store.bufs.get_mut(&b) {
-                        removed = ns_map.remove(&ns);
-                        empty_buf = ns_map.is_empty();
-                    }
-                    if let Some(mut v) = removed {
-                        store.unref_vec(lua, &mut v.diags);
-                    }
-                    if empty_buf {
-                        store.bufs.remove(&b);
-                    }
-                }
-            }
-            (None, None) => {
-                let all = std::mem::take(&mut store.bufs);
-                for ns_map in all.into_values() {
-                    for mut v in ns_map.into_values() {
-                        store.unref_vec(lua, &mut v.diags);
-                    }
-                }
-            }
-        }
-    });
     0
 }
 
-/// `vim.rvim.diag_has(bufnr, namespace) -> bool`
-extern "C-unwind" fn diag_has(lua: LuaStack) -> i32 {
-    let has = if lua.type_at(1) == LUA_TNUMBER && lua.type_at(2) == LUA_TNUMBER {
-        let b = lua.to_integer(1) as i32;
-        let ns = lua.to_integer(2) as i64;
-        STORE.with(|cell| {
-            cell.borrow()
-                .bufs
-                .get(&b)
-                .and_then(|m| m.get(&ns))
-                .is_some_and(|v| !v.diags.is_empty())
-        })
-    } else {
-        false
+/// `vim.rvim.diag_clear(bufnr, namespace_or_nil)`
+extern "C-unwind" fn diag_clear(lua: LuaStack) -> i32 {
+    let Some(bufnr) = lua.exact_i32(1) else {
+        return 0;
     };
-    lua.push_bool(has);
-    1
-}
-
-/// `vim.rvim.diag_buffers() -> integer[]`
-extern "C-unwind" fn diag_buffers(lua: LuaStack) -> i32 {
-    STORE.with(|cell| {
-        let store = cell.borrow();
-        lua.create_table(store.bufs.len() as i32, 0);
-        for (i, &b) in store.bufs.keys().enumerate() {
-            lua.push_integer(b as isize);
-            lua.raw_seti(-2, (i + 1) as i32);
-        }
-    });
-    1
-}
-
-/// `vim.rvim.diag_count_sources(bufnr) -> integer`
-extern "C-unwind" fn diag_count_sources(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER {
-        lua.push_integer(0);
-        return 1;
+    let keys: Vec<(i32, i32)> = match lua.exact_i32(2) {
+        Some(namespace) => vec![(bufnr, namespace)],
+        None if lua.type_at(2) == LUA_TNIL => STORE.with_borrow(|store| {
+            let lists = store.range((bufnr, i32::MIN)..=(bufnr, i32::MAX));
+            lists.map(|(key, _)| *key).collect()
+        }),
+        None => Vec::new(),
+    };
+    for key in keys {
+        replace_list(lua, key, None);
     }
-    let b = lua.to_integer(1) as i32;
-    let (str_count, ref_sources): (usize, Vec<i32>) = STORE.with(|cell| {
-        let store = cell.borrow();
-        let mut seen: HashSet<&[u8]> = HashSet::new();
-        let mut refs: Vec<i32> = Vec::new();
-        if let Some(ns_map) = store.bufs.get(&b) {
-            for ns_store in ns_map.values() {
-                for d in &ns_store.diags {
-                    if d.source.is_some() {
-                        seen.insert(d.source.as_slice(&ns_store.strings));
-                    } else if d.source_ref != LUA_NOREF {
-                        refs.push(d.source_ref);
-                    }
-                }
-            }
-        }
-        (seen.len(), refs)
-    });
-
-    let mut total = str_count;
-    if !ref_sources.is_empty() {
-        let base = lua.get_top();
-        lua.create_table(0, ref_sources.len().min(i32::MAX as usize) as i32);
-        let seen_tbl = lua.get_top();
-        for sref in ref_sources {
-            lua.raw_geti(LUA_REGISTRYINDEX, sref);
-            // Upstream: `if source and not seen[source] then seen[source] = true; count = count + 1 end`
-            if lua.to_bool(-1) {
-                lua.push_value(-1);
-                lua.raw_get(seen_tbl);
-                let is_new = lua.type_at(-1) == LUA_TNIL;
-                lua.set_top(-2);
-                if is_new {
-                    lua.push_bool(true);
-                    lua.raw_set(seen_tbl);
-                    total += 1;
-                } else {
-                    lua.set_top(-2);
-                }
-            } else {
-                lua.set_top(-2);
-            }
-        }
-        lua.set_top(base);
-    }
-
-    lua.push_integer(total as isize);
-    1
+    0
 }
 
-/// `vim.rvim.diag_ref_count() -> integer`
+/// `vim.rvim.diag_ref_count() -> integer`: how many Lua values the store holds, for the tests.
 extern "C-unwind" fn diag_ref_count(lua: LuaStack) -> i32 {
-    let n = STORE.with(|cell| cell.borrow().live_refs);
-    lua.push_integer(n as isize);
+    let count = STORE.with_borrow(|store| {
+        let lists = store.values().filter(|list| list.lsp_items.is_some());
+        lists.count()
+    });
+    lua.push_integer(count as isize);
     1
 }
 
-/// `vim.rvim.exec_diag_changed(bufnr, namespace, skip_autocmd_id_or_nil, mat_fn_or_nil) -> bool`
+/// `vim.rvim.exec_diag_changed(bufnr, skip_autocmd_id_or_nil, make_list) -> bool`
+///
 /// Dispatches `DiagnosticChanged` directly via `apply_autocmds_group` with zero C `Object`
-/// marshaling when all registered `DiagnosticChanged` autocmds are pure Lua callbacks.
+/// marshaling when all registered `DiagnosticChanged` autocmds are pure Lua callbacks: each gets a
+/// list of its own from `make_list`. The status autocommand `skip_autocmd_id` reads none.
 /// Returns `false` if any non-Lua autocmd exists (or buffer is invalid) so Lua can fall back.
 extern "C-unwind" fn exec_diag_changed(lua: LuaStack) -> i32 {
-    // The RAII `DiagHookGuard` guarantees both the thread-local hook and any registry ref
-    // are restored/released even if a Lua callback unwinds.
-    if lua.type_at(1) != LUA_TNUMBER || lua.type_at(2) != LUA_TNUMBER {
+    let Some(bufnr) = lua.exact_i32(1) else {
         lua.push_bool(false);
         return 1;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let namespace = lua.to_integer(2) as i64;
-    let skip_id = if lua.type_at(3) == LUA_TNUMBER {
-        lua.to_integer(3) as i64
-    } else {
-        0
     };
-    let mat_fn_ref = if lua.type_at(4) == 6 {
-        lua.push_value(4);
-        lua.ref_registry(LUA_REGISTRYINDEX)
-    } else {
-        LUA_NOREF
-    };
+    let skip_id = lua.exact_i32(2).map_or(0, i64::from);
+    lua.push_value(3);
+    let make_list = lua.ref_registry(LUA_REGISTRYINDEX);
+    // The RAII `DiagHookGuard` guarantees both the thread-local hook and the registry ref
+    // are restored/released even if a Lua callback unwinds.
     let prev = DIAG_CHANGED_HOOK.with(|c| {
         c.replace(Some(DiagHookState {
             bufnr,
-            namespace,
             skip_id,
-            mat_fn_ref,
+            make_list,
         }))
     });
     let _guard = DiagHookGuard {
         prev,
         lua: Some(lua),
-        owned_ref: mat_fn_ref,
+        owned_ref: make_list,
     };
     let ok = exec_diagnostic_changed_lua_only(bufnr);
     lua.push_bool(ok);
@@ -2981,7 +1294,7 @@ fn semantic_tokens_key(lua: LuaStack) -> Option<(i32, i64)> {
         .then(|| (lua.to_integer(1) as i32, lua.to_integer(2) as i64))
 }
 
-/// The strings in the plain list at `idx`.
+/// The strings in the plain list at `idx`. `None` for one that no highlight group can have in its name.
 fn plain_string_list(lua: LuaStack, idx: i32) -> Option<Vec<String>> {
     if !is_plain_table_lua(lua, idx) {
         return None;
@@ -2990,7 +1303,8 @@ fn plain_string_list(lua: LuaStack, idx: i32) -> Option<Vec<String>> {
         .map(|i| {
             lua.raw_geti(idx, i as i32);
             let name = (lua.type_at(-1) == LUA_TSTRING)
-                .then(|| String::from_utf8_lossy(lua.bytes_at(-1)).into_owned());
+                .then(|| plain_group_name(lua.bytes_at(-1)).map(str::to_owned))
+                .flatten();
             lua.set_top(-2);
             name
         })
@@ -3066,9 +1380,16 @@ extern "C-unwind" fn semantic_tokens_set(lua: LuaStack) -> i32 {
 /// Places the extmarks of the tokens in the drawn lines.
 extern "C-unwind" fn semantic_tokens_apply(lua: LuaStack) -> i32 {
     let applied = semantic_tokens_key(lua).is_some_and(|key| {
-        if lua.type_at(3) != LUA_TSTRING || lua.type_at(4) != LUA_TNUMBER {
+        if lua.type_at(3) != LUA_TSTRING {
             return false;
         }
+        let Some(filetype) = plain_group_name(lua.bytes_at(3)).map(str::to_owned) else {
+            return false;
+        };
+        // The marks of a modifier get 1 more, those of a type with a modifier 2.
+        let Some(priority) = lua.priority(4).filter(|p| *p <= u16::MAX - 2) else {
+            return false;
+        };
         let (Some(topline), Some(botline)) = (lua.exact_i32(5), lua.exact_i32(6)) else {
             return false;
         };
@@ -3076,8 +1397,6 @@ extern "C-unwind" fn semantic_tokens_apply(lua: LuaStack) -> i32 {
         let Some(mut list) = SEMANTIC_TOKENS.with_borrow_mut(|lists| lists.remove(&key)) else {
             return false;
         };
-        let filetype = String::from_utf8_lossy(lua.bytes_at(3));
-        let priority = lua.to_integer(4) as u16;
         let applied = list.apply(key.0, key.1, &filetype, priority, topline, botline);
         SEMANTIC_TOKENS.with_borrow_mut(|lists| {
             lists.entry(key).or_insert(list);
@@ -3184,122 +1503,58 @@ extern "C-unwind" fn diag_drop_parsed(lua: LuaStack) -> i32 {
     0
 }
 
-/// `vim.rvim.diag_commit_parsed(job_id, bufnr, namespace, location_ns_or_nil, encoding) -> (ok, extmarks_placed)`
+/// `vim.rvim.diag_commit_parsed(job_id, bufnr, namespace, location_ns_or_nil, encoding)`
+/// `-> ok, extmarks_placed, count`
 extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || lua.type_at(3) != LUA_TNUMBER
-        || lua.type_at(5) != LUA_TSTRING
-    {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    }
-    let job_id = lua.to_integer(1) as u64;
-    let bufnr = lua.to_integer(2) as i32;
-    let namespace = lua.to_integer(3) as i64;
-    let location_ns = if lua.type_at(4) == LUA_TNUMBER {
-        Some(lua.to_integer(4) as i64)
-    } else {
-        None
-    };
-    let Some(encoding) = parse_encoding_bytes(lua.bytes_at(5)) else {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    };
-
-    let Some(parsed_job) = READY_PARSED.with(|cell| cell.borrow_mut().remove(&job_id)) else {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    };
-
-    // Ensure buffer is loaded so `resolve_lsp_ranges` can read memline directly;
-    // unloaded buffers fall back cleanly to Lua file-read path.
-    if !parsed_job.items.is_empty() && buf_loaded_line_count(bufnr).is_none() {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    }
-
-    let count = parsed_job.items.len();
-    let mut raw_ranges = Vec::with_capacity(count);
-    let mut stored = Vec::with_capacity(count);
-    for item in parsed_job.items {
-        raw_ranges.push((item.lnum, item.start_char, item.end_lnum, item.end_char));
-        let mut d = StoredDiagnostic::new(bufnr, namespace);
-        d.lnum = item.lnum;
-        d.end_lnum = item.end_lnum;
-        d.severity = item.severity;
-        d.message = item.message;
-        d.source = item.source;
-        d.code = item.code;
-        d.tags = item.tags;
-        d.user_data = UserDataStore::LspParsed {
-            start_char: item.start_char,
-            end_char: item.end_char,
-            has_severity: item.has_severity,
-            has_tags: item.has_tags,
-            raw_tags: item.raw_tags,
-        };
-        stored.push(d);
-    }
-
-    let Some(cols) = resolve_lsp_cols(bufnr, encoding, &raw_ranges) else {
-        lua.push_bool(false);
-        lua.push_bool(false);
-        return 2;
-    };
-
-    let mut coords = if location_ns.is_some() {
-        Vec::with_capacity(count)
-    } else {
-        Vec::new()
-    };
-    for (d, &(scol, ecol)) in stored.iter_mut().zip(cols.iter()) {
-        d.col = scol;
-        d.end_col = ecol;
-        if location_ns.is_some() {
-            coords.push((d.lnum, d.col, Some(d.end_lnum), Some(d.end_col)));
+    let commit = || -> Result<(bool, usize), Declined> {
+        let key = list_key(lua, 2).ok_or(Declined)?;
+        if lua.type_at(1) != LUA_TNUMBER || lua.type_at(5) != LUA_TSTRING {
+            return Err(Declined);
         }
-    }
-
-    let extmarks_placed = location_ns
-        .is_some_and(|loc_ns| place_location_extmarks(bufnr, loc_ns, &coords, &mut stored));
-
-    STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        store.ensure_state(lua);
-        let mut old_diags = store
-            .bufs
-            .get_mut(&bufnr)
-            .and_then(|ns_map| ns_map.get_mut(&namespace))
-            .map(|old| std::mem::take(&mut old.diags));
-        if let Some(ref mut prev) = old_diags {
-            store.unref_vec(lua, prev);
-        }
-        if stored.is_empty() {
-            if let Some(ns_map) = store.bufs.get_mut(&bufnr) {
-                ns_map.remove(&namespace);
-                if ns_map.is_empty() {
-                    store.bufs.remove(&bufnr);
-                }
-            }
-        } else {
-            store.bufs.entry(bufnr).or_default().insert(
-                namespace,
-                NamespaceStore {
-                    diags: stored,
-                    strings: parsed_job.arena,
+        let job_id = lua.to_integer(1) as u64;
+        let encoding = parse_encoding_bytes(lua.bytes_at(5)).ok_or(Declined)?;
+        let parsed = READY_PARSED
+            .with_borrow_mut(|jobs| jobs.remove(&job_id))
+            .ok_or(Declined)?;
+        let count = parsed.items.len();
+        let mut ranges = Vec::with_capacity(count);
+        let mut diags = Vec::with_capacity(count);
+        for item in parsed.items {
+            ranges.push((item.lnum, item.start_char, item.end_lnum, item.end_char));
+            diags.push(StoredDiagnostic {
+                lnum: item.lnum,
+                col: 0,
+                end_lnum: item.end_lnum,
+                end_col: 0,
+                severity: item.severity,
+                message: item.message,
+                source: item.source,
+                code: item.code,
+                tags: item.tags,
+                extmark_id: 0,
+                lsp: LspTable::Parsed {
+                    start_char: item.start_char,
+                    end_char: item.end_char,
+                    has_severity: item.has_severity,
+                    has_tags: item.has_tags,
+                    raw_tags: item.raw_tags,
                 },
-            );
+            });
         }
-    });
-
-    lua.push_bool(true);
+        let list = NamespaceStore {
+            diags,
+            strings: parsed.arena,
+            lsp_items: None,
+        };
+        let placed = keep_lsp_list(lua, key, lua.exact_i32(4), encoding, &ranges, list)?;
+        Ok((placed, count))
+    };
+    let result = commit();
+    lua.push_bool(result.is_ok());
+    let (extmarks_placed, count) = result.unwrap_or_default();
     lua.push_bool(extmarks_placed);
-    2
+    lua.push_integer(count as isize);
+    3
 }
 
 thread_local! {

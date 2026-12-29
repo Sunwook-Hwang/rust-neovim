@@ -319,6 +319,13 @@ impl<'l> LuaStack<'l> {
         (f64::from(integer) == number).then_some(integer)
     }
 
+    /// The priority of a decoration at `at`, or `None` for what the API refuses as one: then the
+    /// caller leaves the drawing to the code in Lua, which gets the error of the API.
+    #[inline]
+    pub(crate) fn priority(self, at: impl At) -> Option<u16> {
+        u16::try_from(self.exact_i32(at)?).ok()
+    }
+
     #[inline]
     pub(crate) fn to_integer(self, at: impl At) -> isize {
         lua_tointeger(self, at.slot(self))

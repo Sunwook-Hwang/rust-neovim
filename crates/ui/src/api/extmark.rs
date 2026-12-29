@@ -2283,7 +2283,7 @@ pub struct DiagSignSpec {
     pub ns: i64,
     pub sev_mask: u8,
     pub priorities: [u16; 5],
-    /// NUL-terminated UTF-8 sign text per severity (index 1..=4).
+    /// Sign text per severity (index 1..=4).
     pub texts: [Vec<u8>; 5],
     pub sign_hl_ids: [i32; 5],
     pub num_hl_ids: [i32; 5],
@@ -2361,18 +2361,12 @@ pub fn apply_diag_show_batch(
             sh.highlight = sc.sign_hl_ids[sev];
             sh.number_highlight = sc.num_hl_ids[sev];
             sh.line_highlight = sc.line_hl_ids[sev];
-            sh.text[0] = 0;
-            let txt = &sc.texts[sev];
-            if txt.len() > 1 && txt[0] != 0 {
-                if !crate::signs::encode_api_sign_text(txt, &mut sh.text) {
-                    return false;
-                }
-                sh.flags |= SIGN_FLAG_HAS_SIGN;
+            if !crate::signs::encode_api_sign_text(&sc.texts[sev], &mut sh.text) {
+                return false;
             }
-            if sh.text[0] != 0 || sh.number_highlight != 0 || sh.line_highlight != 0 {
-                sh.flags |= SIGN_FLAG_HAS_SIGN;
-                sign_templates[sev] = Some(sh);
-            }
+            // Also with an empty text, as in `nvim_buf_set_extmark()`.
+            sh.flags |= SIGN_FLAG_HAS_SIGN;
+            sign_templates[sev] = Some(sh);
         }
     }
 
