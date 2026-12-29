@@ -88,19 +88,10 @@ mod link_test_stubs {
         reovim_upcall_l6s_clearmode();
         reovim_upcall_l6s_comp_col();
         reovim_upcall_l6s_conceal_check_cursor_line();
-        reovim_upcall_l6s_conceal_cursor_line(LiveWindow<'_>) -> bool;
-        reovim_upcall_l6s_number_width(LiveWindow<'_>) -> i32;
         reovim_upcall_l6s_redraw_all_later(i32);
-        reovim_upcall_l6s_redraw_buf_later(LiveBuffer<'_>, i32);
-        reovim_upcall_l6s_redraw_buf_line_later(LiveBuffer<'_>, i32, bool);
-        reovim_upcall_l6s_redraw_buf_range_later(LiveBuffer<'_>, i32, i32);
-        reovim_upcall_l6s_redraw_buf_status_later(LiveBuffer<'_>);
         reovim_upcall_l6s_redraw_curbuf_later(i32);
         reovim_upcall_l6s_redraw_custom_title_later() -> bool;
-        reovim_upcall_l6s_redraw_later(LiveWindow<'_>, i32);
         reovim_upcall_l6s_redraw_statuslines();
-        reovim_upcall_l6s_redraw_win_range_later(LiveWindow<'_>, i32, i32);
-        reovim_upcall_l6s_redraw_winline(LiveWindow<'_>, i32);
         reovim_upcall_l6s_redrawing() -> bool;
         reovim_upcall_l6s_screen_invalidate_highlights();
         reovim_upcall_l6s_screen_message_highlight() -> i32;
@@ -111,12 +102,24 @@ mod link_test_stubs {
         reovim_upcall_l6s_showmode() -> i32;
         reovim_upcall_l6s_skip_showmode() -> bool;
         reovim_upcall_l6s_status_redraw_all();
-        reovim_upcall_l6s_status_redraw_buf(LiveBuffer<'_>);
         reovim_upcall_l6s_status_redraw_curbuf();
         reovim_upcall_l6s_unshowmode(bool);
         reovim_upcall_l6s_update_screen() -> i32;
-        reovim_upcall_l6s_win_cursorline_standout(LiveWindow<'_>) -> bool;
         reovim_upcall_l6s_win_redraw_last_status();
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l6s_conceal_cursor_line(LiveWindow<'_>) -> bool;
+        reovim_upcall_l6s_number_width(LiveWindow<'_>) -> i32;
+        reovim_upcall_l6s_redraw_buf_later(LiveBuffer<'_>, i32);
+        reovim_upcall_l6s_redraw_buf_line_later(LiveBuffer<'_>, i32, bool);
+        reovim_upcall_l6s_redraw_buf_range_later(LiveBuffer<'_>, i32, i32);
+        reovim_upcall_l6s_redraw_buf_status_later(LiveBuffer<'_>);
+        reovim_upcall_l6s_redraw_later(LiveWindow<'_>, i32);
+        reovim_upcall_l6s_redraw_win_range_later(LiveWindow<'_>, i32, i32);
+        reovim_upcall_l6s_redraw_winline(LiveWindow<'_>, i32);
+        reovim_upcall_l6s_status_redraw_buf(LiveBuffer<'_>);
+        reovim_upcall_l6s_win_cursorline_standout(LiveWindow<'_>) -> bool;
         reovim_upcall_l6s_win_scroll_lines(LiveWindow<'_>, i32, i32);
     }
 }

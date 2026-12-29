@@ -215,8 +215,6 @@ mod link_test_stubs_split {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_reovim_buf_copy_options(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32);
-        reovim_upcall_opt_didset_window_options(&mut LiveWindowMut<'_>, bool);
-        reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
     }
     crate::upcall_link_test_stubs! {
         safe:
@@ -224,5 +222,10 @@ mod link_test_stubs_split {
         reovim_upcall_opt_reovim_default_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_set_fileformat(i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_options_bin(i32, i32, i32, *const c_void);
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_opt_didset_window_options(&mut LiveWindowMut<'_>, bool);
+        reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
     }
 }

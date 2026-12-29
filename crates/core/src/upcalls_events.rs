@@ -565,7 +565,6 @@ mod test_stubs {
     stub_zero! {
         safe:
         reovim_upcall_ev_ac_aubuflocal_remove(BufferNumber);
-        reovim_upcall_ev_ac_aucmd_prepbuf(&mut AutoCommandSave, LiveBuffer<'_>);
         reovim_upcall_ev_ac_aucmd_restbuf(&mut AutoCommandSave);
         reovim_upcall_ev_ac_is_aucmd_win(*mut c_void) -> bool;
         reovim_upcall_ev_ac_has_event(i32) -> bool;
@@ -578,6 +577,10 @@ mod test_stubs {
         reovim_upcall_ev_ac_unblock_autocmds();
         reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
         reovim_upcall_ev_ac_dump_fire_stats();
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_ev_ac_aucmd_prepbuf(&mut AutoCommandSave, LiveBuffer<'_>);
     }
 
     #[allow(dead_code)]

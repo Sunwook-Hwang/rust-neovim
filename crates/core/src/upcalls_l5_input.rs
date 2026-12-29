@@ -500,8 +500,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_dig_get(B) -> N;
         reovim_upcall_l5i_dig_list(B);
         reovim_upcall_l5i_edit_beginline(N);
-        reovim_upcall_l5i_edit_cursor_down_inner(&mut LiveWindowMut<'_>, N, B);
-        reovim_upcall_l5i_edit_cursor_up_inner(&mut LiveWindowMut<'_>, N, B);
         reovim_upcall_l5i_edit_get_literal(B) -> N;
         reovim_upcall_l5i_edit_has_event(N) -> B;
         reovim_upcall_l5i_h_char2type(N) -> N;
@@ -515,7 +513,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_do_check_scrollbind(B);
         reovim_upcall_l5i_nm_do_nv_ident(N, N);
         reovim_upcall_l5i_nm_end_visual_mode();
-        reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
         reovim_upcall_l5i_nm_normal_enter(B, B);
         reovim_upcall_l5i_nm_op_pending() -> B;
         reovim_upcall_l5i_nm_reset_visual();
@@ -545,6 +542,12 @@ mod link_test_stubs {
         reovim_upcall_l5i_st_handle_k_event();
         reovim_upcall_l5i_st_may_trigger_modechanged();
         reovim_upcall_l5i_st_may_trigger_safestate(B);
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l5i_edit_cursor_down_inner(&mut LiveWindowMut<'_>, N, B);
+        reovim_upcall_l5i_edit_cursor_up_inner(&mut LiveWindowMut<'_>, N, B);
+        reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
         reovim_upcall_l5i_st_virtual_active(reovim_base::typed_refs::LiveWindow<'_>) -> B;
     }
 }

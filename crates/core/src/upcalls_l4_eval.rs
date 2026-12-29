@@ -945,7 +945,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_invoke_all_defer();
         reovim_upcall_l4e_e_last_set_msg(ScriptContext);
         reovim_upcall_l4e_e_timer_teardown();
-        reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
@@ -958,11 +957,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_check_arg_idx(LiveWindow<'_>);
-        reovim_upcall_l4e_cmd_can_abandon(LiveBuffer<'_>, B) -> B;
         reovim_upcall_l4e_cmd_changedir_func(*mut u8, N) -> B;
-        reovim_upcall_l4e_cmd_close_terminal(LiveBuffer<'_>) -> B;
-        reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(*const u8, N) -> N;
     }
     crate::upcall_link_test_stubs! {
@@ -995,5 +990,13 @@ mod link_test_stubs_split {
         reovim_upcall_l4e_profile_dump();
         reovim_upcall_l4e_profile_passed_limit(u64) -> B;
         reovim_upcall_l4e_time_finish();
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l4e_check_arg_idx(LiveWindow<'_>);
+        reovim_upcall_l4e_cmd_can_abandon(LiveBuffer<'_>, B) -> B;
+        reovim_upcall_l4e_cmd_close_terminal(LiveBuffer<'_>) -> B;
+        reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
+        reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
     }
 }

@@ -454,13 +454,16 @@ mod link_test_stubs {
         reovim_upcall_l2_shada_write_file(*const core::ffi::c_char, B) -> N;
         reovim_upcall_l8_shada_check_marks_read();
         reovim_upcall_l8_shada_read_everything(*const u8, B, B) -> N;
-        reovim_upcall_l3_match_clear_matches(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
         reovim_upcall_l3_reset_expand_highlight();
-        reovim_upcall_l3_reset_synblock(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
-        reovim_upcall_l3_syn_can_spell(reovim_base::typed_refs::LiveWindow<'_>, N, N) -> B;
     }
     crate::upcall_link_test_stubs! {
         safe:
         reovim_upcall_l6u_menu_show_popupmenu(N, B, B, B);
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l3_match_clear_matches(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
+        reovim_upcall_l3_reset_synblock(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
+        reovim_upcall_l3_syn_can_spell(reovim_base::typed_refs::LiveWindow<'_>, N, N) -> B;
     }
 }
