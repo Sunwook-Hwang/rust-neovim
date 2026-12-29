@@ -14,6 +14,7 @@ use core::{
     ffi::CStr,
     hash::{BuildHasherDefault, Hasher},
     num::NonZeroUsize,
+    ops::{Deref, DerefMut},
     sync::atomic::{AtomicU64, Ordering},
 };
 use std::{
@@ -468,9 +469,46 @@ pub struct MemFile {
     infile: i64,
     page_size: u32,
     dirty: Dirty,
+    text: TextPlace,
+}
+
+/// Where the text of the buffer is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextPlace {
+    /// In the tree of blocks that starts at block 1.
+    Blocks,
+    /// In a `LargeFileStore`. It writes blocks to the swap file that `:recover` can read. They look like
+    /// the tree, but they are the text as it was then, and nothing may read or change the text there.
+    Elsewhere,
+}
+
+/// A memfile whose blocks hold the text. All that goes down the tree or touches a block of it takes this
+/// one, and there is none for the memfile of a `LargeFileStore`.
+pub struct TextTree<'a>(&'a mut MemFile);
+
+impl Deref for TextTree<'_> {
+    type Target = MemFile;
+
+    #[inline]
+    fn deref(&self) -> &MemFile {
+        self.0
+    }
+}
+
+impl DerefMut for TextTree<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut MemFile {
+        self.0
+    }
 }
 
 impl MemFile {
+    /// The memfile as the tree with the text; `None` if the text is not in its blocks.
+    #[inline]
+    pub fn text_tree(&mut self) -> Option<TextTree<'_>> {
+        (self.text == TextPlace::Blocks).then_some(TextTree(self))
+    }
+
     /// Without names the blocks are kept in memory only.
     pub fn open(names: Option<SwapNames>, mode: OpenMode) -> Result<Self, SwapError> {
         let mut m = Self {
@@ -492,6 +530,7 @@ impl MemFile {
             infile: 0,
             page_size: 4096,
             dirty: Dirty::No,
+            text: TextPlace::Blocks,
         };
         if let Some(names) = names {
             m.open_named(names, mode)?;
@@ -883,8 +922,9 @@ impl MemFile {
     }
 
     /// Frees every block but the header. A `LargeFileStore` writes the text blocks of the swap file
-    /// itself, so no block of the memline may be written over them.
+    /// itself, so no block of the memline may be written over them, and there is no [`TextTree`] any more.
     pub fn free_text_blocks(&mut self) {
+        self.text = TextPlace::Elsewhere;
         for number in 1..self.maximum {
             if let Some(id) = self.find(BlockNr(number)) {
                 self.free(id);

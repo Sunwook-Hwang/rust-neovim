@@ -37,7 +37,7 @@
 //! offsets are lent to a closure that must not reach the editor: an error is a value that is reported
 //! when the closure has ended.
 use crate::chunk_index::ChunkIndex;
-use crate::memfile::{Block, BlockId, MemFile, Page};
+use crate::memfile::{Block, BlockId, MemFile, Page, TextTree};
 use crate::records::Blank;
 use core::cell::{Cell, RefCell};
 use core::ops::{BitOr, Deref, Range};
@@ -616,7 +616,7 @@ impl Lines {
         texts: Texts,
         change: impl FnOnce(&mut Block) -> R,
     ) -> Option<R> {
-        self.with_file(|file| {
+        self.with_text_tree(|file| {
             let block = file.block_mut(id);
             let held = self.let_go_of(block.page());
             let result = change(block);
@@ -644,7 +644,7 @@ impl Lines {
         number: i32,
         change: impl FnOnce(&mut Block) -> Option<(Range<usize>, R)>,
     ) -> Option<R> {
-        self.with_file(|file| {
+        self.with_text_tree(|file| {
             let block = file.block_mut(id);
             let held = self.let_go_of(block.page());
             let done = if Rc::strong_count(block.page()) == 1 {
@@ -698,6 +698,14 @@ impl Lines {
         self.file.borrow_mut().as_deref_mut().map(f)
     }
 
+    /// Lends the tree with the text to `f`, as [`Self::with_file`] does. `None` also when the text is in a
+    /// `LargeFileStore`: the blocks that are in its swap file are an image of an earlier text.
+    #[inline]
+    pub fn with_text_tree<R>(&self, f: impl FnOnce(&mut TextTree<'_>) -> R) -> Option<R> {
+        self.with_file(|file| file.text_tree().map(|mut tree| f(&mut tree)))
+            .flatten()
+    }
+
     /// Whether the buffer has a memfile, which says that it is loaded.
     #[inline]
     pub fn is_open(&self) -> bool {
@@ -726,10 +734,13 @@ impl Lines {
         result
     }
 
-    /// Lends the memfile and the way down its tree to `f`, as [`Self::with_file`] does.
+    /// Lends the tree with the text and the way down it to `f`, as [`Self::with_text_tree`] does.
     #[inline]
-    pub fn with_tree<R>(&self, f: impl FnOnce(&mut MemFile, &mut Vec<Stack>) -> R) -> Option<R> {
-        self.with_file(|file| self.with_stack(|stack| f(file, stack)))
+    pub fn with_tree<R>(
+        &self,
+        f: impl FnOnce(&mut TextTree<'_>, &mut Vec<Stack>) -> R,
+    ) -> Option<R> {
+        self.with_text_tree(|tree| self.with_stack(|stack| f(tree, stack)))
     }
 
     /// Frees the way down the tree and the byte offsets.

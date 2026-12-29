@@ -1,7 +1,7 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::chunk_index::{CHUNK_HALF, CHUNK_MAX, ChunkIndex, Extent, Located};
 use crate::large_file::{self, Replacements, StoreKey};
-use crate::memfile::{Block, BlockId, BlockNr, Dirty, MemFile, Page, SwapError};
+use crate::memfile::{Block, BlockId, BlockNr, Dirty, MemFile, Page, SwapError, TextTree};
 use crate::upcalls::{reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer};
 use reovim_base::{
     Position,
@@ -710,13 +710,13 @@ pub fn with_data_block<R>(
     id: BlockId,
     f: impl FnOnce(DataBlockRef<'_>) -> R,
 ) -> Option<R> {
-    lines.with_file(|file| DataBlockRef::new(file.block(id).data()).map(f))?
+    lines.with_text_tree(|tree| DataBlockRef::new(tree.block(id).data()).map(f))?
 }
 
 /// The page of data block `id`, which must be locked, for a [`DataBlockRef`] that is looked at while the
 /// editor is asked for more.
 pub fn data_page(lines: &Lines, id: BlockId) -> Option<Page> {
-    lines.with_file(|file| Page::clone(file.block(id).page()))
+    lines.with_text_tree(|tree| Page::clone(tree.block(id).page()))
 }
 
 /// Lends data block `id`, which must be locked, to `f`, which changes it.
@@ -739,7 +739,7 @@ fn with_pointer_block<R>(
     id: BlockId,
     f: impl FnOnce(LockedPointerBlock<'_>) -> R,
 ) -> Option<R> {
-    lines.with_file(|file| LockedPointerBlock::new(file.block_mut(id)).map(f))?
+    lines.with_text_tree(|tree| LockedPointerBlock::new(tree.block_mut(id)).map(f))?
 }
 
 /// Lends two pointer blocks, which must be locked, to `f`.
@@ -748,8 +748,8 @@ fn change_pointer_blocks<R>(
     ids: [BlockId; 2],
     f: impl FnOnce([LockedPointerBlock<'_>; 2]) -> R,
 ) -> Option<R> {
-    lines.with_file(|file| {
-        let [left, right] = file.blocks_mut(ids);
+    lines.with_text_tree(|tree| {
+        let [left, right] = tree.blocks_mut(ids);
         Some(f([
             LockedPointerBlock::new(left)?,
             LockedPointerBlock::new(right)?,
@@ -843,7 +843,7 @@ fn lock_block_of(lines: &Lines, n: i32, added: i32) -> Result<BlockId, Lost> {
 /// caller to do it step by step, when lines are to be counted above the locked block or something is
 /// wrong, which is then found and reported again.
 #[inline(always)]
-fn block_with_line(lines: &Lines, file: &mut MemFile, n: i32) -> Option<BlockId> {
+fn block_with_line(lines: &Lines, file: &mut TextTree<'_>, n: i32) -> Option<BlockId> {
     match locked_block_of(lines, n, 0) {
         Some(id) => Some(id),
         None => other_block_with_line(lines, file, n),
@@ -851,7 +851,7 @@ fn block_with_line(lines: &Lines, file: &mut MemFile, n: i32) -> Option<BlockId>
 }
 
 #[inline(never)]
-fn other_block_with_line(lines: &Lines, file: &mut MemFile, n: i32) -> Option<BlockId> {
+fn other_block_with_line(lines: &Lines, file: &mut TextTree<'_>, n: i32) -> Option<BlockId> {
     if let Some(id) = lines.locked.get() {
         if lines.added.get() != 0 {
             return None;
@@ -872,7 +872,7 @@ fn other_block_with_line(lines: &Lines, file: &mut MemFile, n: i32) -> Option<Bl
 #[inline]
 fn lock_in_tree(
     lines: &Lines,
-    file: &mut MemFile,
+    file: &mut TextTree<'_>,
     stack: &mut Vec<Stack>,
     n: i32,
     added: i32,
@@ -965,7 +965,7 @@ fn lock_in_tree(
 /// Counts `added` lines more in every entry that the stack names.
 fn count_on_stack(lines: &Lines, added: i32) -> Result<(), Lost> {
     let top = lines.top.get() as usize;
-    let count = |file: &mut MemFile, stack: &mut Vec<Stack>| {
+    let count = |file: &mut TextTree<'_>, stack: &mut Vec<Stack>| {
         for step in stack[..top].iter_mut().rev() {
             let (_, block) = file
                 .fetch(BlockNr(step.number), 1)
@@ -1009,7 +1009,11 @@ fn change_step(lines: &Lines, level: usize, change: impl FnOnce(&mut Stack)) {
 /// Locks block `number` of the memfile. A swap file that cannot be read is reported.
 #[inline]
 pub fn get_block(buf: &mut LiveBufferMut<'_>, number: i64, pages: u32) -> Option<BlockId> {
-    let result = lines(buf).with_file(|file| file.get(BlockNr(number), pages))?;
+    let result = if number == 0 {
+        lines(buf).with_file(|file| file.get(BlockNr(0), pages))
+    } else {
+        lines(buf).with_text_tree(|tree| tree.get(BlockNr(number), pages))
+    }?;
     result.unwrap_or_else(|error| {
         error.report();
         None
@@ -1026,7 +1030,7 @@ pub fn put_block(buf: &mut LiveBufferMut<'_>, id: BlockId, dirty: bool, infile: 
 
 #[inline]
 fn free_block(buf: &mut LiveBufferMut<'_>, id: BlockId) {
-    lines(buf).with_file(|file| file.free(id));
+    lines(buf).with_text_tree(|tree| tree.free(id));
 }
 
 /// A new locked data block without lines.
@@ -1388,7 +1392,7 @@ fn lend_uncached(buf: LiveBuffer<'_>, n: i32) -> LineText {
     }
     if n <= lines.count() && !lines.is_edited() {
         let next_start = next_start(lines, n);
-        let line = lines.with_file(|file| {
+        let line = lines.with_text_tree(|file| {
             let id = block_with_line(lines, file, n)?;
             show_line_of(lines, file, id, n)
         });
@@ -1453,7 +1457,7 @@ fn lend_step_by_step(buf: LiveBuffer<'_>, n: i32) -> LineText {
         }
         return lines.show_missing(n);
     };
-    let found = lines.with_file(|file| show_line_of(lines, file, handle, n));
+    let found = lines.with_text_tree(|file| show_line_of(lines, file, handle, n));
     let Some(line) = found.flatten() else {
         return lines.show_missing(n);
     };
@@ -1463,7 +1467,7 @@ fn lend_step_by_step(buf: LiveBuffer<'_>, n: i32) -> LineText {
 
 /// Line `n` of the locked block `id`, which the cache is at now, and which is lent to the caller.
 #[inline(always)]
-fn show_line_of(lines: &Lines, file: &MemFile, id: BlockId, n: i32) -> Option<LineText> {
+fn show_line_of(lines: &Lines, file: &TextTree<'_>, id: BlockId, n: i32) -> Option<LineText> {
     let index = (n - lines.low.get()) as usize;
     let block = file.block(id);
     let (start, len) = DataBlockRef::new(block.data())?.checked_line_span(index)?;
@@ -1616,7 +1620,7 @@ fn find_other_block(
     if action & 0x10 != 0
         && added == 0
         && let Some(id) = lines(buf)
-            .with_file(|file| block_with_line(lines(buf), file, n))
+            .with_text_tree(|file| block_with_line(lines(buf), file, n))
             .flatten()
     {
         return Some(id);
@@ -1649,7 +1653,7 @@ fn find_page_quietly(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<Page> {
     {
         unlock_block(buf, id);
     }
-    let page = l.with_file(|file| {
+    let page = l.with_text_tree(|file| {
         let id = block_with_line(l, file, n)?;
         Some(Page::clone(file.block(id).page()))
     });
@@ -2344,9 +2348,9 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                 }
             }
         }
-        let Some(new_handle) = lines(buf)
-            .with_file(|file| new_data_block(file, flags & 1 != 0, NewDataSize::MinBytes(needed)))
-        else {
+        let Some(new_handle) = lines(buf).with_text_tree(|tree| {
+            new_data_block(tree, flags & 1 != 0, NewDataSize::MinBytes(needed))
+        }) else {
             return 0;
         };
         let (left_h, right_h, mut left_count, mut right_count) = if index < 0 {
@@ -2354,7 +2358,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
         } else {
             (handle, new_handle, count, 0)
         };
-        let split = lines(buf).with_file(|file| {
+        let split = lines(buf).with_text_tree(|file| {
             let [left, right] = file.blocks_mut([left_h, right_h]);
             let [left_at, right_at] =
                 [&*left, &*right].map(|block| (block.number().0, block.pages() as i32));
@@ -2467,7 +2471,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                 break;
             }
             let np_h = loop {
-                let Some((new_pointer_h, is_root)) = lines(buf).with_file(|file| {
+                let Some((new_pointer_h, is_root)) = lines(buf).with_text_tree(|file| {
                     let id = new_pointer_block(file);
                     (id, file.block(ptr_h).number() == BlockNr(1))
                 }) else {
@@ -2858,7 +2862,7 @@ fn bytes_before_line(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<i64> {
     let mut text = l.with_chunks(|chunks| chunks.text_before_line(n))?;
     let mut mark = None;
     // From block to block in one lending of the file. What it cannot do is done below, step by step.
-    l.with_file(|file| {
+    l.with_text_tree(|file| {
         while text.lines + 1 < n && text.lines < l.count() {
             if block_with_line(l, file, text.lines + 1).is_none() {
                 break;
@@ -2876,7 +2880,7 @@ fn bytes_before_line(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<i64> {
             return None;
         }
         ml_find_live(buf, line, 0x13)?;
-        let more = l.with_file(|file| bytes_in_block(l, file, line, n))??;
+        let more = l.with_text_tree(|file| bytes_in_block(l, file, line, n))??;
         mark = Some(text);
         text += more;
     }
@@ -2888,7 +2892,7 @@ fn bytes_before_line(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<i64> {
 
 /// The text of the locked block from `line` on, which it has, up to line `end`.
 #[inline]
-fn bytes_in_block(lines: &Lines, file: &MemFile, line: i32, end: i32) -> Option<Extent> {
+fn bytes_in_block(lines: &Lines, file: &TextTree<'_>, line: i32, end: i32) -> Option<Extent> {
     let block = DataBlockRef::new(file.block(lines.locked.get()?).data())?;
     let (low, last) = (lines.low.get(), lines.high.get().min(end - 1));
     let bytes = block.range_bytes((line - low) as usize, (last - low) as usize);
@@ -3639,6 +3643,7 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
     lines(&buf).with_file(MemFile::free_text_blocks);
     let line_count = crate::large_file::attach(buf.as_ref(), idx);
     let l = lines(&buf);
+    l.top.set(0);
     l.filled(line_count + 1);
     l.set_cache(CacheFlags::BLOCK_DIRTY);
     l.drop_chunks();
@@ -3942,6 +3947,28 @@ mod tests {
                 value: 1
             })
         ));
+    }
+
+    #[test]
+    fn blocks_of_a_file_whose_text_is_elsewhere_are_no_tree() {
+        let lines = two_lines().0;
+        assert!(lines.with_text_tree(|_| ()).is_some());
+        // The store of a large file writes blocks that look like the tree to the swap file.
+        let id = lines.with_file(|file| {
+            file.free_text_blocks();
+            assert_eq!(super::add_first_blocks(file), Ok(()));
+            file.find(super::BlockNr(2)).unwrap()
+        });
+        let id = id.unwrap();
+        lines.locked.set(None);
+        lines.top.set(0);
+        assert!(super::lock_block_of(&lines, 1, 0).is_err());
+        assert!(super::count_on_stack(&lines, 1).is_err());
+        assert!(super::data_page(&lines, id).is_none());
+        assert!(super::with_data_block(&lines, id, |_| ()).is_none());
+        assert!(super::change_data_block(&lines, id, super::Texts::Move, |_| ()).is_none());
+        assert!(lines.rewrite_line(id, 1, |_| Some((0..1, ()))).is_none());
+        assert_eq!(lines.locked.get(), None);
     }
 
     #[test]
