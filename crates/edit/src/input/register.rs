@@ -854,8 +854,8 @@ pub(super) fn register_contents(
     let linewise = register.motion == 1;
     let lines = register.lines();
     let text = match lines {
-        [line] if !linewise => reovim_base::heap_text::HeapText::copy_of(line.as_bytes()),
-        _ => reovim_base::heap_text::HeapText::concat(&joined_register_lines(
+        [line] if !linewise => reovim_base::c_memory::ValueText::copy_of(line.as_bytes()),
+        _ => reovim_base::c_memory::ValueText::concat(&joined_register_lines(
             lines.iter().map(RegisterLine::as_bytes),
             linewise,
         )),

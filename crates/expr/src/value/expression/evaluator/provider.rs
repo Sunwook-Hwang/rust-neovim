@@ -6,6 +6,7 @@ use crate::value::owned::OwnedList;
 use crate::value::{ScalarSnapshot, TypedPayload};
 use core::cell::RefCell;
 use core::ffi::CStr;
+use reovim_base::c_memory::ValueText;
 use reovim_base::editor_globals::SharedCStr;
 use reovim_features::safe_facade::TypvalRef;
 
@@ -149,7 +150,7 @@ pub fn provider_call(
     }
     let function = [b"provider#", key.to_bytes(), b"#Call"].concat();
     let mut args = Arguments::from([
-        method.map(HeapText::from).into(),
+        method.map(ValueText::from).into(),
         arguments.map_or(Value::empty(LIST), |list| list.clone().into()),
         Value::unknown(),
     ]);

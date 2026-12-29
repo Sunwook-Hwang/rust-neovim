@@ -88,7 +88,7 @@ impl<'a> Copying<'a> {
             .and_then(|(conversion, text)| conversion.convert(text.to_bytes()));
         converted.map_or_else(
             || value.duplicate(),
-            |text| crate::allocation::HeapText::copy_of(&text).into(),
+            |text| crate::value::Value::string(Some(&text)),
         )
     }
 

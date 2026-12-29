@@ -655,10 +655,10 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 .unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                    reovim_base::heap_text::HeapText::concat(&[left, right])
+                    reovim_base::c_memory::ValueText::concat(&[left, right])
                 })
             } else {
-                reovim_base::heap_text::HeapText::copy_of(right)
+                reovim_base::c_memory::ValueText::copy_of(right)
             };
             first.clear();
             first.set_owned_string(Some(new));
@@ -667,10 +667,10 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             let right = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                    reovim_base::heap_text::HeapText::concat(&[left, right])
+                    reovim_base::c_memory::ValueText::concat(&[left, right])
                 })
             } else {
-                reovim_base::heap_text::HeapText::copy_of(right)
+                reovim_base::c_memory::ValueText::copy_of(right)
             };
             let mut value = Value::unknown();
             value.set_owned_string(Some(new));

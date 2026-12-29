@@ -3,7 +3,6 @@ use self::chain::Chained;
 use self::function::FunctionName;
 use self::list_items::ListItems;
 use self::owned::{Container, Counted, OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
-use crate::allocation::HeapText;
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, size_of};
@@ -11,7 +10,7 @@ use core::ptr;
 pub use dict_item::DictItem;
 use dict_item::OwnedItem;
 use reovim_base::arena::TabpageId;
-use reovim_base::c_memory::{self, CText};
+use reovim_base::c_memory::{self, CText, ValueText};
 use reovim_base::hash::hash_bytes;
 use reovim_base::table::Table;
 
@@ -559,7 +558,7 @@ impl Value {
 
     /// Makes this the String `text`, or an empty one, and leaves `lock` as it is.
     #[inline]
-    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
+    pub fn set_owned_string(&mut self, text: Option<ValueText>) {
         self.put(text.into());
     }
 
@@ -769,25 +768,10 @@ impl Value {
     }
 }
 
-impl From<Option<HeapText>> for Value {
-    /// A String, which is empty without a text.
-    #[inline]
-    fn from(text: Option<HeapText>) -> Self {
-        Self::string(text.as_ref().map(HeapText::to_bytes))
-    }
-}
-
-impl From<HeapText> for Value {
-    #[inline]
-    fn from(text: HeapText) -> Self {
-        Self::string(Some(text.to_bytes()))
-    }
-}
-
-impl From<Option<CText>> for Value {
+impl From<Option<ValueText>> for Value {
     /// A String that takes the memory over.
     #[inline]
-    fn from(text: Option<CText>) -> Self {
+    fn from(text: Option<ValueText>) -> Self {
         Self::new(TypedPayload::Text(
             text.map_or(ptr::null_mut(), CText::into_raw),
         ))
@@ -1270,7 +1254,7 @@ impl<'a> ValueMut<'a> {
 
     /// Makes the return value the String `text`, or an empty one.
     #[inline]
-    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
+    pub fn set_owned_string(&mut self, text: Option<ValueText>) {
         self.0.set_owned_string(text);
     }
 
@@ -1380,7 +1364,7 @@ impl List {
 
     /// Appends the String `text`, or an empty one.
     #[inline]
-    pub fn append_owned_text(&mut self, text: Option<HeapText>) {
+    pub fn append_owned_text(&mut self, text: Option<ValueText>) {
         self.append_owned(text.into());
     }
 
@@ -1613,7 +1597,7 @@ impl Dict {
 
     /// Adds the String `text`, or an empty one, under `key`.
     #[inline(always)]
-    pub fn add_owned_text(&mut self, key: &[u8], text: Option<HeapText>) -> bool {
+    pub fn add_owned_text(&mut self, key: &[u8], text: Option<ValueText>) -> bool {
         self.insert(key, text.into())
     }
 

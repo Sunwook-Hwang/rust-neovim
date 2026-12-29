@@ -337,7 +337,7 @@ pub(super) fn eval7(
         && (!evaluate || leaders.is_empty() || eval7_leader(ret, false, &mut leaders))
 }
 /// The contents of a register as an owned string, null when it is empty.
-fn register_contents(name: u8) -> Option<crate::allocation::HeapText> {
+fn register_contents(name: u8) -> Option<reovim_base::c_memory::ValueText> {
     match crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2) {
         crate::upcalls_l5_input::RegisterContents::Text(text) => text,
         crate::upcalls_l5_input::RegisterContents::List(_) => None,

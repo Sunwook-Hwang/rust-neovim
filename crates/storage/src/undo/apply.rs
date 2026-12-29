@@ -5,6 +5,7 @@ use reovim_base::buffer_marks::{BufferMark, BufferMarks};
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
+use std::ffi::CString;
 
 /// This many lines of an entry are put back into the large-file store in one operation.
 const RESTORED_AT_ONCE: usize = 4096;
@@ -32,14 +33,14 @@ fn update_op_end_line(end_line: i32, top: i32, new_size: i32) -> i32 {
 
 /// Adds `lines` below line `line` of a buffer in the large-file store.
 #[inline(never)]
-fn restore_at_once(buf: &mut LiveBufferMut<'_>, line: i32, lines: &[HeapText]) {
+fn restore_at_once(buf: &mut LiveBufferMut<'_>, line: i32, lines: &[CString]) {
     let texts: Vec<&[u8]> = lines.iter().map(|line| line.to_bytes_with_nul()).collect();
     memline::append_lines_at_once(buf, line, &texts[..], 0..texts.len());
 }
 
 /// Puts `lines` below line `top` of `buf`. `was_empty` says that the buffer has only the empty line
 /// that stands for no lines, which the first one replaces then.
-fn restore_lines(buf: &mut LiveBufferMut<'_>, top: i32, lines: Vec<HeapText>, was_empty: bool) {
+fn restore_lines(buf: &mut LiveBufferMut<'_>, top: i32, lines: Vec<CString>, was_empty: bool) {
     // The large-file store takes all lines behind the first one in a few operations.
     let at_once = lines.len() > 1 && crate::large_file::is_active(buf.as_ref());
     let one_by_one = if at_once { 1 } else { lines.len() };

@@ -16,9 +16,12 @@
 
 use core::ffi::CStr;
 use core::ops::Deref;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use crate::heap_text::{HeapText, SizedText};
+use crate::heap_text::HeapText;
 
 /// The words of a slot.
 ///
@@ -447,6 +450,78 @@ impl Deref for LentText<'_> {
     }
 }
 
+/// A value for an option, or of one, with the length that the caller gave it. A NUL can be in it: a
+/// reader of the text as a C string stops there, one that asks for the length does not.
+#[derive(Debug)]
+pub enum SizedText {
+    Text(OptionTextRef),
+    WithNul(Rc<Vec<u8>>),
+}
+
+impl SizedText {
+    pub fn copy_of(text: &[u8]) -> Self {
+        if text.contains(&0) {
+            Self::WithNul(Rc::new(text.to_vec()))
+        } else {
+            Self::Text(OptionTextRef::copy_of(text))
+        }
+    }
+
+    pub fn copy_cstr(text: &CStr) -> Self {
+        Self::Text(OptionTextRef::copy_of(text.to_bytes()))
+    }
+
+    /// The text up to its first NUL.
+    #[inline]
+    pub fn as_cstr(&self) -> &CStr {
+        match self {
+            Self::Text(text) => text,
+            Self::WithNul(text) => CStr::from_bytes_until_nul(text).unwrap_or_default(),
+        }
+    }
+
+    /// All of the text, also what is behind a NUL.
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.to_bytes(),
+            Self::WithNul(text) => text,
+        }
+    }
+
+    /// Declared byte length (may exceed `as_cstr().count_bytes()` if an embedded NUL was passed).
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_bytes().len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Clone for SizedText {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Text(text) => Self::Text(text.share()),
+            Self::WithNul(text) => Self::WithNul(text.clone()),
+        }
+    }
+}
+
+/// The text for an option, up to its first NUL. A longer one is not copied.
+impl From<SizedText> for OptionText {
+    fn from(text: SizedText) -> Self {
+        match text {
+            SizedText::Text(text) => Self::Text(text),
+            SizedText::WithNul(text) => Self::copy_of(&text),
+        }
+    }
+}
+
+const _: () = assert!(size_of::<SizedText>() == 16);
+
 /// The bytes of a text, without its NUL. They stay valid and the same until this is dropped, as with
 /// [`OptionTextRef`].
 #[derive(Debug, Default)]
@@ -552,10 +627,10 @@ impl StringOption {
         self.read().count_bytes()
     }
 
-    /// A copy of the value.
+    /// The value for somebody who keeps it. A longer one is shared.
     #[inline]
     pub fn copy(&self) -> SizedText {
-        SizedText::copy_of(self.read().to_bytes())
+        SizedText::Text(self.read())
     }
 
     /// The value for another option, which shares a long text.
@@ -807,6 +882,33 @@ mod tests {
             assert_eq!(option.read().to_bytes(), value);
             assert!(option.is(value) && !option.has_flag(0));
             assert_eq!(option.len(), value.len());
+        }
+    }
+
+    #[test]
+    fn a_sized_text_keeps_what_is_behind_a_nul() {
+        for (text, end) in [
+            (&b"ab\0cd"[..], 2),
+            (b"\0", 0),
+            (b"a much longer text\0 and more", 18),
+        ] {
+            let sized = SizedText::copy_of(text);
+            for sized in [sized.clone(), sized] {
+                assert_eq!((sized.as_bytes(), sized.len()), (text, text.len()));
+                assert_eq!(sized.as_cstr().to_bytes(), &text[..end]);
+                assert_eq!(OptionText::from(sized).to_bytes(), &text[..end]);
+            }
+        }
+        for text in texts() {
+            let option = StringOption::new();
+            drop(option.replace(SizedText::copy_of(&text).into()));
+            let copy = option.copy();
+            option.set(b"another value");
+            assert_eq!(
+                (copy.as_bytes(), copy.as_cstr().to_bytes()),
+                (&*text, &*text)
+            );
+            assert_eq!(copy.is_empty(), text.is_empty());
         }
     }
 

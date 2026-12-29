@@ -6,5 +6,5 @@ pub use crate::upcalls_features::reovim_upcall_feat_os_libcall as entry_os_libca
 /// Result returned by `libcall()` / `libcallnr()`.
 pub enum LibcallValue {
     Number(i32),
-    String(Option<reovim_base::heap_text::HeapText>),
+    String(Option<reovim_base::c_memory::ValueText>),
 }

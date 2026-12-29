@@ -11,10 +11,9 @@ use core::mem::ManuallyDrop;
 use reovim_base::{
     Mark, Position, VisualArea,
     arena::{SlotArena, UndoStepId, UndoStepTag},
-    heap_text::HeapText,
     typed_refs::{LiveBuffer, LiveBufferMut},
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, ffi::CString};
 
 /// Lines that an undo step puts back (nvim's `u_entry_T`).
 #[derive(Debug, Default)]
@@ -25,7 +24,7 @@ pub struct Entry {
     pub bottom: i32,
     /// The line count when the entry was saved, for `bottom` to be computed.
     pub line_count: i32,
-    pub lines: Vec<HeapText>,
+    pub lines: Vec<CString>,
 }
 
 impl Entry {

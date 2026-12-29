@@ -10,7 +10,6 @@
 //! free makes it with [`text`] or [`text_or_null`].
 
 use crate::allocation::{exit_out_of_memory, reovim_xmalloc, xfree, xrealloc};
-use crate::heap_text::HeapText;
 use core::{
     ffi::{CStr, c_void},
     fmt,
@@ -296,6 +295,10 @@ impl CText {
     }
 }
 
+/// The text of a script value: code that makes a text only for a value makes one of these, which the
+/// value takes over. `crates/lua` still reads the word of a value as an address, so it is memory of C.
+pub type ValueText = CText;
+
 /// `bytes` and a NUL in memory that a caller in C frees: `xmemdupz()`.
 #[inline]
 #[must_use]
@@ -322,12 +325,6 @@ impl Deref for CText {
 
 impl From<&CStr> for CText {
     fn from(text: &CStr) -> Self {
-        Self::copy_of(text.to_bytes())
-    }
-}
-
-impl From<&HeapText> for CText {
-    fn from(text: &HeapText) -> Self {
         Self::copy_of(text.to_bytes())
     }
 }
@@ -361,7 +358,6 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::{CArray, CText};
-    use crate::heap_text::HeapText;
 
     #[test]
     fn a_missing_text_is_not_an_empty_one() {
@@ -377,7 +373,7 @@ mod tests {
         let text = CText::concat(&[b"one", b"", b" two"]);
         assert_eq!(text.to_bytes(), b"one two");
         assert_eq!(text.clone(), text);
-        assert_eq!(CText::from(&HeapText::copy_of(b"one two")), text);
+        assert_eq!(CText::from(c"one two"), text);
     }
 
     #[test]

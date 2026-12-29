@@ -785,11 +785,11 @@ pub fn histget(args: &mut [Value], ret: &mut Value) {
         let number = number.unwrap_or_else(|| newest_number(kind));
         with_ring(kind, |ring| {
             let line = ring.line(ring.find(number)?)?;
-            Some(crate::allocation::HeapText::from(line.text.as_ref()))
+            Some(reovim_base::c_memory::ValueText::from(line.text.as_ref()))
         })
     });
     ret.set_owned_string(Some(
-        text.unwrap_or_else(|| crate::allocation::HeapText::copy_of(b"")),
+        text.unwrap_or_else(|| reovim_base::c_memory::ValueText::copy_of(b"")),
     ));
 }
 

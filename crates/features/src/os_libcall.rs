@@ -5,7 +5,7 @@ use core::{
     ffi::{CStr, c_void},
     mem,
 };
-use reovim_base::heap_text::HeapText;
+use reovim_base::c_memory::ValueText;
 use reovim_state::os_libcall::LibcallValue;
 
 /// Returns total system memory in KiB.
@@ -53,7 +53,7 @@ pub(crate) fn entry_os_libcall(
             let copied = if matches!(value.addr(), 0 | 1 | usize::MAX) {
                 None
             } else {
-                Some(HeapText::copy_of(CStr::from_ptr(value.cast()).to_bytes()))
+                Some(ValueText::copy_of(CStr::from_ptr(value.cast()).to_bytes()))
             };
             Some(LibcallValue::String(copied))
         } else {

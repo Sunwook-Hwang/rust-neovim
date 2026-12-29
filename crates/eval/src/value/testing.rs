@@ -1,11 +1,11 @@
 //! Vimscript assertions retain Native diagnostics and reentrant command state.
 use super::*;
-use crate::allocation::HeapText;
 use crate::value::arg_check::ArgType;
 use crate::value::execution_stack::{self, SourceName};
 use crate::value::expression::evaluator::{encode, pattern_match};
 use crate::value::owned::{Arguments, OwnedDict};
 use core::ffi::CStr;
+use reovim_base::c_memory::ValueText;
 use std::ffi::CString;
 mod retired;
 
@@ -554,7 +554,7 @@ pub fn f_assert_exception(args: &mut [Value], ret: &mut Value) {
 
 /// A copy of `text`, as the messages want a value.
 fn text_value(text: Option<&CStr>) -> Arguments<1> {
-    Arguments::from([text.map(HeapText::from).into()])
+    Arguments::from([text.map(ValueText::from).into()])
 }
 
 /// What `assert_fails()` wanted and did not get: one of its arguments, or a pattern out of the list.

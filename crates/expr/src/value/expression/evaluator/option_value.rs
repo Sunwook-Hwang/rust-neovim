@@ -1,8 +1,7 @@
 //! An option as an expression, `:let` and setbufvar() see it: a Boolean, a Number or text.
 use super::*;
-use crate::allocation::HeapText;
 use core::ffi::CStr;
-use reovim_base::{heap_text::SizedText, options_consts::HeldValue};
+use reovim_base::{option_text::SizedText, options_consts::HeldValue};
 use reovim_features::safe_facade::TypvalRef;
 
 /// An option or terminal code, looked up by name.
@@ -21,8 +20,7 @@ pub(super) enum OptionVal {
     /// 1, 0 or -1 for a local value that is not set.
     Boolean(i32),
     Number(i64),
-    /// `None` is a text that is not set.
-    Text(Option<HeapText>),
+    Text(SizedText),
 }
 
 impl<'n> OptionRef<'n> {
@@ -57,8 +55,8 @@ impl<'n> OptionRef<'n> {
             && matches!(value.kind, FUNC | PARTIAL)
             && vars::retired::reovim_evaluator_option_func(self.index)
         {
-            let text = HeapText::copy_of(&encode::string(value));
-            return Ok(Some(OptionVal::Text(Some(text))));
+            let text = SizedText::copy_of(&encode::string(value));
+            return Ok(Some(OptionVal::Text(text)));
         }
         if !self.tty && has_type(1) {
             let (number, failed) = safe_tv::get_number_checked(value);
@@ -79,7 +77,7 @@ impl<'n> OptionRef<'n> {
         }
         let mut buffer = [0u8; 65];
         let text = safe_tv::get_string_buf(value, &mut buffer).ok_or(())?;
-        Ok(Some(OptionVal::Text(Some(HeapText::from(text)))))
+        Ok(Some(OptionVal::Text(SizedText::copy_cstr(text))))
     }
 
     /// A String is a number only when it has digits: any other one reads as 0.
@@ -122,7 +120,7 @@ impl OptionVal {
             HeldValue::Unset => None,
             HeldValue::Boolean(boolean) => Some(Self::Boolean(boolean)),
             HeldValue::Number(number) => Some(Self::Number(number)),
-            HeldValue::Text(text) => Some(Self::Text(Some(HeapText::copy_of(text.as_bytes())))),
+            HeldValue::Text(text) => Some(Self::Text(text)),
         }
     }
 
@@ -131,10 +129,7 @@ impl OptionVal {
         match self {
             Self::Boolean(boolean) => HeldValue::Boolean(*boolean),
             Self::Number(number) => HeldValue::Number(*number),
-            Self::Text(text) => {
-                let text = text.as_deref().unwrap_or_default();
-                HeldValue::Text(SizedText::copy_of(text.to_bytes()))
-            }
+            Self::Text(text) => HeldValue::Text(SizedText::copy_cstr(text.as_cstr())),
         }
     }
 
@@ -143,7 +138,7 @@ impl OptionVal {
         match self {
             Self::Boolean(boolean) => optval_bool_to_value(boolean, numeric_bool),
             Self::Number(number) => number.into(),
-            Self::Text(text) => text.into(),
+            Self::Text(text) => Value::from(text.as_cstr()),
         }
     }
 
@@ -168,12 +163,10 @@ impl OptionVal {
                 let result = calculate(i64::from(*old), i64::from(number));
                 Self::Boolean(coerce_optval_bool(result))
             }
-            (Self::Text(old), Self::Text(text)) => match (old, &text) {
-                (Some(old), Some(new)) => {
-                    Self::Text(Some(HeapText::concat(&[old.to_bytes(), new.to_bytes()])))
-                }
-                _ => Self::Text(text),
-            },
+            (Self::Text(old), Self::Text(text)) => {
+                let joined = [old.as_cstr().to_bytes(), text.as_cstr().to_bytes()].concat();
+                Self::Text(SizedText::copy_of(&joined))
+            }
             (_, value) => value,
         }
     }

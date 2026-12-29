@@ -1,10 +1,10 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
 use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
 use super::tree::find_menu;
-use crate::allocation::HeapText;
 use crate::value::owned::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
+use reovim_base::c_memory::ValueText;
 
 fn put_bytes(d: &mut Dict, key: &[u8], text: &[u8]) {
     d.add_bytes(key, text);
@@ -49,7 +49,7 @@ fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
                     mapping.map_or(&[][..], |mapping| &mapping.keys),
                     false,
                     false,
-                    HeapText::copy_of,
+                    ValueText::copy_of,
                 );
                 implementation.add_owned_text(b"rhs", Some(rhs));
                 implementation.add_number(b"silent", i64::from(silent));
@@ -118,9 +118,14 @@ fn put_info(menu: &Menu, modes: i32, dict: &mut Dict) {
             let mapping = mapping.as_ref();
             if let Some(mapping) = mapping {
                 let rhs = if mapping.keys.is_empty() {
-                    HeapText::copy_of(b"<Nop>")
+                    ValueText::copy_of(b"<Nop>")
                 } else {
-                    crate::message::with_str2special(&mapping.keys, false, false, HeapText::copy_of)
+                    crate::message::with_str2special(
+                        &mapping.keys,
+                        false,
+                        false,
+                        ValueText::copy_of,
+                    )
                 };
                 dict.add_owned_text(b"rhs", Some(rhs));
             }

@@ -5,9 +5,8 @@
 use crate::editor_globals::OptionFlags;
 use crate::expand::Expand;
 use crate::found_names::{FoundNames, NameMatches};
-use crate::heap_text::SizedText;
 use crate::option_slot::OptionSlot;
-use crate::option_text::{OptionText, StringOption};
+use crate::option_text::{OptionText, SizedText, StringOption};
 use crate::option_values::{BoolOption, NumberOption};
 use crate::options_consts::{HeldValue, OptionContext, OptionError, OptionSet};
 use core::ffi::CStr;
@@ -111,9 +110,7 @@ impl OptionDefault {
         match self {
             Self::Boolean(value) => HeldValue::Boolean(value.tri_state()),
             Self::Number(value) => HeldValue::Number(value.get()),
-            Self::Text { own, .. } if own.is_initialized() => {
-                HeldValue::Text(SizedText::copy_cstr(&own.read()))
-            }
+            Self::Text { own, .. } if own.is_initialized() => HeldValue::Text(own.copy()),
             Self::Text { built_in, .. } => HeldValue::Text(SizedText::copy_cstr(built_in)),
         }
     }

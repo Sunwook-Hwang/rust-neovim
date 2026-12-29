@@ -16,9 +16,9 @@ use reovim_base::editor_globals::{
 };
 use reovim_base::expand::Expand;
 use reovim_base::found_names::{FoundNames, NameMatches};
-use reovim_base::heap_text::SizedText;
 use reovim_base::live_state::current_window;
 use reovim_base::option_table::OptionExpand;
+use reovim_base::option_text::SizedText;
 #[cfg(unix)]
 use reovim_base::{Mark, MarkView, Position, buffer_marks::BufferMark};
 use std::borrow::Cow;

@@ -37,7 +37,7 @@ impl HeldCallback {
         {
             eval::reovim_upcall_l4e_e_eval_expr(text)?
         } else {
-            crate::allocation::HeapText::copy_of(bytes).into()
+            crate::value::Value::string(Some(bytes))
         };
         let callback = eval::reovim_upcall_l4e_e_cb_from_tv(&value);
         value.clear();

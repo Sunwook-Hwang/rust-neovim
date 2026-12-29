@@ -1,7 +1,7 @@
 //! Writes the undo steps of a buffer to its undo file, and reads them back.
 use super::{codec, io, metadata, retired, *};
 use reovim_base::text_file::path_of;
-use std::{fs::File, io::Read};
+use std::{ffi::CString, fs::File, io::Read};
 
 /// Sanitizes file permissions for an undofile, defaulting to `0o600` on error and masking to `0o666`.
 #[inline]
@@ -335,7 +335,7 @@ pub fn reovim_undo_write_file(
 
 /// What an undo file says about its buffer, and the steps in it.
 struct ReadTree {
-    line: Option<HeapText>,
+    line: Option<CString>,
     line_number: i32,
     column: i32,
     last: i32,

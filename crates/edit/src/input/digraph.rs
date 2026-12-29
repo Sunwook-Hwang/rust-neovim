@@ -620,7 +620,7 @@ pub fn digraph_get(args: &mut [Value], ret: &mut Value) {
         argument_error_bytes(c"E1214: Digraph must be just two characters: %s", bytes);
         return;
     };
-    ret.set_owned_string(Some(crate::allocation::HeapText::copy_of(
+    ret.set_owned_string(Some(reovim_base::c_memory::ValueText::copy_of(
         &buffer[..out_len],
     )));
 }

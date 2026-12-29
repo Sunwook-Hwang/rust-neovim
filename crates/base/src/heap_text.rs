@@ -2,8 +2,7 @@
 //!
 //! [`HeapText`] is the text of a value, a message or a line that somebody holds on to: counted, so a copy
 //! is one more owner, and with its length, so nobody looks for the NUL. A text that is missing is
-//! `Option::None`, which is not the empty text. [`SizedText`] is one with NULs inside, as a string option
-//! gets it through the API.
+//! `Option::None`, which is not the empty text.
 //!
 //! What a C program frees or gave to us is in [`c_memory`](crate::c_memory).
 
@@ -13,6 +12,15 @@ use std::{ffi::CString, rc::Rc};
 
 /// The longest text that lies beside its count, without memory of its own.
 const SHORT: usize = 29;
+
+/// A copy of `text` up to its first NUL that has one owner.
+#[must_use]
+pub fn c_string(text: &[u8]) -> CString {
+    CString::new(text).unwrap_or_else(|error| {
+        let end = error.nul_position();
+        CString::new(&error.into_vec()[..end]).unwrap_or_default()
+    })
+}
 
 /// The bytes of a text and a NUL behind them. No other NUL is in them: whoever makes a body looks for it.
 enum Body {
@@ -40,11 +48,20 @@ impl Body {
             let len = length as u8;
             return Self::Short { len, bytes };
         }
-        match parts {
-            [text] => CString::new(*text),
-            parts => CString::new(parts.concat()),
+        Self::Long(match parts {
+            [text] => c_string(text),
+            parts => c_string(&parts.concat()),
+        })
+    }
+
+    /// A copy up to the first NUL, which is looked for once.
+    fn copy_of_long(text: &[u8]) -> Self {
+        let text = c_string(text);
+        if text.count_bytes() > SHORT {
+            Self::Long(text)
+        } else {
+            Self::joined(&[text.to_bytes()])
         }
-        .map_or(Self::EMPTY, Self::Long)
     }
 
     const EMPTY: Self = Self::Short {
@@ -90,7 +107,11 @@ impl HeapText {
     #[inline]
     #[must_use]
     pub fn copy_of(text: &[u8]) -> Self {
-        Self(Rc::new(Body::joined(&[until_nul(text)])))
+        Self(Rc::new(if text.len() > SHORT {
+            Body::copy_of_long(text)
+        } else {
+            Body::joined(&[until_nul(text)])
+        }))
     }
 
     /// `parts` one after the other, up to the first NUL: C `concat_str()`.
@@ -200,59 +221,6 @@ impl fmt::Debug for HeapText {
     }
 }
 
-/// A text with its length. A NUL can be in it: a reader of the text as a C string stops there, one that
-/// asks for the length does not.
-#[derive(Clone)]
-pub struct SizedText(Vec<u8>);
-
-impl SizedText {
-    #[must_use]
-    pub fn copy_of(text: &[u8]) -> Self {
-        let mut bytes = Vec::with_capacity(text.len() + 1);
-        bytes.extend_from_slice(text);
-        bytes.push(0);
-        Self(bytes)
-    }
-
-    #[must_use]
-    pub fn copy_cstr(text: &CStr) -> Self {
-        Self(text.to_bytes_with_nul().to_vec())
-    }
-
-    /// The text up to its first NUL.
-    #[inline]
-    #[must_use]
-    pub fn as_cstr(&self) -> &CStr {
-        CStr::from_bytes_until_nul(&self.0).unwrap_or_default()
-    }
-
-    /// All of the text, also what is behind a NUL.
-    #[inline]
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0[..self.0.len() - 1]
-    }
-
-    /// Declared byte length (may exceed `as_cstr().count_bytes()` if an embedded NUL was passed).
-    #[inline]
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.0.len() - 1
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-impl fmt::Debug for SizedText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.as_bytes().escape_ascii().fmt(f)
-    }
-}
-
 const _: () = {
     assert!(size_of::<Option<HeapText>>() == size_of::<usize>());
     assert!(size_of::<Body>() == 32);
@@ -260,7 +228,7 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
-    use super::{HeapText, SHORT, SizedText};
+    use super::{HeapText, SHORT, c_string};
 
     #[test]
     fn a_text_ends_at_its_first_nul() {
@@ -273,6 +241,18 @@ mod tests {
         text.append(b"b\0c");
         text.append(b"d");
         assert_eq!(text.to_bytes(), b"abd");
+    }
+
+    #[test]
+    fn a_c_string_ends_at_the_first_nul() {
+        for (text, copy) in [
+            (&b""[..], c""),
+            (b"a b", c"a b"),
+            (b"a\0b\0", c"a"),
+            (b"\0a", c""),
+        ] {
+            assert_eq!(&*c_string(text), copy);
+        }
     }
 
     #[test]
@@ -316,17 +296,5 @@ mod tests {
             }
             assert_eq!(own.count_bytes(), start.len() + 1 + 400);
         }
-    }
-
-    #[test]
-    fn sized_text_preserves_embedded_nul_and_size_on_clone() {
-        let text = SizedText::copy_of(b"ab\0cd");
-        assert_eq!(text.len(), 5);
-        assert_eq!(text.as_cstr().to_bytes(), b"ab");
-        let cloned = text.clone();
-        assert_eq!(cloned.len(), 5);
-        assert_eq!(cloned.as_cstr().to_bytes(), b"ab");
-        assert_eq!(cloned.as_bytes(), b"ab\0cd");
-        assert!(SizedText::copy_cstr(c"").is_empty());
     }
 }

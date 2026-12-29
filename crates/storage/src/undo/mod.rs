@@ -8,7 +8,6 @@ use reovim_base::arena::UndoStepId;
 use reovim_base::option_text::OptionText;
 use reovim_base::{
     Position, VisualArea,
-    heap_text::HeapText,
     typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win},
 };
 

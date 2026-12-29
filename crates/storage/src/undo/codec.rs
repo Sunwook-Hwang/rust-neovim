@@ -1,6 +1,7 @@
 //! The records of an undo file: the buffer, the steps with their entries, the changes of the marks.
 use super::{io::*, retired, *};
 use reovim_base::{Mark, MarkView};
+use std::ffi::CString;
 
 /// Writes a splice or a move; an undo file has no record for saved mark positions.
 pub fn serialize_extmark(stream: &mut UndoWriter, extmark: UndoObject) -> bool {
@@ -100,7 +101,7 @@ fn serialize_entry(b: &mut UndoWriter, e: &Entry) -> bool {
 
 /// Reads the `count` saved lines of an entry. A line that cannot be read ends the list early, so
 /// memory grows with what the file holds, never with a count it claims.
-fn read_entry_lines(b: &mut UndoReader, count: i32, name: &CStr) -> Vec<HeapText> {
+fn read_entry_lines(b: &mut UndoReader, count: i32, name: &CStr) -> Vec<CString> {
     let mut lines = Vec::new();
     while lines.len() < count as usize {
         let len = b.read_i32(NumberWidth::U32);

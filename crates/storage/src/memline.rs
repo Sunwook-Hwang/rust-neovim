@@ -7,7 +7,7 @@ use reovim_base::{
     Position,
     allocation::int_length,
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
-    heap_text::HeapText,
+    heap_text::c_string,
     mbyte::{cluster_len, head_off},
     sha256::reovim_sha256_update,
     text::FileFormat,
@@ -22,6 +22,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
+use std::ffi::CString;
 mod lines;
 use lines::OwnedLine;
 pub use lines::{CacheFlags, Lines};
@@ -154,8 +155,8 @@ fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]
 }
 
 /// An owned copy of the cached line.
-fn dup_cached(buf: &mut LiveBufferMut<'_>) -> HeapText {
-    HeapText::copy_of(lines_mut(buf).cached_text())
+fn dup_cached(buf: &mut LiveBufferMut<'_>) -> CString {
+    c_string(lines_mut(buf).cached_text())
 }
 
 /// Reads the `N` bytes at `at` of a header.
@@ -1388,14 +1389,14 @@ pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [
 }
 
 /// A copy of line `n`.
-pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> HeapText {
+pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> CString {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
     if l.file.is_none() {
-        return HeapText::copy_of(b"");
+        return CString::default();
     }
     if n > l.count() {
-        return HeapText::copy_of(b"???");
+        return c"???".to_owned();
     }
     dup_cached(buf)
 }
@@ -3319,7 +3320,7 @@ fn large_file_lines_deleted(buf: &mut LiveBufferMut<'_>, first: i32, count: i32)
 }
 
 /// Moves `count` lines from `first` on out of the text to the end of `taken`, as undo does.
-pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &mut Vec<HeapText>) {
+pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &mut Vec<CString>) {
     // The usual line of a long list of edits: it is looked up once for its text, size and end.
     if count == 1 && is_large_file(buf) && lines_mut(buf).count() > 1 {
         bump_edit_generation();
@@ -3329,7 +3330,7 @@ pub fn take_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, taken: &m
             let text = &line[..line.len() - 1];
             count_deleted_line(buf, text);
             large_file_lines_deleted(buf, first, 1);
-            taken.push(HeapText::copy_of(text));
+            taken.push(c_string(text));
             return;
         }
     }

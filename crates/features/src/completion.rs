@@ -684,7 +684,7 @@ pub(crate) extern "C" fn reovim_get_cmdline_type() -> i32 {
     .unwrap_or(0)
 }
 /// The text being entered as an allocated C string; null when there is none or it is secret.
-pub(crate) fn command_line_c_string() -> Option<crate::allocation::HeapText> {
+pub(crate) fn command_line_c_string() -> Option<reovim_base::c_memory::ValueText> {
     if reovim_base::editor_globals::cmdline_star() > 0 {
         return None;
     }
@@ -2330,7 +2330,7 @@ fn call_user_expand_func<R>(
     let length = xp.pattern_length.get();
     let pattern = &pattern.to_bytes()[..length.min(pattern.count_bytes())];
     let mut arguments = crate::value::owned::Arguments::from([
-        crate::allocation::HeapText::copy_of(pattern).into(),
+        crate::value::Value::string(Some(pattern)),
         line.as_c_str().into(),
         crate::value::Value::from(xp.column.get() as i64),
         crate::value::Value::unknown(),
@@ -5796,7 +5796,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
             {
                 let text = line.text();
                 let len = line.length.get().max(0) as usize;
-                crate::allocation::HeapText::copy_of(&text[..text.len().min(len)]).into()
+                crate::value::Value::string(Some(&text[..text.len().min(len)]))
             },
             crate::value::Value::unknown(),
         ]);
@@ -6570,7 +6570,7 @@ pub(crate) fn reovim_get_user_input(
     );
     reovim_base::editor_globals::set_ex_normal_busy(busy);
     if let Some(line) = line {
-        answer = line.into();
+        answer = Value::from(&*line);
     } else if let Some(text) = &cancel {
         answer = text.as_c_str().into();
     } else if has_options

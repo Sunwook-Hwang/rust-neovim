@@ -12,7 +12,7 @@ use crate::{
     value::Value,
 };
 use core::ffi::{CStr, c_void};
-use reovim_base::{c_memory::CText, heap_text::SizedText, options_consts::HeldValue};
+use reovim_base::{c_memory::CText, option_text::SizedText, options_consts::HeldValue};
 
 /// Something an API value owns besides its plain data.
 enum Owned {

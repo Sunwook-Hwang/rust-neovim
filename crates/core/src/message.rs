@@ -1511,7 +1511,7 @@ fn console_bytes(bytes: &[u8]) {
     };
     if let Some(callback) = output::print_callback() {
         let mut arguments = crate::value::owned::Arguments::from([
-            crate::allocation::HeapText::copy_of(bytes).into(),
+            crate::value::Value::string(Some(bytes)),
             crate::value::Value::unknown(),
         ]);
         let mut result = crate::value::Value::unknown();

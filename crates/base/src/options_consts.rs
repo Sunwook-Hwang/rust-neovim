@@ -145,7 +145,7 @@ pub enum HeldValue {
     /// 1, 0 or -1 for a local value that is not set.
     Boolean(i32),
     Number(i64),
-    Text(crate::heap_text::SizedText),
+    Text(crate::option_text::SizedText),
 }
 impl HeldValue {
     /// The option kind of this value, or `None` for [`HeldValue::Unset`].
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn held_value_same_value_handles_embedded_nul_and_length() {
-        use crate::heap_text::SizedText;
+        use crate::option_text::SizedText;
         let a = HeldValue::Text(SizedText::copy_of(b"a\0x"));
         let b = HeldValue::Text(SizedText::copy_of(b"a\0y"));
         let c = HeldValue::Text(SizedText::copy_of(b"a"));

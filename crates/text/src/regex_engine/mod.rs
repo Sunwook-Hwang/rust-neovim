@@ -27,8 +27,8 @@ use core::{
 };
 use reovim_base::{
     allocation::{self, int_length},
+    c_memory::ValueText,
     grapheme,
-    heap_text::HeapText,
     text::stored_text,
     text_scan::LiteralScan,
     text_unicode,
@@ -5021,10 +5021,10 @@ fn snapshot_submatch_slot(no: i32) -> Option<SubMatchSlot> {
 }
 
 /// `reg_submatch()`: an owned copy of submatch `no`, or `None`.
-pub fn reg_submatch(no: i32) -> Option<HeapText> {
+pub fn reg_submatch(no: i32) -> Option<ValueText> {
     match snapshot_submatch_slot(no)? {
         SubMatchSlot::Text(start, end, text) => {
-            text_group(start, end, &text).map(HeapText::copy_of)
+            text_group(start, end, &text).map(ValueText::copy_of)
         }
         SubMatchSlot::Lines {
             start,
@@ -5037,11 +5037,11 @@ pub fn reg_submatch(no: i32) -> Option<HeapText> {
             }
             let lines = SubMatchLines { first, maxline };
             if start.line != end.line {
-                return Some(HeapText::copy_of(&submatch_lines(lines, start, end)));
+                return Some(ValueText::copy_of(&submatch_lines(lines, start, end)));
             }
             let mut copy = None;
             with_group_in_line(lines, start, end.col, |text| {
-                copy = Some(HeapText::copy_of(text));
+                copy = Some(ValueText::copy_of(text));
             });
             copy
         }

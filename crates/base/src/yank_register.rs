@@ -5,9 +5,8 @@
 //! that stay. `append_lines` moves the array at most once (16 bytes a line, never the text), and
 //! `RegisterLine::push` copies the pushed text and at most once the line. Nothing inserts or
 //! deletes in the middle of a register.
-use crate::c_memory::{self, CText};
+use crate::c_memory::{self, CText, ValueText};
 use crate::change_list::ExtraFields;
-use crate::heap_text::{HeapText, SizedText};
 use core::ffi::CStr;
 
 /// One line of a register: its bytes and a NUL behind them, or no byte at all when there is no text.
@@ -43,9 +42,9 @@ impl RegisterLine {
         c_memory::text_or_null(self.is_text().then(|| self.as_bytes()))
     }
 
-    /// The text; `None` for a line that has none.
-    pub fn to_text(&self) -> Option<HeapText> {
-        self.is_text().then(|| HeapText::copy_of(self.as_bytes()))
+    /// A copy for a value; `None` for a line that has no text.
+    pub fn to_text(&self) -> Option<ValueText> {
+        self.is_text().then(|| ValueText::copy_of(self.as_bytes()))
     }
 
     /// Adds `text` at the end. The line grows in place when the allocator can do that.
@@ -67,27 +66,9 @@ impl RegisterLine {
     }
 }
 
-impl From<HeapText> for RegisterLine {
-    fn from(text: HeapText) -> Self {
-        Self::new(text.to_bytes())
-    }
-}
-
-impl From<Option<HeapText>> for RegisterLine {
-    fn from(text: Option<HeapText>) -> Self {
-        text.map_or(Self::EMPTY, Self::from)
-    }
-}
-
 impl From<CText> for RegisterLine {
     fn from(text: CText) -> Self {
         Self::new(text.to_bytes())
-    }
-}
-
-impl From<SizedText> for RegisterLine {
-    fn from(text: SizedText) -> Self {
-        Self::new(text.as_bytes())
     }
 }
 
@@ -261,24 +242,5 @@ mod tests {
         assert_eq!(texts(&copy), [b"text"]);
         assert_eq!((copy.motion, copy.width), (2, 3));
         assert!(!YankRegister::EMPTY.clone().is_set());
-    }
-
-    #[test]
-    fn takes_owned_heap_and_sized_text() {
-        use crate::heap_text::{HeapText, SizedText};
-
-        let line = RegisterLine::from(HeapText::copy_of(b"hello"));
-        assert_eq!(line.as_bytes(), b"hello");
-        assert_eq!(line.as_c_str(), c"hello");
-
-        let none = RegisterLine::from(None::<HeapText>);
-        assert_eq!(none.as_bytes(), b"");
-        let some_empty = RegisterLine::from(Some(HeapText::copy_of(b"")));
-        assert_eq!(some_empty.as_bytes(), b"");
-        assert_eq!(some_empty.as_c_str(), c"");
-
-        let sized = RegisterLine::from(SizedText::copy_of(b"a\0b"));
-        assert_eq!(sized.as_bytes(), b"a\0b");
-        assert_eq!(sized.as_c_str(), c"a");
     }
 }
