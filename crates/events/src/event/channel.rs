@@ -27,7 +27,7 @@ use crate::{
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
     },
     value::{
-        Callback, List, Payload, TypedPayload, Value,
+        Callback, List, TypedPayload, Value,
         abi_types::{
             CallbackReader, ChannelFacts, ChannelKind, JobRequest, TerminalJob, TerminalOptions,
         },
@@ -716,10 +716,7 @@ fn call(ch: &Channel, callback: &Callback, given: Value, name: &'static CStr) {
     let mut argv = [value(); 4];
     argv[0] = Value::new(TypedPayload::Number(ch.id() as i64));
     argv[1] = given;
-    argv[2].data = Payload {
-        string: name.as_ptr().cast_mut().cast(),
-    };
-    argv[2].kind = 2;
+    argv[2] = Value::new(TypedPayload::Text(name.as_ptr().cast_mut().cast()));
     let mut ret = value();
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(callback, &mut argv, &mut ret);
     ret.clear();

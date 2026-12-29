@@ -103,7 +103,7 @@ impl<'a> TypvalRef<'a> {
 
     /// Extracts the `i64` payload when `kind == NUMBER`.
     #[inline]
-    pub const fn as_number(&self) -> Option<i64> {
+    pub fn as_number(&self) -> Option<i64> {
         self.0.as_number()
     }
 

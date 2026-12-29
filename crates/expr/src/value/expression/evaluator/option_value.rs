@@ -140,19 +140,11 @@ impl OptionVal {
 
     /// As the value of an expression. With `numeric_bool` a Boolean becomes a Number.
     pub(super) fn into_value(self, numeric_bool: bool) -> Value {
-        let (kind, data) = match self {
+        Value::new(match self {
             Self::Boolean(boolean) => return optval_bool_to_value(boolean, numeric_bool),
-            Self::Number(number) => (NUMBER, Payload { number }),
-            Self::Text(text) => {
-                let string = HeapText::raw_or_null(text);
-                (STRING, Payload { string })
-            }
-        };
-        Value {
-            kind,
-            lock: 0,
-            data,
-        }
+            Self::Number(number) => TypedPayload::Number(number),
+            Self::Text(text) => TypedPayload::Text(HeapText::raw_or_null(text)),
+        })
     }
 
     /// Whether `:let &option op= value` makes sense: `.` joins text, the others count.

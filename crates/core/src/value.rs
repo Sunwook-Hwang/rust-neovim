@@ -25,53 +25,39 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
-/// The pointer to a container that a [`Value`] holds. A `Value` goes through functions with a C calling
-/// convention, but a `List` and a `Dict` are Rust types without a fixed layout, so such a function gets
-/// an opaque pointer.
+/// The third word of a [`Value`]: a number, the bits of a float, or an address. The kind of the value
+/// says which. It is a pointer, since an address stays one only in there.
 #[repr(transparent)]
-pub struct Opaque<T>(*mut c_void, core::marker::PhantomData<*mut T>);
-
-impl<T> Clone for Opaque<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for Opaque<T> {}
-
-impl<T> Opaque<T> {
-    #[inline]
-    pub const fn new(container: *mut T) -> Self {
-        Self(container.cast(), core::marker::PhantomData)
-    }
-
-    #[inline]
-    pub const fn ptr(self) -> *mut T {
-        self.0.cast()
-    }
-}
-
-pub type DictHandle = Opaque<Dict>;
-
-#[repr(C)]
 #[derive(Clone, Copy)]
-pub union Payload {
-    pub number: i64,
-    pub float: f64,
-    pub small: i32,
-    pub string: *mut u8,
-    pub list: Opaque<List>,
-    pub dict: Opaque<Dict>,
-    /// A [`Blob`]; opaque as a [`Opaque`] is.
-    pub blob: *mut c_void,
-    pub pointer: *mut c_void,
+struct Word(*mut c_void);
+
+/// A C reader finds `int` in the first bytes of the word and `varnumber_T` in all of it.
+const _: () = assert!(size_of::<usize>() == size_of::<i64>() && cfg!(target_endian = "little"));
+
+impl Word {
+    #[inline(always)]
+    const fn bits(bits: u64) -> Self {
+        Self(ptr::without_provenance_mut(bits as usize))
+    }
+
+    #[inline(always)]
+    const fn small(small: i32) -> Self {
+        Self::bits(small as u32 as u64)
+    }
+
+    #[inline(always)]
+    fn as_bits(self) -> u64 {
+        self.0.addr() as u64
+    }
 }
+
+/// `typval_T` of nvim.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Value {
     pub kind: i32,
     pub lock: i32,
-    pub data: Payload,
+    data: Word,
 }
 
 /// Safe tagged snapshot of scalar and null-container `Value` payloads.
@@ -155,32 +141,21 @@ impl TypedPayload {
         }
     }
 
-    /// The kind and the member of the union that belong together: the mirror of [`Value::payload`].
+    /// The kind and the word that belong together: the mirror of [`Value::payload`].
     #[inline]
-    const fn sealed(self) -> (i32, Payload) {
+    const fn sealed(self) -> (i32, Word) {
         match self {
-            Self::Unknown => (UNKNOWN, Payload { number: 0 }),
-            Self::Number(number) => (NUMBER, Payload { number }),
-            Self::Float(float) => (FLOAT, Payload { float }),
-            Self::Bool(small) => (BOOL, Payload { small }),
-            Self::Special(small) => (SPECIAL, Payload { small }),
-            Self::Text(string) => (STRING, Payload { string }),
-            Self::Func(string) => (FUNC, Payload { string }),
-            Self::List(list) => (
-                LIST,
-                Payload {
-                    list: Opaque::new(list),
-                },
-            ),
-            Self::Dict(dict) => {
-                let dict = Opaque::new(dict);
-                (DICT, Payload { dict })
-            }
-            Self::Blob(blob) => (BLOB, Payload { blob: blob.cast() }),
-            Self::Partial(partial) => {
-                let pointer = partial.cast();
-                (PARTIAL, Payload { pointer })
-            }
+            Self::Unknown => (UNKNOWN, Word::bits(0)),
+            Self::Number(number) => (NUMBER, Word::bits(number as u64)),
+            Self::Float(float) => (FLOAT, Word::bits(float.to_bits())),
+            Self::Bool(small) => (BOOL, Word::small(small)),
+            Self::Special(small) => (SPECIAL, Word::small(small)),
+            Self::Text(text) => (STRING, Word(text.cast())),
+            Self::Func(name) => (FUNC, Word(name.cast())),
+            Self::List(list) => (LIST, Word(list.cast())),
+            Self::Dict(dict) => (DICT, Word(dict.cast())),
+            Self::Blob(blob) => (BLOB, Word(blob.cast())),
+            Self::Partial(partial) => (PARTIAL, Word(partial.cast())),
         }
     }
 }
@@ -202,40 +177,18 @@ impl Value {
 
     /// Constructs a `Value` from a safe `ScalarSnapshot` and lock level.
     pub const fn from_scalar(snapshot: ScalarSnapshot, lock: i32) -> Self {
-        match snapshot {
-            ScalarSnapshot::Unknown => Self {
-                kind: UNKNOWN,
-                lock,
-                data: Payload { number: 0 },
-            },
-            ScalarSnapshot::Number(number) => Self {
-                kind: NUMBER,
-                lock,
-                data: Payload { number },
-            },
-            ScalarSnapshot::Float(float) => Self {
-                kind: FLOAT,
-                lock,
-                data: Payload { float },
-            },
-            ScalarSnapshot::Bool(small) => Self {
-                kind: BOOL,
-                lock,
-                data: Payload { small },
-            },
-            ScalarSnapshot::Special(small) => Self {
-                kind: SPECIAL,
-                lock,
-                data: Payload { small },
-            },
-            ScalarSnapshot::NullContainer(kind) => Self {
-                kind,
-                lock,
-                data: Payload {
-                    pointer: ptr::null_mut(),
-                },
-            },
-        }
+        let payload = match snapshot {
+            ScalarSnapshot::Unknown => TypedPayload::Unknown,
+            ScalarSnapshot::Number(number) => TypedPayload::Number(number),
+            ScalarSnapshot::Float(float) => TypedPayload::Float(float),
+            ScalarSnapshot::Bool(small) => TypedPayload::Bool(small),
+            ScalarSnapshot::Special(small) => TypedPayload::Special(small),
+            ScalarSnapshot::NullContainer(kind) => {
+                let data = Word::bits(0);
+                return Self { kind, lock, data };
+            }
+        };
+        Self::with_lock(payload, lock)
     }
 
     /// An unlocked value that owns this payload.
@@ -262,27 +215,26 @@ impl Value {
     /// Leaves an empty value of the same kind behind, for a payload that has a new owner or is gone.
     #[inline]
     pub const fn forget_payload(&mut self) {
-        self.data = Payload { number: 0 };
+        self.data = Word::bits(0);
     }
 
-    /// The payload that the kind of this value selects.
+    /// What the word of this value means by its kind.
     #[inline(always)]
-    pub const fn payload(&self) -> TypedPayload {
-        // SAFETY: the kind tells which member of the union is set.
-        unsafe {
-            match self.kind {
-                NUMBER => TypedPayload::Number(self.data.number),
-                FLOAT => TypedPayload::Float(self.data.float),
-                BOOL => TypedPayload::Bool(self.data.small),
-                SPECIAL => TypedPayload::Special(self.data.small),
-                STRING => TypedPayload::Text(self.data.string),
-                FUNC => TypedPayload::Func(self.data.string),
-                LIST => TypedPayload::List(self.data.list.ptr()),
-                DICT => TypedPayload::Dict(self.data.dict.ptr()),
-                BLOB => TypedPayload::Blob(self.data.blob.cast()),
-                PARTIAL => TypedPayload::Partial(self.data.pointer.cast()),
-                _ => TypedPayload::Unknown,
-            }
+    pub fn payload(&self) -> TypedPayload {
+        let Word(address) = self.data;
+        let bits = self.data.as_bits();
+        match self.kind {
+            NUMBER => TypedPayload::Number(bits as i64),
+            FLOAT => TypedPayload::Float(f64::from_bits(bits)),
+            BOOL => TypedPayload::Bool(bits as i32),
+            SPECIAL => TypedPayload::Special(bits as i32),
+            STRING => TypedPayload::Text(address.cast()),
+            FUNC => TypedPayload::Func(address.cast()),
+            LIST => TypedPayload::List(address.cast()),
+            DICT => TypedPayload::Dict(address.cast()),
+            BLOB => TypedPayload::Blob(address.cast()),
+            PARTIAL => TypedPayload::Partial(address.cast()),
+            _ => TypedPayload::Unknown,
         }
     }
 
@@ -324,7 +276,7 @@ impl Value {
     /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
     #[inline(always)]
     pub fn view(&self) -> ValueView<'_> {
-        // SAFETY: `payload()` selects the active union field; any non-null pointer in a live
+        // SAFETY: `payload()` reads the word by its kind; any non-null pointer in a live
         // `Value` refers to a NUL-terminated string or container that lives at least as long as `self`.
         unsafe {
             match self.payload() {
@@ -399,7 +351,7 @@ impl Value {
 
     /// The address of the text of a String or Funcref; null for other kinds.
     #[inline]
-    pub const fn text_ptr(&self) -> *mut u8 {
+    pub fn text_ptr(&self) -> *mut u8 {
         match self.payload() {
             TypedPayload::Text(text) | TypedPayload::Func(text) => text,
             _ => ptr::null_mut(),
@@ -408,7 +360,7 @@ impl Value {
 
     /// The address of the List; null for other kinds.
     #[inline]
-    pub const fn list_ptr(&self) -> *mut List {
+    pub fn list_ptr(&self) -> *mut List {
         match self.payload() {
             TypedPayload::List(list) => list,
             _ => ptr::null_mut(),
@@ -417,7 +369,7 @@ impl Value {
 
     /// The address of the Dictionary; null for other kinds.
     #[inline]
-    pub const fn dict_ptr(&self) -> *mut Dict {
+    pub fn dict_ptr(&self) -> *mut Dict {
         match self.payload() {
             TypedPayload::Dict(dict) => dict,
             _ => ptr::null_mut(),
@@ -426,7 +378,7 @@ impl Value {
 
     /// The address of the Blob; null for other kinds.
     #[inline]
-    pub const fn blob_ptr(&self) -> *mut Blob {
+    pub fn blob_ptr(&self) -> *mut Blob {
         match self.payload() {
             TypedPayload::Blob(blob) => blob,
             _ => ptr::null_mut(),
@@ -455,7 +407,7 @@ impl Value {
 
     /// The address of the Partial; null for other kinds.
     #[inline]
-    pub const fn partial_ptr(&self) -> *mut expr_types::Partial {
+    pub fn partial_ptr(&self) -> *mut expr_types::Partial {
         match self.payload() {
             TypedPayload::Partial(partial) => partial,
             _ => ptr::null_mut(),
@@ -464,7 +416,7 @@ impl Value {
 
     /// The number of a Number.
     #[inline]
-    pub const fn as_number(&self) -> Option<i64> {
+    pub fn as_number(&self) -> Option<i64> {
         match self.payload() {
             TypedPayload::Number(number) => Some(number),
             _ => None,
@@ -1975,8 +1927,8 @@ mod layout_tests {
     #[test]
     fn value_struct_invariants() {
         assert_eq!(offset_of!(Value, kind), 0);
-        assert!(offset_of!(Value, data) >= size_of::<i32>());
-        assert!(size_of::<Value>() >= size_of::<Payload>());
+        assert_eq!(offset_of!(Value, data), 8);
+        assert_eq!(size_of::<Value>(), 16);
         assert_eq!(offset_of!(DictItem, value), 0);
     }
 

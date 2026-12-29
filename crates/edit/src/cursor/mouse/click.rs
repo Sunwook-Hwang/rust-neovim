@@ -4,7 +4,7 @@ use crate::cursor::cursor_pos;
 use crate::input::buffer::OperatorArguments;
 use crate::{
     input::{buffer as input_buffer, register},
-    value::{Payload, TypedPayload, Value},
+    value::{TypedPayload, Value},
 };
 use core::ffi::CStr;
 use reovim_base::arena::WindowId;

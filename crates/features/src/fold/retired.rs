@@ -180,13 +180,11 @@ pub(super) const VV_FOLDEND: i32 = 24;
 pub(super) const VV_FOLDDASHES: i32 = 25;
 pub(super) const VV_FOLDLEVEL: i32 = 26;
 
-// `win_T`, `buf_T` and `typval_T` field offsets of the original initializers.
+// `win_T` field offsets of the original initializers.
 pub(super) const W_CURSOR: usize = 136;
 pub(super) const W_P_FDI: usize = 864;
 pub(super) const W_P_FDL: usize = 872;
 pub(super) const W_P_FMR: usize = 936;
-/// `w_p_script_ctx[kWinOptFoldtext]`.
-pub(super) const TV_NUMBER: usize = core::mem::offset_of!(crate::value::Value, data);
 
 const fn s(text: &CStr) -> *const c_char {
     text.as_ptr()

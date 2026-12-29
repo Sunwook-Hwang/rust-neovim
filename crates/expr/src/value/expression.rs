@@ -1637,16 +1637,14 @@ struct JoinParts {
 /// The Funcref or Partial value `cb` refers to, borrowed from it: to be cloned. `None` for
 /// other callback kinds.
 pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
-    let (kind, pointer) = match cb {
-        Callback::Func(name) => (FUNC, name.as_cstr().as_ptr().cast_mut().cast()),
-        Callback::Partial(partial) => (PARTIAL, partial.as_ptr().cast()),
-        Callback::None | Callback::Lua(_) | Callback::Native(_) => return None,
-    };
-    Some(Value {
-        kind,
-        lock: 0,
-        data: Payload { pointer },
-    })
+    match cb {
+        Callback::Func(name) => {
+            let name = name.as_cstr().as_ptr().cast_mut().cast();
+            Some(Value::new(TypedPayload::Func(name)))
+        }
+        Callback::Partial(partial) => Some(partial.as_value()),
+        Callback::None | Callback::Lua(_) | Callback::Native(_) => None,
+    }
 }
 
 /// Drops the reference `cb` holds and leaves it empty.
