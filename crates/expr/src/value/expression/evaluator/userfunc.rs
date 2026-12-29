@@ -3846,12 +3846,15 @@ mod heredoc_tests {
         let mut given = [30, 0].map(super::number_value);
         let mut arguments = super::CallArguments {
             given: &mut given,
-            storage: [super::empty_value(); 21],
+            storage: [const { super::empty_value() }; 21],
             stored: false,
             count: 1,
+            bound: 0..0,
+            end: 0,
         };
         assert_eq!(arguments.bind(&[10, 20].map(super::number_value)), Ok(()));
-        arguments.put_first(super::number_value(5));
+        let mut base = super::number_value(5);
+        arguments.put_first(&mut base);
         let numbers: Vec<_> = arguments
             .set()
             .iter()
@@ -3859,8 +3862,14 @@ mod heredoc_tests {
             .collect();
         assert_eq!(numbers, [5, 10, 20, 30].map(Some));
         assert_eq!(
-            arguments.bind(&[super::empty_value(); 17]),
+            arguments.bind(&[const { super::empty_value() }; 17]),
             Err(super::FuncCallError::TooManyArgs)
+        );
+        arguments.finish(Some(&mut base));
+        assert_eq!(base.as_number(), Some(5));
+        assert_eq!(
+            given.each_ref().map(super::Value::as_number),
+            [30, 0].map(Some)
         );
 
         assert_eq!(super::line_number_pad_spaces(0), 2);

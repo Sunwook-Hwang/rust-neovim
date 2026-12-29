@@ -4698,7 +4698,7 @@ mod plain_name_tests {
         );
 
         assert_eq!(
-            plan_common_function_args(&[empty_str]),
+            plan_common_function_args(&[Value::empty(crate::value::STRING)]),
             Ok(CommonFuncArgsPlan {
                 arg_index: None,
                 dict_index: None,
@@ -4706,7 +4706,7 @@ mod plain_name_tests {
             })
         );
         assert_eq!(
-            plan_common_function_args(&[empty_str, null_list]),
+            plan_common_function_args(&[Value::empty(crate::value::STRING), null_list]),
             Ok(CommonFuncArgsPlan {
                 arg_index: None,
                 dict_index: None,
@@ -4714,7 +4714,7 @@ mod plain_name_tests {
             })
         );
         assert_eq!(
-            plan_common_function_args(&[empty_str, num]),
+            plan_common_function_args(&[Value::empty(crate::value::STRING), num]),
             Err(CommonFuncArgError::NotListOrDict)
         );
     }
