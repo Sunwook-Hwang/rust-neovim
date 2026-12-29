@@ -1040,12 +1040,19 @@ const MAX_BULK_BYTES: i64 = (i32::MAX / 2) as i64;
 #[cfg(unix)]
 fn read_plain_utf8(file: &mut std::fs::File, expected: usize) -> Option<Vec<u8>> {
     const CHUNK: usize = 1024 * 1024;
+    /// The first read behind `expected`, which finds the end of the file.
+    const PROBE: usize = 4096;
     let mut text = Vec::new();
-    reovim_base::allocation::fallible(|| text.try_reserve_exact(expected + CHUNK)).ok()?;
+    reovim_base::allocation::fallible(|| text.try_reserve_exact(expected + PROBE)).ok()?;
     let mut checked = 0;
     loop {
         let before = text.len();
-        text.resize(before + CHUNK, 0);
+        // Room that is not filled is touched for nothing. A file that has grown gets more each time.
+        let room = match expected.checked_sub(before) {
+            Some(rest @ 1..) => rest.min(CHUNK),
+            _ => (before - expected).clamp(PROBE, CHUNK),
+        };
+        text.resize(before + room, 0);
         let got = usize::try_from(read_file_eintr(file, &mut text[before..])).ok()?;
         text.truncate(before + got);
         if text.len() as i64 > MAX_BULK_BYTES || memchr::memchr(0, &text[before..]).is_some() {

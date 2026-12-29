@@ -3608,7 +3608,7 @@ pub fn ml_append_bulk_current(
         }
     }
     bump_edit_generation();
-    let Some(first_nl_pos) = body.iter().position(|&byte| byte == b'\n') else {
+    let Some(first_nl_pos) = memchr::memchr(b'\n', body) else {
         return Some((0, 0));
     };
     let first_len = if is_dos && first_nl_pos > 0 && body[first_nl_pos - 1] == b'\r' {
@@ -3646,6 +3646,7 @@ pub fn ml_append_bulk_current(
     let mut l_count = 0i32;
     let mut pos = 0usize;
     let mut stack_buf = [0u8; 4096];
+    let mut newlines = memchr::memchr_iter(b'\n', body);
 
     loop {
         let overflow: Option<(usize, usize)> = {
@@ -3655,11 +3656,7 @@ pub fn ml_append_bulk_current(
             let mut d_count = db.count();
             let mut added = Extent::default();
             let mut pending_overflow = None;
-            while pos < body.len() {
-                let Some(rel_nl) = body[pos..].iter().position(|&byte| byte == b'\n') else {
-                    break;
-                };
-                let nl_pos = pos + rel_nl;
+            for nl_pos in newlines.by_ref() {
                 let line_end = if is_dos && nl_pos > pos && body[nl_pos - 1] == b'\r' {
                     nl_pos - 1
                 } else {
