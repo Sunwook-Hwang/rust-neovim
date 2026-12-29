@@ -110,7 +110,7 @@ pub(crate) fn writable_item_in_dict<'a>(
     err: &mut Error,
 ) -> Result<Option<&'a mut DictItem>, ()> {
     let locked = dict.lock != 0;
-    match dict.find_item_mut(key) {
+    match dict.find_item_mut(crate::value::name_found_by(key)) {
         Some(item) => match check_dict_item_writable(item.flags, delete, until_nul(key)) {
             Ok(()) => Ok(Some(item)),
             Err(message) => {
@@ -138,7 +138,7 @@ impl Variables {
     /// The entry of `key`; the borrow keeps scripts from running while it is in use.
     #[inline]
     fn item_mut(&mut self, key: &[u8]) -> Option<&mut DictItem> {
-        self.0.find_item_mut(key)
+        self.0.find_item_mut(crate::value::name_found_by(key))
     }
 
     #[inline]
@@ -224,7 +224,10 @@ impl Variables {
         } else {
             nil()
         };
-        if let Some(mut gone) = self.0.remove(string_bytes(key)) {
+        if let Some(mut gone) = self
+            .0
+            .remove(crate::value::name_found_by(string_bytes(key)))
+        {
             gone.clear();
         }
         last

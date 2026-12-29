@@ -355,6 +355,32 @@ pub fn mark_kept_calls(id: i32) {
     });
 }
 
+/// `funccal_unref()`: a function that was made in `call` is gone. A call that is over and that nobody
+/// else has is not kept for the collector. As in nvim one with an `a:000` stays: that holds the list.
+pub(super) fn let_go(call: CallRef) {
+    let is_last = Rc::strong_count(&call) == 2
+        && call.locals.references() == 1
+        && call.args.references() == 1
+        && call.varargs.references() == 1;
+    if !is_last {
+        return;
+    }
+    let kept = KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let at = kept.iter().rposition(|other| Rc::ptr_eq(other, &call))?;
+        Some(kept.remove(at))
+    });
+    if kept.is_some() {
+        empty_kept(&call);
+    }
+}
+
+fn empty_kept(call: &Call) {
+    call.locals.clone().clear_variables(true);
+    call.args.clone().clear_variables(true);
+    call.varargs.clone().items.release();
+}
+
 /// Empties and lets go the calls that are over and that nothing but their own scopes led to.
 pub fn reovim_user_free_unref_funccal(id: i32, testing: i32) -> bool {
     let unreached: Vec<CallRef> = KEPT.with(|kept| {
@@ -371,9 +397,7 @@ pub fn reovim_user_free_unref_funccal(id: i32, testing: i32) -> bool {
         unreached.collect()
     });
     for call in &unreached {
-        call.locals.clone().clear_variables(true);
-        call.args.clone().clear_variables(true);
-        call.varargs.clone().items.release();
+        empty_kept(call);
     }
     let freed = !unreached.is_empty();
     drop(unreached);

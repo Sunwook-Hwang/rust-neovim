@@ -3015,7 +3015,8 @@ pub fn msg_multiline_bytes(
             chunk_start = i + 1;
         }
     }
-    if chunk_start == 0 || chunk_start < bytes.len() {
+    // As in nvim a rest that begins with a NUL is none.
+    if chunk_start == 0 || bytes.get(chunk_start).is_some_and(|&byte| byte != 0) {
         outtrans_bytes(&bytes[chunk_start..], highlight, history);
     }
 }

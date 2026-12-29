@@ -933,10 +933,12 @@ pub fn switch_win_noblock(
         if no_display {
             // Also for the tab page that is shown: what closes a window reads in its record which window
             // was the current one before the visit.
-            if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+            if let Some(cur_tab) = s.tab {
                 unuse_tabpage(cur_tab);
             }
-            use_tabpage(Some(tab));
+            if s.tab != target_tab {
+                use_tabpage(target_tab);
+            }
         } else {
             host::goto_tabpage_live(tab, false, false);
         }
@@ -960,11 +962,18 @@ pub fn switch_win(
 
 /// Restores the window and tab page saved by [`switch_win_noblock`].
 pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
+    let mut back = None;
     if let Some(tab) = s.tab.and_then(TabpageId::listed_in_place) {
         if no_display {
             let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
             cur_tab.set_layout_after_visit(topframe(), reovim_base::live_state::window_ends());
-            use_tabpage(Some(tab));
+            // The record of the tab page that is shown has now what is current, except for the window.
+            if cur_tab == tab {
+                back = s.window.and_then(find_shown_win);
+            }
+            if back.is_none() {
+                use_tabpage(Some(tab));
+            }
         } else {
             host::goto_tabpage_live(tab, false, false);
         }
@@ -972,7 +981,7 @@ pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
     if !s.same {
         reovim_base::editor_globals::set_visual_active(s.visual);
     }
-    if let Some(live_w) = s.window.and_then(find_shown_win) {
+    if let Some(live_w) = back.or_else(|| s.window.and_then(find_shown_win)) {
         host::set_current_win_and_buf(live_w);
     }
 }

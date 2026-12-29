@@ -1626,6 +1626,17 @@ fn internal_error(place: &core::ffi::CStr) {
     crate::message::semsg_fmt(c"E685: Internal error: %s", &[place]);
 }
 
+/// The name of the entry that `key`, a text with a length, finds in a dictionary: in nvim one of NULs
+/// only has the hash of the empty name and is equal to it.
+#[inline]
+pub fn name_found_by(key: &[u8]) -> &[u8] {
+    if key.first() == Some(&0) && key.iter().all(|&byte| byte == 0) {
+        b""
+    } else {
+        key
+    }
+}
+
 #[inline]
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
     reovim_base::heap_text::HeapText::copy_of(bytes).into_raw()

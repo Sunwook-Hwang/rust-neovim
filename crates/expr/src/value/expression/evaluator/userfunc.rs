@@ -421,7 +421,9 @@ fn func_clear(fp: &Function) {
         crate::script::free_ref(engine, id);
         fp.flags.update(|flags| flags & !FC_NATIVE_REF);
     }
-    drop(fp.scoped.take());
+    if let Some(call) = fp.scoped.take() {
+        frames::let_go(call);
+    }
 }
 /// What the end of a function gives back.
 pub fn clear_function(fp: &Function) {
@@ -2856,7 +2858,8 @@ fn call_user_func(
             }
             defaults.end = index as usize + 1;
         }
-        if argument >= 0 {
+        // nvim has places for so many items; a method or a partial can give one argument more.
+        if (0..i32::from(crate::builtin_definitions::MAX_FUNC_ARGS)).contains(&argument) {
             // SAFETY: as for the value in `a:`. The list `a:000` is locked too.
             let value = unsafe { args[index as usize].alias() };
             rest.append_owned(value).lock = 2;

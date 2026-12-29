@@ -394,7 +394,7 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_regex(lua: LuaStack) -> i32 {
 }
 pub(crate) extern "C-unwind" fn reovim_lua_std_getvar(lua: LuaStack) -> i32 {
     let dict = scope(lua);
-    let name = lua.check_lstring(3);
+    let name = value::name_found_by(lua.check_lstring(3));
     let find = || dict.as_deref().and_then(|dict| dict.find_value(name));
     let mut found = find();
     if found.is_none()
@@ -428,6 +428,7 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_setvar(lua: LuaStack) -> i32 {
         return lua.rethrow_error();
     }
     drop(error);
+    let key_slice = value::name_found_by(key_slice);
     let Some(dict_ref) = dict.as_deref_mut() else {
         return 0;
     };
