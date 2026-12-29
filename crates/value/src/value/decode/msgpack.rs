@@ -237,7 +237,9 @@ fn mpack_parse_slice(
                 finish_completed_frames(&mut state.frames, root);
             }
             MpackTokenKind::Array if tok.length > 0 => {
-                let list = OwnedList::with_capacity(tok.length as isize);
+                // Every item takes a byte at least, and a damaged count can be any number.
+                let room = input.len().min(tok.length as usize);
+                let list = OwnedList::with_capacity(room.cast_signed());
                 state.frames.push(ParseFrame::Array {
                     list,
                     remaining: tok.length,

@@ -35,7 +35,7 @@ fn is_direct_swap_extension(name: &[u8]) -> bool {
 /// Appends `text` below `line`, which then is the new line.
 fn append(line: &mut i32, text: &CStr) {
     let n = *line;
-    *line = n.wrapping_add(1);
+    *line = n.saturating_add(1);
     append_read_line(n, text.to_bytes_with_nul(), true);
 }
 
@@ -140,9 +140,7 @@ fn read_header(file: &mut MemFile, name: &CStr) -> Option<ZeroBlock> {
     file.set_page_size(1048);
     native::recovery_kind(RecoveryMsgKind::Error);
     let header = get_block(file, 0, 1);
-    let Some((id, mut zero)) =
-        header.and_then(|id| Some((id, ZeroBlock::read(file.block(id).data())?)))
-    else {
+    let Some(mut zero) = header.and_then(|id| ZeroBlock::read(file.block(id).data())) else {
         native::recovery_message(RecoveryMessage::UnableToReadBlock0(name));
         return None;
     };
@@ -162,7 +160,7 @@ fn read_header(file: &mut MemFile, name: &CStr) -> Option<ZeroBlock> {
         return None;
     }
     let page_size = le4_to_long(zero.page_size) as u32;
-    if page_size != file.page_size() && !file.adopt_page_size(id, page_size) {
+    if page_size != file.page_size() && !file.adopt_page_size(page_size) {
         native::recovery_message(RecoveryMessage::PageSizeTooSmall(name));
         return None;
     }
@@ -307,8 +305,13 @@ impl TreeWalk<'_> {
         }
         self.line_count = entry.count;
         let pages = entry.pages as u32;
-        let end = entry.number.saturating_add(i64::from(pages));
-        if pages < 1
+        // As in nvim the largest number gets past this; there is no such block then.
+        let end = entry.number.wrapping_add(i64::from(pages));
+        // A block that is below itself has no end: nvim goes round until its memory is full.
+        let below_itself = entry.number == self.number
+            || self.stack.iter().any(|&(above, _)| above == entry.number);
+        if below_itself
+            || pages < 1
             || end > self.file.block_count() + 1
             || pages.checked_mul(self.file.page_size()).is_none()
         {
@@ -337,8 +340,9 @@ impl TreeWalk<'_> {
                 && next.count > 0
                 && i64::from(next.old_line)
                     == i64::from(entry.old_line) + i64::from(self.line_count)
+                && let Some(together) = self.line_count.checked_add(next.count)
             {
-                self.line_count = self.line_count.wrapping_add(next.count);
+                self.line_count = together;
                 self.index += 1;
             }
             self.cannot_open = self.line_count <= 0
@@ -351,7 +355,8 @@ impl TreeWalk<'_> {
                     0,
                 ) != 1;
             if !self.cannot_open {
-                self.line = self.line.wrapping_add(self.line_count);
+                // nvim ends when the count of a damaged entry is too large to add.
+                self.line = self.line.saturating_add(self.line_count);
             }
         }
         if self.cannot_open {

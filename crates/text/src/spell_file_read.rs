@@ -47,6 +47,10 @@ impl Reader {
             error,
         }
     }
+    /// How many bytes were not read yet.
+    fn remaining(&self) -> usize {
+        self.data.len() - self.pos
+    }
     fn short(&self) -> i32 {
         if self.error.is_some() { OTHER } else { TRUNC }
     }
@@ -837,8 +841,11 @@ pub fn read_tree(r: &mut Reader, out: &mut SpellTrie, prefix: bool, conditions: 
         out.clear();
         return 0;
     }
-    out.byts = vec![0u8; n as usize];
-    out.idxs = vec![0i32; n as usize];
+    // Every place in the tree takes a byte of the file at least. A damaged count that is larger ends in an
+    // error, and must not take and clear gigabytes before it.
+    let places = r.remaining().min(n as usize);
+    out.byts = vec![0u8; places];
+    out.idxs = vec![0i32; places];
     let end = node(r, &mut out.byts, &mut out.idxs, n, prefix, conditions);
     if end < 0 {
         end

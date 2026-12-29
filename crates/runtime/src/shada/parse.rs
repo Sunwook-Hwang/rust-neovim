@@ -333,7 +333,8 @@ impl<'a> Reader<'a> {
             self.set_key_error(key, b" key with non-array value");
             return DictError::Failed;
         }
-        out.reserve(count as usize);
+        // Every text takes a byte at least, whatever the count says.
+        out.reserve(self.remaining().min(count as usize));
         for _ in 0..count as usize {
             let Some(item) = self.string() else {
                 self.set_key_error(key, b" array with non-binary value");
@@ -626,7 +627,7 @@ impl<'a> Reader<'a> {
                 if n == 0 {
                     return Ok(0);
                 }
-                items.reserve(n as usize);
+                items.reserve(self.remaining().min(n as usize));
                 for _ in 0..n as usize {
                     let mut d = BufDict::default();
                     let mut ext = AdditionalBuf::default();
@@ -724,12 +725,10 @@ pub(super) fn reovim_shada_read_next_item(
             buffered
         } else {
             reovim_base::allocation::check_size(len);
-            let mut v = vec![0u8; len];
-            let result = reovim_shada_fread_len(fp, &mut v);
-            if result != Status::Success {
-                return result;
-            }
-            owned_buf = Some(v);
+            owned_buf = match read_long(fp, len) {
+                Ok(bytes) => Some(bytes),
+                Err(status) => return status,
+            };
             owned_buf.as_deref().unwrap()
         };
         let mut reader = Reader::new(slice);

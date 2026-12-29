@@ -375,8 +375,8 @@ fn read_header(fp: &mut File, buf: &mut [u8]) -> isize {
     }
     fp.read_into(buf)
 }
-fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
-    let n = buf.len();
+/// Fills `buf` with bytes of a part of the file that is `total` bytes long.
+fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8], total: usize) -> Status {
     let count = read_header(fp, buf);
     if count < 0 {
         report_semsg(
@@ -384,12 +384,27 @@ fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
             &[FormatArg::Str(uv_err_cstr(count as i32))],
         );
         Status::ReadError
-    } else if count as usize != n {
-        report_semsg(msg(Message::EarlyEof), &[FormatArg::Unsigned(n as u64)]);
+    } else if count as usize != buf.len() {
+        report_semsg(msg(Message::EarlyEof), &[FormatArg::Unsigned(total as u64)]);
         Status::NotShaDa
     } else {
         Status::Success
     }
+}
+/// Reads `len` bytes. Memory is taken only as far as the file has the bytes: a damaged length must not
+/// allocate and clear gigabytes.
+fn read_long(fp: &mut File, len: usize) -> Result<Vec<u8>, Status> {
+    const CHUNK: usize = 1 << 20;
+    let mut bytes = Vec::new();
+    while bytes.len() < len {
+        let have = bytes.len();
+        bytes.resize(len.min(have + have.max(CHUNK)), 0);
+        match reovim_shada_fread_len(fp, &mut bytes[have..], len) {
+            Status::Success => {}
+            status => return Err(status),
+        }
+    }
+    Ok(bytes)
 }
 fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u64, Status> {
     let pos = fp.bytes_read();
@@ -413,7 +428,7 @@ fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u6
         MsgpackUintLead::Inline(value) => Ok(value),
         MsgpackUintLead::ReadBytes(n) => {
             let mut bytes = [0u8; 8];
-            let result = reovim_shada_fread_len(fp, &mut bytes[..n]);
+            let result = reovim_shada_fread_len(fp, &mut bytes[..n], n);
             if result != Status::Success {
                 return Err(result);
             }

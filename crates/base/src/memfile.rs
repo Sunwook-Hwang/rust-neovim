@@ -659,18 +659,16 @@ impl MemFile {
 
     /// Recovery: takes the page size that block 0, read as `header` with a smaller one, gives.
     /// Returns false if it is smaller than the current page size.
-    pub fn adopt_page_size(&mut self, header: BlockId, size: u32) -> bool {
+    ///
+    /// Block 0 keeps the bytes that were read: nothing looks at more of it, and a damaged header can
+    /// ask for gigabytes.
+    pub fn adopt_page_size(&mut self, size: u32) -> bool {
         let previous = core::mem::replace(&mut self.page_size, size);
         if size < previous {
             return false;
         }
         self.maximum = self.file.as_ref().map_or(0, file_size) / i64::from(size);
         self.infile = self.maximum;
-        // A damaged header can ask for gigabytes, which cost nothing as long as they are not used.
-        let mut data = vec![0; size as usize];
-        let block = self.block_mut(header);
-        data[..block.data.len()].copy_from_slice(&block.data);
-        block.data = Rc::new(data);
         true
     }
 
@@ -1411,11 +1409,14 @@ mod tests {
         let mut m = path.recover();
         m.set_page_size(1048);
         let header = m.get(BlockNr(0), 1).expect("read").expect("block 0");
-        assert!(m.adopt_page_size(header, 4096));
+        assert!(m.adopt_page_size(4096));
         assert_eq!((m.maximum, m.infile), (3, 3));
-        assert_eq!(m.block(header).data().len(), 4096);
-        assert_eq!(m.block(header).data()[..1048], [7; 1048]);
-        assert!(!m.adopt_page_size(header, 1048));
+        assert_eq!(m.block(header).data(), [7; 1048]);
+        assert!(!m.adopt_page_size(1048));
+        // More than the file has: it has no page then, and no memory is taken for one.
+        assert!(m.adopt_page_size(u32::MAX));
+        assert_eq!((m.maximum, m.infile), (0, 0));
+        assert_eq!(m.block(header).data().len(), 1048);
     }
 
     #[test]
