@@ -84,9 +84,13 @@ pub(super) fn count_all_old_sizes(buf: LiveBuffer<'_>) {
 
 /// Whether the headers are the tree nvim writes: each one is reached exactly once from the oldest,
 /// over `previous` (the change after it) and `alternate` (another change from the same text), its
-/// `next` and `alternate_previous` name the header it was reached from, and nothing follows `new`.
+/// `next` and `alternate_previous` name the header it was reached from.
 /// Every walk over the headers relies on this to end, and freeing them to free each of them once.
-fn headers_form_tree(links: &[[Option<usize>; 4]], [old, new, _]: [Option<usize>; 3]) -> bool {
+///
+/// Something may follow `new` only while there is a `cur`, a change that was undone: `:undo!` leaves
+/// the change before the forgotten one as `new`, and another change that follows it as `cur`. The next
+/// change gets its place from `cur` then, and without one from `new`.
+fn headers_form_tree(links: &[[Option<usize>; 4]], [old, new, cur]: [Option<usize>; 3]) -> bool {
     let Some(oldest) = old else {
         return links.is_empty();
     };
@@ -102,7 +106,8 @@ fn headers_form_tree(links: &[[Option<usize>; 4]], [old, new, _]: [Option<usize>
         pending.extend(previous.map(|child| (child, [Some(index), None])));
         pending.extend(alternate.map(|child| (child, [next, Some(index)])));
     }
-    reached == links.len() && new.is_some_and(|index| links[index][1].is_none())
+    let is_leaf = |index: usize| links[index][1].is_none();
+    reached == links.len() && new.is_some_and(|index| cur.is_some() || is_leaf(index))
 }
 
 /// Validates unique header sequence numbers and resolves each header's 4 link indices plus the
@@ -617,6 +622,8 @@ mod tests {
         };
         assert_eq!(resolve(&tree, [1, 4, 0]), Ok(()));
         assert_eq!(resolve(&tree, [1, 3, 2]), Ok(()));
+        // `:undo!` of another change from the text before 2 left this.
+        assert_eq!(resolve(&tree, [1, 1, 2]), Ok(()));
         assert_eq!(resolve(&[], [0; 3]), Ok(()));
         for roots in [[0, 4, 0], [2, 4, 0], [1, 0, 0], [1, 2, 0]] {
             assert_eq!(resolve(&tree, roots), Err(c"header links"));
