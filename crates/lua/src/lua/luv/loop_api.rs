@@ -115,10 +115,10 @@ fn luv_run(s: LuvStack) -> i32 {
         return 2;
     };
     let ret = uv::uv_run(loop_, mode);
+    super::with_ctx_mut(s, |ctx| ctx.mode = -1);
     if super::is_thread_ended() {
         super::raise_thread_ended(s.inner());
     }
-    super::with_ctx_mut(s, |ctx| ctx.mode = -1);
     if ret < 0 {
         return s.push_error(ret);
     }

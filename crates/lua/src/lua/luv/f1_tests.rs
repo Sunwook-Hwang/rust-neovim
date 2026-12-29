@@ -539,8 +539,12 @@ local t = assert(uv.new_thread(function()
   assert(self_t:detach() == true)
   local r2, _, n2 = self_t:detach()
   assert(r2 == nil and n2 == 'ESRCH', 'worker second self detach: ' .. tostring(n2))
+  local r3, _, n3 = luv.thread_self():detach()
+  assert(r3 == nil and n3 == 'EINVAL', 'worker detach by another object: ' .. tostring(n3))
 end))
-assert(t:join() == true)
+uv.sleep(200)
+local rt, _, nt = t:join()
+assert(rt == nil and nt == 'ESRCH', 'join of a thread that detached itself: ' .. tostring(nt))
 assert(uv.run('default') == false)
 "#,
     );

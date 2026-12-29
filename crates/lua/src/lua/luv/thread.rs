@@ -1,8 +1,9 @@
 //! Rust `luv` OS threads and semaphores (`thread.c`, `synch.c`).
 
+use core::cell::OnceCell;
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock};
 
@@ -102,15 +103,32 @@ pub(super) fn register(s: LuvStack) {
 
 use native_thread::ThreadOptions;
 
+/// What holds for a thread, whichever of its `uv_thread` userdata is asked.
+#[derive(Default)]
+struct ThreadState {
+    detached: AtomicBool,
+    ended: AtomicBool,
+}
+
+std::thread_local! {
+    static OWN_STATE: OnceCell<Arc<ThreadState>> = const { OnceCell::new() };
+}
+
 struct ThreadSlot {
     tid: AtomicUsize,
+    state: Arc<ThreadState>,
     join_handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl ThreadSlot {
-    fn spawned(tid: usize, handle: std::thread::JoinHandle<()>) -> Arc<Self> {
+    fn spawned(
+        tid: usize,
+        state: Arc<ThreadState>,
+        handle: std::thread::JoinHandle<()>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             tid: AtomicUsize::new(tid),
+            state,
             join_handle: Mutex::new(Some(handle)),
         })
     }
@@ -118,6 +136,7 @@ impl ThreadSlot {
     fn current(tid: usize) -> Arc<Self> {
         Arc::new(Self {
             tid: AtomicUsize::new(tid),
+            state: OWN_STATE.with(|own| Arc::clone(own.get_or_init(Arc::default))),
             join_handle: Mutex::new(None),
         })
     }
@@ -138,6 +157,10 @@ impl ThreadSlot {
         if !detach && tid == native_thread::uv_thread_self() {
             return Err(-EDEADLK);
         }
+        if self.state.detached.load(Ordering::Acquire) {
+            let ended = self.state.ended.load(Ordering::Acquire);
+            return Err(if ended { -libc::ESRCH } else { -libc::EINVAL });
+        }
         let handle = match guard.take() {
             Some(handle) => {
                 self.tid.store(0, Ordering::Release);
@@ -149,6 +172,7 @@ impl ThreadSlot {
             }
             None => return Err(-libc::ESRCH),
         };
+        self.state.detached.store(detach, Ordering::Release);
         drop(guard);
         if let Some(handle) = handle {
             if detach {
@@ -337,6 +361,8 @@ fn luv_new_thread(s: LuvStack) -> i32 {
     let worker_tid = Arc::clone(&tid_ready);
     let worker_notify = Arc::clone(&notify_storage);
     let worker_args = captured.args;
+    let state = Arc::new(ThreadState::default());
+    let worker_state = Arc::clone(&state);
 
     let builder = std::thread::Builder::new().stack_size(requested_stack_size(&options));
     let join_handle = match builder.spawn(move || {
@@ -346,6 +372,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
             *lock.lock().unwrap_or_else(PoisonError::into_inner) = Some(tid);
             cv.notify_one();
         }
+        OWN_STATE.with(|own| _ = own.set(Arc::clone(&worker_state)));
         let vm = super::hooks::WorkerVm::acquire();
         if let Some(vm) = vm.as_ref() {
             let s = LuvStack::from_lua(vm.stack());
@@ -362,6 +389,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
             }
         }
         drop(vm);
+        worker_state.ended.store(true, Ordering::Release);
         uv::uv_async_send(worker_notify.as_native::<Async>());
     }) {
         Ok(handle) => handle,
@@ -396,7 +424,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
         guard.unwrap_or(0)
     };
 
-    let slot = ThreadSlot::spawned(tid, join_handle);
+    let slot = ThreadSlot::spawned(tid, state, join_handle);
     new_thread_userdata(s, Arc::clone(&slot));
     s.push_value(-1);
     let thread_ref = s.ref_registry();
@@ -555,6 +583,11 @@ fn luv_thread_getcpu(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getname(s: LuvStack) -> i32 {
+    if check_thread_tid(s, 1) == 0 {
+        // Without an error, as in nvim.
+        s.push_bytes(b"");
+        return 1;
+    }
     let mut buf = [0u8; 64];
     let len = match with_live_thread(s, 1, |t| native_thread::uv_thread_getname(t, &mut buf)) {
         Ok(len) => len,
