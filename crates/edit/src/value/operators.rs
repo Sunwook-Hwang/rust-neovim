@@ -1229,18 +1229,27 @@ fn op_tilde(oap: &mut OperatorArguments) {
             let _ = ml_dec(&mut oap.end);
         }
 
-        if pos.line == oap.end.line {
-            let len = oap.end.col - pos.col + 1;
+        // FileChangedRO can leave less text than the operator was given. The line below is not
+        // part of it.
+        let mut end = oap.end;
+        if end.line <= curbuf_live().line_count() {
+            end.col = end.col.min(crate::cursor::buf_line_len(
+                crate::cursor::curbuf(),
+                end.line,
+            ));
+        }
+        if pos.line == end.line {
+            let len = end.col - pos.col + 1;
             did_change = swapchars(&mut case, &mut pos, len);
         } else {
             loop {
-                let length = if pos.line == oap.end.line {
-                    oap.end.col + 1
+                let length = if pos.line == end.line {
+                    end.col + 1
                 } else {
                     pos_line_tail_len(pos)
                 };
                 did_change |= swapchars(&mut case, &mut pos, length);
-                if pos_le(oap.end, pos) || ml_inc(&mut pos) == -1 {
+                if pos_le(end, pos) || ml_inc(&mut pos) == -1 {
                     break;
                 }
             }
@@ -3903,8 +3912,9 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
                 crate::storage::undo::clear_line(&mut curbuf_live_mut()); // cancel 'U' command
             }
         } else {
-            let virt = reovim_base::editor_globals::virtual_op().is_on();
-            if virt {
+            // Asked again after each save for undo: an operator in FileChangedRO unsets it.
+            let virt = || reovim_base::editor_globals::virtual_op().is_on();
+            if virt() {
                 // For virtualedit: break the tabs that are partly included.
                 if gchar_at_pos(crate::cursor::curbuf(), oap.start) == i32::from(TAB) {
                     let mut endcol = 0;
@@ -3970,7 +3980,7 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
 
                 let mut n = oap.end.col - oap.start.col + 1 - i32::from(!inclusive);
 
-                if virt {
+                if virt() {
                     // fix up things for virtualedit-delete:
                     // break the tabs which are going to get in our way
                     let len = crate::cursor::reovim_get_cursor_line_len();
@@ -3992,7 +4002,7 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     }
                 }
 
-                crate::storage::change::delete_bytes(n, !virt, use_delcombine);
+                crate::storage::change::delete_bytes(n, !virt(), use_delcombine);
             } else {
                 // delete characters between lines
 
@@ -4022,7 +4032,7 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
                 // delete from start of line until op_end
                 let n = oap.end.col + 1 - i32::from(!inclusive);
                 set_cursor_col(0);
-                crate::storage::change::delete_bytes(n, !virt, use_delcombine);
+                crate::storage::change::delete_bytes(n, !virt(), use_delcombine);
                 set_cursor(curpos); // restore curwin->w_cursor
                 do_join(2, false, false, false, false);
                 reovim_base::editor_globals::set_curbuf_splice_pending(
