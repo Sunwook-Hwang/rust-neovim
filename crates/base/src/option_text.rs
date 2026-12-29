@@ -6,10 +6,12 @@
 //! of a short text or one count of a long one, so it still sees the value that it started with.
 //!
 //! A [`StringOption`] is one word, all zero when nothing is set:
-//! - up to 8 ASCII characters lie in the word itself, 7 bits each, with their number in the top byte;
+//! - up to 8 ASCII characters lie in the word itself, with their number in the top bits;
 //! - a longer text, or one with other bytes, lies in a table of the thread that stored it. The word has its
-//!   first byte, its place in the table and the number of the store, so a look at the first byte needs no
-//!   table. [`StringOption::has_flag`] reads there one bit of a set of the ASCII characters of the text.
+//!   first byte, its place in the table and the number of the store.
+//!
+//! The first byte of a text is the lowest byte of its word in both forms, because it is what the editor asks
+//! for most: at each key, line and window. For the other bytes of a long text there is the table. [`StringOption::has_flag`] reads there one bit of a set of the ASCII characters of the text.
 //!
 //! The editor sets and reads options on the main thread only. Another thread finds no store with that number
 //! in its own table, and reads a longer value as empty.
@@ -25,27 +27,35 @@ use crate::heap_text::HeapText;
 
 /// The words of a slot.
 ///
-/// | top byte | the rest |
+/// | top 7 bits | the rest |
 /// | --- | --- |
 /// | 0 | nothing is set, or [`UNSET`](word::UNSET) |
-/// | 1..=9 | the length and one more, and 7 bits for each character |
-/// | 255 | the first byte, the place in the table, the number of the store |
+/// | 1..=9 | the length and one more; 8 bits for the first character and 7 for each other one |
+/// | 127 | the first byte, the place in the table, the number of the store |
 mod word {
     use crate::text_scan::until_nul;
 
     /// C `NULL`.
     pub const NULL: u64 = 0;
     /// C `empty_string_option`, which is not the same as an empty text that was set.
-    pub const UNSET: u64 = 1 << 55;
+    pub const UNSET: u64 = 1 << 56;
     /// An empty text. The two above are below it.
-    const EMPTY: u64 = 1 << 56;
-    const LONG: u64 = 0xff << 56;
+    const EMPTY: u64 = 1 << TAG;
+    const LONG: u64 = 127 << TAG;
+    /// Where the length begins.
+    const TAG: u32 = 57;
     /// A one in each of the 8 characters.
-    const ONES: u64 = 0x0002_0408_1020_4081;
+    const ONES: u64 = 0x0004_0810_2040_8101;
     const PAYLOAD: u64 = EMPTY - 1;
 
     /// How many characters fit.
     pub const ROOM: usize = 8;
+
+    /// Where character `index` begins: the first one has 8 bits, the others 7.
+    #[inline(always)]
+    const fn shift(index: usize) -> usize {
+        7 * index + (index > 0) as usize
+    }
 
     #[inline(always)]
     pub const fn is_long(word: u64) -> bool {
@@ -60,22 +70,22 @@ mod word {
         }
         let (mut characters, mut all) = (0, 0);
         for (at, &byte) in text.iter().enumerate() {
-            characters |= u64::from(byte) << (7 * at);
+            characters |= u64::from(byte) << shift(at);
             all |= byte;
         }
         // A byte of 128 and more would run into its neighbour.
-        (all < 128).then_some(characters | (EMPTY + ((text.len() as u64) << 56)))
+        (all < 128).then_some(characters | (EMPTY + ((text.len() as u64) << TAG)))
     }
 
     /// The length and the bytes of a word that is not long.
     #[inline(always)]
     pub fn unpack(word: u64) -> (u8, [u8; ROOM]) {
         let word = word.max(EMPTY);
-        let word_of = |x: u64| x & PAYLOAD;
-        let halves = (word_of(word) & 0x0fff_ffff) | ((word_of(word) >> 28) << 32);
+        let sevens = (word & 127) | ((word & PAYLOAD) >> 8 << 7);
+        let halves = (sevens & 0x0fff_ffff) | ((sevens >> 28) << 32);
         let pairs = (halves & 0x0000_3fff_0000_3fff) | ((halves & 0x0fff_c000_0fff_c000) << 2);
         let bytes = (pairs & 0x007f_007f_007f_007f) | ((pairs & 0x3f80_3f80_3f80_3f80) << 1);
-        ((word >> 56) as u8 - 1, bytes.to_le_bytes())
+        ((word >> TAG) as u8 - 1, bytes.to_le_bytes())
     }
 
     /// Whether one of the characters of a word that is not long is `flag`.
@@ -92,8 +102,8 @@ mod word {
     /// Character `index` of a word that is not long.
     #[inline(always)]
     pub fn byte_at(word: u64, index: usize) -> Option<u8> {
-        let len = (word.max(EMPTY) >> 56) as usize - 1;
-        (index < len).then(|| (word >> (7 * index)) as u8 & 127)
+        let len = (word.max(EMPTY) >> TAG) as usize - 1;
+        (index < len).then(|| (word >> shift(index)) as u8 & 127)
     }
 
     /// Whether the word, which is not long, is the text `text`.
@@ -103,12 +113,8 @@ mod word {
     }
 
     #[inline(always)]
-    pub fn first_byte(word: u64) -> u8 {
-        if is_long(word) {
-            word as u8
-        } else {
-            word as u8 & 127
-        }
+    pub const fn first_byte(word: u64) -> u8 {
+        word as u8
     }
 
     /// The word of a text in the table.
@@ -828,6 +834,32 @@ impl Drop for OverriddenOption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_character_at_each_place_reads_as_it_was_set() {
+        let option = StringOption::new();
+        for len in 1..=9 {
+            for at in 0..len {
+                for (own, other) in (1..128).flat_map(|own| [(own, 1), (own, 127), (own, own ^ 1)])
+                {
+                    let mut text = vec![other.max(1); len];
+                    text[at] = own;
+                    option.set(&text);
+                    assert_eq!(*option.read_bytes(), text[..]);
+                    assert_eq!(option.first_byte(), text[0]);
+                    assert_eq!(option.byte_at(at), Some(own));
+                    assert!(option.is(&text) && !option.is(&text[1..]));
+                    for flag in [own, other, own ^ 64, own + 1, own - 1, 0] {
+                        assert_eq!(
+                            option.has_flag(flag),
+                            text.contains(&flag),
+                            "{text:?} {flag}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_character_is_found_by_its_place() {
