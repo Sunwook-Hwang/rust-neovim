@@ -79,7 +79,9 @@ fn add_list(window: WindowId, list_ref: ListRef<'_>) {
             let current = number(b"matchnr").wrapping_sub(1);
             let user_data = text(b"user_data");
             window.with_tags(|tags| {
-                *tags.push(Tag { name, user_data }) = TagSlot {
+                let (tag, slot) = tags.push(name);
+                tag.user_data = user_data;
+                *slot = TagSlot {
                     position: pos,
                     file,
                     view: MarkView::NONE,

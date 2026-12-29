@@ -2,11 +2,7 @@
 use super::{TagLine, matches::TagMatches, search::Search};
 use crate::value::abi_types::MarkView as View;
 use core::{cell::RefCell, ffi::CStr, ptr};
-use reovim_base::{
-    arena::WindowId,
-    tag_stack::{Tag, TagSlot},
-    typed_refs::win,
-};
+use reovim_base::{arena::WindowId, tag_stack::TagSlot, typed_refs::win};
 use std::{ffi::CString, rc::Rc};
 /// The matches of the last search. A callback, or another `:tag` in one, can replace them while
 /// they are used: take them with `cached_matches()` for one step at a time.
@@ -175,7 +171,7 @@ fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
 fn slot_at(window: WindowId, index: i32) -> TagSlot {
     let slot = usize::try_from(index)
         .ok()
-        .and_then(|index| window.with_tags(|tags| Some(*tags.get(index)?.1)));
+        .and_then(|index| window.with_tags(|tags| tags.slot_mut(index).copied()));
     slot.unwrap_or(TagSlot::UNUSED)
 }
 
@@ -255,10 +251,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                     // The new tag replaces the ones that were left.
                     index = window.with_tags(|tags| {
                         tags.truncate_at_index();
-                        tags.push(Tag {
-                            name: tag.to_owned(),
-                            user_data: None,
-                        });
+                        tags.push(tag.to_owned());
                         tags.len() as i32 - 1
                     });
                     save_position = true;
@@ -397,7 +390,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                 }
                 window.with_tags(|tags| {
                     tags.set_index(index as usize);
-                    if let Some((_, place)) = tags.get_mut(index as usize) {
+                    if let Some(place) = tags.slot_mut(index as usize) {
                         *place = slot;
                     }
                 });
@@ -489,7 +482,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                     if n <= 0 || n > cached_count() || reovim_base::editor_globals::got_int() {
                         if use_stack {
                             window.with_tags(|tags| {
-                                if let Some((_, slot)) = tags.get_mut(index as usize) {
+                                if let Some(slot) = tags.slot_mut(index as usize) {
                                     *slot = saved;
                                 }
                             });
@@ -514,10 +507,10 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                         .and_then(|found| TagLine::parse(found.line)?.user_data())
                         .map(|data| CString::new(data).expect("no field of a line has a NUL"));
                     window.with_tags(|tags| {
-                        if let Some((entry, slot)) = tags.get_mut(index as usize) {
+                        if let Some(slot) = tags.slot_mut(index as usize) {
                             (slot.current, slot.number) = (current, number);
-                            if user_data.is_some() {
-                                entry.user_data = user_data;
+                            if let Some(data) = user_data {
+                                tags.set_user_data(index as usize, data);
                             }
                         }
                     });

@@ -1,6 +1,6 @@
 //! The tags a window jumped to, oldest first (nvim's `w_tagstack`).
 
-use std::ffi::CString;
+use std::{collections::BTreeMap, ffi::CString};
 
 use crate::{Mark, MarkView, Position};
 
@@ -62,6 +62,9 @@ pub struct TagStack {
     /// A place keeps its numbers when its tag goes. nvim shows them again when the next tag gets
     /// this place but its jump is cancelled.
     slots: [TagSlot; Self::CAPACITY],
+    /// The user data of places without a tag: the tag was dropped while 'tagfunc' made it.
+    /// The next tag at this place gets it.
+    leftovers: BTreeMap<usize, CString>,
     index: usize,
 }
 
@@ -73,6 +76,7 @@ impl TagStack {
         Self {
             tags: Vec::new(),
             slots: [TagSlot::UNUSED; Self::CAPACITY],
+            leftovers: BTreeMap::new(),
             index: 0,
         }
     }
@@ -97,8 +101,17 @@ impl TagStack {
         self.tags.get(index).zip(self.slots.get(index))
     }
 
-    pub fn get_mut(&mut self, index: usize) -> Option<(&mut Tag, &mut TagSlot)> {
-        self.tags.get_mut(index).zip(self.slots.get_mut(index))
+    /// The numbers of a place, also when it has no tag (any more).
+    pub fn slot_mut(&mut self, index: usize) -> Option<&mut TagSlot> {
+        self.slots.get_mut(index)
+    }
+
+    /// Gives the user data to the tag at `index`, or keeps it for the next tag there.
+    pub fn set_user_data(&mut self, index: usize, data: CString) {
+        match self.tags.get_mut(index) {
+            Some(tag) => tag.user_data = Some(data),
+            None => _ = self.leftovers.insert(index, data),
+        }
     }
 
     /// The last tag that was jumped to and not left again.
@@ -111,15 +124,17 @@ impl TagStack {
         self.index = index.min(self.tags.len());
     }
 
-    /// Adds a tag behind the last one and gives its place, with the numbers it had before.
+    /// Adds a tag behind the last one and gives it and its place, with what the place had before.
     /// A full stack loses its oldest tag.
-    pub fn push(&mut self, tag: Tag) -> &mut TagSlot {
+    pub fn push(&mut self, name: CString) -> (&mut Tag, &mut TagSlot) {
         if self.tags.len() >= Self::CAPACITY {
             self.tags.remove(0);
             self.slots.copy_within(1.., 0);
         }
-        self.tags.push(tag);
-        &mut self.slots[self.tags.len() - 1]
+        let place = self.tags.len();
+        let user_data = self.leftovers.remove(&place);
+        let tag = self.tags.push_mut(Tag { name, user_data });
+        (tag, &mut self.slots[place])
     }
 
     /// Drops the tags from `index` on: a new tag replaces them.
@@ -158,6 +173,7 @@ impl TagStack {
         Self {
             tags: self.tags.clone(),
             slots,
+            leftovers: BTreeMap::new(),
             index: self.index,
         }
     }
@@ -175,10 +191,7 @@ mod tests {
 
     fn push(tags: &mut TagStack, file: i32) {
         let name = CString::new(format!("tag{file}")).unwrap();
-        let slot = tags.push(Tag {
-            name,
-            user_data: None,
-        });
+        let (_, slot) = tags.push(name);
         slot.file = file;
         slot.position.line = file * 10;
     }
@@ -219,20 +232,31 @@ mod tests {
 
     #[test]
     fn a_place_keeps_its_numbers_until_they_are_set() {
-        let tag = || Tag {
-            name: c"new".to_owned(),
-            user_data: None,
-        };
+        let tag = || c"new".to_owned();
         let mut tags = stack(1..=3, 1);
         tags.truncate_at_index();
-        assert_eq!(tags.push(tag()).file, 2);
-        assert_eq!(tags.push(tag()).file, 3);
-        assert_eq!(tags.push(tag()).file, 0);
-        assert_eq!(stack(1..=20, 20).push(tag()).file, 20);
+        assert_eq!(tags.push(tag()).1.file, 2);
+        assert_eq!(tags.push(tag()).1.file, 3);
+        assert_eq!(tags.push(tag()).1.file, 0);
+        assert_eq!(stack(1..=20, 20).push(tag()).1.file, 20);
 
         let mut split = stack(1..=3, 1);
         split.truncate_at_index();
-        assert_eq!(split.for_split().push(tag()).file, 0);
+        assert_eq!(split.for_split().push(tag()).1.file, 0);
+    }
+
+    #[test]
+    fn user_data_of_a_dropped_tag_waits_for_the_next_one() {
+        let mut tags = stack(1..=2, 2);
+        tags.forget_file(2);
+        tags.set_user_data(1, c"data".to_owned());
+        tags.clear();
+        assert_eq!(tags.push(c"a".to_owned()).0.user_data, None);
+        assert!(tags.for_split().push(c"b".to_owned()).0.user_data.is_none());
+        assert_eq!(
+            tags.push(c"b".to_owned()).0.user_data,
+            Some(c"data".to_owned())
+        );
     }
 
     #[test]
