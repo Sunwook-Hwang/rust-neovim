@@ -133,8 +133,8 @@ impl Variables {
         self.0
     }
 
-    /// The value of `key` as an API object. With `reuse` its texts are those of the variable, for as long as
-    /// that keeps the value.
+    /// The value that `key`, a text with a length, finds, as an API object. With `reuse` its texts are those
+    /// of the variable, for as long as that keeps the value.
     #[inline]
     pub(super) fn object(
         &self,
@@ -142,7 +142,8 @@ impl Variables {
         arena: Option<&mut Arena>,
         reuse: bool,
     ) -> Option<Object> {
-        Some(vim_to_object(&self.0.find_value(key)?, arena, reuse))
+        let value = self.0.find_value(value::name_found_by(key))?;
+        Some(vim_to_object(&value, arena, reuse))
     }
 
     /// Moves `value` under the new `key`, or releases it when the key is taken.
@@ -164,12 +165,7 @@ impl Variables {
     /// The value of `key` as an API object.
     #[inline]
     pub(crate) fn get(&self, key: &String, arena: Option<&mut Arena>) -> Option<Object> {
-        self.object_of(string_bytes(key), arena, true)
-    }
-
-    #[inline]
-    fn object_of(&self, key: &[u8], arena: Option<&mut Arena>, reuse: bool) -> Option<Object> {
-        self.object(value::name_found_by(key), arena, reuse)
+        self.object(string_bytes(key), arena, true)
     }
 
     /// Deletes `key` and returns its last value when `retval` asks for it.
@@ -199,7 +195,7 @@ impl Variables {
             }
         }
         let last = if retval {
-            self.object_of(bytes, arena, false).unwrap_or_else(nil)
+            self.object(bytes, arena, false).unwrap_or_else(nil)
         } else {
             nil()
         };
@@ -229,7 +225,7 @@ impl Variables {
         let mut replaced = nil();
         if exists {
             if retval {
-                replaced = self.object_of(bytes, arena, false).unwrap_or_else(nil);
+                replaced = self.object(bytes, arena, false).unwrap_or_else(nil);
             }
             let name = value::name_found_by(bytes);
             if eval_host::is_vim_scope(&self.0) {
