@@ -63,7 +63,21 @@ pub fn iemsg_cstr(msg: &core::ffi::CStr) {
 
 /// Returns current wall-clock Unix timestamp in seconds.
 pub fn os_time_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    calendar_seconds().max(0).cast_unsigned()
+}
+
+/// Seconds since 1970, below 0 on a clock that is set before. Every change of the text and every
+/// yank asks for it: `time()` is the cheapest clock of the system.
+#[cfg(unix)]
+pub fn calendar_seconds() -> i64 {
+    crate::libc_ext::time(None)
+}
+
+/// Seconds since 1970, below 0 on a clock that is set before.
+#[cfg(not(unix))]
+pub fn calendar_seconds() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    }
 }

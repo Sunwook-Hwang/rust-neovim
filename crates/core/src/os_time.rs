@@ -39,12 +39,7 @@ fn update_tz_cache(cached: &mut Vec<u8>, tz: &[u8]) -> bool {
     true
 }
 
-fn calendar_seconds() -> i64 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(e) => -(e.duration().as_secs() as i64),
-    }
-}
+use reovim_base::upcalls::calendar_seconds;
 
 pub extern "C" fn reovim_os_hrtime() -> u64 {
     os::hrtime_ns()
