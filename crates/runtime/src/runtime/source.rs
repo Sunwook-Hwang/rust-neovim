@@ -180,7 +180,9 @@ fn non_empty_cstr(name: Option<&CStr>) -> Option<&CStr> {
     name.filter(|s| !s.is_empty())
 }
 
+/// `option` is the one with `path`, for the messages: 'runtimepath' only for its text itself, as in nvim.
 pub(super) fn reovim_do_in_path_and_pp(
+    option: &CStr,
     path: &CStr,
     name: Option<&CStr>,
     flags: i32,
@@ -189,7 +191,7 @@ pub(super) fn reovim_do_in_path_and_pp(
     let mut done = 0;
     if flags & NO_RTP == 0 {
         done = i32::from(search_path(
-            c"packpath",
+            option,
             path,
             c"",
             non_empty_cstr(name),
@@ -235,7 +237,7 @@ pub(crate) fn do_in_runtimepath(name: Option<&CStr>, mut flags: i32, visit: &mut
     }
     if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
         let rtp = super::retired::rtp_cstring();
-        done |= reovim_do_in_path_and_pp(&rtp, name, flags, visit);
+        done |= reovim_do_in_path_and_pp(c"packpath", &rtp, name, flags, visit);
     }
     done
 }
@@ -252,8 +254,13 @@ pub(crate) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
         source_vim_lua(files, all, None);
     })
 }
-pub(super) fn reovim_source_in_path_vim_lua(path: &CStr, name: &CStr, flags: i32) -> i32 {
-    reovim_do_in_path_and_pp(path, Some(name), flags, &mut |files, all| {
+pub(super) fn reovim_source_in_path_vim_lua(
+    option: &CStr,
+    path: &CStr,
+    name: &CStr,
+    flags: i32,
+) -> i32 {
+    reovim_do_in_path_and_pp(option, path, Some(name), flags, &mut |files, all| {
         source_vim_lua(files, all, None);
     })
 }

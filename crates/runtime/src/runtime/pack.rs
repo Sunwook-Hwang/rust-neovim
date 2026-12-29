@@ -145,9 +145,11 @@ pub(crate) fn reovim_load_plugins() {
         None
     };
     if let Some(ref path_cstr) = rtp_snapshot {
-        reovim_source_in_path_vim_lua(path_cstr, pattern, ALL | NO_AFTER);
+        reovim_source_in_path_vim_lua(c"packpath", path_cstr, pattern, ALL | NO_AFTER);
     } else {
-        super::retired::with_rtp(|rtp| reovim_source_in_path_vim_lua(rtp, pattern, ALL | NO_AFTER));
+        super::retired::with_rtp(|rtp| {
+            reovim_source_in_path_vim_lua(c"runtimepath", rtp, pattern, ALL | NO_AFTER)
+        });
     }
     drop(rtp_snapshot);
     time_message(c"loading rtp plugins");
