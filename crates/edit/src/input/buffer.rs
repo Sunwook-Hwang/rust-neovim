@@ -1146,7 +1146,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
     {
         let (bytes, length) =
             encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
-        result.set_payload(TypedPayload::Text(crate::value::duplicate_text(
+        result.set_owned_string(Some(crate::allocation::HeapText::copy_until_nul(
             &bytes[..length],
         )));
         if crate::cursor::mouse::reovim_is_mouse_key(number) {
@@ -1183,7 +1183,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
             }
         }
     } else if !allow_number {
-        result.kind = 2;
+        result.set_empty_string();
     } else {
         result.set_number(number as i64);
     }

@@ -339,13 +339,9 @@ fn container_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
     }
 }
 
-/// A funcref to the function called `name`.
+/// A funcref to the function called `name`, which has the reference that the function began with.
 fn funcref(name: &CStr) -> Value {
-    let mut value = Value::unknown();
-    value.set_payload(crate::value::TypedPayload::Func(
-        crate::value::duplicate_bytes(name.to_bytes()),
-    ));
-    value
+    crate::value::function::FunctionName::from_heap(name.into()).into()
 }
 
 pub fn script_arg(tv: &mut Value) -> crate::script::Object {
@@ -419,11 +415,11 @@ mod tests {
         assert!(direct_leaf(&nil_val));
         assert_eq!(primitive_object(&nil_val).map(|o| o.kind), Some(0));
 
-        let string_val = Value::new(TypedPayload::Text(core::ptr::null_mut()));
+        let string_val = Value::empty(crate::value::STRING);
         assert!(direct_leaf(&string_val));
         assert!(primitive_object(&string_val).is_none());
 
-        let list_val = Value::new(TypedPayload::List(core::ptr::null_mut()));
+        let list_val = Value::empty(crate::value::LIST);
         assert!(!direct_leaf(&list_val));
         assert!(primitive_object(&list_val).is_none());
     }

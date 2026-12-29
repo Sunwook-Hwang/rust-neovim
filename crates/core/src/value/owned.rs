@@ -23,6 +23,60 @@ pub trait Container: Counted {
     fn payload(container: *mut Self) -> TypedPayload;
 }
 
+/// A value that counts no reference of its own, but borrows the one it was made from. It can be read
+/// only, so nobody gives that reference back.
+pub struct LentValue<'a>(Value, PhantomData<&'a ()>);
+
+impl<'a> LentValue<'a> {
+    /// `payload` is what `_owner` holds.
+    #[inline]
+    pub(super) fn new<T>(_owner: &'a T, payload: TypedPayload) -> Self {
+        Self(Value::new(payload), PhantomData)
+    }
+}
+
+impl Deref for LentValue<'_> {
+    type Target = Value;
+
+    #[inline]
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+/// The arguments of a call. They are released after it.
+pub struct Arguments<const N: usize>([Value; N]);
+
+impl<const N: usize> From<[Value; N]> for Arguments<N> {
+    #[inline]
+    fn from(values: [Value; N]) -> Self {
+        Self(values)
+    }
+}
+
+impl<const N: usize> Drop for Arguments<N> {
+    #[inline]
+    fn drop(&mut self) {
+        self.0.iter_mut().for_each(Value::clear);
+    }
+}
+
+impl<const N: usize> Deref for Arguments<N> {
+    type Target = [Value];
+
+    #[inline]
+    fn deref(&self) -> &[Value] {
+        &self.0
+    }
+}
+
+impl<const N: usize> DerefMut for Arguments<N> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [Value] {
+        &mut self.0
+    }
+}
+
 /// One reference to something live. Script code may run while it is held: what it refers to stays.
 /// The pointer is opaque, since a callback is a field of structs that `extern "C-unwind"` upcalls name.
 #[repr(transparent)]
@@ -84,10 +138,10 @@ impl<T: Chained> Owned<T> {
 }
 
 impl<T: Container> Owned<T> {
-    /// A value for an argument list. It does not count a reference, so this handle must outlive it.
+    /// This as a value, for a reader of values.
     #[inline]
-    pub fn as_value(&self) -> Value {
-        Value::new(T::payload(self.as_ptr()))
+    pub fn as_value(&self) -> LentValue<'_> {
+        LentValue::new(self, T::payload(self.as_ptr()))
     }
 }
 
@@ -116,6 +170,12 @@ impl Value {
     #[inline]
     pub fn share_list(&self) -> Option<OwnedList> {
         self.as_list().map(Owned::share)
+    }
+
+    /// A reference of its own to the Blob that this is.
+    #[inline]
+    pub fn share_blob(&self) -> Option<OwnedBlob> {
+        self.as_blob().map(Owned::share)
     }
 }
 

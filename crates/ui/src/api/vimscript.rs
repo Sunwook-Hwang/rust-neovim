@@ -297,7 +297,7 @@ const MAX_CALL_ARGS: usize = 20;
 impl CallArgs {
     const fn new() -> Self {
         Self {
-            values: [empty_value(); MAX_CALL_ARGS + 1],
+            values: [const { empty_value() }; MAX_CALL_ARGS + 1],
             count: 0,
         }
     }

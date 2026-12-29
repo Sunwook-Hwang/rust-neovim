@@ -200,9 +200,8 @@ fn timer_due(timer: &Rc<TimerRecord>) {
     if should_stop {
         reovim_timer_stop(timer);
     }
-    let mut argv = [Value::unknown(); 2];
+    let mut argv = [Value::from(i64::from(timer.id)), Value::unknown()];
     let mut ret = Value::unknown();
-    ValueMut::from_value(&mut argv[0]).set_number(i64::from(timer.id));
     let saved = reovim_base::editor_globals::did_emsg();
     let before = hosts::called_emsg();
     // The timer can be stopped and closed while its callback runs.

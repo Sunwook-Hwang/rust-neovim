@@ -818,11 +818,9 @@ mod tests {
             &nonzero_num
         ))));
 
-        let s_zero = b"0\0";
-        let s_one = b"1\0";
-        let str_null = Value::new(TypedPayload::Text(ptr::null_mut()));
-        let str_zero = Value::new(TypedPayload::Text(s_zero.as_ptr().cast_mut()));
-        let str_one = Value::new(TypedPayload::Text(s_one.as_ptr().cast_mut()));
+        let str_null = Value::empty(crate::value::STRING);
+        let str_zero = Value::from(c"0");
+        let str_one = Value::from(c"1");
         assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
             &str_null
         ))));
@@ -837,11 +835,9 @@ mod tests {
     #[test]
     fn skip_is_valid_expr_rejects_unknown_and_empty_strings() {
         let zero_num = Value::new(TypedPayload::Number(0));
-        let empty_str = Value::new(TypedPayload::Text(ptr::null_mut()));
-        let empty_lit = b"\0";
-        let empty_nonnull = Value::new(TypedPayload::Text(empty_lit.as_ptr().cast_mut()));
-        let expr_lit = b"1\0";
-        let valid_expr = Value::new(TypedPayload::Text(expr_lit.as_ptr().cast_mut()));
+        let empty_str = Value::empty(crate::value::STRING);
+        let empty_nonnull = Value::from(c"");
+        let valid_expr = Value::from(c"1");
         assert!(!skip_is_valid_expr(&UNKNOWN_VALUE));
         assert!(!skip_is_valid_expr(&empty_str));
         assert!(!skip_is_valid_expr(&empty_nonnull));

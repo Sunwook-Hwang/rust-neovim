@@ -175,10 +175,10 @@ pub fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)> {
     crate::options::find_option_end(text)
 }
 
-#[unsafe(export_name = "reovim_upcall_opt_reovim_get_winbuf_options")]
-pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
-    buffer_options: i32,
-) -> *mut crate::value::Dict {
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_reovim_get_winbuf_options(
+    buffer_options: bool,
+) -> crate::value::owned::OwnedDict {
     crate::options::reovim_get_winbuf_options(buffer_options)
 }
 #[unsafe(export_name = "reovim_upcall_opt_reovim_magic_isset")]

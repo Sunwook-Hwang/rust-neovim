@@ -7,7 +7,10 @@ use crate::option_callbacks::{self, CallbackOwner, CallbackUse, HeldCallback};
 use crate::{
     message::emsg_cstr,
     paths::{native::path_tail_slice, retired::has_wildcard},
-    value::{BOOL, Callback, LIST, List, STRING, TypedPayload, Value, owned::OwnedList},
+    value::{
+        BOOL, Callback, LIST, List, STRING, TypedPayload, Value,
+        owned::{Arguments, OwnedList},
+    },
 };
 use crate::{
     upcalls_runtime::reovim_upcall_rt_estack_sfile,
@@ -713,11 +716,11 @@ fn find_callback() -> HeldCallback {
     option_callbacks::callback(owner, CallbackUse::Find)
 }
 fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
-    let mut args = [
-        Value::new(TypedPayload::Text(pattern.as_ptr().cast_mut().cast())),
+    let mut args = Arguments::from([
+        Value::from(pattern),
         Value::new(TypedPayload::Bool(i32::from(complete))),
         Value::unknown(),
-    ];
+    ]);
     let lock = reovim_base::live_state::TextLock::enter();
     let option = super::ex_docmd_retired::get_option(id(35));
     let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(option.context.get());
@@ -932,16 +935,14 @@ mod tests {
     #[test]
     fn collect_list_strings_filters_non_strings_without_unsafe() {
         use crate::value::NUMBER;
-        let s1 = b"alpha.rs\0";
-        let s2 = b"beta.rs\0";
         let mut list = crate::value::List::default();
-        for payload in [
-            TypedPayload::Text(s1.as_ptr().cast_mut()),
-            TypedPayload::Number(99),
-            TypedPayload::Text(s2.as_ptr().cast_mut()),
-            TypedPayload::Text(ptr::null_mut()),
+        for value in [
+            Value::from(c"alpha.rs"),
+            Value::from(99),
+            Value::from(c"beta.rs"),
+            Value::empty(crate::value::STRING),
         ] {
-            list.append_owned(Value::new(payload));
+            list.append_owned(value);
         }
         let collected = collect_list_strings(ListRef::from_ref(&list));
         assert_eq!(

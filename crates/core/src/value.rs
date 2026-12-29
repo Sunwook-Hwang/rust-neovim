@@ -3,6 +3,7 @@ use self::chain::Chained;
 use self::function::FunctionName;
 use self::list_items::ListItems;
 use self::owned::{Container, Counted, OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
+use crate::allocation::HeapText;
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, size_of};
@@ -53,11 +54,26 @@ impl Word {
 
 /// `typval_T` of nvim.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Value {
-    pub kind: i32,
+    tag: ValueTag,
     pub lock: i32,
     data: Word,
+}
+
+/// The first word of a [`Value`]. A reader finds the kind through `Deref`; it changes only together with
+/// what the value holds.
+#[repr(transparent)]
+pub struct ValueTag {
+    pub kind: i32,
+}
+
+impl core::ops::Deref for Value {
+    type Target = ValueTag;
+
+    #[inline(always)]
+    fn deref(&self) -> &ValueTag {
+        &self.tag
+    }
 }
 
 /// Safe tagged snapshot of scalar and null-container `Value` payloads.
@@ -97,7 +113,7 @@ pub enum ValueViewMut<'a> {
 /// Owned payload moved out of a [`Value`] (which is atomically cleared with `forget_payload`).
 pub enum OwnedPayload {
     None,
-    Text(Option<crate::allocation::HeapText>),
+    Text(Option<HeapText>),
     /// Its drop gives the reference to the function back.
     Func(Option<FunctionName>),
     List(Option<OwnedList>),
@@ -185,13 +201,18 @@ impl Value {
             ScalarSnapshot::Special(small) => TypedPayload::Special(small),
             ScalarSnapshot::NullContainer(kind) => {
                 let data = Word::bits(0);
-                return Self { kind, lock, data };
+                let tag = ValueTag { kind };
+                return Self { tag, lock, data };
             }
         };
         Self::with_lock(payload, lock)
     }
 
     /// An unlocked value that owns this payload.
+    ///
+    /// Only the Lua bridge may give it an address (`value_payload_owner_contract.py`): the compiler cannot
+    /// say here that the value gets the only reference to it. Everyone else has [`Self::empty`] and the
+    /// owners, which become a value with `From`.
     #[inline]
     pub const fn new(payload: TypedPayload) -> Self {
         Self::with_lock(payload, 0)
@@ -201,15 +222,47 @@ impl Value {
     #[inline]
     pub const fn with_lock(payload: TypedPayload, lock: i32) -> Self {
         let (kind, data) = payload.sealed();
-        Self { kind, lock, data }
+        let tag = ValueTag { kind };
+        Self { tag, lock, data }
     }
 
-    /// Stores a payload together with its kind and leaves `lock` as it is.
-    ///
-    /// The value owns the payload from here on. What it held before is not released: clear it first.
+    /// A value of this kind that holds nothing: zero, or no text or container.
     #[inline]
-    pub const fn set_payload(&mut self, payload: TypedPayload) {
-        (self.kind, self.data) = payload.sealed();
+    pub const fn empty(kind: i32) -> Self {
+        Self::new(TypedPayload::empty(kind))
+    }
+
+    /// The same value with a lock level.
+    #[inline]
+    #[must_use]
+    pub const fn locked(mut self, lock: i32) -> Self {
+        self.lock = lock;
+        self
+    }
+
+    /// Another value for what this one holds, without a reference of its own: how `a:` and the arguments
+    /// of a callback show values of the caller, as in nvim.
+    ///
+    /// # Safety
+    /// The new value must not outlive what `self` holds, and nobody may release what it refers to
+    /// through it: it is forgotten, or replaced by a copy of itself.
+    #[inline]
+    pub const unsafe fn alias(&self) -> Self {
+        let tag = ValueTag {
+            kind: self.tag.kind,
+        };
+        Self {
+            tag,
+            lock: self.lock,
+            data: self.data,
+        }
+    }
+
+    /// Takes over what `value` holds and leaves `lock` as it is. What this held before is not released:
+    /// clear it first.
+    #[inline]
+    pub fn put(&mut self, value: Self) {
+        (self.tag, self.data) = (value.tag, value.data);
     }
 
     /// Leaves an empty value of the same kind behind, for a payload that has a new owner or is gone.
@@ -223,7 +276,7 @@ impl Value {
     pub fn payload(&self) -> TypedPayload {
         let Word(address) = self.data;
         let bits = self.data.as_bits();
-        match self.kind {
+        match self.tag.kind {
             NUMBER => TypedPayload::Number(bits as i64),
             FLOAT => TypedPayload::Float(f64::from_bits(bits)),
             BOOL => TypedPayload::Bool(bits as i32),
@@ -325,12 +378,10 @@ impl Value {
         // and `forget_payload()` cleared the slot above so it cannot be released twice.
         unsafe {
             match payload {
-                TypedPayload::Text(p) => {
-                    OwnedPayload::Text(crate::allocation::HeapText::from_raw(p))
+                TypedPayload::Text(p) => OwnedPayload::Text(HeapText::from_raw(p)),
+                TypedPayload::Func(p) => {
+                    OwnedPayload::Func(HeapText::from_raw(p).map(FunctionName::from_heap))
                 }
-                TypedPayload::Func(p) => OwnedPayload::Func(
-                    crate::allocation::HeapText::from_raw(p).map(FunctionName::from_heap),
-                ),
                 TypedPayload::List(p) => OwnedPayload::List(OwnedList::from_raw(p)),
                 TypedPayload::Dict(p) => OwnedPayload::Dict(OwnedDict::from_raw(p)),
                 TypedPayload::Blob(p) => OwnedPayload::Blob(OwnedBlob::from_raw(p)),
@@ -471,25 +522,25 @@ impl Value {
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
-        self.set_payload(TypedPayload::Number(n));
+        self.put(Self::new(TypedPayload::Number(n)));
     }
 
     /// Sets this `Value` to an empty (null-pointer) Vimscript `String` (leaving `lock` unchanged).
     #[inline]
     pub fn set_empty_string(&mut self) {
-        self.set_payload(TypedPayload::Text(ptr::null_mut()));
+        self.put(Self::empty(STRING));
     }
 
-    /// Sets this `Value` to a Vimscript `String` taking ownership of a C-allocated buffer (or null).
+    /// Makes this the String `text`, or an empty one, and leaves `lock` as it is.
     #[inline]
-    pub fn set_owned_string(&mut self, owned: *mut u8) {
-        self.set_payload(TypedPayload::Text(owned));
+    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
+        self.put(text.into());
     }
 
     /// Sets this `Value` to a freshly allocated Vimscript `String` copied from `bytes`.
     #[inline]
     pub fn set_bytes(&mut self, bytes: &[u8]) {
-        self.set_payload(TypedPayload::Text(duplicate_bytes(bytes)));
+        self.put(HeapText::copy_of(bytes).into());
     }
 
     /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
@@ -504,7 +555,7 @@ impl Value {
     #[inline]
     pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
         let d = Dict::alloc_new(0);
-        self.set_payload(TypedPayload::Dict(OwnedDict::share(d).into_raw()));
+        self.put(OwnedDict::share(d).into());
         Some(DictMut(d))
     }
 
@@ -628,14 +679,14 @@ impl Value {
         match self.payload() {
             TypedPayload::Text(_) => {
                 if let Some(text) = self.as_text() {
-                    let copy = duplicate_bytes(text.to_bytes());
-                    self.set_payload(TypedPayload::Text(copy));
+                    let copy = HeapText::copy_of(text.to_bytes());
+                    self.put(copy.into());
                 }
             }
             TypedPayload::Func(_) => {
                 if let Some(name) = self.as_text() {
                     let copy = FunctionName::new(name);
-                    self.set_payload(TypedPayload::Func(copy.into_raw()));
+                    self.put(copy.into());
                 }
             }
             // This value has the reference that is counted here.
@@ -669,9 +720,12 @@ impl Value {
     /// Clones `self` into a disjoint `to` slot (clearing `lock` and retaining/copying owned payloads).
     #[inline]
     pub fn clone_into(&self, to: &mut Value) {
-        to.kind = self.kind;
-        to.lock = 0;
-        to.data = self.data;
+        let kind = self.kind;
+        *to = Self {
+            tag: ValueTag { kind },
+            lock: 0,
+            data: self.data,
+        };
         if !matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL) {
             to.dup_non_scalar_payload();
         }
@@ -683,6 +737,36 @@ impl Value {
         let mut copy = Self::unknown();
         self.clone_into(&mut copy);
         copy
+    }
+}
+
+impl From<Option<HeapText>> for Value {
+    /// A String, which is empty without a text.
+    #[inline]
+    fn from(text: Option<HeapText>) -> Self {
+        Self::new(TypedPayload::Text(HeapText::raw_or_null(text)))
+    }
+}
+
+impl From<HeapText> for Value {
+    #[inline]
+    fn from(text: HeapText) -> Self {
+        Self::new(TypedPayload::Text(text.into_raw()))
+    }
+}
+
+impl From<&core::ffi::CStr> for Value {
+    /// A String with a copy of `text`.
+    #[inline]
+    fn from(text: &core::ffi::CStr) -> Self {
+        HeapText::from(text).into()
+    }
+}
+
+impl From<i64> for Value {
+    #[inline]
+    fn from(number: i64) -> Self {
+        Self::new(TypedPayload::Number(number))
     }
 }
 
@@ -735,13 +819,13 @@ impl<'a> ValueRef<'a> {
     /// Returns the raw Vimscript type tag (`UNKNOWN`, `NUMBER`, `STRING`, ...).
     #[inline]
     pub const fn kind(self) -> i32 {
-        self.0.kind
+        self.0.tag.kind
     }
 
     /// Returns `true` when this argument slot is the `VAR_UNKNOWN` sentinel.
     #[inline]
     pub const fn is_unknown(self) -> bool {
-        self.0.kind == UNKNOWN
+        self.0.tag.kind == UNKNOWN
     }
 
     /// Reads a scalar or null-container snapshot safely.
@@ -1075,7 +1159,7 @@ impl<'a> DictMut<'a> {
     /// Adds a string entry (`key -> value`) to the dictionary, copying `value` into an owned buffer.
     #[inline(always)]
     pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> bool {
-        self.0.add_allocated_string(key, duplicate_bytes(value))
+        self.0.add_owned_text(key, Some(HeapText::copy_of(value)))
     }
 
     /// Adds a list entry (`key -> list`) to the dictionary.
@@ -1170,10 +1254,10 @@ impl<'a> ValueMut<'a> {
         self.0.set_empty_string();
     }
 
-    /// Sets the return value to a Vimscript `String` taking ownership of a C-allocated buffer (or null).
+    /// Makes the return value the String `text`, or an empty one.
     #[inline]
-    pub fn set_owned_string(&mut self, owned: *mut u8) {
-        self.0.set_owned_string(owned);
+    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
+        self.0.set_owned_string(text);
     }
 
     /// Sets the return value to a freshly allocated Vimscript `String` copied from `bytes`.
@@ -1297,10 +1381,10 @@ impl List {
         self.append_owned(copied);
     }
 
-    /// Appends an already-allocated NUL-terminated string pointer (or null) to this list.
+    /// Appends the String `text`, or an empty one.
     #[inline]
-    pub fn append_allocated_string(&mut self, string: *mut u8) {
-        self.append_owned(Value::new(TypedPayload::Text(string)));
+    pub fn append_owned_text(&mut self, text: Option<HeapText>) {
+        self.append_owned(text.into());
     }
 
     /// Appends an `i64` number to this list.
@@ -1312,15 +1396,13 @@ impl List {
     /// Appends a copied byte string to this list.
     #[inline]
     pub fn append_bytes(&mut self, bytes: &[u8]) {
-        let string = duplicate_bytes(bytes);
-        self.append_owned(Value::new(TypedPayload::Text(string)));
+        self.append_owned(HeapText::copy_of(bytes).into());
     }
 
     /// Appends a copy of `text`: an empty string without one.
     #[inline]
     pub fn append_text(&mut self, text: Option<&core::ffi::CStr>) {
-        let copy = text.map_or(ptr::null_mut(), |text| duplicate_bytes(text.to_bytes()));
-        self.append_allocated_string(copy);
+        self.append_owned_text(text.map(HeapText::from));
     }
 
     /// Appends a child list to this list, incrementing its reference count.
@@ -1392,8 +1474,8 @@ impl Dict {
     pub fn scope_item(&mut self) -> &mut DictItem {
         let me = ptr::from_mut(self);
         self.itself.get_or_insert_with(|| {
-            let mut value = Value::new(TypedPayload::Dict(me));
-            value.lock = 2;
+            // Uncounted: the item is a part of the dictionary, and `into_value` forgets the value.
+            let value = Value::new(TypedPayload::Dict(me)).locked(2);
             OwnedItem::new(b"", value, DictItem::READ_ONLY | DictItem::FIXED)
         })
     }
@@ -1476,13 +1558,6 @@ impl Dict {
         Some(read(value.text(&mut [0; 65]).unwrap_or_default()))
     }
 
-    /// A copy of the text under `key`, which the caller frees, or null without such a key.
-    #[inline(always)]
-    pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
-        self.with_text(key, |text| duplicate_bytes(text.to_bytes()))
-            .unwrap_or(ptr::null_mut())
-    }
-
     /// The callback under `key`, with a reference of its own: no callback without such a key, `None`
     /// after the error message for a value that is no function. A function that takes the dictionary
     /// as `self` counts a reference on it.
@@ -1530,14 +1605,13 @@ impl Dict {
     /// Adds a copy of `text` under `key`: an empty string without one.
     #[inline(always)]
     pub fn add_text(&mut self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
-        let copy = text.map_or(ptr::null_mut(), |text| duplicate_bytes(text.to_bytes()));
-        self.add_allocated_string(key, copy)
+        self.add_owned_text(key, text.map(HeapText::from))
     }
 
     /// Adds a copy of `bytes` up to the first NUL under `key`.
     #[inline(always)]
     pub fn add_bytes(&mut self, key: &[u8], bytes: &[u8]) -> bool {
-        self.add_allocated_string(key, duplicate_text(bytes))
+        self.add_owned_text(key, Some(HeapText::copy_until_nul(bytes)))
     }
 
     /// Adds a copy of `value` under `key`; a list or dictionary counts one more reference.
@@ -1546,10 +1620,10 @@ impl Dict {
         self.insert(key, value.duplicate())
     }
 
-    /// Adds an already-allocated NUL-terminated string pointer (or null) under `key`.
+    /// Adds the String `text`, or an empty one, under `key`.
     #[inline(always)]
-    pub fn add_allocated_string(&mut self, key: &[u8], string: *mut u8) -> bool {
-        self.insert(key, Value::new(TypedPayload::Text(string)))
+    pub fn add_owned_text(&mut self, key: &[u8], text: Option<HeapText>) -> bool {
+        self.insert(key, text.into())
     }
 
     /// Adds a list entry (`key -> list`) to this dictionary, which counts a reference to it.
@@ -1582,12 +1656,6 @@ fn internal_error(place: &core::ffi::CStr) {
 #[inline]
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
     reovim_base::heap_text::HeapText::copy_of(bytes).into_raw()
-}
-/// A copy of `bytes` up to the first NUL.
-#[inline]
-pub fn duplicate_text(bytes: &[u8]) -> *mut u8 {
-    let end = bytes.iter().position(|&byte| byte == 0);
-    duplicate_bytes(&bytes[..end.unwrap_or(bytes.len())])
 }
 
 fn clear_scalar_ref(tv: &mut Value) -> bool {
@@ -1794,6 +1862,13 @@ impl FuncName {
         &self.0
     }
 
+    /// This as a Funcref, for a reader of values.
+    #[inline]
+    pub fn as_value(&self) -> owned::LentValue<'_> {
+        let name = self.as_cstr().as_ptr().cast_mut().cast();
+        owned::LentValue::new(self, TypedPayload::Func(name))
+    }
+
     /// Takes the reference on the function that `release` gives back.
     pub fn referenced(self) -> Self {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(self.as_cstr());
@@ -1926,7 +2001,7 @@ mod layout_tests {
 
     #[test]
     fn value_struct_invariants() {
-        assert_eq!(offset_of!(Value, kind), 0);
+        assert_eq!(offset_of!(Value, tag), 0);
         assert_eq!(offset_of!(Value, data), 8);
         assert_eq!(size_of::<Value>(), 16);
         assert_eq!(offset_of!(DictItem, value), 0);

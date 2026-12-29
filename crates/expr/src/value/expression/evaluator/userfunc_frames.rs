@@ -202,10 +202,13 @@ pub(super) fn begin(function: FunctionRef, state: BodyState, result: Value) -> C
     call
 }
 
-/// Gives the values of `a:`, which are the caller's, a reference of their own. That of `a:000` is one
-/// to the list.
+/// Gives the values of `a:`, which are the caller's, a reference of their own. `a:000` has one.
 fn own_arguments(args: &mut Dict) {
-    args.for_each_item_mut(|item| clone_value_in_place(&mut item.value));
+    args.for_each_item_mut(|item| {
+        if !item.is_named(b"000") {
+            clone_value_in_place(&mut item.value);
+        }
+    });
 }
 
 fn own_items(list: &mut List) {
@@ -251,18 +254,13 @@ fn empty_scopes(frame: &mut Call) -> bool {
         emptied = false;
     }
     if frame.args.refs.get() == 1 {
+        if let Some(list) = frame.args.find_known_mut(b"000") {
+            drop(core::mem::replace(list, number_value(0)).take_owned());
+        }
         let places = frame.fixed.get();
-        match places.filter(|places| frame.args.keep_first(places)) {
-            Some([_, list, ..]) => {
-                // It counts no reference to the list.
-                if let Some(item) = frame.args.item_at_mut(list) {
-                    item.value = number_value(0);
-                }
-            }
-            None => {
-                frame.args.clear_variables(false);
-                frame.fixed.set(None);
-            }
+        if !places.is_some_and(|places| frame.args.keep_first(&places)) {
+            frame.args.clear_variables(false);
+            frame.fixed.set(None);
         }
     } else {
         own_arguments(&mut frame.args);
@@ -320,7 +318,9 @@ fn mark_call(call: &Call, id: i32) {
     }
     mark_scopes(call, id);
     for slot in &call.slots {
-        gc::mark(&slot.get(), id);
+        let value = slot.take();
+        gc::mark(&value, id);
+        slot.set(value);
     }
     if let Some(function) = call.function.as_deref() {
         set_ref_in_func_scoped(function, id);

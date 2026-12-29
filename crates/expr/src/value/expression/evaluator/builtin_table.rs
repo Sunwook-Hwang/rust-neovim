@@ -46,7 +46,7 @@ pub(super) fn body(place: usize) -> Body {
 pub(super) fn run(body: Body, args: &mut [Value], ret: &mut Value) {
     let count = args.len() - 1;
     // Some functions still hand their arguments on as a C array.
-    args[count].kind = UNKNOWN;
+    args[count] = empty_value();
     match body {
         Body::Takes(body) => body(&mut args[..count], ret),
         Body::Reads(body) => body(&args[..count], ret),
@@ -93,8 +93,13 @@ pub fn call_function(name: &[u8], args: &mut [Value], ret: &mut Value) -> FuncCa
     outcome
 }
 
-/// Calls the builtin `name` as a method of `base`, inside of a script (`own_work::Script`).
-pub fn call_method(name: &[u8], args: &[Value], ret: &mut Value, base: &Value) -> FuncCallError {
+/// Calls the builtin `name` as a method of `base`, which is among the arguments until it is done, inside of a script (`own_work::Script`).
+pub fn call_method(
+    name: &[u8],
+    args: &mut [Value],
+    ret: &mut Value,
+    base: &mut Value,
+) -> FuncCallError {
     let Some(place) = find(name) else {
         return FuncCallError::Unknown;
     };
@@ -111,13 +116,17 @@ pub fn call_method(name: &[u8], args: &[Value], ret: &mut Value, base: &Value) -
         u8::MAX => args.len(),
         base => usize::from(base) - 1,
     };
-    let Some((before, after)) = args.split_at_checked(index) else {
+    let Some((before, after)) = args.split_at_mut_checked(index) else {
         return FuncCallError::TooFewArgs;
     };
-    let mut argv = [empty_value(); MAX_FUNC_ARGS as usize + 1];
-    argv[..index].copy_from_slice(before);
-    argv[index] = *base;
-    argv[index + 1..count].copy_from_slice(after);
+    let mut argv = [const { empty_value() }; MAX_FUNC_ARGS as usize + 1];
+    let mut swap = |argv: &mut [Value]| {
+        argv[..index].swap_with_slice(before);
+        core::mem::swap(&mut argv[index], base);
+        argv[index + 1..count].swap_with_slice(after);
+    };
+    swap(&mut argv);
     run(body(place), &mut argv[..=count], ret);
+    swap(&mut argv);
     FuncCallError::Ok
 }

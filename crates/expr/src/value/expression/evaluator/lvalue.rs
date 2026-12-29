@@ -282,7 +282,7 @@ impl OwnedValue {
     }
 
     #[inline]
-    pub(super) fn as_mut(&mut self) -> &mut Value {
+    pub(crate) fn as_mut(&mut self) -> &mut Value {
         &mut self.0
     }
 

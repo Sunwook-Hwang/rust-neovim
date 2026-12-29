@@ -14,10 +14,7 @@ use crate::script::{
     api_value::{ApiValue, string_bytes, text_bytes},
 };
 use crate::unicode::CHARTAB;
-use crate::value::{
-    TypedPayload,
-    execution_stack::{self, SourceName},
-};
+use crate::value::execution_stack::{self, SourceName};
 use kind::MessageId;
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
@@ -1513,14 +1510,12 @@ fn console_bytes(bytes: &[u8]) {
         None => bytes,
     };
     if let Some(callback) = output::print_callback() {
-        let text = TypedPayload::Text(crate::value::duplicate_bytes(bytes));
-        let mut arguments = [
-            crate::value::Value::new(text),
+        let mut arguments = crate::value::owned::Arguments::from([
+            crate::allocation::HeapText::copy_of(bytes).into(),
             crate::value::Value::unknown(),
-        ];
+        ]);
         let mut result = crate::value::Value::unknown();
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&callback, &mut arguments, &mut result);
-        arguments[0].clear();
         result.clear();
         return;
     }

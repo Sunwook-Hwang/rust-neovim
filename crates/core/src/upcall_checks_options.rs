@@ -53,7 +53,6 @@ const _: fn() -> Option<&'static core::ffi::CStr> =
     defs::reovim_upcall_opt_reovim_check_chars_options;
 check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
 
-check_upcall_opt!(reovim_upcall_opt_reovim_get_winbuf_options, (i32) -> *mut crate::value::Dict);
 check_upcall_opt!(reovim_upcall_opt_reovim_magic_isset, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_option_has_scope, (i32, i32) -> bool);
 check_upcall_opt!(
@@ -122,6 +121,10 @@ check_rust_upcall_opt!(
 check_rust_upcall_opt!(
     reovim_upcall_opt_check_stl_option,
     fn(&[u8]) -> Option<std::borrow::Cow<'static, core::ffi::CStr>>
+);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_reovim_get_winbuf_options,
+    fn(bool) -> crate::value::owned::OwnedDict
 );
 check_rust_upcall_opt!(reovim_upcall_opt_do_set, fn(&core::ffi::CStr, i32) -> bool);
 check_rust_upcall_opt!(

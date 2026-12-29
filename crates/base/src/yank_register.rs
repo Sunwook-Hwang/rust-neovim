@@ -40,6 +40,11 @@ impl RegisterLine {
         self.0.into_raw()
     }
 
+    /// The text; `None` for a line that has none.
+    pub fn into_text(self) -> Option<HeapText> {
+        self.0.into_text()
+    }
+
     /// Adds `text` at the end. The line grows in place when the allocator can do that.
     pub fn push(&mut self, text: &[u8]) {
         self.push_parts(&[text]);

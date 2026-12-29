@@ -26,12 +26,13 @@ impl ListWalk {
     /// begins, also when values are added later on, so nothing is counted or registered for it.
     #[inline]
     pub fn starting_at(list: &Value, at: usize) -> Option<Self> {
-        let mut list = *list;
-        let list = list.as_list_mut()?;
-        (at < list.items.len()).then(|| Self {
-            freed_by_maker: list.refs.get() == 0,
+        let list = list.as_list().filter(|list| at < list.items.len())?;
+        let freed_by_maker = list.refs.get() == 0;
+        let mut list = OwnedList::share(list);
+        Some(Self {
+            freed_by_maker,
             watch: list.items.watch_from(at),
-            list: Some(OwnedList::share(list)),
+            list: Some(list),
         })
     }
 
@@ -81,7 +82,10 @@ impl ListWalk {
         let slot = self
             .position()
             .and_then(|at| self.list.as_deref_mut()?.items.get_mut(at));
-        slot.map_or(value, |slot| std::mem::replace(slot, value))
+        match slot {
+            Some(slot) => std::mem::replace(slot, value),
+            None => value,
+        }
     }
 
     /// Takes out the value that the walk stands on. The values behind it move once for the whole
@@ -128,7 +132,7 @@ impl Drop for ListWalk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{List, ScalarSnapshot, TypedPayload};
+    use crate::value::{List, ScalarSnapshot, owned::OwnedList};
 
     fn number(n: i64) -> Value {
         Value::from_scalar(ScalarSnapshot::Number(n), 0)
@@ -137,13 +141,12 @@ mod tests {
     /// A list that this test holds one reference to.
     fn list_of(numbers: &[i64]) -> (&'static mut List, Value) {
         let list = List::alloc_new(0);
-        list.refs.set(1);
         // Copy IDs are 0 in this test binary, and a list with the current ID counts as visited.
         list.copy_id.set(-1);
         for &n in numbers {
             list.append_number(n);
         }
-        let value = Value::new(TypedPayload::List(list));
+        let value = OwnedList::share(list).into();
         (list, value)
     }
 
@@ -216,7 +219,7 @@ mod tests {
     #[test]
     fn only_a_list_can_be_walked() {
         assert!(ListWalk::new(&number(1)).is_none());
-        let null = Value::new(TypedPayload::List(std::ptr::null_mut()));
+        let null = Value::empty(crate::value::LIST);
         assert!(ListWalk::new(&null).is_none());
     }
 

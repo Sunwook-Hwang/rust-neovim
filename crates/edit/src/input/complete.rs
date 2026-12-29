@@ -3,6 +3,7 @@
 #![allow(clippy::while_immutable_condition)]
 use crate::value::TypedPayload;
 use crate::value::event::EventScope;
+use crate::value::owned::Arguments;
 use crate::{
     cursor::{
         buf_line_count, buf_line_len, check_cursor, curbuf, cursor_pos, curwin, win_flags_and_not,
@@ -2864,12 +2865,13 @@ impl<'a> ComplAdd<'a> {
     }
 }
 
+/// Adds a match, which has the `user_data` from then on; without a new match that is released.
 fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     let ComplAdd {
         text,
         filename,
         display,
-        user_data,
+        mut user_data,
         direction,
         mut flags,
         allow_duplicate,
@@ -2887,6 +2889,7 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
         super::os::reovim_os_breakcheck();
     }
     if host::ComplGlobals::read().interrupted {
+        host::clear_tv(&mut user_data);
         return 0;
     }
     if first_match().is_none() {
@@ -2900,6 +2903,7 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
         {
             entry.update(|m| m.score = score);
         }
+        host::clear_tv(&mut user_data);
         return 2;
     }
     ins_compl_del_pum();
@@ -3059,9 +3063,6 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
             })
         };
         ADD_TV_SCRATCH.set(scratch);
-        if result != 1 {
-            host::clear_tv(&mut user_data);
-        }
         return result;
     }
     let mut numbuf = [0u8; 65];
@@ -3071,16 +3072,12 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
     if word.is_empty() {
         return 0;
     }
-    let result = ins_compl_add(ComplAdd {
+    ins_compl_add(ComplAdd {
         user_data,
         direction,
         highlight,
         ..ComplAdd::new(word, flags)
-    });
-    if result != 1 {
-        host::clear_tv(&mut user_data);
-    }
-    result
+    })
 }
 
 /// Pure Safe Rust `infercase` transformation matching Neovim's `ins_compl_infercase_gettext`.
@@ -5212,13 +5209,11 @@ fn expand_by_function(kind: i32, base: StateText, callback: Option<CompleteWith>
         None if get_complete_funcname_nonempty(kind) => get_insert_callback(kind),
         None => return,
     };
-    let mut arguments = [
-        Value::new(TypedPayload::Number(0)),
-        Value::new(TypedPayload::Text(
-            base.as_cstr().as_ptr().cast_mut().cast(),
-        )),
+    let mut arguments = Arguments::from([
+        Value::from(0),
+        Value::from(base.as_cstr()),
         Value::unknown(),
-    ];
+    ]);
     let position = cursor_pos(curwin());
     let lock = reovim_base::live_state::TextLock::enter();
     let mut result = Value::unknown();
@@ -5880,11 +5875,7 @@ fn get_userdefined_compl_info(
         }
         get_insert_callback(cmode)
     };
-    let mut arguments = [
-        Value::new(TypedPayload::Number(1)),
-        Value::new(TypedPayload::Text(c"".as_ptr().cast_mut().cast())),
-        Value::unknown(),
-    ];
+    let mut arguments = Arguments::from([Value::from(1), Value::from(c""), Value::unknown()]);
     let position = cursor_pos(curwin());
     let lock = reovim_base::live_state::TextLock::enter();
     let held = callback.callback();

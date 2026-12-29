@@ -35,9 +35,6 @@ unsafe extern "C-unwind" {
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
-    pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(
-        buffer_options: i32,
-    ) -> *mut crate::value::Dict;
     pub safe fn reovim_upcall_opt_reovim_magic_isset() -> bool;
     pub safe fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool;
     pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
@@ -73,6 +70,9 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_opt_do_set(argument: &core::ffi::CStr, flags: i32) -> bool;
     /// The end of the option name at the start of `text` and the index of the option: -1 for a
     /// terminal key and for a name that no option has.
+    pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(
+        buffer_options: bool,
+    ) -> crate::value::owned::OwnedDict;
     pub safe fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)>;
     /// The value of the option `index` in the scope of `flags`.
     pub safe fn reovim_upcall_opt_option_value(index: i32, flags: i32) -> HeldValue;

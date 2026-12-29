@@ -4,8 +4,7 @@ pub mod retired;
 
 pub mod metadata {
     use super::{Steps, retired, with_steps};
-    use crate::value::{DictMut, ListMut, TypedPayload, Value};
-    use core::ptr;
+    use crate::value::{DictMut, ListMut, Value};
     use reovim_base::arena::UndoStepId;
     use reovim_base::typed_refs::{LiveBuffer, buf};
     pub use reovim_storage::undo::metadata::{file_name, has_undofile, text_hash};
@@ -44,7 +43,7 @@ pub mod metadata {
 
     /// `undofile({name})`
     pub fn file_result(args: &[Value], result: &mut Value) {
-        result.set_payload(TypedPayload::Text(ptr::null_mut()));
+        result.set_empty_string();
         let mut buffer = [0; 65];
         let name = args[0].text(&mut buffer).unwrap_or_default();
         if name.is_empty() {

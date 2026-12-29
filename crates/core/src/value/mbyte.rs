@@ -335,7 +335,7 @@ pub fn f_iconv(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
         Conversion::None => ret_val.set_bytes(text),
         conversion => match conversion.convert(text) {
             Some(converted) => ret_val.set_bytes(&converted),
-            None => ret_val.set_owned_string(ptr::null_mut()),
+            None => ret_val.set_empty_string(),
         },
     }
 }

@@ -50,7 +50,7 @@ fn set_completion_type(ret: &mut Value, shown: Option<(&Expand, i32)>) {
     });
     match kind {
         Some(kind) => ret.set_bytes(&kind),
-        None => ret.set_owned_string(ptr::null_mut()),
+        None => ret.set_empty_string(),
     }
 }
 

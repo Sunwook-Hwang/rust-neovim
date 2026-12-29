@@ -226,7 +226,7 @@ pub(crate) fn clipboard_set(mut name: i32, register: &YankRegister) {
     };
     let lines = register::controller::list_of_lines(register);
     if register.motion != MOTION_CHAR {
-        lines.append_allocated_string(ptr::null_mut());
+        lines.append_owned_text(None);
     }
     let args = List::alloc_new(3);
     args.append_list(lines);

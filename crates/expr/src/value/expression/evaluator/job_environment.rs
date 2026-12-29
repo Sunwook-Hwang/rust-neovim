@@ -9,10 +9,7 @@ const MICROSOFT: bool = cfg!(windows);
 /// Gives `key` the value `text`.
 fn replace(dict: &mut Dict, key: &CStr, text: &CStr) {
     remove(dict, key);
-    dict.add_allocated_string(
-        key.to_bytes(),
-        crate::value::duplicate_bytes(text.to_bytes()),
-    );
+    dict.add_text(key.to_bytes(), Some(text));
 }
 
 fn remove(dict: &mut Dict, key: &CStr) {

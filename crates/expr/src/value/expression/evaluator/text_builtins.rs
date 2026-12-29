@@ -78,9 +78,9 @@ pub fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
         &escaped[..length],
         true,
         true,
-        crate::value::duplicate_bytes,
+        crate::allocation::HeapText::copy_of,
     );
-    ValueMut::from_value(ret).set_owned_string(special);
+    ValueMut::from_value(ret).set_owned_string(Some(special));
 }
 
 pub fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {

@@ -120,7 +120,7 @@ fn file_type_name(mode: u64) -> &'static core::ffi::CStr {
 }
 /// `chdir({dir} [, {scope}])`
 pub fn f_chdir(args: &[Value], result: &mut Value) {
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     if args[0].kind != STRING {
         return;
     }
@@ -504,7 +504,7 @@ fn find_file_or_dir(args: &[Value], result: &mut Value, find_what: i32) {
     };
     let mut count = 1i32;
     let mut error = false;
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     let mut number = [0; 65];
     let name = text_arg(args, 0, &mut number).to_bytes();
     let mut number = [0; 65];
@@ -785,7 +785,10 @@ pub fn f_writefile(args: &[Value], result: &mut Value) {
     };
     if defer {
         let full = crate::paths::native::full_name_text(name, false);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &[text_value(&full)]);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(
+            c"delete",
+            &mut [text_value(&full)],
+        );
     }
     let success = match kind {
         BLOB => object
@@ -870,7 +873,7 @@ pub fn f_mkdir(args: &[Value], result: &mut Value) {
         let flags = if recursive { c"rf" } else { c"d" };
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(
             c"delete",
-            &[text_value(&created), text_value(flags)],
+            &mut [text_value(&created), text_value(flags)],
         );
     }
 }
@@ -1141,10 +1144,7 @@ fn readdir_checkitem(expr: Option<&Value>, name: &core::ffi::CStr) -> i64 {
     };
     let saved = eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
     eval::reovim_upcall_l4e_v_set_text(VALUE_INDEX, Some(name.to_bytes()));
-    let mut args = [
-        Value::new(TypedPayload::Text(name.as_ptr().cast_mut().cast())),
-        Value::new(TypedPayload::Unknown),
-    ];
+    let mut args = crate::value::owned::Arguments::from([Value::from(name), Value::unknown()]);
     let mut output = Value::new(TypedPayload::Unknown);
     let mut number = 0;
     if eval::reovim_upcall_l4e_e_eval_expr_tv(expr, false, &mut args, 1, &mut output) {
@@ -1186,7 +1186,7 @@ fn flag_arg(args: &[Value], at: usize, error: &mut bool) -> bool {
 /// No answer, of the type that the flag for a list asked for.
 fn set_no_names(result: &mut Value, as_list: bool) {
     if as_list {
-        result.set_payload(TypedPayload::List(ptr::null_mut()));
+        result.put(crate::value::Value::empty(crate::value::LIST));
     } else {
         result.set_empty_string();
     }
@@ -1271,7 +1271,7 @@ pub fn f_globpath(args: &[Value], result: &mut Value) {
 
 /// `glob2regpat({string})`
 pub fn f_glob2regpat(args: &[Value], result: &mut Value) {
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     let mut number = [0; 65];
     if let Some(pattern) = args[0].text(&mut number)
         && let Some(regex) = crate::fileio::patterns::translate_name(pattern)
@@ -1493,7 +1493,7 @@ pub fn f_fnamemodify(args: &[Value], result: &mut Value) {
     let (mut first, mut second) = ([0; 65], [0; 65]);
     let name = args[0].text(&mut first);
     let modifiers = args[1].text(&mut second);
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     let (Some(name), Some(modifiers)) = (name, modifiers) else {
         return;
     };
@@ -1634,7 +1634,7 @@ pub fn f_simplify(args: &[Value], result: &mut Value) {
 }
 /// `tempname()`
 pub fn f_tempname(result: &mut Value) {
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     if let Some(name) = crate::filesystem::tempdir::next_name() {
         result.set_bytes(name.to_bytes());
     }

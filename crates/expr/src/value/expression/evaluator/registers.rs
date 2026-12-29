@@ -193,10 +193,10 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     let Some(len) = format_regtype_bytes(kind, width, &mut buf) else {
         std::process::abort();
     };
-    dict.add_allocated_string(b"regtype", duplicate_bytes(&buf[..len]));
+    dict.add_bytes(b"regtype", &buf[..len]);
     let unnamed = registers_funcs_retired::unnamed_name() as u8;
     if name == i32::from(b'"') {
-        dict.add_allocated_string(b"points_to", duplicate_bytes(&[unnamed]));
+        dict.add_bytes(b"points_to", &[unnamed]);
     } else {
         dict.add_bool(b"isunnamed", name == i32::from(unnamed));
     }

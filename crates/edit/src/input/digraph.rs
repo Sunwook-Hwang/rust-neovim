@@ -608,7 +608,7 @@ fn encode_digraph_lookup(bytes: &[u8], buffer: &mut [u8; 65]) -> Option<usize> {
 
 /// `digraph_get({chars})`
 pub fn digraph_get(args: &mut [Value], ret: &mut Value) {
-    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
+    ret.set_empty_string();
     let mut numbuf = [0; 65];
     let Some(bytes) = args
         .first()
@@ -621,7 +621,9 @@ pub fn digraph_get(args: &mut [Value], ret: &mut Value) {
         argument_error_bytes(c"E1214: Digraph must be just two characters: %s", bytes);
         return;
     };
-    ret.set_owned_string(crate::value::duplicate_text(&buffer[..out_len]));
+    ret.set_owned_string(Some(crate::allocation::HeapText::copy_until_nul(
+        &buffer[..out_len],
+    )));
 }
 /// `digraph_getlist([{listall}])`
 pub fn digraph_getlist(args: &mut [Value], ret: &mut Value) {
@@ -635,11 +637,13 @@ pub fn digraph_getlist(args: &mut [Value], ret: &mut Value) {
 /// `digraph_set({chars}, {digraph})`
 pub fn digraph_set(args: &mut [Value], ret: &mut Value) {
     let done = matches!(&*args, [chars, digraph, ..] if set(chars, digraph));
-    ret.set_payload(TypedPayload::Bool(i32::from(done)));
+    ret.put(crate::value::Value::new(TypedPayload::Bool(i32::from(
+        done,
+    ))));
 }
 /// `digraph_setlist({digraphlist})`
 pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
-    ret.set_payload(TypedPayload::Bool(0));
+    ret.put(crate::value::Value::new(TypedPayload::Bool(0)));
     let Some(list) = args.first().filter(|list| list.kind == 4) else {
         error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
         return;
@@ -655,7 +659,7 @@ pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
             return;
         }
     }
-    ret.set_payload(TypedPayload::Bool(1));
+    ret.put(crate::value::Value::new(TypedPayload::Bool(1)));
 }
 
 #[inline]

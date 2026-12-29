@@ -381,7 +381,7 @@ fn append_ext_bytes(list: &mut List, bytes: &[u8]) {
     }
     for line in bytes.split(|&b| b == b'\n') {
         if line.is_empty() {
-            list.append_allocated_string(ptr::null_mut());
+            list.append_owned_text(None);
         } else {
             list.append_bytes(&decode_ext_line(line));
         }
@@ -405,7 +405,7 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
             let key_bytes = ValueRef::from_value(key_tv)
                 .str_bytes(&mut numbuf)
                 .unwrap_or(&[]);
-            dict.insert(key_bytes, *val_tv);
+            dict.insert(key_bytes, core::mem::take(val_tv));
             key_tv.clear();
         }
         *result = dict.into();
@@ -415,8 +415,8 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
     decode_special_list_with(result, MP_MAP, count as isize, |list| {
         for [key_tv, val_tv] in pairs {
             let kv = list.append_new_list(2);
-            kv.append_owned(*key_tv);
-            kv.append_owned(*val_tv);
+            kv.append_owned(core::mem::take(key_tv));
+            kv.append_owned(core::mem::take(val_tv));
         }
     });
 }

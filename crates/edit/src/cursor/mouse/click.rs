@@ -4,7 +4,7 @@ use crate::cursor::cursor_pos;
 use crate::input::buffer::OperatorArguments;
 use crate::{
     input::{buffer as input_buffer, register},
-    value::{TypedPayload, Value},
+    value::{TypedPayload, Value, owned::Arguments},
 };
 use core::ffi::CStr;
 use reovim_base::arena::WindowId;
@@ -18,7 +18,7 @@ fn equal(a: Position, b: Position) -> bool {
 /// Calls the `function` of a click item with its number `id`.
 fn click(function: &CStr, id: i32, button: i32) {
     let masks = reovim_base::editor_globals::mod_mask();
-    let mut modifiers = [
+    let modifiers = [
         if masks & 2 != 0 { b's' } else { b' ' },
         if masks & 4 != 0 { b'c' } else { b' ' },
         if masks & 8 != 0 { b'a' } else { b' ' },
@@ -34,8 +34,8 @@ fn click(function: &CStr, id: i32, button: i32) {
         _ => c"?",
     };
     let number = |n| Value::with_lock(TypedPayload::Number(n), 2);
-    let string = |p| Value::with_lock(TypedPayload::Text(p), 2);
-    let mut args = [
+    let string = |text: &CStr| Value::from(text).locked(2);
+    let mut args = Arguments::from([
         number(i64::from(id)),
         number(match masks & 0x60 {
             0x60 => 4,
@@ -43,10 +43,10 @@ fn click(function: &CStr, id: i32, button: i32) {
             0x20 => 2,
             _ => 1,
         }),
-        string(b.as_ptr().cast_mut().cast()),
-        string(modifiers.as_mut_ptr()),
-        Value::new(TypedPayload::Unknown),
-    ];
+        string(b),
+        string(CStr::from_bytes_until_nul(&modifiers).unwrap_or_default()),
+        Value::unknown(),
+    ]);
     let mut ret = Value::new(TypedPayload::Unknown);
     crate::value::expression::evaluator::call_vim_function(function, &mut args, &mut ret);
     ret.clear();

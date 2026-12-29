@@ -14,7 +14,7 @@ use std::rc::Rc;
 use reovim_base::buffer_store::BufferNumber;
 
 use crate::upcalls_l4_eval as eval;
-use crate::value::{Callback, TypedPayload, Value, duplicate_bytes};
+use crate::value::Callback;
 
 /// A callback and the reference it holds: a clone takes one of its own, a drop gives it back.
 #[derive(Debug, Default)]
@@ -37,7 +37,7 @@ impl HeldCallback {
         {
             eval::reovim_upcall_l4e_e_eval_expr(text)?
         } else {
-            Value::new(TypedPayload::Text(duplicate_bytes(bytes)))
+            crate::allocation::HeapText::copy_of(bytes).into()
         };
         let callback = eval::reovim_upcall_l4e_e_cb_from_tv(&value);
         value.clear();

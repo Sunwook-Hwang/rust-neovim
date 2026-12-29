@@ -333,7 +333,7 @@ pub fn get_text(
 }
 /// `foldtext()`
 pub fn f_foldtext(result: &mut Value) {
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     let first = retired::reovim_fold_native_text_number(retired::VV_FOLDSTART) as i32;
     let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
     let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
@@ -368,7 +368,7 @@ pub fn f_foldtext(result: &mut Value) {
 }
 /// `foldtextresult({lnum})`
 pub fn f_foldtextresult(args: &[Value], result: &mut Value) {
-    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    result.set_empty_string();
     let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
         return;
     };

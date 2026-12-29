@@ -215,7 +215,7 @@ pub fn reovim_builtin_fullcommand(args: &mut [Value], ret: &mut Value) {
     let full = crate::upcalls_l4_eval::reovim_upcall_l4e_full_command_name(name);
     match full {
         Some(full) => safe_tv::set_string_bytes(ret, &full),
-        None => ret.set_payload(TypedPayload::Text(core::ptr::null_mut())),
+        None => ret.set_empty_string(),
     }
 }
 pub fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {

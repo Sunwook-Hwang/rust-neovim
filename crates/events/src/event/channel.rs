@@ -32,7 +32,7 @@ use crate::{
             CallbackReader, ChannelFacts, ChannelKind, JobRequest, TerminalJob, TerminalOptions,
         },
         event::EventScope,
-        owned::{OwnedDict, OwnedList},
+        owned::{Arguments, OwnedDict, OwnedList},
     },
 };
 use core::{
@@ -713,10 +713,12 @@ fn proc_state(id: u64, suspended: bool) {
 }
 /// Calls `callback` with the id of the channel, `given` and the name of the event.
 fn call(ch: &Channel, callback: &Callback, given: Value, name: &'static CStr) {
-    let mut argv = [value(); 4];
-    argv[0] = Value::new(TypedPayload::Number(ch.id() as i64));
-    argv[1] = given;
-    argv[2] = Value::new(TypedPayload::Text(name.as_ptr().cast_mut().cast()));
+    let mut argv = Arguments::from([
+        Value::from(ch.id() as i64),
+        given,
+        Value::from(name),
+        value(),
+    ]);
     let mut ret = value();
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(callback, &mut argv, &mut ret);
     ret.clear();
@@ -726,7 +728,7 @@ fn reader_callback(ch: &Channel, reader: &Reader) {
     let bytes = reader.buffer.take();
     let callback = Rc::clone(&reader.callback.borrow());
     let lines = buffer_list(&bytes);
-    call(ch, &callback, lines.as_value(), reader.name.get());
+    call(ch, &callback, lines.into(), reader.name.get());
 }
 fn exit_callback(ch: &Channel) {
     let status = Value::new(TypedPayload::Number(ch.exit_status.get().into()));

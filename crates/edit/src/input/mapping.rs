@@ -1718,8 +1718,10 @@ fn add_description(
                         ScriptEngine::Lua,
                         crate::upcalls::reovim_lua_copy_ref(reference),
                     );
-                    let name = crate::value::duplicate_text(name.to_bytes());
-                    dict.insert_value(key, Value::new(TypedPayload::Func(name)));
+                    // The function began with the reference that this name is.
+                    let name =
+                        crate::value::function::FunctionName::from_heap(name.as_c_str().into());
+                    dict.insert_value(key, name.into());
                 }
             }
         },
@@ -1752,7 +1754,7 @@ fn text_or_empty<'a>(value: Option<&'a Value>, buffer: &'a mut [u8; 65]) -> &'a 
 
 /// maparg() and mapcheck(), which takes a mapping that only starts like the keys.
 fn get_maparg(args: &[Value], ret: &mut Value, exact: bool) {
-    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
+    ret.set_empty_string();
     let (mut keys, mut mode) = ([0; 65], [0; 65]);
     let mut arguments = args.iter();
     let keys = text_or_empty(arguments.next(), &mut keys);
@@ -1791,18 +1793,18 @@ fn get_maparg(args: &[Value], ret: &mut Value, exact: bool) {
     let action = &mapping.action;
     let text = if let Some(callback) = &action.callback {
         let name = crate::upcalls::reovim_lua_funcref_text(callback.reference());
-        crate::value::duplicate_text(name.to_bytes())
+        crate::allocation::HeapText::copy_until_nul(name.to_bytes())
     } else if action.text.is_empty() {
-        crate::value::duplicate_text(b"<Nop>")
+        crate::allocation::HeapText::copy_of(b"<Nop>")
     } else {
         crate::message::with_str2special(
             action.text.as_bytes(),
             false,
             false,
-            crate::value::duplicate_bytes,
+            crate::allocation::HeapText::copy_of,
         )
     };
-    ret.set_owned_string(text);
+    ret.set_owned_string(Some(text));
 }
 /// `maparg({name} [, {mode} [, {abbr} [, {dict}]]])`
 pub fn maparg(args: &mut [Value], ret: &mut Value) {

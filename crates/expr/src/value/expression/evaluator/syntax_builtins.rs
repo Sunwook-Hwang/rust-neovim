@@ -241,7 +241,7 @@ fn collect_synstack(
 }
 
 pub fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
-    ret.set_payload(TypedPayload::List(ptr::null_mut()));
+    ret.put(crate::value::Value::empty(crate::value::LIST));
     let (line, col) = location(args);
     if in_lines(line)
         && col >= 0

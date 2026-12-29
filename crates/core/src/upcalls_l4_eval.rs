@@ -317,7 +317,7 @@ unsafe extern "Rust" {
         args: &mut [Tv],
         count: usize,
         result: &mut Tv,
-        execution: &mut FuncExec,
+        execution: &mut FuncExec<'_>,
     ) -> B;
     /// The text that the function `name` gives for all of `args` but the last, which has no value.
     pub safe fn reovim_upcall_l4e_e_call_func_retstr(
@@ -330,7 +330,7 @@ unsafe extern "Rust" {
         args: &mut [Tv],
     ) -> Option<crate::value::owned::OwnedList>;
     /// Calls the function `name` with `args`, which it has from now on, when the running one ends.
-    pub safe fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]);
+    pub safe fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &mut [Tv]);
     /// The function `name` with its `s:` or `<SID>` spelled out; `None` when it has none.
     pub safe fn reovim_upcall_l4e_e_scriptlocal_function_name(
         name: &core::ffi::CStr,
@@ -875,7 +875,7 @@ mod link_test_stubs {
         _: &mut [Tv],
         _: usize,
         _: &mut Tv,
-        _: &mut FuncExec,
+        _: &mut FuncExec<'_>,
     ) -> B {
         false
     }
@@ -897,7 +897,7 @@ mod link_test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_e_user_add_defer(_: &core::ffi::CStr, _: &[Tv]) {}
+    fn reovim_upcall_l4e_e_user_add_defer(_: &core::ffi::CStr, _: &mut [Tv]) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_v_variable_text(_: &core::ffi::CStr) -> Option<std::ffi::CString> {
         None

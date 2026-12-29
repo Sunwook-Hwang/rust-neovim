@@ -4176,12 +4176,12 @@ fn shows_key_name(index: i32, character: i64) -> bool {
             || crate::keycodes::reovim_find_special_key_in_table(character as i32) >= 0)
 }
 
-pub extern "C" fn reovim_get_winbuf_options(buffer_options: i32) -> *mut crate::value::Dict {
-    let dict = crate::value::Dict::alloc_new(0);
+pub fn reovim_get_winbuf_options(buffer_options: bool) -> crate::value::owned::OwnedDict {
+    let mut dict = crate::value::owned::OwnedDict::new();
     for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
         let scopes = option.scopes;
-        if (buffer_options != 0 && scopes & 4 != 0) || (buffer_options == 0 && scopes & 2 != 0) {
+        if scopes & if buffer_options { 4 } else { 2 } != 0 {
             let slot = effective_slot(option, OptionOwners::current());
             let value = crate::options::host::option_as_tv(held_value(option.index, slot), true);
             dict.insert(option.name.to_bytes(), value);

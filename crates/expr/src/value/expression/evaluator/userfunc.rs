@@ -678,7 +678,7 @@ pub(super) fn make_partial(selfdict: &mut Dict, result: &mut Value) {
         Some(PartialFunction::Bound(function)) => function.flags.get() & FC_DICT != 0,
         _ => {
             let Some(name) = old.map(Partial::name).or_else(|| result.as_text()) else {
-                result.set_payload(TypedPayload::Func(ptr::null_mut()));
+                result.put(crate::value::Value::empty(crate::value::FUNC));
                 return;
             };
             find_translated(name).is_some_and(|function| function.flags.get() & FC_DICT != 0)
@@ -806,13 +806,13 @@ function!(safe can_add_defer,reovim_user_can_add_defer,()->bool,{
     }
 });
 /// Calls the function `name` with `args`, which it has from now on, when the running function ends.
-pub fn add_defer(name: &CStr, args: &[Value]) {
+pub fn add_defer(name: &CStr, args: &mut [Value]) {
     let mut item = Deferred {
         name: name.to_owned(),
-        args: [empty_value(); 21],
+        args: [const { empty_value() }; 21],
         count: args.len(),
     };
-    item.args[..args.len()].copy_from_slice(args);
+    item.args[..args.len()].swap_with_slice(args);
     with_current_call(|call| call.defer.borrow_mut().push(item));
 }
 fn handle_defer_one(fc: &Call) {
@@ -934,6 +934,10 @@ struct CallArguments<'a> {
     storage: [Value; 21],
     stored: bool,
     count: usize,
+    /// Where those that a partial puts in front are in `storage`. They are released after the call.
+    bound: core::ops::Range<usize>,
+    /// The end of what is in `storage`. What is behind `bound` goes back to `given`.
+    end: usize,
 }
 
 impl CallArguments<'_> {
@@ -944,23 +948,44 @@ impl CallArguments<'_> {
             return Err(FuncCallError::TooManyArgs);
         }
         copy_values_into(bound, &mut self.storage);
-        self.storage[bound.len()..total].copy_from_slice(&self.given[..self.count]);
+        self.storage[bound.len()..total].swap_with_slice(&mut self.given[..self.count]);
         self.stored = true;
         self.count = total;
+        self.bound = 0..bound.len();
+        self.end = total;
         Ok(())
     }
 
-    /// Puts the receiver of a method call in front, which stays the caller's.
-    fn put_first(&mut self, base: Value) {
-        let count = self.count.min(20);
+    /// Puts the receiver of a method call in front, which [`Self::finish`] gives back.
+    fn put_first(&mut self, base: &mut Value) {
+        self.count = self.count.min(20);
         if self.stored {
-            self.storage.copy_within(..count, 1);
+            self.storage[..=self.end].rotate_right(1);
         } else {
-            self.storage[1..=count].copy_from_slice(&self.given[..count]);
+            self.end = self.count;
+            self.storage[1..=self.count].swap_with_slice(&mut self.given[..self.count]);
         }
-        self.storage[0] = base;
+        core::mem::swap(&mut self.storage[0], base);
         self.stored = true;
-        self.count = count + 1;
+        self.count += 1;
+        self.bound = self.bound.start + 1..self.bound.end + 1;
+        self.end += 1;
+    }
+
+    /// Gives the caller its values back, and releases those of the partial.
+    fn finish(&mut self, base: Option<&mut Value>) {
+        if !self.stored {
+            return;
+        }
+        let own = &mut self.storage[self.bound.end..self.end];
+        let given = own.len();
+        own.swap_with_slice(&mut self.given[..given]);
+        if self.bound.start > 0
+            && let Some(base) = base
+        {
+            core::mem::swap(&mut self.storage[0], base);
+        }
+        clear_values_rev(&mut self.storage[self.bound.clone()]);
     }
 
     /// The array that the arguments are in, with what is behind them.
@@ -1029,7 +1054,7 @@ pub fn call_func(
     execution: &mut FuncExec,
 ) -> bool {
     assert!(count < args.len());
-    result.kind = UNKNOWN;
+    *result = empty_value();
     let FuncExec {
         last_argument,
         firstline,
@@ -1038,7 +1063,7 @@ pub fn call_func(
         evaluate,
         ref partial,
         ref selfdict,
-        base,
+        ref mut base,
         found_var,
     } = *execution;
     *takes_range = false;
@@ -1062,29 +1087,26 @@ pub fn call_func(
     }
     let mut arguments = CallArguments {
         given: args,
-        storage: [empty_value(); 21],
+        storage: [const { empty_value() }; 21],
         stored: false,
         count,
+        bound: 0..0,
+        end: 0,
     };
-    // The copies of the arguments of the partial, which are cleared here.
-    let mut copies = 0..0;
     let mut outcome = CallOutcome::Is(error);
     if let Some(partial) = partial
         && error == FuncCallError::Ok
         && !partial.args.is_empty()
+        && let Err(error) = arguments.bind(&partial.args)
     {
-        match arguments.bind(&partial.args) {
-            Ok(()) => copies = 0..partial.args.len(),
-            Err(error) => outcome = CallOutcome::Is(error),
-        }
+        outcome = CallOutcome::Is(error);
     }
     let mut diagnostic = name;
     if outcome == CallOutcome::Is(FuncCallError::Ok) && evaluate {
         *result = number_value(0);
         let mut put_base_first = |arguments: &mut CallArguments<'_>| {
-            if let Some(base) = base {
+            if let Some(base) = base.as_deref_mut() {
                 arguments.put_first(base);
-                copies = copies.start + 1..copies.end + 1;
             }
         };
         // `g:Name` is the function "Name". A builtin function has no scope.
@@ -1122,7 +1144,7 @@ pub fn call_func(
             }
         } else {
             let _script = reovim_base::own_work::Script::runs();
-            CallOutcome::Is(if let Some(base) = &base {
+            CallOutcome::Is(if let Some(base) = base.as_deref_mut() {
                 call_method(translated, arguments.set(), result, base)
             } else {
                 let count = arguments.count;
@@ -1138,7 +1160,7 @@ pub fn call_func(
         let name = function_text(cstr_prefix_before_nul(diagnostic));
         user_func_error(error, &name, found_var);
     }
-    clear_values_rev(&mut arguments.storage[copies]);
+    arguments.finish(base.as_deref_mut());
     outcome == CallOutcome::Is(FuncCallError::Ok)
 }
 
@@ -1646,7 +1668,7 @@ fn ex_defer_inner(
     if !can_add_defer() {
         return false;
     }
-    let mut storage = [empty_value(); 21];
+    let mut storage = [const { empty_value() }; 21];
     let mut bound = 0usize;
     if let Some(p) = partial {
         if p.dict.is_some() {
@@ -1682,7 +1704,7 @@ fn ex_defer_inner(
         clear_values_rev(&mut storage[..n]);
         return false;
     }
-    add_defer(name, &storage[..total as usize]);
+    add_defer(name, &mut storage[..total as usize]);
     true
 }
 
@@ -1869,7 +1891,12 @@ fn ex_call_inner(
             }
         }
         let mut at = start;
-        let mut execution = initial.clone();
+        let mut execution = FuncExec {
+            partial: initial.partial.clone(),
+            selfdict: initial.selfdict.clone(),
+            base: None,
+            ..*initial
+        };
         let mut result = empty_value();
         let frame = super::EvaluatorFrame::new();
         let called = {
@@ -2774,7 +2801,7 @@ fn call_user_func(
             number_value(i64::from(firstline)),
             number_value(i64::from(lastline)),
         );
-        let values = [number_value(more), rest.as_value(), first, last];
+        let values = [number_value(more), rest.clone().into(), first, last];
         set_fixed_arguments(&fc, &mut arguments, values);
     } else if fc.fixed.take().is_some() {
         arguments.clear_variables(false);
@@ -2812,13 +2839,16 @@ fn call_user_func(
             formatted = format!("{}", (argument + 1) as u32);
             formatted.as_bytes()
         };
-        let mut value = if is_default {
+        let value = if is_default {
             default
+        } else if local {
+            args[index as usize].duplicate()
         } else {
-            args[index as usize]
+            // SAFETY: `a:` is locked. [`frames::finish`] forgets the value before the caller releases
+            // its arguments, or puts a copy in its place.
+            unsafe { args[index as usize].alias() }
         };
         if local {
-            clone_value_in_place(&mut value);
             add_argument(&mut locals, key_slice, value);
         } else if add_argument(&mut arguments, key_slice, value).is_some() && is_default {
             if defaults.is_empty() {
@@ -2827,7 +2857,9 @@ fn call_user_func(
             defaults.end = index as usize + 1;
         }
         if argument >= 0 {
-            rest.append_owned(args[index as usize]).lock = 2;
+            // SAFETY: as for the value in `a:`. The list `a:000` is locked too.
+            let value = unsafe { args[index as usize].alias() };
+            rest.append_owned(value).lock = 2;
         }
         index += 1;
     }
@@ -2904,7 +2936,7 @@ fn call_user_func(
         if let Some(Some(line)) = fp.lines.first() {
             let expression = &line.as_c_str()[c"return ".count_bytes()..];
             reovim_base::editor_globals::add_ex_nesting_level(1);
-            let mut value = *fc.result.borrow();
+            let mut value = fc.result.replace(empty_value());
             evaluate_prefix(expression, &mut value);
             give_result(&fc, value);
             reovim_base::editor_globals::add_ex_nesting_level(-1);
@@ -3230,9 +3262,7 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
                 break 'define;
             };
             TypvalMut::from_mut(value).clear();
-            value.set_payload(TypedPayload::Func(crate::value::duplicate_bytes(
-                cstr_prefix_before_nul(key_bytes),
-            )));
+            value.put(FunctionName::from_heap(HeapText::copy_until_nul(key_bytes)).into());
             flags |= FC_DICT;
         }
         if reovim_base::editor_globals::sandbox() != 0 {

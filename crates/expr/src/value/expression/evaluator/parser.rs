@@ -344,10 +344,10 @@ pub(super) fn eval7(
         && (!evaluate || leaders.is_empty() || eval7_leader(ret, false, &mut leaders))
 }
 /// The contents of a register as an owned string, null when it is empty.
-fn register_contents(name: u8) -> *mut u8 {
+fn register_contents(name: u8) -> Option<crate::allocation::HeapText> {
     match crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2) {
         crate::upcalls_l5_input::RegisterContents::Text(text) => text,
-        crate::upcalls_l5_input::RegisterContents::List(_) => ptr::null_mut(),
+        crate::upcalls_l5_input::RegisterContents::List(_) => None,
     }
 }
 /// The `v:lua` value, whose only use is a call of `v:lua.name()`.
@@ -429,7 +429,7 @@ fn eval_func(
     let mut call = FuncExec {
         evaluate,
         partial: called.partial,
-        base: base.map(|base| *base),
+        base,
         found_var: called.found,
         ..FuncExec::at_line(eval_host::cursor_line())
     };
@@ -437,7 +437,7 @@ fn eval_func(
     let called = get_func_tv(e, (name, name.len()), ret, cursor, context, &mut call);
     if !evaluate && ret.kind == UNKNOWN && cursor.peek() == b'(' {
         // What follows is parsed as another call. The value owns its name, so there is none.
-        ret.set_payload(TypedPayload::Func(ptr::null_mut()));
+        ret.put(crate::value::Value::empty(crate::value::FUNC));
     }
     if evaluate && safe_tv::is_aborting() {
         if called {
@@ -463,7 +463,7 @@ fn eval_lambda(
     } else if cursor.peek() == b'(' {
         let site = CallSite {
             selfdict: None,
-            base: Some(&base),
+            base: Some(&mut base),
             lua_name: None,
         };
         call_func_rettv(e, cursor, context, ret, site)
@@ -845,11 +845,8 @@ fn slice_string_or_number_inclusive(ret: &mut Value, range: bool, n1: i64, n2: i
     let mut buf = [0u8; 65];
     let s = safe_tv::get_string_buf(ret, &mut buf).unwrap_or(c"");
     let bytes = s.to_bytes();
-    let out = if let Some(slice_range) = resolve_byte_slice_range(bytes.len(), range, n1, n2) {
-        crate::value::duplicate_bytes(&bytes[slice_range])
-    } else {
-        ptr::null_mut()
-    };
+    let out = resolve_byte_slice_range(bytes.len(), range, n1, n2)
+        .map(|slice_range| crate::allocation::HeapText::copy_of(&bytes[slice_range]));
     safe_tv::clear_val(ret);
     ValueMut::from_value(ret).set_owned_string(out);
 }
@@ -1415,9 +1412,7 @@ pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMod
         return false;
     }
     let previous = match op {
-        LetStringOp::Concat => OwnedValue(Value::new(TypedPayload::Text(register_contents(
-            register as u8,
-        )))),
+        LetStringOp::Concat => OwnedValue(register_contents(register as u8).into()),
         _ => OwnedValue::empty(),
     };
     let mut buffer = [0u8; 65];
@@ -1463,10 +1458,11 @@ pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
                 return false;
             }
             let removed = safe_tv::with_list_items(list.as_ref(), |items| items.remove(*at));
+            let is_list = removed.is_some();
             if let Some(Some(mut value)) = removed {
                 value.clear();
             }
-            removed.is_some()
+            is_list
         }
         Target::Item { dict, at } => {
             if refuse_locked(safe_tv::dict_lock_val(dict.as_ref()), name) {
@@ -1781,7 +1777,7 @@ pub(super) fn func_call(
     selfdict: Option<OwnedDict>,
     ret: &mut Value,
 ) -> bool {
-    let mut argv = [empty_value(); MAX_FUNC_ARGS + 1];
+    let mut argv = [const { empty_value() }; MAX_FUNC_ARGS + 1];
     let bound = partial.as_ref().map_or(0, |partial| partial.args.len());
     let limit = MAX_FUNC_ARGS.saturating_sub(bound);
     let (argc, valid) = collect_list_call_args(args, limit, &mut argv);
@@ -1845,7 +1841,7 @@ pub(super) fn get_func_tv(
         .partial
         .as_ref()
         .map_or(0, |partial| partial.args.len());
-    let mut argv = [empty_value(); MAX_FUNC_ARGS + 1];
+    let mut argv = [const { empty_value() }; MAX_FUNC_ARGS + 1];
     let slots = &mut argv[..MAX_FUNC_ARGS.saturating_sub(bound)];
     let (argc, parsed) = get_func_arguments(e, cursor, context, slots);
     let mut called = false;
@@ -2371,15 +2367,13 @@ mod fold_option_index_tests {
         let num = Value::new(TypedPayload::Number(3));
         assert_eq!(super::resolve_foldexpr_value(&num), (3, 0));
 
-        let mut s_prefixed = *b">2\0";
-        let str_prefixed = Value::new(TypedPayload::Text(s_prefixed.as_mut_ptr()));
+        let str_prefixed = Value::from(c">2");
         assert_eq!(
             super::resolve_foldexpr_value(&str_prefixed),
             (2, i32::from(b'>'))
         );
 
-        let mut s_neg = *b"-1\0";
-        let str_neg = Value::new(TypedPayload::Text(s_neg.as_mut_ptr()));
+        let str_neg = Value::from(c"-1");
         assert_eq!(super::resolve_foldexpr_value(&str_neg), (-1, 0));
 
         let unk = Value::new(TypedPayload::Unknown);

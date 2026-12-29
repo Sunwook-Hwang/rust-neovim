@@ -37,7 +37,7 @@ const OPT_FLAG_FUNC: u32 = 16777216;
 pub(crate) const GLV_QUIET: i32 = 2;
 
 const fn zero_value(kind: i32) -> Value {
-    Value::new(TypedPayload::empty(kind))
+    Value::empty(kind)
 }
 
 const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {

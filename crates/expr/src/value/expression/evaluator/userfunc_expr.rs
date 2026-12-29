@@ -215,6 +215,11 @@ impl<'a> CompileEnv<'a> {
         })
     }
 
+    /// How many slots the locals have.
+    pub(super) const fn slots(&self) -> usize {
+        self.locals.len()
+    }
+
     /// `false` when a local shares a called builtin's name: a Funcref held there
     /// would be called instead of the builtin.
     pub(super) fn consistent(&self) -> bool {
@@ -590,6 +595,18 @@ impl<'a> EvalCtx<'a> {
     }
 }
 
+/// Copies the value of a local variable. False when it has none.
+#[inline]
+fn copy_local(slot: &Cell<Value>, out: &mut Value) -> bool {
+    let value = slot.take();
+    let known = value.kind != UNKNOWN;
+    if known {
+        super::tv_copy(&value, out);
+    }
+    slot.set(value);
+    known
+}
+
 fn set_str_value(out: &mut Value, text: &CStr) {
     safe_tv::set_string_bytes(out, text.to_bytes());
     out.lock = 0;
@@ -691,13 +708,11 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             true
         }
         Expr::Local(slot, name) => {
-            let v = ctx.locals[usize::from(*slot)].get();
-            if v.kind == UNKNOWN {
+            let known = copy_local(&ctx.locals[usize::from(*slot)], out);
+            if !known {
                 emit_undefined(name);
-                return false;
             }
-            super::tv_copy(&v, out);
-            true
+            known
         }
         Expr::Arg(i) => {
             let Some(arg) = ctx.args.get(usize::from(*i)) else {
@@ -777,7 +792,7 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             args,
             depth,
         } => {
-            let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
+            let mut argv = [const { super::empty_value() }; MAX_CALL_ARGS + 1];
             for (i, arg) in args.iter().enumerate() {
                 if !eval(ctx, arg, &mut argv[i]) {
                     argv[..i]
@@ -813,13 +828,13 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             }
             // Other subjects take the generic path (List items, conversion errors).
             if !matches!(out.kind, STRING | NUMBER) {
-                let mut argv = [super::empty_value(); 3];
-                argv[0] = *out;
+                let subject = core::mem::take(out);
+                let mut argv = [subject, super::empty_value(), super::empty_value()];
                 set_str_value(&mut argv[1], pat);
                 if let Some(body) = *def {
                     return call_builtin(body, &mut argv, out);
                 }
-                *out = argv[0];
+                *out = core::mem::take(&mut argv[0]);
                 let ok = super::tv_compare(out, &mut argv[1], *kind, cmp_ic(*ic));
                 TypvalMut::from_mut(&mut argv[1]).clear();
                 return ok;
@@ -979,7 +994,6 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
         return;
     };
     let slot = &ctx.locals[usize::from(slot)];
-    let mut target = slot.get();
     if let_.op == b'=' {
         // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
         if matches!(val.kind, FUNC | PARTIAL) && is_wrong_slot_funcref_name(&let_.name) {
@@ -987,21 +1001,18 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
             return;
         }
         val.lock = 0;
-        slot.set(val);
-        TypvalMut::from_mut(&mut target).clear();
+        TypvalMut::from_mut(&mut slot.replace(val)).clear();
         return;
     }
-    if target.kind == UNKNOWN {
+    let mut cur = super::empty_value();
+    if !copy_local(slot, &mut cur) {
         emit_undefined(&let_.name);
     } else {
-        let mut cur = super::empty_value();
-        super::tv_copy(&target, &mut cur);
         let op = [let_.op, 0];
         let op = CStr::from_bytes_until_nul(&op).unwrap_or_default();
         let ok = crate::value::expression::executor::mod_op_value(&mut cur, &val, op) == 1;
         if ok {
-            slot.set(cur);
-            TypvalMut::from_mut(&mut target).clear();
+            TypvalMut::from_mut(&mut slot.replace(cur)).clear();
         } else {
             TypvalMut::from_mut(&mut cur).clear();
         }

@@ -800,12 +800,12 @@ fn wrap_one_line(
     text: Option<RegisterLine>,
     as_list: bool,
 ) -> reovim_state::upcalls_l5_input::RegisterContents {
-    let text = text.map_or(ptr::null_mut(), RegisterLine::into_raw);
+    let text = text.and_then(RegisterLine::into_text);
     if !as_list {
         return reovim_state::upcalls_l5_input::RegisterContents::Text(text);
     }
     let list = List::alloc_new(1);
-    list.append_allocated_string(text);
+    list.append_owned_text(text);
     reovim_state::upcalls_l5_input::RegisterContents::List(Some(list))
 }
 
@@ -821,7 +821,7 @@ pub(super) fn register_contents(
         if as_list {
             RegisterContents::List(None)
         } else {
-            RegisterContents::Text(ptr::null_mut())
+            RegisterContents::Text(None)
         }
     };
     if name == 61 {
@@ -852,18 +852,16 @@ pub(super) fn register_contents(
         return RegisterContents::List(Some(controller::list_of_lines(&register)));
     }
     let lines = register.lines().iter().map(RegisterLine::as_bytes);
-    RegisterContents::Text(
-        reovim_base::heap_text::HeapText::concat(&joined_register_lines(
-            lines,
-            register.motion == 1,
-        ))
-        .into_raw(),
-    )
+    RegisterContents::Text(Some(reovim_base::heap_text::HeapText::concat(
+        &joined_register_lines(lines, register.motion == 1),
+    )))
 }
 
 pub(super) fn register_contents_raw(name: i32, flags: i32) -> *mut c_void {
     match register_contents(name, flags) {
-        reovim_state::upcalls_l5_input::RegisterContents::Text(text) => text.cast(),
+        reovim_state::upcalls_l5_input::RegisterContents::Text(text) => {
+            reovim_base::heap_text::HeapText::raw_or_null(text).cast()
+        }
         reovim_state::upcalls_l5_input::RegisterContents::List(list) => {
             list.map_or(ptr::null_mut(), |list| ptr::from_mut(list).cast())
         }

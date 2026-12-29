@@ -71,10 +71,7 @@ pub(crate) fn set_exception_text(kind: i32, text: Option<&[u8]>) {
 
 /// Sets `v:stacktrace`, to no list without one.
 pub(super) fn set_stacktrace(list: Option<&OwnedList>) {
-    let list = list.map_or(
-        Value::new(TypedPayload::List(core::ptr::null_mut())),
-        |list| list.clone().into(),
-    );
+    let list = list.map_or(Value::empty(crate::value::LIST), |list| list.clone().into());
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(VV_STACKTRACE, list);
 }
 

@@ -158,7 +158,7 @@ pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
     {
         safe_tv::emit_error(error);
     }
-    ValueMut::from_value(result).set_owned_string(crate::value::duplicate_bytes(line.line()));
+    ValueMut::from_value(result).set_bytes(line.line());
 }
 
 fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
@@ -184,10 +184,8 @@ fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
         return;
     }
     match name {
-        Some(name) => {
-            ValueMut::from_value(result).set_owned_string(crate::value::duplicate_bytes(&name))
-        }
-        None => ValueMut::from_value(result).set_owned_string(ptr::null_mut()),
+        Some(name) => ValueMut::from_value(result).set_bytes(&name),
+        None => ValueMut::from_value(result).set_empty_string(),
     }
 }
 
@@ -212,7 +210,7 @@ pub fn reovim_remaining_expand(args: &mut [Value], result: &mut Value) {
         if err {
             error = true;
         } else if n != 0 {
-            result.set_payload(TypedPayload::List(ptr::null_mut()));
+            result.put(crate::value::Value::empty(crate::value::LIST));
             want_list = true;
         }
     }

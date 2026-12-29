@@ -4,6 +4,7 @@ use super::option_value::OptionRef;
 use super::scope::{ScopeDict, VarScope, Variable, scope_of};
 use super::*;
 use crate::allocation::HeapText;
+use crate::value::OwnedPayload;
 use crate::value::list_walk::ListWalk;
 use crate::value::owned::{OwnedDict, OwnedList};
 use core::ffi::CStr;
@@ -291,9 +292,10 @@ fn store_vim_text(item: Variable, input: &mut Value, copy: bool) {
         item.value.clear();
         item.value.set_empty_string();
     });
-    if !copy && input.kind == STRING {
-        let text = input.text_ptr();
-        input.set_empty_string();
+    if !copy
+        && input.kind == STRING
+        && let OwnedPayload::Text(text) = input.take_owned()
+    {
         return item.with(|item| item.value.set_owned_string(text));
     }
     let mut buffer = [0; 65];
@@ -496,25 +498,22 @@ pub fn set_vim_value(index: i32, input: &Value) {
 /// Gives the `v:` variable at `index` the type `kind`, without a value. The old value is not released.
 pub fn set_vim_type(index: i32, kind: i32) {
     with_vim_value_mut(index, |output| {
-        output.set_payload(TypedPayload::empty(kind))
+        output.put(Value::empty(kind));
     });
 }
 /// Stores a number in the `v:` variable at `index`.
 pub fn set_vim_number(index: i32, value: i64) {
     with_vim_value_mut(index, |output| {
         output.clear();
-        output.set_payload(TypedPayload::Number(value));
+        output.set_number(value);
     });
 }
 /// Stores a copy of `text`, up to its first NUL, in the `v:` variable at `index`. `None` unsets it.
 pub fn set_vim_string(index: i32, text: Option<&[u8]>) {
-    let text = text.map_or(ptr::null_mut(), |text| {
-        let end = memchr::memchr(0, text).unwrap_or(text.len());
-        crate::value::duplicate_bytes(&text[..end])
-    });
+    let text = text.map(HeapText::copy_until_nul);
     with_vim_value_mut(index, |output| {
         output.clear();
-        output.set_payload(TypedPayload::Text(text));
+        output.set_owned_string(text);
     });
 }
 /// Sets `v:char` to `character`.
@@ -654,11 +653,11 @@ pub(super) fn init() {
     for seed in &retired::reovim_vars_init_seeds {
         with_vim_value_mut(seed.index, |value| {
             value.clear();
-            value.set_payload(match seed.kind {
-                NUMBER => TypedPayload::Number(seed.value),
-                BOOL => TypedPayload::Bool(seed.value as i32),
-                SPECIAL => TypedPayload::Special(seed.value as i32),
-                kind => TypedPayload::empty(kind),
+            value.put(match seed.kind {
+                NUMBER => Value::from(seed.value),
+                BOOL => Value::new(TypedPayload::Bool(seed.value as i32)),
+                SPECIAL => Value::new(TypedPayload::Special(seed.value as i32)),
+                kind => Value::empty(kind),
             });
         });
     }
@@ -771,8 +770,8 @@ pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
         bad_char: command.bad_char,
         mkdir: command.mkdir_p != 0,
     });
-    let text = HeapText::copy_until_nul(&text).into_raw();
-    SavedCmdarg(replace_cmdarg(Value::new(TypedPayload::Text(text))))
+    let text = HeapText::copy_until_nul(&text);
+    SavedCmdarg(replace_cmdarg(text.into()))
 }
 /// Gives `v:cmdarg` its value from before `set_cmdarg` again.
 pub fn restore_cmdarg(saved: SavedCmdarg) {
@@ -1631,8 +1630,8 @@ pub fn variable_completion(
 }
 /// `del_menutrans_vars()`: removes the `g:menutrans_` variables.
 pub fn delete_menu_translations() {
-    let globals = Value::new(TypedPayload::Dict(super::eval_host::global_dict()));
-    let Some(mut walk) = DictWalk::new(&globals) else {
+    let globals = super::eval_host::global_scope();
+    let Some(mut walk) = DictWalk::new(&globals.as_value()) else {
         return;
     };
     while let Some(gone) = walk.step(|item| item.name().to_bytes().starts_with(b"menutrans_")) {

@@ -84,7 +84,8 @@ fn reovim_stacktrace_push_item(
     line: i32,
     file: Option<&CStr>,
 ) {
-    let d = value::Dict::alloc_with_lock(2);
+    let mut d = value::owned::OwnedDict::new();
+    d.lock = 2;
     if let Some(name) = function_name {
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let name = &name[..end];
@@ -97,8 +98,7 @@ fn reovim_stacktrace_push_item(
     }
     d.add_number(b"lnum", i64::from(line));
     d.add_text(b"filepath", file);
-    let tv = Value::with_lock(TypedPayload::Dict(d), 1);
-    list.append_clone(&tv);
+    list.append_owned(d.into());
 }
 
 /// The running scripts and functions.

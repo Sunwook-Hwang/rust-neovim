@@ -50,12 +50,7 @@ impl Scope<'_> {
         };
         if option.to_bytes() == b"&" {
             let for_buffer = matches!(self, Self::Buffer(_));
-            let dict = crate::options::reovim_get_winbuf_options(i32::from(for_buffer));
-            if dict.is_null() {
-                return false;
-            }
-            let options = Value::new(TypedPayload::Dict(dict));
-            options.clone_into(ret);
+            *ret = crate::options::reovim_get_winbuf_options(for_buffer).into();
             return true;
         }
         parser::eval_option(&mut Cursor::new(option), Some(ret), true)
@@ -138,7 +133,7 @@ fn value_or_default(
     lookup: impl FnOnce(&mut Value) -> bool,
 ) {
     let _emsg_off = EmsgOffGuard::enter();
-    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
+    ret.set_empty_string();
     if !lookup(ret)
         && let Some(default) = default
     {

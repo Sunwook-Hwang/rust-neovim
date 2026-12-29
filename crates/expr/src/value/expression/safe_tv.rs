@@ -180,7 +180,7 @@ pub(crate) fn set_number(ret: &mut Value, n: i64) {
 /// Writes a `FLOAT` result into `ret`.
 #[inline]
 pub(crate) fn set_float(ret: &mut Value, f: f64) {
-    ret.set_payload(TypedPayload::Float(f));
+    ret.put(crate::value::Value::new(TypedPayload::Float(f)));
 }
 
 /// Writes an owned heap-allocated copy of `bytes` as a `STRING` into `ret`.
@@ -200,7 +200,7 @@ pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
     };
     let mut text = HeapSlice::from(text);
     text.append_text(&[tail.to_bytes()]);
-    a.set_payload(TypedPayload::Text(text.into_raw()));
+    a.set_owned_string(text.into_text());
     true
 }
 
@@ -360,7 +360,7 @@ pub(crate) fn deep_copy_into(src: &Value, dst: &mut Value, ref_copy: bool, use_c
         0
     };
     let copy = crate::value::copy::Copying::new(None, ref_copy, id).value(src);
-    *dst = copy.unwrap_or(Value::new(TypedPayload::empty(src.kind)));
+    *dst = copy.unwrap_or(Value::empty(src.kind));
 }
 
 /// Safe wrapper over `char2bytes_slice` returning the encoded UTF-8 byte slice.
@@ -554,8 +554,8 @@ impl<'a> SavedKeyValScope<'a> {
 impl Drop for SavedKeyValScope<'_> {
     #[inline]
     fn drop(&mut self) {
-        evaluator::restore_vim_variable(hosts::VV_KEY, self.saved_key);
-        evaluator::restore_vim_variable(hosts::VV_VAL, self.saved_val);
+        evaluator::restore_vim_variable(hosts::VV_KEY, core::mem::take(&mut self.saved_key));
+        evaluator::restore_vim_variable(hosts::VV_VAL, core::mem::take(&mut self.saved_val));
         reovim_base::editor_globals::set_did_emsg(
             reovim_base::editor_globals::did_emsg() | self.saved_error,
         );
@@ -565,8 +565,7 @@ impl Drop for SavedKeyValScope<'_> {
 /// Runs `f` with a mutable borrow of the `Blob` payload inside `v` when non-null.
 #[inline]
 pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Option<R> {
-    let mut same = *v;
-    same.as_blob_mut().map(f)
+    v.share_blob().map(|mut blob| f(&mut blob))
 }
 
 /// Inserts `item` into `list_val` before `before` (or at the end when `None`).
@@ -595,8 +594,7 @@ pub(crate) fn list_ref(v: &Value) -> Option<&List> {
 /// Runs `f` on the values of a list, unless `v` is no list or a null one. `f` runs no script.
 #[inline]
 pub(crate) fn with_list_items<R>(v: &Value, f: impl FnOnce(&mut ListItems) -> R) -> Option<R> {
-    let mut same = *v;
-    same.as_list_mut().map(|list| f(&mut list.items))
+    v.share_list().map(|mut list| f(&mut list.items))
 }
 
 /// Walks the values of a list; a value that is no list, or a null list, has none.
@@ -629,8 +627,7 @@ pub(crate) fn dict_ref(v: &Value) -> Option<&Dict> {
 /// Runs `f` on a dictionary, unless `v` is no dictionary or a null one. `f` runs no script.
 #[inline]
 pub(crate) fn with_dict_mut<R>(v: &Value, f: impl FnOnce(&mut Dict) -> R) -> Option<R> {
-    let mut same = *v;
-    same.as_dict_mut().map(f)
+    v.share_dict().map(|mut dict| f(&mut dict))
 }
 
 /// Returns the lock level of a `DICT` `Value` (`2` when null).

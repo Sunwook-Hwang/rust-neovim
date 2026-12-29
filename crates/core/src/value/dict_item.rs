@@ -115,8 +115,8 @@ impl OwnedItem {
 
     /// Drops the item; the value is up to the caller now.
     #[inline]
-    pub fn into_value(self) -> Value {
-        let value = self.0.value;
+    pub fn into_value(mut self) -> Value {
+        let value = std::mem::take(&mut self.0.value);
         SPARE.with_borrow_mut(|spare| {
             if spare.0.len() < MOST_SPARE {
                 spare.0.push(self);

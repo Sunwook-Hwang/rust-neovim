@@ -684,11 +684,11 @@ pub(crate) extern "C" fn reovim_get_cmdline_type() -> i32 {
     .unwrap_or(0)
 }
 /// The text being entered as an allocated C string; null when there is none or it is secret.
-pub(crate) fn command_line_c_string() -> *mut u8 {
+pub(crate) fn command_line_c_string() -> Option<crate::allocation::HeapText> {
     if reovim_base::editor_globals::cmdline_star() > 0 {
-        return ptr::null_mut();
+        return None;
     }
-    with_active_line(CommandLine::text_as_c_string).unwrap_or(ptr::null_mut())
+    with_active_line(CommandLine::text_as_c_string).flatten()
 }
 /// The column where the first character of `text`, `cells` wide, starts when `column` is next: a wide
 /// one that does not fit in the row of `columns` goes to the next row.
@@ -2328,15 +2328,13 @@ fn call_user_expand_func<R>(
     // Shared, not borrowed: the function may ask for the completion again with getcmdcompltype().
     let (line, pattern) = (xp.text()?, xp.pattern()?);
     let length = xp.pattern_length.get();
-    let mut pattern_buf = Vec::with_capacity(length + 1);
-    pattern_buf.extend_from_slice(&pattern.to_bytes()[..length.min(pattern.count_bytes())]);
-    pattern_buf.push(0);
-    let mut arguments = [
-        crate::value::Value::new(TypedPayload::Text(pattern_buf.as_mut_ptr())),
-        crate::value::Value::new(TypedPayload::Text(line.as_ptr().cast_mut().cast())),
-        crate::value::Value::new(TypedPayload::Number(xp.column.get() as i64)),
-        crate::value::Value::new(TypedPayload::Unknown),
-    ];
+    let pattern = &pattern.to_bytes()[..length.min(pattern.count_bytes())];
+    let mut arguments = crate::value::owned::Arguments::from([
+        crate::allocation::HeapText::copy_of(pattern).into(),
+        line.as_c_str().into(),
+        crate::value::Value::from(xp.column.get() as i64),
+        crate::value::Value::unknown(),
+    ]);
     let _script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(xp.script_context.get());
     call(&name, &mut arguments)
 }
@@ -5794,14 +5792,14 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
         if callback.is_none() {
             break 'work;
         }
-        let mut arg_bytes = {
-            let text = line.text();
-            let len = line.length.get().max(0) as usize;
-            let mut buf = text[..text.len().min(len)].to_vec();
-            buf.push(0);
-            buf
-        };
-        let arg = Value::new(TypedPayload::Text(arg_bytes.as_mut_ptr()));
+        let mut arguments = crate::value::owned::Arguments::from([
+            {
+                let text = line.text();
+                let len = line.length.get().max(0) as usize;
+                crate::allocation::HeapText::copy_until_nul(&text[..text.len().min(len)]).into()
+            },
+            crate::value::Value::unknown(),
+        ]);
         crate::completion::ex_getln_retired::set_color_interrupted(false);
         error_kind = 7;
         let mut ok = false;
@@ -5810,7 +5808,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
             reovim_base::editor_globals::add_msg_silent(1);
             ok = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                 callback,
-                &mut [arg, crate::value::Value::unknown()],
+                &mut arguments,
                 &mut value,
             );
             reovim_base::editor_globals::add_msg_silent(-1);
@@ -5819,7 +5817,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
                 crate::completion::ex_getln_retired::set_color_interrupted(true);
             }
         });
-        drop(arg_bytes);
+        drop(arguments);
         if error.has_error() || !ok {
             failed = true;
             break 'work;
@@ -6471,7 +6469,7 @@ pub(crate) fn reovim_get_user_input(
     secret: bool,
 ) -> crate::value::Value {
     use crate::value::{Callback, DICT, Value};
-    let mut answer = Value::new(TypedPayload::Text(ptr::null_mut()));
+    let mut answer = Value::empty(crate::value::STRING);
     if reovim_base::live_state::command_preview() {
         return answer;
     }
@@ -6572,11 +6570,9 @@ pub(crate) fn reovim_get_user_input(
     );
     reovim_base::editor_globals::set_ex_normal_busy(busy);
     if let Some(line) = line {
-        answer.set_payload(TypedPayload::Text(line.into_raw()));
+        answer = line.into();
     } else if let Some(text) = &cancel {
-        answer.set_payload(TypedPayload::Text(
-            crate::allocation::HeapText::from(text.as_c_str()).into_raw(),
-        ));
+        answer = text.as_c_str().into();
     } else if has_options
         && let Some(item) = arguments[0]
             .as_dict()

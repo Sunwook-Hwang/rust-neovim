@@ -25,12 +25,12 @@ c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
 r!(reovim_upcall_l4e_x_tv_dict2list, (&[Tv], &mut Tv, N));
 r!(reovim_upcall_l4e_x_clear_function, (&Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
-r!(reovim_upcall_l4e_x_user_call_func, (&[u8], &mut [Tv], usize, &mut Tv, &mut FuncExec) -> B);
+r!(reovim_upcall_l4e_x_user_call_func, (&[u8], &mut [Tv], usize, &mut Tv, &mut FuncExec<'_>) -> B);
 r!(reovim_upcall_l4e_e_call_func_retstr, (&core::ffi::CStr, &mut [Tv]) -> Option<std::ffi::CString>);
 r!(reovim_upcall_l4e_e_call_func_retlist, (&core::ffi::CStr, &mut [Tv]) -> Option<crate::value::owned::OwnedList>);
 r!(
     reovim_upcall_l4e_e_user_add_defer,
-    (&core::ffi::CStr, &[Tv])
+    (&core::ffi::CStr, &mut [Tv])
 );
 r!(reovim_upcall_l4e_x_get_current_funccal, () -> Option<CallRef>);
 const _: () = {

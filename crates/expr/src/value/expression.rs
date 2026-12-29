@@ -1,5 +1,6 @@
 //! Connected value builtins and expression traversal using borrowed C storage.
 use super::*;
+use crate::allocation::HeapText;
 pub use crate::value::expr_types::Partial;
 pub mod evaluator;
 pub(crate) mod safe_tv;
@@ -8,7 +9,7 @@ use crate::value::dict_walk::{self, DictWalk, ExtendAction};
 use crate::value::function::PartialFunction;
 use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::{OwnedDict, OwnedList};
+use crate::value::owned::{Arguments, LentValue, OwnedDict, OwnedList};
 use crate::value::refusal::{lock_error, refuse_locked};
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
@@ -38,10 +39,6 @@ impl ExpressionFrame {
             evaluator::retired::hosts::VV_VAL
         };
         evaluator::vars::with_vim_value_mut(index, f).expect("v:key/v:val initialized")
-    }
-    #[inline]
-    fn read_var(&self, which: usize) -> Value {
-        self.with_var(which, |slot| *slot)
     }
     #[inline]
     fn set_var_number(&self, which: usize, number: i64) {
@@ -344,7 +341,7 @@ fn char_idx2byte_cstr(s: &CStr, idx: i64) -> isize {
     }
     byte as isize
 }
-fn char_from_string_cstr(s: &CStr, idx: i64) -> *mut u8 {
+fn char_from_string_cstr(s: &CStr, idx: i64) -> Option<HeapText> {
     let with_nul = s.to_bytes_with_nul();
     let len = with_nul.len() - 1;
     let mut n = idx;
@@ -357,7 +354,7 @@ fn char_from_string_cstr(s: &CStr, idx: i64) -> *mut u8 {
         }
         n = i64::from(chars).wrapping_add(idx);
         if n < 0 {
-            return ptr::null_mut();
+            return None;
         }
     }
     let mut byte = 0;
@@ -366,13 +363,13 @@ fn char_from_string_cstr(s: &CStr, idx: i64) -> *mut u8 {
         n -= 1;
     }
     if byte >= len {
-        ptr::null_mut()
+        None
     } else {
         let clen = cluster_len_cstr(&with_nul[byte..]);
-        duplicate_bytes(&with_nul[byte..byte + clen])
+        Some(HeapText::copy_of(&with_nul[byte..byte + clen]))
     }
 }
-fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> *mut u8 {
+fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> Option<HeapText> {
     let with_nul = s.to_bytes_with_nul();
     let len = with_nul.len() - 1;
     let start = char_idx2byte_cstr(s, first).max(0) as usize;
@@ -386,9 +383,9 @@ fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> *mut u
         end += cluster_len_cstr(&with_nul[end as usize..]) as isize;
     }
     if start >= len || end <= start as isize {
-        ptr::null_mut()
+        None
     } else {
-        duplicate_bytes(&with_nul[start..end as usize])
+        Some(HeapText::copy_of(&with_nul[start..end as usize]))
     }
 }
 use crate::unicode::CharTable;
@@ -478,7 +475,7 @@ pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
 pub(crate) fn eval_addlist(a: &mut Value, b: &Value) {
     let sum = List::concat(a.as_list(), b.as_list());
     clear_val(a);
-    *a = sum.map_or(Value::new(TypedPayload::empty(LIST)), Value::from);
+    *a = sum.map_or(Value::empty(LIST), Value::from);
 }
 /// String `a .. b`: appends `b` to `a` in place when `a` owns a string, else rebuilds `a`.
 pub(crate) fn eval_concat_str(a: &mut Value, b: &mut Value) -> i32 {
@@ -844,7 +841,7 @@ pub(crate) fn flatten_common(
     }
     if make_copy {
         let copy = args[0].as_list().and_then(|list| list.copy(0));
-        *ret = copy.map_or(Value::new(TypedPayload::empty(LIST)), Value::from);
+        *ret = copy.map_or(Value::empty(LIST), Value::from);
     }
     if let Some(list) = ret.as_list_mut() {
         list.flatten(i64::from(depth));
@@ -1599,12 +1596,9 @@ struct JoinParts {
 
 /// The Funcref or Partial value `cb` refers to, borrowed from it: to be cloned. `None` for
 /// other callback kinds.
-pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
+pub(crate) fn callback_funcref(cb: &Callback) -> Option<LentValue<'_>> {
     match cb {
-        Callback::Func(name) => {
-            let name = name.as_cstr().as_ptr().cast_mut().cast();
-            Some(Value::new(TypedPayload::Func(name)))
-        }
+        Callback::Func(name) => Some(name.as_value()),
         Callback::Partial(partial) => Some(partial.as_value()),
         Callback::None | Callback::Lua(_) | Callback::Native(_) => None,
     }
@@ -1634,7 +1628,7 @@ pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {
     match callback_funcref(cb) {
         Some(funcref) => funcref.clone_into(tv),
         None => {
-            tv.set_payload(TypedPayload::Special(0));
+            tv.put(crate::value::Value::new(TypedPayload::Special(0)));
         }
     }
     tv.lock = lock;
@@ -1680,9 +1674,12 @@ pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedD
 }
 /// `tv_dict_watcher_notify()`: calls the watchers of `dict` for `key`, whose value changed.
 pub(crate) fn notify_watchers(dict: &mut OwnedDict, key: &CStr, change: &OwnedDict) {
-    let mut name = empty_value();
-    ValueMut::from_value(&mut name).set_bytes(key.to_bytes());
-    let mut args = [dict.as_value(), name, change.as_value(), empty_value()];
+    let mut args = Arguments::from([
+        dict.clone().into(),
+        key.into(),
+        change.clone().into(),
+        empty_value(),
+    ]);
     let mut any_ended = false;
     let mut at = 0;
     let mut next = dict.watchers().first().cloned();
@@ -1708,7 +1705,6 @@ pub(crate) fn notify_watchers(dict: &mut OwnedDict, key: &CStr, change: &OwnedDi
     if any_ended {
         dict.remove_ended_watchers();
     }
-    clear_val(&mut args[1]);
 }
 /// `tv_dict_watcher_notify()`: tells the watchers of `dict` that `key` got the value `new` or lost its
 /// value, which was `old`. Both are copied before the first callback runs.
@@ -1747,7 +1743,7 @@ fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
     let watched = dict.is_watched();
     *ret = dict.take_at(at).unwrap_or_default();
     if watched {
-        dict_walk::tell_watchers(dict_val, key, None, Some(ret));
+        tell_watchers(dict, key, None, Some(ret));
     }
 }
 pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
@@ -1830,17 +1826,6 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, &out);
 }
 #[inline(always)]
-fn filter_map_one_mode<const MODE: i32>(
-    e: &ExpressionFrame,
-    tv: &Value,
-    expr: &mut Value,
-    newtv: &mut Value,
-    remove: &mut bool,
-) -> bool {
-    e.set_var_copy(1, tv);
-    filter_map_eval_body::<MODE>(e, expr, newtv, remove)
-}
-#[inline(always)]
 fn filter_map_one_str<const MODE: i32>(
     e: &ExpressionFrame,
     cluster_bytes: &[u8],
@@ -1863,7 +1848,10 @@ fn release(value: &mut Value) {
 #[inline]
 fn eval_with_vars(e: &ExpressionFrame, expr: &mut Value, ret: &mut Value) -> bool {
     if matches!(expr.kind, FUNC | PARTIAL) {
-        let mut argv = [e.read_var(0), e.read_var(1), empty_value()];
+        // SAFETY: a script cannot write `v:key` and `v:val`, and a nested call of `filter()` or the like
+        // gives them their values back. A function leaves its arguments to its caller, here nobody.
+        let [key, value] = [0, 1].map(|which| e.with_var(which, |slot| unsafe { slot.alias() }));
+        let mut argv = [key, value, empty_value()];
         return eval_expr(expr, false, &mut argv, ret);
     }
     crate::value::expression::evaluator::eval_text_of(expr, ret)
@@ -1929,15 +1917,19 @@ fn filter_map_list_mode<const MODE: i32>(
         let mut index = 0i32;
         let mut walk = ListWalk::new(list_val);
         while let Some(walk) = &mut walk
-            && let Some(value) = walk.step_to_new(|value| *value)
+            && let Some(lock) = walk.step_to_new(|value| {
+                e.set_var_copy(1, value);
+                value.lock
+            })
         {
-            if MODE == 1 && refuse_locked(value.lock, message.to_bytes()) {
+            if MODE == 1 && refuse_locked(lock, message.to_bytes()) {
+                e.clear_var(1);
                 break;
             }
             e.set_var_number(0, i64::from(index));
             let mut newtv = empty_value();
             let mut remove = false;
-            if !filter_map_one_mode::<MODE>(e, &value, expr, &mut newtv, &mut remove)
+            if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
                 || reovim_base::editor_globals::did_emsg() != 0
             {
                 clear_val(&mut newtv);
@@ -1993,10 +1985,11 @@ fn filter_map_dict_mode<const MODE: i32>(
                 return None;
             }
             e.set_var_string_bytes(0, item.name().to_bytes());
-            Some(item.value)
+            e.set_var_copy(1, &item.value);
+            Some(())
         });
-        let value = match next {
-            Some(Some(value)) => value,
+        match next {
+            Some(Some(())) => {}
             Some(None) => break,
             None => {
                 // The callback closed the window, tab or buffer that had these variables.
@@ -2005,10 +1998,10 @@ fn filter_map_dict_mode<const MODE: i32>(
                 }
                 break;
             }
-        };
+        }
         let mut newtv = empty_value();
         let mut remove = false;
-        if !filter_map_one_mode::<MODE>(e, &value, expr, &mut newtv, &mut remove)
+        if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
             || reovim_base::editor_globals::did_emsg() != 0
         {
             clear_val(&mut newtv);
@@ -2060,22 +2053,20 @@ fn filter_map_blob_mode<const MODE: i32>(
     .flatten() else {
         return;
     };
-    let dest_val;
     let dest = if MODE == 2 {
         safe_tv::deep_copy_into(blob_val, ret, false, false);
-        dest_val = *ret;
-        &dest_val
+        &*ret
     } else {
         blob_val
     };
     let (mut i, mut index) = (0i32, 0i32);
     while i < safe_tv::value_len(blob_val).unwrap_or(0) as i32 {
         let val = i64::from(blob_val.blob_bytes()[i as usize]);
-        let tv = Value::from_scalar(crate::value::ScalarSnapshot::Number(val), 0);
         e.set_var_number(0, i64::from(index));
+        e.set_var_number(1, val);
         let mut newtv = empty_value();
         let mut remove = false;
-        if !filter_map_one_mode::<MODE>(e, &tv, expr, &mut newtv, &mut remove)
+        if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
             || reovim_base::editor_globals::did_emsg() != 0
         {
             clear_val(&mut newtv);
@@ -2310,13 +2301,13 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
     while index < safe_tv::value_len(&container[0]).unwrap_or(0) as usize {
         let byte = container[0].blob_bytes()[index];
         let mut argv = [
-            *ret,
-            Value::from_scalar(crate::value::ScalarSnapshot::Number(i64::from(byte)), 0),
+            core::mem::take(ret),
+            Value::from(i64::from(byte)),
             empty_value(),
         ];
-        if !eval_expr(expr, true, &mut argv, ret)
-            || reovim_base::editor_globals::called_emsg() != before
-        {
+        let ok = eval_expr(expr, true, &mut argv, ret);
+        clear_val(&mut argv[0]);
+        if !ok || reovim_base::editor_globals::called_emsg() != before {
             return;
         }
         index += 1;
@@ -2325,14 +2316,11 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
 /// Runs `f` while the list has the lock level `lock`.
 #[inline(always)]
 fn with_locked_list(list_val: &Value, lock: i32, f: impl FnOnce()) {
-    let mut same = *list_val;
-    let mut change = |lock| {
-        same.as_list_mut()
-            .map(|list| core::mem::replace(&mut list.lock, lock))
-    };
-    if let Some(before) = change(lock) {
+    // The function can take the list from its variable.
+    if let Some(mut list) = list_val.share_list() {
+        let before = core::mem::replace(&mut list.lock, lock);
         f();
-        change(before);
+        list.lock = before;
     }
 }
 fn reduce_list(args: &mut [Value], ret: &mut Value) {
@@ -2362,9 +2350,8 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
         // replacing one, so each value is found by its index and copied.
         let mut at = skip;
         while let Some(value) = safe_tv::list_ref(list_val).and_then(|list| list.items.get(at)) {
-            let mut argv = [*ret, empty_value(), empty_value()];
+            let mut argv = [core::mem::take(ret), empty_value(), empty_value()];
             copy_temporary(value, &mut argv[1]);
-            ret.kind = UNKNOWN;
             let ok = eval_expr(expr, true, &mut argv, ret);
             clear_val(&mut argv[0]);
             clear_val(&mut argv[1]);
@@ -2404,7 +2391,7 @@ fn reduce_string(args: &mut [Value], ret: &mut Value) {
         let len = cluster_len_cstr(rest);
         let mut elem = empty_value();
         safe_tv::set_string_bytes(&mut elem, &rest[..len]);
-        let mut argv = [*ret, elem, empty_value()];
+        let mut argv = [core::mem::take(ret), elem, empty_value()];
         let ok = eval_expr(expr, true, &mut argv, ret);
         clear_val(&mut argv[0]);
         clear_val(&mut argv[1]);

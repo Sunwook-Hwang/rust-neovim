@@ -1,6 +1,6 @@
 //! Copies of lists, dictionaries and what they hold.
 use super::owned::{OwnedDict, OwnedList};
-use super::{Dict, List, TypedPayload, Value, duplicate_bytes};
+use super::{Dict, List, TypedPayload, Value};
 use reovim_base::conversion::Conversion;
 use reovim_base::editor_globals::got_int;
 
@@ -88,7 +88,7 @@ impl<'a> Copying<'a> {
             .and_then(|(conversion, text)| conversion.convert(text.to_bytes()));
         converted.map_or_else(
             || value.duplicate(),
-            |text| Value::new(TypedPayload::Text(duplicate_bytes(&text))),
+            |text| crate::allocation::HeapText::copy_of(&text).into(),
         )
     }
 

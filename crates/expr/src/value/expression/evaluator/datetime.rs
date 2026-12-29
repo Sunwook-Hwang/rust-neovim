@@ -55,7 +55,7 @@ pub fn reovim_f_strftime(args: &mut [Value], ret: &mut Value) {
     } else if let Some(converted) = to_editor.convert(bytes) {
         safe_tv::set_string_bytes(ret, &converted);
     } else {
-        ValueMut::from_value(ret).set_owned_string(ptr::null_mut());
+        ValueMut::from_value(ret).set_empty_string();
     }
 }
 

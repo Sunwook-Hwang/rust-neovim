@@ -1,7 +1,7 @@
 //! A Blob, the bytes that a script value refers to, and what the builtins do with one.
 use super::arg_check::ArgType;
 use super::owned::{Container, Counted, OwnedBlob};
-use super::{EvalArgs, TypedPayload, Value, ValueMut, refusal};
+use super::{BLOB, EvalArgs, TypedPayload, Value, ValueMut, refusal};
 use crate::message::{FormatArg, emsg_cstr, semsg_fmt};
 use core::cell::Cell;
 use core::ffi::CStr;
@@ -90,7 +90,7 @@ impl Value {
     #[inline]
     pub fn alloc_blob(&mut self) -> &mut Blob {
         let blob = Blob::alloc_new();
-        self.set_payload(TypedPayload::Blob(OwnedBlob::share(blob).into_raw()));
+        self.put(OwnedBlob::share(blob).into());
         blob
     }
 
@@ -125,7 +125,7 @@ impl Value {
         self.clear();
         match part {
             Some(part) => self.set_blob_bytes(part),
-            None => self.set_payload(TypedPayload::Blob(ptr::null_mut())),
+            None => self.put(Self::empty(BLOB)),
         }
     }
 
@@ -134,7 +134,7 @@ impl Value {
         self.lock = 0;
         match from {
             Some(from) => self.set_blob_bytes(from.bytes.clone()),
-            None => self.set_payload(TypedPayload::Blob(ptr::null_mut())),
+            None => self.put(Self::empty(BLOB)),
         }
     }
 }

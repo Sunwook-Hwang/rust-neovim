@@ -1,10 +1,10 @@
 //! Vimscript assertions retain Native diagnostics and reentrant command state.
 use super::*;
-use crate::value::TypedPayload;
+use crate::allocation::HeapText;
 use crate::value::arg_check::ArgType;
 use crate::value::execution_stack::{self, SourceName};
 use crate::value::expression::evaluator::{encode, pattern_match};
-use crate::value::owned::OwnedDict;
+use crate::value::owned::{Arguments, OwnedDict};
 use core::ffi::CStr;
 use std::ffi::CString;
 mod retired;
@@ -546,17 +546,15 @@ pub fn f_assert_exception(args: &mut [Value], ret: &mut Value) {
         ret.set_number(fail(
             args.get(1),
             Wanted::Value(&args[0]),
-            &borrowed_text(Some(&exception)),
+            &text_value(Some(&exception))[0],
             Claim::Other,
         ));
     }
 }
 
-/// `text` as a value that does not own it: it is not cleared, and it does not outlive the text.
-fn borrowed_text(text: Option<&CStr>) -> Value {
-    Value::new(TypedPayload::Text(
-        text.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast()),
-    ))
+/// A copy of `text`, as the messages want a value.
+fn text_value(text: Option<&CStr>) -> Arguments<1> {
+    Arguments::from([text.map(HeapText::from).into()])
 }
 
 /// What `assert_fails()` wanted and did not get: one of its arguments, or a pattern out of the list.
@@ -674,9 +672,9 @@ pub fn f_assert_fails(args: &mut [Value], ret: &mut Value) {
             Ok(None) => {}
             Ok(Some((wanted, actual))) => {
                 let actual = match &actual {
-                    Actual::Message(text) => borrowed_text(Some(text)),
-                    Actual::Line(line) => Value::new(TypedPayload::Number(*line)),
-                    Actual::Context(text) => borrowed_text(text.as_deref()),
+                    Actual::Message(text) => text_value(Some(text)),
+                    Actual::Line(line) => Arguments::from([Value::from(*line)]),
+                    Actual::Context(text) => text_value(text.as_deref()),
                 };
                 let wanted = match &wanted {
                     WantedError::Argument(at) => Wanted::Value(&args[*at]),
@@ -684,7 +682,7 @@ pub fn f_assert_fails(args: &mut [Value], ret: &mut Value) {
                 };
                 let mut msg = Vec::with_capacity(100);
                 reovim_testing_prepare(&mut msg);
-                reovim_testing_fill(&mut msg, args.get(2), wanted, &actual, Claim::Fails);
+                reovim_testing_fill(&mut msg, args.get(2), wanted, &actual[0], Claim::Fails);
                 msg.extend_from_slice(b": ");
                 reovim_testing_append(&mut msg, args, command);
                 retired::assert_error(&msg);
@@ -726,8 +724,8 @@ mod tests {
         let num_nonzero = Value::new(TypedPayload::Number(42));
         let bool_false = Value::new(TypedPayload::Bool(0));
         let bool_true = Value::new(TypedPayload::Bool(1));
-        let null_dict = Value::new(TypedPayload::Dict(ptr::null_mut()));
-        let empty_str = Value::new(TypedPayload::Text(ptr::null_mut()));
+        let null_dict = Value::empty(crate::value::DICT);
+        let empty_str = Value::empty(crate::value::STRING);
 
         assert!(!matches_expected_bool(
             ValueRef::from_value(&num_zero),

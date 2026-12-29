@@ -270,7 +270,7 @@ mod tests {
             Value::from_scalar(ScalarSnapshot::Bool(1), 0),
             Value::from_scalar(ScalarSnapshot::NullContainer(DICT), 0),
             Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0),
-            Value::new(TypedPayload::Partial(ptr::null_mut())),
+            Value::empty(crate::value::PARTIAL),
         ] {
             let mut marking = Marking::new(4);
             marking.value(&tv);

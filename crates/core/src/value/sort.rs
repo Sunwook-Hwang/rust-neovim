@@ -252,7 +252,7 @@ impl Callee<'_> {
     fn compare(&self, fill: impl FnOnce(&mut [Value; 3])) -> Option<i64> {
         let partial = self.partial.and_then(Value::as_partial);
         let name = partial.map_or(&*self.name, Partial::name);
-        let mut argv = [Value::unknown(); 3];
+        let mut argv = [const { Value::unknown() }; 3];
         fill(&mut argv);
         let mut value = Value::unknown();
         let mut execution = expr_types::FuncExec {
@@ -407,7 +407,7 @@ fn change_list(
     what: &[u8],
     change: impl FnOnce(&mut OwnedList, &SortBy),
 ) {
-    let list = args[0];
+    let list = &args[0];
     let TypedPayload::List(_) = list.payload() else {
         crate::message::semsg_fmt(
             c"E686: Argument of %s must be a List",
@@ -422,7 +422,7 @@ fn change_list(
     }
     let mut list = list.as_list().map(OwnedList::share);
     let returned = list.clone();
-    *result = returned.map_or(Value::new(TypedPayload::empty(super::LIST)), Value::from);
+    *result = returned.map_or(Value::empty(super::LIST), Value::from);
     if let Some(list) = &mut list
         && list.len() > 1
         && let Some(by) = SortBy::from_args(args)

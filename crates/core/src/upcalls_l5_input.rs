@@ -10,7 +10,7 @@ type V = *mut c_void;
 
 /// What a register holds for `get_reg_contents`: owned text (null when absent) or a list.
 pub enum RegisterContents {
-    Text(*mut u8),
+    Text(Option<crate::allocation::HeapText>),
     List(Option<&'static mut crate::value::List>),
 }
 #[allow(clashing_extern_declarations, dead_code)]
@@ -410,7 +410,7 @@ mod link_test_stubs {
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_reg_get_contents(_: N, _: N) -> RegisterContents {
-        RegisterContents::Text(core::ptr::null_mut())
+        RegisterContents::Text(None)
     }
 
     #[unsafe(no_mangle)]

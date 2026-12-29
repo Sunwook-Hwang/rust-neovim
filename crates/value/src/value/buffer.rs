@@ -626,11 +626,11 @@ pub fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
 pub fn f_prompt_setinterrupt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     prompt_callback(args, CallbackUse::PromptInterrupt);
 }
-fn concatenate_bytes(left: &[u8], right: &[u8]) -> *mut u8 {
+fn concatenate_bytes(left: &[u8], right: &[u8]) -> crate::allocation::HeapText {
     let mut combined = Vec::with_capacity(left.len() + right.len());
     combined.extend_from_slice(left);
     combined.extend_from_slice(right);
-    crate::value::duplicate_bytes(&combined)
+    crate::allocation::HeapText::copy_of(&combined)
 }
 
 pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
@@ -673,7 +673,7 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 concatenate_bytes(b"", right)
             };
             first.clear();
-            first.set_owned_string(new);
+            first.set_owned_string(Some(new));
         } else if lines_kind == STRING {
             let mut nbuf = [0u8; 65];
             let right = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
@@ -685,7 +685,7 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 concatenate_bytes(b"", right)
             };
             let mut value = Value::unknown();
-            value.set_owned_string(new);
+            value.set_owned_string(Some(new));
             replaced_string = Some(value);
         }
     }

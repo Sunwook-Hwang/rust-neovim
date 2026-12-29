@@ -10,9 +10,9 @@ use crate::value::expression::safe_tv;
 use crate::value::function::{FunctionName, FunctionRef, PartialFunction};
 use crate::value::list_items::ListItems;
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::{OwnedDict, OwnedPartial};
+use crate::value::owned::{Arguments, OwnedDict, OwnedPartial};
 use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
-use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
+use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
@@ -844,7 +844,7 @@ fn eval_choice(
         return false;
     }
     if !falsy || !result {
-        *ret = value;
+        *ret = core::mem::take(&mut value);
     }
     if falsy {
         return true;
@@ -1244,7 +1244,7 @@ fn eval_env_var(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> boo
     };
     match env_value(&reference) {
         Some(value) => ret.set_bytes(&value),
-        None => ret.set_payload(TypedPayload::Text(ptr::null_mut())),
+        None => ret.set_empty_string(),
     }
     ret.lock = 0;
     true
@@ -1720,7 +1720,7 @@ fn eval_interp_string(
     if evaluate {
         safe_tv::set_string_bytes(ret, &out);
     } else {
-        ValueMut::from_value(ret).set_owned_string(ptr::null_mut());
+        ValueMut::from_value(ret).set_empty_string();
     }
 }
 /// Calls the function that `expr` is or names with the first `argc` of `args`. A builtin may use the
@@ -2061,9 +2061,8 @@ pub fn set_vim_var(index: i32, value: Value) {
 pub fn prepare_vim_variable(index: i32) -> Value {
     let variable = Variable::vim(index).expect("the table has every index that nvim names");
     let saved = variable.with(|item| {
-        let saved = item.value;
-        item.value.forget_payload();
-        saved
+        let empty = Value::empty(item.value.kind).locked(item.value.lock);
+        core::mem::replace(&mut item.value, empty)
     });
     if saved.kind == UNKNOWN
         && let Some(scope) = VarScope::Vim.dict()
@@ -2077,8 +2076,9 @@ pub fn prepare_vim_variable(index: i32) -> Value {
 /// longer found.
 pub fn restore_vim_variable(index: i32, saved: Value) {
     let variable = Variable::vim(index).expect("the table has every index that nvim names");
+    let kind = saved.kind;
     variable.with(|item| item.value = saved);
-    if saved.kind != UNKNOWN {
+    if kind != UNKNOWN {
         return;
     }
     let name = vars::retired::vim_name(index as usize).to_bytes();
@@ -2534,7 +2534,7 @@ struct CallSite<'a, 'v> {
     /// The Dict the Funcref was taken from; becomes `self`.
     selfdict: Option<OwnedDict>,
     /// The receiver of a `->` method call.
-    base: Option<&'v Value>,
+    base: Option<&'v mut Value>,
     /// Where the name after `v:lua.` starts.
     lua_name: Option<Cursor<'a>>,
 }
@@ -2583,7 +2583,7 @@ fn call_func_rettv<'a>(
         evaluate,
         partial,
         selfdict: site.selfdict,
-        base: site.base.copied(),
+        base: site.base,
         ..FuncExec::at_line(eval_host::cursor_line())
     };
     let called = parser::get_func_tv(e, name, ret, cursor, context, &mut call);
@@ -2772,17 +2772,14 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
     };
     if list == 0 {
         let owned = crate::regex::reg_submatch(index);
-        ValueMut::from_value(ret)
-            .set_owned_string(reovim_base::heap_text::HeapText::raw_or_null(owned));
+        ret.set_owned_string(owned);
     } else {
         let out = crate::regex::collect_submatch_lines(
             index,
             |cap| crate::value::owned::OwnedList::with_capacity(cap as isize),
             |list, line| list.append_bytes(line),
         );
-        ret.set_payload(TypedPayload::List(
-            out.map_or(ptr::null_mut(), crate::value::owned::OwnedList::into_raw),
-        ));
+        *ret = out.map_or(Value::empty(LIST), Value::from);
     }
 }
 
@@ -2802,8 +2799,8 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
 
     let mut matched = crate::value::owned::OwnedList::share(List::alloc_new(10));
     matched.lock = 2;
-    let mut ret = Value::new(TypedPayload::Text(ptr::null_mut()));
-    let mut args = [matched.as_value(), Value::new(TypedPayload::Unknown)];
+    let mut ret = Value::empty(crate::value::STRING);
+    let mut args = Arguments::from([matched.into(), Value::unknown()]);
     let name = expr.as_partial().map_or_else(
         || reovim_features::safe_facade::TypvalRef::from_ref(expr).as_func_name(),
         |partial| Some(partial.name()),
@@ -2817,7 +2814,7 @@ fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
         let name = name.to_bytes();
         userfunc::call_func(name, &mut args, 1, &mut ret, &mut call);
     }
-    drop(matched);
+    drop(args);
     let out = if ret.kind == 0 {
         None
     } else {
@@ -2860,7 +2857,7 @@ pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
             text, pat, new, all,
         ));
     } else {
-        out.set_owned_string(ptr::null_mut());
+        out.set_empty_string();
     }
 }
 
@@ -3617,14 +3614,14 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                 let name = name.unwrap_or(c"");
                 match query {
                     Some(PartialQuery::Func) => {
-                        ret.set_payload(TypedPayload::Func(FunctionName::new(name).into_raw()));
+                        ret.put(FunctionName::new(name).into());
                     }
                     Some(PartialQuery::Name) => {
                         let shown = match partial.map(|partial| &partial.function) {
                             Some(PartialFunction::Bound(function)) => function.display_name(),
                             _ => name,
                         };
-                        ret.set_payload(TypedPayload::Text(duplicate_bytes(shown.to_bytes())));
+                        ret.put(shown.into());
                     }
                     Some(PartialQuery::Dict) => {
                         if let Some(dict) = partial.and_then(|partial| partial.dict.clone()) {
@@ -3838,7 +3835,7 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                 }
                 *ret = partial.into();
             } else {
-                ret.set_payload(TypedPayload::Func(FunctionName::new(written).into_raw()));
+                ret.put(FunctionName::new(written).into());
             }
         }
     }
@@ -4633,7 +4630,7 @@ mod plain_name_tests {
 
         let unk = Value::unknown();
         assert!(!eval_expr_valid_arg_val(&unk));
-        let empty_str = Value::new(TypedPayload::Text(core::ptr::null_mut()));
+        let empty_str = Value::empty(crate::value::STRING);
         assert!(!eval_expr_valid_arg_val(&empty_str));
         assert!(eval_expr_valid_arg_val(&num(0)));
 
@@ -4652,9 +4649,9 @@ mod plain_name_tests {
 
         let num = Value::new(TypedPayload::Number(1));
         let flt = Value::new(TypedPayload::Float(1.5));
-        let null_list = Value::new(TypedPayload::List(core::ptr::null_mut()));
-        let null_blob = Value::new(TypedPayload::Blob(core::ptr::null_mut()));
-        let empty_str = Value::new(TypedPayload::Text(core::ptr::null_mut()));
+        let null_list = Value::empty(crate::value::LIST);
+        let null_blob = Value::empty(crate::value::BLOB);
+        let empty_str = Value::empty(crate::value::STRING);
 
         assert!(eval5_check_lhs(&num, b'+'));
         assert!(eval5_check_lhs(&flt, b'+'));
@@ -4806,7 +4803,7 @@ mod plain_name_tests {
 
         let num = Value::new(TypedPayload::Number(1));
         assert!(!is_valid_rand_seed(&num));
-        let null_list = Value::new(TypedPayload::List(core::ptr::null_mut()));
+        let null_list = Value::empty(crate::value::LIST);
         assert!(!is_valid_rand_seed(&null_list));
     }
 
@@ -4990,7 +4987,7 @@ mod plain_name_tests {
 
         let mut pos = Position::default();
         let num = Value::new(TypedPayload::Number(1));
-        let null_list = Value::new(TypedPayload::List(core::ptr::null_mut()));
+        let null_list = Value::empty(crate::value::LIST);
         assert!(!list2fpos_val(&num, &mut pos, None, None, 1, None));
         assert!(!list2fpos_val(&null_list, &mut pos, None, None, 1, None));
     }

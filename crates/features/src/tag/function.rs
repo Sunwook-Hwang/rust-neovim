@@ -99,12 +99,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     if buffer.read_cstr_bytes(buf::TAGFUNC).is_empty() || held.is_none() {
         return 0;
     }
-    let mut args = [empty_value(); 4];
     let mut flags_string = [0u8; 4];
-    args[0].set_payload(TypedPayload::Text(
-        search.pattern.as_ptr().cast_mut().cast(),
-    ));
-    args[1].kind = 2;
     let mut dict = value::owned::OwnedDict::new();
     dict.lock = 2;
     if flags & 64 == 0
@@ -115,8 +110,6 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     if let Some(filename) = search.filename {
         dict.add_text(b"buf_ffname", Some(filename));
     }
-    args[2] = dict.as_value();
-    args[3].kind = 0;
     let mut n = 0;
     if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
         flags_string[n] = b'c';
@@ -129,7 +122,12 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     if flags & 4 != 0 {
         flags_string[n] = b'r';
     }
-    args[1].set_owned_string(flags_string.as_mut_ptr());
+    let mut args = value::owned::Arguments::from([
+        search.pattern.into(),
+        crate::allocation::HeapText::copy_until_nul(&flags_string).into(),
+        dict.into(),
+        empty_value(),
+    ]);
     let saved = crate::value::window::host::curwin_live().map(|window| window.read(win::CURSOR));
     let mut returned = empty_value();
     let called =
@@ -139,7 +137,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
         window.write(win::CURSOR, saved);
     }
     crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(crate::value::window::host::curwin());
-    drop(dict);
+    drop(args);
     if !called {
         return 0;
     }

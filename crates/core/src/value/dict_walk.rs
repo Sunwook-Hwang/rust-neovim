@@ -255,29 +255,18 @@ fn key_exists(name: &CStr) {
     );
 }
 
-/// Tells the watchers of `dict`, a dictionary that is not null, that `name` got the value `new` or
-/// lost its value, which was `old`.
-pub fn tell_watchers(
-    dict: &mut Value,
-    name: &CStr,
-    new: Option<&mut Value>,
-    old: Option<&mut Value>,
-) {
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
-        dict_of(dict),
-        name,
-        new.as_deref(),
-        old.as_deref(),
-    );
-}
-
 /// Tells the watchers of `dict` about the value that `name` has now.
-fn notify(dict: &mut Value, name: &CStr, mut old: Option<Value>) {
-    let now = dict_of(dict).find_value(name.to_bytes());
+fn notify(dict: &mut Dict, name: &CStr, mut old: Option<Value>) {
+    let now = dict.find_value(name.to_bytes());
     let Some(mut new) = now.map(Value::duplicate) else {
         return;
     };
-    tell_watchers(dict, name, Some(&mut new), old.as_mut());
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
+        dict,
+        name,
+        Some(&new),
+        old.as_ref(),
+    );
     new.clear();
     if let Some(old) = &mut old {
         old.clear();
@@ -286,12 +275,19 @@ fn notify(dict: &mut Value, name: &CStr, mut old: Option<Value>) {
 
 /// Copies the items of `from` into `to`, both dictionaries that are not null.
 pub fn extend_dict(to: &Value, from: &Value, action: ExtendAction) {
-    let Some(source) = from.as_dict() else {
+    let (Some(target), Some(source)) = (to.as_dict(), from.as_dict()) else {
         return;
     };
-    let mut to = *to;
-    let target = dict_of(&mut to);
-    if ptr::eq(target, source) {
+    let freed_by_maker = target.refs.get() == 0;
+    let mut target = OwnedDict::share(target);
+    extend(&mut target, source, from, action);
+    if freed_by_maker {
+        target.uncount();
+    }
+}
+
+fn extend(target: &mut OwnedDict, source: &Dict, from: &Value, action: ExtendAction) {
+    if ptr::eq(&**target, source) {
         // Every key is there, with the same value.
         for (item, _) in source.items() {
             if source.scope != 0 && refuse_variable_name(item.name()) {
@@ -320,21 +316,15 @@ pub fn extend_dict(to: &Value, from: &Value, action: ExtendAction) {
         return;
     };
     while let Some((taken, name)) = walk.step_with_hash(|item, hash| {
-        let taken = dict_of(&mut to).take_copy(item, hash, action, true);
+        let taken = target.take_copy(item, hash, action, true);
         (taken, item.name().to_owned())
     }) {
         match taken {
             Taken::Refused => break,
-            Taken::Changed(old) => notify(&mut to, &name, old),
+            Taken::Changed(old) => notify(target, &name, old),
             Taken::Nothing => {}
         }
     }
-}
-
-/// The dictionary of a walk.
-#[inline]
-fn dict_of(dict: &mut Value) -> &mut Dict {
-    dict.as_dict_mut().expect("a dictionary that is not null")
 }
 
 /// Goes from item to item in the order of the table. The table keeps its slots while the walk
@@ -361,17 +351,18 @@ impl DictWalk {
     /// Starts before the first item; `None` when `dict` is no dictionary or has no item.
     #[inline]
     pub fn new(dict: &Value) -> Option<Self> {
-        let mut dict = *dict;
-        let dict = dict.as_dict_mut().filter(|dict| !dict.is_empty())?;
+        let dict = dict.as_dict().filter(|dict| !dict.is_empty())?;
+        let freed_by_maker = dict.refs.get() == 0;
+        let mut dict = OwnedDict::share(dict);
         dict.table.lock();
         Some(Self {
             at: usize::MAX,
             left: dict.len(),
             item: 0,
-            freed_by_maker: dict.refs.get() == 0,
+            freed_by_maker,
             lock: dict.lock,
             changed: dict.table.changes(),
-            dict: Some(OwnedDict::share(dict)),
+            dict: Some(dict),
         })
     }
 

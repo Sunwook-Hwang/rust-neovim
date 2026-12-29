@@ -19,13 +19,12 @@ fn get_cstr<'a>(tv: TypvalRef<'a>, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
     CStr::from_bytes_until_nul(&buf[..=bytes.len()]).ok()
 }
 
-fn resolve_buffer_arg(tv: &mut Value) -> Option<BufferRef> {
+fn resolve_buffer_arg(tv: &Value) -> Option<BufferRef> {
     buffer(tv).map(|buffer| buffer.raw())
 }
 
 fn resolve_buffer(tv: TypvalRef<'_>) -> Option<BufferRef> {
-    let mut copy = *tv.as_raw();
-    resolve_buffer_arg(&mut copy)
+    resolve_buffer_arg(tv.as_raw())
 }
 
 fn get_lnum(tv: TypvalRef<'_>) -> i32 {

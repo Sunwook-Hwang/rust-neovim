@@ -183,13 +183,19 @@ pub(crate) fn mod_op_in_place(a: &mut Value, b: &Value, op: &core::ffi::CStr) ->
 /// `eexe_mod_op()`, for code that calls the C name. `a` and `b` may be the same value.
 #[unsafe(export_name = "eexe_mod_op")]
 pub extern "C" fn entry_eexe_mod_op(a: &Cell<Value>, b: &Cell<Value>, op: CStrArg<'_>) -> i32 {
-    // A copy, as the operator moves or frees what `a` has.
-    let right = evaluator::lvalue::OwnedValue::copy_of(&b.get());
-    let mut left = a.get();
-    let done = mod_op_value(&mut left, right.as_ref(), op.text());
-    // An operator that refuses its values leaves them as they are.
+    // Copies: an error message can run a script, which finds the two as they were.
+    let copy = |cell: &Cell<Value>| {
+        let value = cell.take();
+        let copy = evaluator::lvalue::OwnedValue::copy_of(&value);
+        cell.set(value);
+        copy
+    };
+    let (mut left, right) = (copy(a), copy(b));
+    let done = mod_op_value(left.as_mut(), right.as_ref(), op.text());
     if done == 1 {
-        a.set(left);
+        let mut old = a.take();
+        a.set(left.into_value().locked(old.lock));
+        old.clear();
     }
     done
 }

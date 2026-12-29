@@ -75,7 +75,7 @@ impl<'a> TypvalRef<'a> {
 
     /// Returns the typed discriminant (`TypvalKind::Unknown` for unrecognized tags).
     #[inline]
-    pub const fn kind(&self) -> TypvalKind {
+    pub fn kind(&self) -> TypvalKind {
         match TypvalKind::from_raw(self.0.kind) {
             Some(k) => k,
             None => TypvalKind::Unknown,
@@ -90,14 +90,14 @@ impl<'a> TypvalRef<'a> {
 
     /// Returns `true` when the value is `VAR_UNKNOWN`.
     #[inline]
-    pub const fn is_unknown(&self) -> bool {
+    pub fn is_unknown(&self) -> bool {
         self.0.kind == UNKNOWN
     }
 
     /// Returns `true` for container/callable/special values that may hold GC references
     /// (everything other than `NUMBER`, `STRING`, and `FLOAT`).
     #[inline]
-    pub const fn is_complex(&self) -> bool {
+    pub fn is_complex(&self) -> bool {
         !matches!(self.0.kind, NUMBER | STRING | FLOAT)
     }
 
@@ -247,7 +247,7 @@ impl<'a> TypvalMut<'a> {
     /// Overwrites the slot with an unlocked `NUMBER` value (caller must clear any prior owned payload).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
-        self.0.set_payload(TypedPayload::Number(n));
+        self.0.set_number(n);
         self.0.lock = 0;
     }
 
@@ -390,14 +390,13 @@ mod tests {
         assert!(!r.is_complex());
         assert!(!r.is_dollar_string());
 
-        let dollar = b"$\0";
-        let sv = Value::new(TypedPayload::Text(dollar.as_ptr().cast_mut()));
+        let sv = Value::from(c"$");
         let rs = TypvalRef::from_ref(&sv);
         assert_eq!(rs.as_nonnull_str_bytes(), Some(b"$".as_slice()));
         assert_eq!(rs.as_str_bytes(), Some(b"$".as_slice()));
         assert!(rs.is_dollar_string());
 
-        let null_str = Value::new(TypedPayload::Text(ptr::null_mut()));
+        let null_str = Value::empty(crate::value::STRING);
         let rns = TypvalRef::from_ref(&null_str);
         assert_eq!(rns.as_nonnull_str_bytes(), None);
         assert_eq!(rns.as_str_bytes(), Some(b"".as_slice()));

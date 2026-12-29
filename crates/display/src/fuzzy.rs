@@ -25,6 +25,7 @@
 
 use crate::message::{FormatArg, semsg_fmt};
 use crate::value::list_walk::ListWalk;
+use crate::value::owned::Arguments;
 use crate::value::{Callback, List, TypedPayload, Value, ValueRef};
 use core::ffi::CStr;
 use reovim_base::errors;
@@ -756,11 +757,12 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf<'_>
         });
         match (asked, text_of) {
             (None, _) => break,
-            (Some(Asked::Call(mut dictionary)), TextOf::Callback(callback)) => {
+            (Some(Asked::Call(dictionary)), TextOf::Callback(callback)) => {
+                let mut arguments = Arguments::from([dictionary, Value::unknown()]);
                 let mut returned = Value::unknown();
                 let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                     callback,
-                    &mut [dictionary, Value::unknown()],
+                    &mut arguments,
                     &mut returned,
                 );
                 let matched = match returned.payload() {
@@ -769,9 +771,8 @@ fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf<'_>
                         .and_then(|text| matcher.score(text.to_bytes())),
                     _ => None,
                 };
-                match matched {
-                    Some(matched) => matcher.keep(dictionary, matched),
-                    None => dictionary.clear(),
+                if let Some(matched) = matched {
+                    matcher.keep(core::mem::take(&mut arguments[0]), matched);
                 }
                 returned.clear();
             }
@@ -904,7 +905,9 @@ fn do_fuzzymatch(args: &mut [Value], result: &mut Value, positions: bool) {
         return;
     };
     let output: &mut List = &mut output;
-    let values = items.iter().map(|item| item.value);
+    let values = items
+        .iter_mut()
+        .map(|item| core::mem::take(&mut item.value));
     if !positions {
         output.extend(values);
         return;

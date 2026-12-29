@@ -131,10 +131,7 @@ mod tests {
     }
 
     fn empty_of_kind(kind: i32) -> Value {
-        Value {
-            kind,
-            ..Value::default()
-        }
+        Value::empty(kind)
     }
 
     #[test]

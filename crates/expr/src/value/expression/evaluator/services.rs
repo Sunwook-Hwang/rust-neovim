@@ -91,7 +91,7 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
     match result {
         crate::os_libcall::LibcallValue::Number(number) => ret_mut.set_number(i64::from(number)),
         crate::os_libcall::LibcallValue::String(out_str) => {
-            ret_mut.set_owned_string(reovim_base::heap_text::HeapText::raw_or_null(out_str));
+            ret_mut.set_owned_string(out_str);
         }
     }
 }

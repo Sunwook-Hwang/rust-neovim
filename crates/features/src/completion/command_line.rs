@@ -208,12 +208,9 @@ impl CommandLine {
     }
 
     /// A copy of the text as an allocated C string; null when there is none.
-    pub(super) fn text_as_c_string(&self) -> *mut u8 {
-        if self.is_active() {
-            c_string(&self.text())
-        } else {
-            core::ptr::null_mut()
-        }
+    pub(super) fn text_as_c_string(&self) -> Option<crate::allocation::HeapText> {
+        self.is_active()
+            .then(|| crate::allocation::HeapText::copy_of(&self.text()))
     }
 
     /// Moves the text out, as the end of a command line does; the length stays.
@@ -297,14 +294,11 @@ fn buffer_size(length: i32) -> usize {
     }
 }
 
-/// `text` as an allocated C string; it is freed with `xfree`.
-fn c_string(text: &[u8]) -> *mut u8 {
-    crate::value::duplicate_bytes(text)
-}
-
 /// The entered text for callers that keep a C string; null when the line was left.
 pub(super) fn entered_c_string(text: Option<EnteredText>) -> *mut u8 {
-    text.map_or(core::ptr::null_mut(), |text| c_string(text.bytes()))
+    crate::allocation::HeapText::raw_or_null(
+        text.map(|text| crate::allocation::HeapText::copy_of(text.bytes())),
+    )
 }
 
 /// The command lines of the editor.

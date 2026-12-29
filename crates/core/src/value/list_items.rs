@@ -72,7 +72,6 @@ pub struct Held(Rc<HeldValues>);
 
 struct HeldValues(RefCell<Vec<HeldValue>>);
 
-#[derive(Clone, Copy)]
 enum HeldValue {
     /// The list has it, at this index.
     At(usize),
@@ -564,9 +563,9 @@ impl ListItems {
         }
         self.moved(|at| places[at]);
         let mut old = std::mem::take(&mut self.values);
-        let mut take = |from: usize| match values[from] {
-            HeldValue::At(at) => std::mem::take(&mut old[at]),
-            HeldValue::Gone(value) => value,
+        let mut take = |from: usize| match &mut values[from] {
+            HeldValue::At(at) => std::mem::take(&mut old[*at]),
+            HeldValue::Gone(value) => std::mem::take(value),
         };
         self.values = order.iter().map(|&from| take(from)).collect();
         // The list has them all now.

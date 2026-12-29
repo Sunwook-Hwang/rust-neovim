@@ -80,8 +80,8 @@ struct TryFrame {
 
 struct Compiled {
     stmts: Box<[Stmt]>,
-    /// Locals live in slots (`expr` subset) instead of the `l:` dict.
-    slots: bool,
+    /// How many locals live in slots (`expr` subset). `None` when they are in the `l:` dict.
+    slots: Option<usize>,
     /// The deepest `eval7` nesting in the parsed expressions; 0 for source text, which
     /// `eval7` counts itself.
     max_depth: i32,
@@ -515,14 +515,14 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
         .then(|| compile_lines(&slices, Some(&mut env)))
         .flatten()
     {
-        Some(stmts) if env.consistent() => Some((stmts, Some(env.max_depth))),
+        Some(stmts) if env.consistent() => Some((stmts, Some((env.max_depth, env.slots())))),
         _ => compile_lines(&slices, None).map(|stmts| (stmts, None)),
     };
-    let compiled = compiled.map(|(stmts, parsed_depth)| {
+    let compiled = compiled.map(|(stmts, parsed)| {
         Rc::new(Compiled {
             stmts: stmts.into_boxed_slice(),
-            slots: parsed_depth.is_some(),
-            max_depth: parsed_depth.unwrap_or(0),
+            slots: parsed.map(|(_, slots)| slots),
+            max_depth: parsed.map_or(0, |(depth, _)| depth),
         })
     });
     COMPILED.with(|c| {
@@ -579,7 +579,7 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
     ) else {
         return true;
     };
-    let counter = if compiled.slots {
+    let counter = if compiled.slots.is_some() {
         &SLOT_CALLS
     } else {
         &DICT_CALLS
@@ -790,10 +790,8 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
             unwind!();
         }
     }
-    // Most slots were never used.
-    for slot in fc.slots.iter().filter(|slot| slot.get().kind != 0) {
-        let mut value = slot.replace(super::empty_value());
-        TypvalMut::from_mut(&mut value).clear();
+    for slot in &fc.slots[..compiled.slots.unwrap_or(0)] {
+        TypvalMut::from_mut(&mut slot.take()).clear();
     }
     body.end();
     true

@@ -1,11 +1,12 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
 use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
 use super::tree::find_menu;
+use crate::allocation::HeapText;
 use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
 
 fn put_bytes(d: &mut Dict, key: &[u8], text: &[u8]) {
-    d.add_allocated_string(key, value::duplicate_bytes(text));
+    d.add_owned_text(key, Some(HeapText::copy_of(text)));
 }
 fn first_mode(modes: i32) -> usize {
     (modes as u32 & 255).trailing_zeros() as usize
@@ -47,9 +48,9 @@ fn describe(menu: &Menu, modes: i32) -> Option<&'static mut Dict> {
                     mapping.map_or(&[][..], |mapping| &mapping.keys),
                     false,
                     false,
-                    value::duplicate_bytes,
+                    HeapText::copy_of,
                 );
-                implementation.add_allocated_string(b"rhs", rhs);
+                implementation.add_owned_text(b"rhs", Some(rhs));
                 implementation.add_number(b"silent", i64::from(silent));
                 implementation
                     .add_number(b"enabled", i64::from(menu.enabled.get() & (1 << bit) != 0));
@@ -116,16 +117,11 @@ fn put_info(menu: &Menu, modes: i32, dict: &mut Dict) {
             let mapping = mapping.as_ref();
             if let Some(mapping) = mapping {
                 let rhs = if mapping.keys.is_empty() {
-                    value::duplicate_bytes(b"<Nop>")
+                    HeapText::copy_of(b"<Nop>")
                 } else {
-                    crate::message::with_str2special(
-                        &mapping.keys,
-                        false,
-                        false,
-                        value::duplicate_bytes,
-                    )
+                    crate::message::with_str2special(&mapping.keys, false, false, HeapText::copy_of)
                 };
-                dict.add_allocated_string(b"rhs", rhs);
+                dict.add_owned_text(b"rhs", Some(rhs));
             }
             let noremap = mapping.map_or(0, |mapping| mapping.noremap);
             dict.add_bool(b"noremenu", noremap == -1);

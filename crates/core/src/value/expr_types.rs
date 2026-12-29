@@ -59,8 +59,7 @@ impl EvalArg {
 
 /// How a function is called, besides its name and its arguments. What a call needs stays while the
 /// function runs, which can delete the variable that this was read from.
-#[derive(Clone)]
-pub struct FuncExec {
+pub struct FuncExec<'a> {
     /// Fills the last argument, for a user function that has a place for it. Any other user function is
     /// called without that argument.
     pub last_argument: Option<fn(&mut Value)>,
@@ -71,12 +70,13 @@ pub struct FuncExec {
     pub evaluate: bool,
     pub partial: Option<owned::OwnedPartial>,
     pub selfdict: Option<owned::OwnedDict>,
-    /// The receiver of a `->` method call. The caller has it still and clears it.
-    pub base: Option<Value>,
+    /// The receiver of a `->` method call. It is the first argument while the call runs, and the
+    /// caller, who clears it, has it back after that.
+    pub base: Option<&'a mut Value>,
     pub found_var: bool,
 }
 
-impl FuncExec {
+impl FuncExec<'_> {
     pub const fn evaluated() -> Self {
         Self {
             last_argument: None,

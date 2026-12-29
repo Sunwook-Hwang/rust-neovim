@@ -38,9 +38,9 @@ pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
         return;
     };
     let timeout = timeout_num as i32;
-    let expression = args[1];
+    let expression = &args[1];
     let mut value = crate::value::expression::empty_value();
-    let mut argv = [value];
+    let mut argv = [crate::value::expression::empty_value()];
     let before_errors = reovim_base::editor_globals::called_emsg();
     let mut remaining = i64::from(timeout);
 
@@ -58,7 +58,7 @@ pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
             0
         };
         loop {
-            if !eval_expr_value(&expression, false, &mut argv, 0, &mut value) {
+            if !eval_expr_value(expression, false, &mut argv, 0, &mut value) {
                 break;
             }
             let (val_num, val_err) = safe_tv::get_number_checked(&value);

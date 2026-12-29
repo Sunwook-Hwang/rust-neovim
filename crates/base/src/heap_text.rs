@@ -237,6 +237,12 @@ impl HeapSlice<u8, 1> {
             spare.push(0);
         });
     }
+
+    /// The text, in the same allocation. `None` when there is none.
+    #[must_use]
+    pub fn into_text(self) -> Option<HeapText> {
+        self.start.map(HeapText)
+    }
 }
 
 impl From<HeapText> for HeapSlice<u8, 1> {

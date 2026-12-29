@@ -776,7 +776,7 @@ pub fn histdel(args: &mut [Value], ret: &mut Value) {
 pub fn histget(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0; 65];
     let Some(name) = text_argument(args.first(), &mut buffer) else {
-        ret.set_payload(TypedPayload::Text(ptr::null_mut()));
+        ret.set_empty_string();
         return;
     };
     let kind = HistoryKind::from_i32(history_kind(name, false));
@@ -785,11 +785,11 @@ pub fn histget(args: &mut [Value], ret: &mut Value) {
         let number = number.unwrap_or_else(|| newest_number(kind));
         with_ring(kind, |ring| {
             let line = ring.line(ring.find(number)?)?;
-            Some(crate::value::duplicate_text(line.text.to_bytes()))
+            Some(crate::allocation::HeapText::from(line.text.as_ref()))
         })
     });
-    ret.set_payload(TypedPayload::Text(
-        text.unwrap_or_else(|| crate::value::duplicate_text(b"")),
+    ret.set_owned_string(Some(
+        text.unwrap_or_else(|| crate::allocation::HeapText::copy_of(b"")),
     ));
 }
 

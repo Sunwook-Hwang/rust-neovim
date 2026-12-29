@@ -26,9 +26,9 @@ impl FunctionName {
         Self(Some(HeapText::from(name)))
     }
 
-    /// Wraps an already-owned heap function name.
+    /// `text` as a name whose reference is counted already.
     #[inline]
-    pub(super) const fn from_heap(text: HeapText) -> Self {
+    pub const fn from_heap(text: HeapText) -> Self {
         Self(Some(text))
     }
 

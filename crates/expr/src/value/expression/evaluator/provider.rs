@@ -148,18 +148,11 @@ pub fn provider_call(
         return Value::from_scalar(ScalarSnapshot::Number(0), 0);
     }
     let function = [b"provider#", key.to_bytes(), b"#Call"].concat();
-    // The values belong to the caller.
-    let mut args = [
-        match method {
-            Some(m) => Value::new(TypedPayload::Text(m.as_ptr().cast_mut().cast())),
-            None => Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0),
-        },
-        arguments.map_or(
-            Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0),
-            OwnedList::as_value,
-        ),
+    let mut args = Arguments::from([
+        method.map(HeapText::from).into(),
+        arguments.map_or(Value::empty(LIST), |list| list.clone().into()),
         Value::unknown(),
-    ];
+    ]);
     let line = crate::value::expression::evaluator::eval_host::cursor_line();
     let mut execution = FuncExec::at_line(line);
     let saved = CALLER_SCOPE.replace(CallerScope {

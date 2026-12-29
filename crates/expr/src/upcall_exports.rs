@@ -51,7 +51,7 @@ pub fn reovim_upcall_l4e_x_user_call_func(
     args: &mut [Tv],
     count: usize,
     result: &mut Tv,
-    execution: &mut FuncExec,
+    execution: &mut FuncExec<'_>,
 ) -> B {
     eu::call_func(name, args, count, result, execution)
 }
@@ -70,7 +70,7 @@ pub fn reovim_upcall_l4e_e_call_func_retstr(
     ee::parser::call_for_text(name, args)
 }
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]) {
+pub fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &mut [Tv]) {
     eu::add_defer(name, args);
 }
 #[unsafe(no_mangle)]

@@ -3,7 +3,6 @@ use super::*;
 use crate::value::TypedPayload;
 use crate::value::owned::{OwnedDict, OwnedList};
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct JsonValue {
     special: bool,
     comma: bool,
@@ -11,7 +10,6 @@ pub struct JsonValue {
     value: Value,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Container {
     index: usize,
     special: *mut List,
@@ -57,24 +55,23 @@ fn error_slice(format: &core::ffi::CStr, slice: &[u8]) {
     crate::message::emsg_cstr(msg);
 }
 
-#[derive(Clone, Copy)]
 enum StackEntry {
     Value(JsonValue),
     OpenContainer { comma: bool, colon: bool },
 }
 
 impl StackEntry {
-    fn comma(self) -> bool {
+    fn comma(&self) -> bool {
         match self {
             Self::Value(v) => v.comma,
-            Self::OpenContainer { comma, .. } => comma,
+            Self::OpenContainer { comma, .. } => *comma,
         }
     }
 
-    fn colon(self) -> bool {
+    fn colon(&self) -> bool {
         match self {
             Self::Value(v) => v.colon,
-            Self::OpenContainer { colon, .. } => colon,
+            Self::OpenContainer { colon, .. } => *colon,
         }
     }
 
@@ -232,7 +229,8 @@ impl<'a> JsonDecoder<'a> {
                     object.value.clear();
                     let closed = self.containers.pop().unwrap();
                     let start_pos = closed.start_pos;
-                    let previous = self.stack[closed.index];
+                    let previous = &self.stack[closed.index];
+                    (self.comma, self.colon) = (previous.comma(), previous.colon());
                     closed.kind.into_value().clear();
                     while self.stack.len() > closed.index {
                         if let Some(mut discarded) = self.stack.pop() {
@@ -240,8 +238,6 @@ impl<'a> JsonDecoder<'a> {
                         }
                     }
                     self.pos = start_pos;
-                    self.comma = previous.comma();
-                    self.colon = previous.colon();
                     self.next = true;
                     return 1;
                 }

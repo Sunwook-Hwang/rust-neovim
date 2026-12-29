@@ -108,7 +108,7 @@ pub fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
     let key = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or_default();
     match crate::environment::vim_getenv(key) {
         Some(value) => ret.set_bytes(&value),
-        None => ret.set_payload(TypedPayload::Special(0)),
+        None => ret.put(crate::value::Value::new(TypedPayload::Special(0))),
     }
 }
 
@@ -172,7 +172,7 @@ pub fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
             };
             match path {
                 Some(path) => ret.set_bytes(&path),
-                None => ret.set_payload(TypedPayload::Text(ptr::null_mut())),
+                None => ret.set_empty_string(),
             }
         }
     }
@@ -251,7 +251,7 @@ pub fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
-    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
+    ret.set_empty_string();
     if let Some(time) = list_to_proftime(&args[0]) {
         let signed = if time <= i64::MAX as u64 {
             time as i64
@@ -269,7 +269,7 @@ pub fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_reltimefloat(args: &mut [Value], ret: &mut Value) {
     let seconds = list_to_proftime(&args[0]).map_or(0.0, proftime_to_seconds);
-    ret.set_payload(TypedPayload::Float(seconds));
+    ret.put(crate::value::Value::new(TypedPayload::Float(seconds)));
 }
 
 #[path = "environment_funcs_retired.rs"]
