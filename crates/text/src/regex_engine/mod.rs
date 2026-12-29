@@ -2400,14 +2400,19 @@ pub(crate) fn restore_parse_state(state: &ParseState) {
     regnpar_set(state.groups);
 }
 fn skipchr() {
-    let n = regparse_with_tail(|tail| {
+    let n = REGPARSE_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        let tail = buf.tail();
         let mut n = usize::from(tail.first() == Some(&b'\\'));
-        if tail.get(n).copied().unwrap_or(0) != 0 {
-            n += utf8::byte_length_slice(&tail[n..]).min(tail.len() - n);
-        }
+        n += match tail.get(n) {
+            None | Some(0) => 0,
+            Some(1..0x80) => 1,
+            Some(_) => utf8::byte_length_slice(&tail[n..]).min(tail.len() - n),
+        };
+        let next = buf.pos + n;
+        buf.set_pos(next);
         n
     });
-    regparse_advance(n);
     PARSER_CURSOR.advance(n as i32);
 }
 fn skipchr_keepstart() {
@@ -2776,6 +2781,9 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
         if pos >= len {
             break;
         }
+    if (1..0x80).contains(&c) {
+        return regc(c);
+    }
         let tail = &slice[pos..];
         let decoded = utf8::decode_with_length_slice(tail).1;
         if (decoded < 128 || decoded != i32::from(slice[pos])) && fold(decoded) == lower {
@@ -2831,10 +2839,16 @@ pub(crate) fn bt_code_next(code: &[u8], pos: usize) -> Option<usize> {
     if reg_toolong_get() != 0 {
         return None;
     }
-    let n = (usize::from(code[pos + 1]) << 8) | usize::from(code[pos + 2]);
+    bt_code_link(code, pos)
+}
+/// Where the node at `pos` leads on to, in a program that is not too long.
+#[inline]
+fn bt_code_link(code: &[u8], pos: usize) -> Option<usize> {
+    let link = &code[pos..pos + 3];
+    let n = (usize::from(link[1]) << 8) | usize::from(link[2]);
     if n == 0 {
         None
-    } else if code[pos] == 4 {
+    } else if link[0] == 4 {
         pos.checked_sub(n)
     } else {
         Some(pos + n)
@@ -2844,8 +2858,10 @@ pub(crate) fn regtail(pos: usize, value: usize) {
     BT_CODE_BUF.with(|cell| {
         let mut code = cell.borrow_mut();
         let mut scan = pos;
-        while let Some(next) = bt_code_next(&code, scan) {
-            scan = next;
+        if reg_toolong_get() == 0 {
+            while let Some(next) = bt_code_link(&code, scan) {
+                scan = next;
+            }
         }
         let n = if code[scan] == 4 {
             scan - value
