@@ -23,6 +23,9 @@ fn utfc_ptr2len_len(bytes: &[u8]) -> usize {
 }
 const THRESHOLD: usize = 10 * 1024;
 const CHUNK: usize = THRESHOLD / 2;
+/// nvim reads the output of a command in pieces of at most this size (`ARENA_BLOCK_SIZE`), and
+/// decides for each piece whether it is shown.
+const PIECE: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ThrottleDecision {
@@ -249,10 +252,22 @@ fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
     }
     count
 }
+/// Shows `data` or keeps it for the end, and returns how much of it is done with: the rest is the
+/// start of a character that is not complete yet.
 pub(super) fn reovim_out_data_cb(fd: i32, data: &[u8], eof: bool) -> usize {
-    if data.is_empty() {
-        return 0;
+    let mut done = 0;
+    while done < data.len() {
+        let end = data.len().min(done + PIECE);
+        let taken = show_or_keep(fd, &data[done..end], eof && end == data.len());
+        if taken == 0 {
+            break;
+        }
+        done += taken;
     }
+    done
+}
+
+fn show_or_keep(fd: i32, data: &[u8], eof: bool) -> usize {
     if reovim_out_data_decide_throttle(data.len()) {
         reovim_out_data_ring_push(data);
         data.len()
