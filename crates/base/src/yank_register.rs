@@ -18,9 +18,10 @@ impl RegisterLine {
     pub const EMPTY: Self = Self(Vec::new());
 
     pub fn new(text: &[u8]) -> Self {
-        let mut line = Self::EMPTY;
-        line.push(text);
-        line
+        let mut line = Vec::with_capacity(text.len() + 1);
+        line.extend_from_slice(text);
+        line.push(0);
+        Self(line)
     }
 
     #[inline]
@@ -58,7 +59,7 @@ impl RegisterLine {
         self.0.pop();
         let added = parts.iter().fold(1, |sum, part| sum + part.len());
         if self.0.is_empty() {
-            self.0.reserve_exact(added);
+            self.0 = Vec::with_capacity(added);
         }
         for part in parts {
             self.0.extend_from_slice(part);

@@ -1177,13 +1177,12 @@ fn yanked_line(
     } else {
         (text, end_spaces)
     };
-    let mut line = RegisterLine::EMPTY;
     if start_spaces + end_spaces == 0 {
-        line.push(text);
-    } else {
-        let spaces = vec![b' '; start_spaces.max(end_spaces)];
-        line.push_parts(&[&spaces[..start_spaces], text, &spaces[..end_spaces]]);
+        return RegisterLine::new(text);
     }
+    let spaces = vec![b' '; start_spaces.max(end_spaces)];
+    let mut line = RegisterLine::EMPTY;
+    line.push_parts(&[&spaces[..start_spaces], text, &spaces[..end_spaces]]);
     line
 }
 
