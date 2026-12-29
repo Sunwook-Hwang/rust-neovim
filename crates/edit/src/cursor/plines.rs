@@ -1158,10 +1158,8 @@ impl<'a> PlainRows<'a> {
 
     /// The rows of line `n`, as [`full`] gives them; with `limit` at most that many.
     pub(super) fn of_line(&mut self, n: i32, limit: Option<i32>) -> i32 {
-        let Some(text) = &mut self.0 else {
-            return 1;
-        };
-        let rows = text.of_line(n, limit);
+        let rows = self.0.as_mut().map_or(1, |text| text.of_line(n, limit));
+        // Also a line without 'wrap': a window can have no rows at all.
         limit.map_or(rows, |limit| rows.min(limit))
     }
 }

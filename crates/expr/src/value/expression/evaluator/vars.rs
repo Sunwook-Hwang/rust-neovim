@@ -554,6 +554,8 @@ pub fn set_vim_numbers<const N: usize>(values: [(i32, i64); N]) {
                 if item.value.kind != NUMBER {
                     item.value.clear();
                 }
+                // A write takes a `:lockvar` away.
+                item.value.lock = 0;
                 item.value.set_number(value);
             });
         }
