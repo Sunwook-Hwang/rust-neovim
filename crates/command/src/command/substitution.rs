@@ -421,8 +421,17 @@ pub fn restore_replacement(replacement: LastReplacement) {
     LAST_REPLACEMENT.replace(Some(replacement));
 }
 pub(crate) const E146: &CStr = c"E146: Regular expressions can't be delimited by letters";
+/// `!isalpha(c)` of a C `char`, which is negative from 0x80 on. glibc has the letters of an 8-bit locale
+/// there too, except at -1, which is `EOF`; macOS has none.
 pub(crate) fn is_valid_sub_delimiter(c: i32) -> bool {
-    !u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic())
+    match u8::try_from(c) {
+        Ok(byte) => !byte.is_ascii_alphabetic(),
+        Err(_) => {
+            !cfg!(target_os = "linux")
+                || c == -1
+                || !reovim_base::text::case_compare::is_alphanumeric_byte(c as u8)
+        }
+    }
 }
 
 pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
