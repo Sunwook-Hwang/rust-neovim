@@ -1954,9 +1954,10 @@ pub fn setfname(
                 false,
                 false,
             );
-            // The autocommands may have wiped out the buffer that gets the name.
+            // The autocommands may have wiped out the buffer that gets the name: nvim gives the name
+            // to what is left of it, and the command goes on with the buffer that is current now.
             if !renamed.is_live() {
-                return 0;
+                return 1;
             }
         }
         let short = eval_retired::reovim_buffer_fix_filename_case(short);
