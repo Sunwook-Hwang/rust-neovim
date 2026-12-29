@@ -1,7 +1,7 @@
 //! Centralized `Tree-sitter` external C bindings and typed RAII handles.
 
 use core::{
-    cell::UnsafeCell,
+    cell::{Cell, UnsafeCell},
     ffi::{CStr, c_void},
     marker::{PhantomData, PhantomPinned},
     ops::Deref,
@@ -130,9 +130,9 @@ pub struct TsParser {
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
 
-/// Opaque Tree-sitter `TSTree`.
+/// `TSTree` of C.
 #[repr(C)]
-pub struct TsTree {
+pub struct CTree {
     _data: UnsafeCell<[u8; 0]>,
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
@@ -168,7 +168,7 @@ impl TsDelete for TsParser {
     }
 }
 
-impl TsDelete for TsTree {
+impl TsDelete for CTree {
     #[inline]
     fn delete(raw: RawHandle<Self>) {
         ts_tree_delete(raw);
@@ -189,28 +189,25 @@ impl TsDelete for TsQueryCursor {
     }
 }
 
-/// Generic RAII owner of a uniquely owned Tree-sitter C handle (`TsParser`, `TsTree`, `TsQuery`,
-/// `TsQueryCursor`), freeing it linearly via `TsDelete` on drop.
-pub struct OwnedHandle<T: TsDelete>(Option<RawHandle<T>>);
+/// The one owner of an object that Tree-sitter made; dropping it deletes the object.
+pub struct OwnedHandle<T: TsDelete>(NonNull<T>);
 
 impl<T: TsDelete> OwnedHandle<T> {
     #[inline]
-    const fn from_option(raw: Option<RawHandle<T>>) -> Self {
-        Self(raw)
+    const fn owning(raw: RawHandle<T>) -> Self {
+        Self(raw.0)
     }
 
     #[inline]
-    fn as_ref_opt(&self) -> Option<&T> {
-        // SAFETY: `RawHandle<T>` uniquely owns a live Tree-sitter C object until `Drop`.
-        self.0.as_ref().map(|r| unsafe { r.0.as_ref() })
+    const fn object(&self) -> &T {
+        // SAFETY: the object is this owner's and lives until the owner is dropped.
+        unsafe { self.0.as_ref() }
     }
 }
 
 impl<T: TsDelete> Drop for OwnedHandle<T> {
     fn drop(&mut self) {
-        if let Some(raw) = self.0.take() {
-            T::delete(raw);
-        }
+        T::delete(RawHandle(self.0));
     }
 }
 
@@ -229,7 +226,11 @@ pub struct LiveNode<'t>(Node, PhantomData<&'t TsTree>);
 /// `TSTree *` that is alive for `'t`: the tree that a node belongs to.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct NodeTree<'t>(NonNull<TsTree>, PhantomData<&'t TsTree>);
+pub struct NodeTree<'t>(NonNull<CTree>, PhantomData<&'t TsTree>);
+
+/// `TSTree *` that is alive for `'t` and gave no node away: only [`TsTree::without_nodes`] makes one.
+#[repr(transparent)]
+struct NodelessTree<'t>(NonNull<CTree>, PhantomData<&'t TsTree>);
 
 /// Capture entry whose node is a valid [`LiveNode<'t>`]; layout-identical to [`Capture`].
 #[repr(C)]
@@ -305,23 +306,25 @@ unsafe extern "C-unwind" {
     safe fn ts_parser_language(parser: &TsParser) -> Option<&'static TsLanguage>;
     safe fn ts_parser_logger(parser: &TsParser) -> Logger;
     safe fn ts_parser_new() -> Option<RawHandle<TsParser>>;
-    pub fn ts_parser_parse(
+    #[link_name = "ts_parser_parse"]
+    fn parse_input(
         parser: &TsParser,
-        old_tree: Option<&TsTree>,
+        old_tree: Option<NodeTree<'_>>,
         input: Input,
-    ) -> Option<RawHandle<TsTree>>;
+    ) -> Option<RawHandle<CTree>>;
     fn ts_parser_parse_string(
         parser: &TsParser,
-        old_tree: Option<&TsTree>,
+        old_tree: Option<NodeTree<'_>>,
         text: *const u8,
         length: u32,
-    ) -> Option<RawHandle<TsTree>>;
-    pub fn ts_parser_parse_with_options(
+    ) -> Option<RawHandle<CTree>>;
+    #[link_name = "ts_parser_parse_with_options"]
+    fn parse_input_with_options(
         parser: &TsParser,
-        old_tree: Option<&TsTree>,
+        old_tree: Option<NodeTree<'_>>,
         input: Input,
         options: ParseOptions,
-    ) -> Option<RawHandle<TsTree>>;
+    ) -> Option<RawHandle<CTree>>;
     safe fn ts_parser_reset(parser: &TsParser);
     fn ts_parser_set_included_ranges(parser: &TsParser, ranges: *const Range, length: u32) -> bool;
     safe fn ts_parser_set_language(parser: &TsParser, language: &'static TsLanguage) -> bool;
@@ -372,16 +375,51 @@ unsafe extern "C-unwind" {
         free: unsafe extern "C" fn(*mut c_void),
     );
 
-    safe fn ts_tree_copy(tree: &TsTree) -> Option<RawHandle<TsTree>>;
-    safe fn ts_tree_delete(tree: RawHandle<TsTree>);
-    safe fn ts_tree_edit(tree: &TsTree, edit: &Edit);
-    safe fn ts_tree_get_changed_ranges(
-        old_tree: &TsTree,
-        new_tree: &TsTree,
+    safe fn ts_tree_copy(tree: NodeTree<'_>) -> Option<RawHandle<CTree>>;
+    safe fn ts_tree_delete(tree: RawHandle<CTree>);
+    safe fn ts_tree_edit(tree: NodelessTree<'_>, edit: &Edit);
+    fn ts_tree_get_changed_ranges(
+        old_tree: NodeTree<'_>,
+        new_tree: NodeTree<'_>,
         length: &mut u32,
     ) -> Option<Allocation>;
-    safe fn ts_tree_included_ranges(tree: &TsTree, length: &mut u32) -> Option<Allocation>;
+    safe fn ts_tree_included_ranges(tree: NodeTree<'_>, length: &mut u32) -> Option<Allocation>;
+    safe fn ts_tree_language(tree: NodeTree<'_>) -> Option<&'static TsLanguage>;
     safe fn ts_tree_root_node(tree: NodeTree<'_>) -> Node;
+}
+
+/// C `ts_parser_parse()`. An `old_tree` of another language than the parser's is left out.
+///
+/// # Safety
+/// `input.read` can be called with `input.payload`, and returns text that stays until its next call.
+pub unsafe fn ts_parser_parse(
+    parser: &TsParser,
+    old_tree: Option<&TsTree>,
+    input: Input,
+) -> Option<RawHandle<CTree>> {
+    // SAFETY: the caller answers for `input`, and the tree is of the parser's language.
+    unsafe { parse_input(parser, parser.reusable(old_tree), input) }
+}
+
+/// C `ts_parser_parse_with_options()`, otherwise as [`ts_parser_parse`].
+///
+/// # Safety
+/// As for [`ts_parser_parse`]; `options.progress` can be called with a state that has `options.payload`.
+pub unsafe fn ts_parser_parse_with_options(
+    parser: &TsParser,
+    old_tree: Option<&TsTree>,
+    input: Input,
+    options: ParseOptions,
+) -> Option<RawHandle<CTree>> {
+    // SAFETY: the caller answers for `input` and `options`, and the tree is of the parser's language.
+    unsafe { parse_input_with_options(parser, parser.reusable(old_tree), input, options) }
+}
+
+/// Whether the numbers in what belongs to `left` mean the same in `right`. C looks them up in the tables
+/// of one language without a bound.
+fn is_same_language(left: Option<&TsLanguage>, right: Option<&TsLanguage>) -> bool {
+    left.zip(right)
+        .is_some_and(|(left, right)| ptr::eq(left, right))
 }
 
 impl<'t> NodeTree<'t> {
@@ -394,7 +432,8 @@ impl<'t> NodeTree<'t> {
 impl<'t> From<&'t TsTree> for NodeTree<'t> {
     #[inline]
     fn from(tree: &'t TsTree) -> Self {
-        Self(NonNull::from(tree), PhantomData)
+        tree.has_nodes.set(true);
+        tree.address()
     }
 }
 
@@ -551,6 +590,33 @@ impl TsRanges {
         // SAFETY: both allocate with `xmalloc` and write how many ranges they put there.
         Self(unsafe { HeapSlice::from_parts(start, count as usize) })
     }
+
+    /// From where the first of the two begins to where the last one ends: what
+    /// `ts_tree_get_changed_ranges` returns when the roots are of different kinds.
+    fn all_of(old: LiveNode<'_>, new: LiveNode<'_>) -> Self {
+        let first = if old.start_byte() < new.start_byte() {
+            old
+        } else {
+            new
+        };
+        let last = if old.end_byte() > new.end_byte() {
+            old
+        } else {
+            new
+        };
+        let mut ranges = HeapSlice::NONE;
+        if first.start_byte() < last.end_byte() {
+            ranges.append(1, |spare| {
+                spare.push(Range {
+                    start: first.start_point(),
+                    end: last.end_point(),
+                    start_byte: first.start_byte(),
+                    end_byte: last.end_byte(),
+                });
+            });
+        }
+        Self(ranges)
+    }
 }
 
 impl Deref for TsRanges {
@@ -671,16 +737,40 @@ impl TsLanguageRef {
             )
         };
         match raw {
-            Some(q) => Ok(OwnedHandle::from_option(Some(q))),
+            Some(q) => Ok(OwnedHandle::owning(q)),
             None => Err((offset, kind)),
         }
     }
 }
 
+/// A tree with its owner.
+pub struct TsTree {
+    handle: OwnedHandle<CTree>,
+    /// Somebody got a node of this tree and may have it still.
+    has_nodes: Cell<bool>,
+}
+
 impl TsTree {
+    const fn new(raw: RawHandle<CTree>) -> Self {
+        Self {
+            handle: OwnedHandle::owning(raw),
+            has_nodes: Cell::new(false),
+        }
+    }
+
+    /// The tree for a call that gives no node of it to a caller of this module.
+    #[inline]
+    const fn address(&self) -> NodeTree<'_> {
+        NodeTree(self.handle.0, PhantomData)
+    }
+
+    fn without_nodes(&self) -> Option<NodelessTree<'_>> {
+        (!self.has_nodes.get()).then_some(NodelessTree(self.handle.0, PhantomData))
+    }
+
     #[inline]
     pub fn copy(&self) -> OwnedTsTree {
-        OwnedTsTree::from_option(ts_tree_copy(self))
+        OwnedTsTree::from_option(ts_tree_copy(self.address()))
     }
 
     #[inline]
@@ -690,48 +780,69 @@ impl TsTree {
 
     #[inline]
     pub fn descendant_count(&self) -> u32 {
-        self.root_node().map_or(0, LiveNode::descendant_count)
+        self.address()
+            .root_node()
+            .map_or(0, LiveNode::descendant_count)
     }
 
+    /// Moves the places in the tree as the text was edited. That puts new parts in the place of old ones,
+    /// which a node may point to, so the tree is a fresh copy, as `tree:edit()` of nvim makes one.
+    ///
+    /// # Panics
+    /// If a node of the tree was handed out before.
     #[inline]
     pub fn edit(&self, edit: &Edit) {
-        ts_tree_edit(self, edit);
+        let tree = self
+            .without_nodes()
+            .expect("a tree is copied before an edit when its nodes are in use");
+        ts_tree_edit(tree, edit);
     }
 
     #[inline]
     pub fn included_ranges(&self) -> TsRanges {
-        TsRanges::from_call(|count| ts_tree_included_ranges(self, count))
+        TsRanges::from_call(|count| ts_tree_included_ranges(self.address(), count))
     }
 
+    /// The ranges whose syntax is another one in `new_tree`: all of both for trees of two languages.
     #[inline]
-    pub fn changed_ranges(&self, new_tree: &TsTree) -> TsRanges {
-        TsRanges::from_call(|count| ts_tree_get_changed_ranges(self, new_tree, count))
+    pub fn changed_ranges(&self, new_tree: &Self) -> TsRanges {
+        let (old, new) = (self.address(), new_tree.address());
+        if !is_same_language(ts_tree_language(old), ts_tree_language(new)) {
+            return old
+                .root_node()
+                .zip(new.root_node())
+                .map_or(TsRanges(HeapSlice::NONE), |(old, new)| {
+                    TsRanges::all_of(old, new)
+                });
+        }
+        // SAFETY: C reads the numbers of both trees with the tables of the language that both have.
+        TsRanges::from_call(|count| unsafe { ts_tree_get_changed_ranges(old, new, count) })
     }
 }
 
-/// RAII owner of an exclusively owned `TSTree*` (or empty/null), movable across threads.
-pub struct OwnedTsTree(OwnedHandle<TsTree>);
+/// A tree or none, movable across threads.
+pub struct OwnedTsTree(Option<TsTree>);
 
 // SAFETY: Exclusively owned `TSTree*` may move across threads (async parse + reaper).
 unsafe impl Send for OwnedTsTree {}
 
 impl OwnedTsTree {
-    pub const fn from_option(raw: Option<RawHandle<TsTree>>) -> Self {
-        Self(OwnedHandle::from_option(raw))
+    pub fn from_option(raw: Option<RawHandle<CTree>>) -> Self {
+        Self(raw.map(TsTree::new))
     }
 
     pub const fn empty() -> Self {
-        Self(OwnedHandle::from_option(None))
+        Self(None)
     }
 
     #[inline]
-    pub fn is_null(&self) -> bool {
-        self.0.0.is_none()
+    pub const fn is_null(&self) -> bool {
+        self.0.is_none()
     }
 
     #[inline]
-    pub fn as_tree(&self) -> Option<&TsTree> {
-        self.0.as_ref_opt()
+    pub const fn as_tree(&self) -> Option<&TsTree> {
+        self.0.as_ref()
     }
 
     #[inline]
@@ -749,6 +860,14 @@ impl TsParser {
     #[inline]
     pub fn language(&self) -> Option<TsLanguageRef> {
         ts_parser_language(self).map(TsLanguageRef)
+    }
+
+    /// `old_tree` if its parts can be used again: only those of the parser's own language can.
+    #[inline]
+    fn reusable<'t>(&self, old_tree: Option<&'t TsTree>) -> Option<NodeTree<'t>> {
+        old_tree
+            .map(TsTree::address)
+            .filter(|tree| is_same_language(ts_tree_language(*tree), ts_parser_language(self)))
     }
 
     #[inline]
@@ -791,7 +910,9 @@ impl TsParser {
 
     #[inline]
     pub fn parse_string(&self, old_tree: Option<&TsTree>, text: &[u8]) -> OwnedTsTree {
-        // SAFETY: `text` is readable for `text.len()` bytes during `ts_parser_parse_string`.
+        let old_tree = self.reusable(old_tree);
+        // SAFETY: `text` is readable for `text.len()` bytes during `ts_parser_parse_string`, and the tree
+        // is of the parser's language.
         let raw =
             unsafe { ts_parser_parse_string(self, old_tree, text.as_ptr(), text.len() as u32) };
         OwnedTsTree::from_option(raw)
@@ -801,7 +922,7 @@ impl TsParser {
 impl OwnedTsParser {
     /// Allocates a new `TSParser` and binds `lang`, freeing the parser if binding fails.
     pub fn new_with_language(lang: TsLanguageRef) -> Option<Self> {
-        let parser = Self::from_option(Some(ts_parser_new()?));
+        let parser = Self::owning(ts_parser_new()?);
         if !ts_parser_set_language(&parser, lang.0) {
             return None;
         }
@@ -814,7 +935,7 @@ impl Deref for OwnedTsParser {
 
     #[inline]
     fn deref(&self) -> &TsParser {
-        self.as_ref_opt().expect("live TsParser")
+        self.object()
     }
 }
 
@@ -896,7 +1017,7 @@ impl Deref for OwnedTsQuery {
 
     #[inline]
     fn deref(&self) -> &TsQuery {
-        self.as_ref_opt().expect("live TsQuery")
+        self.object()
     }
 }
 
@@ -919,7 +1040,7 @@ impl TsQueryCursor {
 
 impl OwnedTsCursor {
     pub fn new() -> Option<Self> {
-        Some(Self::from_option(Some(ts_query_cursor_new()?)))
+        Some(Self::owning(ts_query_cursor_new()?))
     }
 }
 
@@ -928,7 +1049,7 @@ impl Deref for OwnedTsCursor {
 
     #[inline]
     fn deref(&self) -> &TsQueryCursor {
-        self.as_ref_opt().expect("live TsQueryCursor")
+        self.object()
     }
 }
 
