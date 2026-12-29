@@ -268,7 +268,7 @@ pub(crate) mod host {
         let window = crate::value::window::host::curwin_live().expect("live curwin");
         let line = window.read(win::CURSOR).line;
         let buffer = window.buffer().expect("live w_buffer");
-        crate::storage::memline::with_buf_line(buffer, line, RegisterLine::new)
+        crate::storage::memline::with_stored_line(buffer, line, RegisterLine::new)
     }
     pub(crate) use crate::storage::change::delete_characters;
     pub(crate) use crate::storage::undo::reovim_undo_save_cursor as save_cursor;

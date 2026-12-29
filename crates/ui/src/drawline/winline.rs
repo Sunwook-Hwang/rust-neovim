@@ -339,7 +339,7 @@ pub(super) fn reovim_winline_whitespace(
             out.extra = true;
         }
         if has_glyph(win_fields::LIST_TRAIL) {
-            out.trailing = crate::storage::memline::with_buf_line(buffer, n, |line| {
+            out.trailing = crate::storage::memline::with_stored_line(buffer, n, |line| {
                 trailing_whitespace_col(line, 0)
             });
         }

@@ -1127,8 +1127,8 @@ fn trim_trailing_blank_col(line: &[u8], mut col: i32) -> i32 {
     if col <= 0 {
         return col;
     }
-    if (col as usize) >= line.len() {
-        col = line.len().saturating_sub(1) as i32;
+    if line.get(col as usize).is_none_or(|&byte| byte == 0) {
+        col = (col - 1).min(line.len().saturating_sub(1) as i32);
     }
     while col > 0 && matches!(line.get(col as usize), Some(b' ' | b'\t')) {
         col -= 1;
@@ -2264,8 +2264,12 @@ pub fn reovim_set_cursor_for_append_to_line() {
         let _state_guard = InsertStateGuard::enter();
         retired::callbacks::col_advance(MAXCOL);
     } else {
-        let rest = crate::cursor::reovim_get_cursor_pos_len();
-        update_cursor(|cur| cur.col += rest);
+        let pos = cursor();
+        // Before what `++bad=drop` left behind the text, unlike `get_cursor_pos_len()`.
+        let end = with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+            reovim_base::text::stored_text(line).len() as i32
+        });
+        update_cursor(|cur| cur.col = end);
     }
 }
 use reovim_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
@@ -2360,9 +2364,10 @@ pub fn reovim_nv_g_underscore_cmd(cap: &mut Command) {
     }
 
     let pos = cursor();
-    let new_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
-        trim_trailing_blank_col(line, pos.col)
-    });
+    let new_col =
+        crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
+            trim_trailing_blank_col(line, pos.col)
+        });
     update_cursor(|cur| cur.col = new_col);
     set_curswant_later(true);
     adjust_for_sel(cap);

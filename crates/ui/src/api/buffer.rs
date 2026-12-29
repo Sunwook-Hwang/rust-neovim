@@ -295,20 +295,21 @@ impl<'a> NewText<'a> {
             && !warns
             && let &[text] = texts
             // A line that was read with dropped bytes ends at its first NUL when it is replaced.
-            && memline::with_buf_line(b, start as i32, whole)
+            && memline::with_stored_line(b, start as i32, whole)
         {
             return Self::InLine {
                 columns: start_col..end_col,
                 text: stored_nuls(text),
             };
         }
-        let mut first = memline::with_buf_line(b, start as i32, |line| line[..start_col].to_vec());
+        let mut first =
+            memline::with_stored_line(b, start as i32, |line| line[..start_col].to_vec());
         first.extend_from_slice(&stored_nuls(texts[0]));
         let mut last = match texts {
             [_, .., last] => Some(stored_nuls(last).into_owned()),
             _ => None,
         };
-        memline::with_buf_line(b, end as i32, |line| {
+        memline::with_stored_line(b, end as i32, |line| {
             let joined = last.as_mut().unwrap_or(&mut first);
             joined.extend_from_slice(&line[end_col..]);
         });
@@ -414,7 +415,7 @@ fn collect_into<T: LineTable>(
         }
     }
     for i in 0..n as i32 {
-        memline::with_buf_line(b, start + i, |line| {
+        memline::with_stored_line(b, start + i, |line| {
             push_line(sink, line, idx + i, replace, arena.as_deref_mut());
         });
     }

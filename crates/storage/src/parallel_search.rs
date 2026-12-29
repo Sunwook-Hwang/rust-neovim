@@ -201,15 +201,6 @@ fn strip_trailing_cr(line: &[u8], is_dos: bool) -> &[u8] {
     }
 }
 
-#[inline]
-fn strip_trailing_nul(line: &[u8]) -> &[u8] {
-    if line.last() == Some(&0) {
-        &line[..line.len() - 1]
-    } else {
-        line
-    }
-}
-
 fn scan_file_chunk_lines(
     raw: &[u8],
     first_lnum: i32,
@@ -601,7 +592,7 @@ fn scan_lf_units_all(
                     Ok(true) => {}
                 }
                 for i in 0..page.len() {
-                    let line = strip_trailing_nul(page.line_slice(i));
+                    let line = page.text_of(i);
                     if let Some(needs_verify) = matcher.match_line(line) {
                         hits.push(LineHit {
                             lnum: *first_lnum + i as i32,
@@ -794,7 +785,7 @@ fn find_large_file_first(
                         Ok(true) => {}
                     }
                     let matches = |&i: &usize| {
-                        let line = strip_trailing_nul(page.line_slice(i));
+                        let line = page.text_of(i);
                         matcher.match_line(line).is_some()
                     };
                     let found = if forward {

@@ -678,7 +678,7 @@ fn fmt_check_par(lnum: i32, do_comments: bool) -> ParagraphLineInfo {
 
 /// Whether line "lnum" ends in a white character.
 fn ends_in_white(lnum: i32) -> bool {
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), lnum, |line| {
+    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), lnum, |line| {
         line.last().is_some_and(|&b| white(i32::from(b)))
     })
 }
@@ -721,7 +721,7 @@ fn paragraph_start(lnum: i32) -> bool {
     if lnum <= 1 {
         return true; // start of the file
     }
-    if crate::cursor::buf_line_len(crate::cursor::curbuf(), lnum - 1) == 0 {
+    if crate::cursor::with_buf_line(crate::cursor::curbuf(), lnum - 1, <[u8]>::is_empty) {
         return true; // after empty line
     }
     let do_comments = has(b'q'); // format comments
@@ -778,7 +778,7 @@ fn auto_format(trailblank: bool, prev_line: bool) {
 
     let pos = cursor();
     let curbuf = crate::cursor::curbuf();
-    let old_empty = crate::cursor::buf_line_len(curbuf, pos.line) == 0;
+    let old_empty = crate::cursor::with_buf_line(curbuf, pos.line, <[u8]>::is_empty);
 
     // may remove added space
     check_auto_format(false);
@@ -1199,7 +1199,11 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                 && line_now < lines()
             {
                 if do_second_indent
-                    && crate::cursor::buf_line_len(crate::cursor::curbuf(), line_now + 1) != 0
+                    && !crate::cursor::with_buf_line(
+                        crate::cursor::curbuf(),
+                        line_now + 1,
+                        <[u8]>::is_empty,
+                    )
                 {
                     if leader_len == 0 && next_leader_len == 0 {
                         // no comment found

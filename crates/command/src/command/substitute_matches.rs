@@ -397,7 +397,7 @@ impl Matches<'_> {
         let first = edit.line;
         self.advance(edit);
         let old_bytes = (first..first + edit.touched - 1)
-            .map(|line| buf_line_len(live_buffer(), line) as isize + 1)
+            .map(|line| with_buf_line(live_buffer(), line, <[u8]>::len) as isize + 1)
             .sum::<isize>()
             + (end.col - start.col) as isize;
         let asks = self.flags.do_ask;

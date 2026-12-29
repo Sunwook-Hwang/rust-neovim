@@ -123,7 +123,7 @@ pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_emp
     if ignore_empty
         && flags & 16 != 0
         && buf_ref.line_count() == 1
-        && memline::buf_line_len(buf_ref, 1) == 0
+        && memline::with_buf_line(buf_ref, 1, <[u8]>::is_empty)
     {
         return false;
     }
@@ -234,7 +234,7 @@ pub fn next_composes(line: &[u8], at: usize) -> bool {
 
 /// Whether the character at byte `next` of `line` composes with the one at byte `at`.
 fn composes(line: &[u8], at: usize, next: usize, state: &mut i32) -> bool {
-    line[next] >= 128
+    line.get(next).is_some_and(|&byte| byte >= 128)
         && reovim_base::grapheme::composes_with(
             crate::utf8::decode_with_length_slice(&line[at..]).1,
             crate::utf8::decode_with_length_slice(&line[next..]).1,
@@ -305,8 +305,8 @@ pub fn insert_text(text: &[u8]) {
 pub fn delete_bytes(count: i32, fix: bool, combine: bool) -> bool {
     let Position { line, col, .. } = window_cursor::cursor();
     let mut buffer = curbuf_mut();
-    let deleted = memline::with_buf_line_cstr(buffer.as_ref(), line, |old| {
-        if col >= old.len() as i32 - 1 {
+    let deleted = memline::with_stored_line(buffer.as_ref(), line, |old| {
+        if col >= old.len() as i32 {
             return Err(false);
         }
         if count == 0 {
@@ -342,7 +342,7 @@ fn begin_delete(
     mut fix: bool,
     combine: bool,
 ) -> (i32, i32) {
-    let old_len = old.len() as i32 - 1;
+    let old_len = old.len() as i32;
     let char_len = |at: usize| crate::utf8::decode_with_length_slice(&old[at..]).0;
     let first = col as usize;
     if reovim_base::live_state::delcombine()
@@ -417,7 +417,7 @@ pub fn delete_character(fix: bool) -> bool {
 pub fn truncate_line(fix: bool) {
     let Position { line, col, .. } = window_cursor::cursor();
     let mut buffer = curbuf_mut();
-    let (deleted, end) = memline::with_buf_line(buffer.as_ref(), line, |text| {
+    let (deleted, end) = memline::with_stored_line(buffer.as_ref(), line, |text| {
         // What is kept ends at its first NUL.
         let kept = memchr::memchr(0, &text[..text.len().min(col as usize)]);
         (text.len() as i32 - col, kept.unwrap_or(col as usize))

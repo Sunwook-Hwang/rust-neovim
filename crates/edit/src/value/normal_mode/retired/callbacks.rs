@@ -520,7 +520,7 @@ pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
     u8::try_from(c).is_ok_and(|c| reovim_base::option_values::WHICHWRAP.has_flag(c))
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
-    with_curbuf(|b| crate::cursor::buf_line_len(b, lnum) == 0)
+    with_curbuf(|b| crate::cursor::with_buf_line(b, lnum, <[u8]>::is_empty))
 }
 pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
     scroll_pages(dir, count, true);

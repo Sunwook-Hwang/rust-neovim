@@ -1320,7 +1320,7 @@ pub fn reovim_redraw_ruler() {
         win_mut.write(win::LIST, 1);
     }
     let empty_line = reovim_base::live_state::mode_state() & 16 == 0
-        && crate::storage::memline::buf_line_len(buf_live, cursor.line) == 0;
+        && crate::storage::memline::with_buf_line(buf_live, cursor.line, <[u8]>::is_empty);
     let mut buffer = [0u8; 70];
     let line = if buf_live.has_no_lines() {
         0
@@ -2805,12 +2805,16 @@ pub fn build_line(
         cursor_dirty = true;
     }
     let mut line_number = cursor.line;
-    let (length, byte_value) =
-        crate::storage::memline::with_buf_line(buf_live, line_number, |line| {
+    let (length, empty_line, byte_value) =
+        crate::storage::memline::with_stored_line(buf_live, line_number, |line| {
             let rest = line.get(cursor.col as usize..).unwrap_or_default();
-            (line.len() as i32, reovim_base::mbyte::char_value(rest))
+            let empty = line.first().is_none_or(|&byte| byte == 0);
+            (
+                line.len() as i32,
+                empty,
+                reovim_base::mbyte::char_value(rest),
+            )
         });
-    let empty_line = length == 0;
     if cursor.col > length {
         cursor.col = length;
         cursor.extra = 0;

@@ -281,7 +281,7 @@ fn ml_dec(pos: &mut Position) -> i32 {
     let Some(step_result) = dec_pos_step(pos) else {
         return -1;
     };
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
         dec_pos_finish_on_slice(pos, line, step_result)
     })
 }
@@ -2086,7 +2086,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
 
     let cur = cursor();
     if l > cur.col
-        && crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line) != 0
+        && !crate::cursor::with_buf_line(crate::cursor::curbuf(), cur.line, <[u8]>::is_empty)
         && !reovim_base::editor_globals::virtual_op().is_on()
     {
         let _ = crate::cursor::reovim_inc_cursor();
@@ -3586,8 +3586,11 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
             crate::cursor::check_cursor_col(crate::cursor::curwin());
 
             // Works just like an 'i'nsert on the next character.
-            if crate::cursor::buf_line_len(crate::cursor::curbuf(), cursor().line) != 0
-                && oap.start_column != oap.end_column
+            if !crate::cursor::with_buf_line(
+                crate::cursor::curbuf(),
+                cursor().line,
+                <[u8]>::is_empty,
+            ) && oap.start_column != oap.end_column
             {
                 let _ = crate::cursor::reovim_inc_cursor();
             }
@@ -3797,7 +3800,11 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
         if oap.motion != MT_LINE_WISE
             && oap.line_count == 1
             && oap.operation == OP_DELETE
-            && crate::cursor::buf_line_len(crate::cursor::curbuf(), oap.start.line) == 0
+            && crate::cursor::with_buf_line(
+                crate::cursor::curbuf(),
+                oap.start.line,
+                <[u8]>::is_empty,
+            )
         {
             // It's an error to operate on an empty region, when 'E' included in
             // 'cpoptions' (Vi compatible).

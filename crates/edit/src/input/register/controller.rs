@@ -177,16 +177,17 @@ fn yanked_text(o: &OperatorArguments) -> YankRegister {
     let time = crate::os_time::entry_os_time();
     let buffer = crate::cursor::curbuf();
     let lines = (o.start.line..last + 1).map(|lnum| {
+        if motion == 1 {
+            return memline::with_stored_line(buffer, lnum, RegisterLine::new);
+        }
         crate::cursor::with_buf_line_cstr(buffer, lnum, |line| match motion {
             2 => {
                 let span = operators::block_span(o, lnum, false, line);
                 yanked_span(&span, line, o.exclude_whitespace)
             }
-            1 => RegisterLine::new(&line[..line.len() - 1]),
             0 => {
                 let span = operators::charwise_span(o.start, o.end, lnum, o.inclusive, line);
-                // A line that `++bad=drop` cut can count more bytes than its text has.
-                let text = memline::line_text(span.text(&line[..line.len() - 1]));
+                let text = span.text(&line[..line.len() - 1]);
                 super::yanked_line(
                     text,
                     span.startspaces as usize,

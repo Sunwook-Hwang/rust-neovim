@@ -1,6 +1,6 @@
 //! Syntax state uses native storage and preserves state transitions across callbacks.
 use crate::regex::{ExtMatch, Pos};
-use crate::storage::memline::{buf_line_len, with_buf_line};
+use crate::storage::memline::{buf_line_len, with_buf_line, with_stored_line};
 use crate::value::ex_command::ExCommand;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
@@ -2603,7 +2603,7 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
         let _curwin_guard = syn_hf::TempCurwinGuard::enter(window.as_ref(), syn_buf);
         while start_line > 1 {
             let curbuf = crate::value::window::host::curbuf_live().expect("live curbuf");
-            if !with_buf_line(curbuf, start_line - 1, |line| line.ends_with(b"\\")) {
+            if !with_stored_line(curbuf, start_line - 1, |line| line.ends_with(b"\\")) {
                 break;
             }
             start_line -= 1;
@@ -6480,7 +6480,8 @@ fn syn_current_attr(
                     with_rt(|rt| (rt.current_lnum, rt.current_col, rt.current_next_flags));
                 if (next_flags & 0x100 != 0
                     && matches!(syn_line_byte_at(syn_buf, cur_lnum, cur_col), b' ' | b'\t'))
-                    || (next_flags & 0x200 != 0 && buf_line_len(syn_buf, cur_lnum) == 0)
+                    || (next_flags & 0x200 != 0
+                        && with_buf_line(syn_buf, cur_lnum, <[u8]>::is_empty))
                 {
                     break;
                 }

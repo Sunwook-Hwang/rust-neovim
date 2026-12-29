@@ -2627,7 +2627,7 @@ fn copy_substring_from_pos(
         reovim_base::editor_globals::WOP_FLAGS.intersects(crate::options::COMPLETION_EXACT_TEXT);
     let single = start.line == end.line;
     let mut text = Vec::<u8>::new();
-    crate::storage::memline::with_buf_text(buf, start.line, |first| {
+    crate::storage::memline::with_buf_line(buf, start.line, |first| {
         let col = (start.col as usize).min(first.len());
         let tail = &first[col..];
         let first_length = if single {
@@ -2640,13 +2640,13 @@ fn copy_substring_from_pos(
     if !single {
         text.extend_from_slice(if exact { b"\\n" } else { b"\n" });
         for lnum in start.line + 1..end.line {
-            crate::storage::memline::with_buf_text(buf, lnum, |value| {
+            crate::storage::memline::with_buf_line(buf, lnum, |value| {
                 text.extend_from_slice(value);
             });
             text.extend_from_slice(if exact { b"\\n" } else { b"\n" });
         }
     }
-    let last_length = crate::storage::memline::with_buf_text(buf, end.line, |last| {
+    let last_length = crate::storage::memline::with_buf_line(buf, end.line, |last| {
         let column = (end.col as usize).min(last.len());
         let word_end = column
             + crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(&last[column..]);
@@ -2699,7 +2699,7 @@ fn concat_pattern_with_buffer_match(
     let Some(buf) = curbuf_live() else {
         return result;
     };
-    let suffix = crate::storage::memline::with_buf_text(buf, end.line, |line| {
+    let suffix = crate::storage::memline::with_buf_line(buf, end.line, |line| {
         let col = (end.col as usize).min(line.len());
         let tail = &line[col..];
         let suffix_length =
@@ -4128,7 +4128,7 @@ fn may_add_char_to_search(first: i32, character: &mut i32, state: &IncsearchStat
                 let (win, buf) = crate::value::window::host::curwin_live()
                     .zip(crate::value::window::host::curbuf_live())?;
                 let pos = win.read(win::CURSOR);
-                crate::storage::memline::with_buf_text(buf, pos.line, |line| {
+                crate::storage::memline::with_buf_line(buf, pos.line, |line| {
                     let rest = line.get(usize::try_from(pos.col).ok()?..)?;
                     (!rest.is_empty()).then(|| reovim_base::mbyte::cluster_len(rest) as i32)
                 })

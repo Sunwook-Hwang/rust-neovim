@@ -1624,7 +1624,7 @@ pub fn reovim_ts_input_chunk(
 
     let number = position.row as i32 + 1;
     let has_eol = line_has_eol(number, count, binary, fixed, eol, no_eol);
-    crate::storage::memline::with_buf_line(live_buf, number, |line| {
+    crate::storage::memline::with_stored_line(live_buf, number, |line| {
         line_chunk(line, position.column as usize, has_eol, output)
     })
 }

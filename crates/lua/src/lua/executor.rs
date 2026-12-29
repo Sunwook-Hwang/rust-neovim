@@ -2087,7 +2087,7 @@ pub fn ex_luado(command: &crate::value::abi_types::Exarg) {
             break;
         }
         lua.push_value(-1);
-        let (old, old_length) = crate::storage::memline::with_buf_line(live_buf, line, |raw| {
+        let (old, old_length) = crate::storage::memline::with_stored_line(live_buf, line, |raw| {
             (
                 crate::storage::memline::line_text(raw).to_vec(),
                 raw.len() as i32,

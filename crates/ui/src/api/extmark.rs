@@ -238,7 +238,7 @@ fn with_buf_line_bytes<R>(
     if row < 0 || row >= line_count {
         return f(&[]);
     }
-    crate::storage::memline::with_buf_line(buf, row + 1, f)
+    crate::storage::memline::with_stored_line(buf, row + 1, f)
 }
 
 fn buf_line_len(buf: LiveBuffer<'_>, line_count: i32, row: i32) -> i32 {

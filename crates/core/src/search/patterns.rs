@@ -2248,12 +2248,12 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             && pos.col < i32::MAX - 2
             && let Some(b) = live_buf
         {
-            crate::storage::memline::with_buf_line(b, pos.line, |line| {
+            crate::storage::memline::with_stored_line(b, pos.line, |line| {
                 let col = pos.col.max(0) as usize;
                 if col >= line.len() {
                     1
                 } else {
-                    cluster_len(&line[col..]).max(1) as i32
+                    cluster_len(&line[col..]) as i32
                 }
             })
         } else {
@@ -2555,10 +2555,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 && let Some(b) = live_buf
                             {
                                 pos.line -= 1;
-                                pos.col =
-                                    crate::storage::memline::with_buf_line(b, pos.line, |line| {
-                                        line.len() as i32
-                                    });
+                                pos.col = crate::storage::memline::buf_line_len(b, pos.line);
                             }
                         } else {
                             pos.col -= 1;

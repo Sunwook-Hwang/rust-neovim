@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     regex::Match,
-    storage::memline::with_buf_line,
+    storage::memline::{with_buf_line, with_stored_line},
     text::{leading_float, leading_number},
 };
 use core::{
@@ -18,7 +18,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
-use reovim_base::window_cursor;
+use reovim_base::{text::stored_text, window_cursor};
 use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 
@@ -238,9 +238,9 @@ fn read_key_pattern_and_flags(
     Some(pattern)
 }
 
-/// Copies line `lnum` and its NUL into `into`: the next access to the buffer may move the line.
+/// Copies all bytes of line `lnum` and its NUL into `into`: the next access to the buffer may move the line.
 fn copy_line(lnum: i32, into: &mut Vec<u8>) -> &CStr {
-    with_buf_line(live_buffer(), lnum, |line| set_text(into, line));
+    with_stored_line(live_buffer(), lnum, |line| set_text(into, line));
     CStr::from_bytes_until_nul(into).expect("set_text adds the NUL")
 }
 
@@ -434,8 +434,10 @@ fn sort_range(e: &mut ExCommand<'_>) -> Option<()> {
     for i in 0..count {
         let source = records[order[sort_source_index(i, count, e.forceit != 0)]].line;
         changed |= source + count as i32 - 1 != target;
-        let line = copy_line(source, &mut text);
-        let bytes = line.count_bytes() as isize + 1;
+        copy_line(source, &mut text);
+        // nvim counts what `++bad=drop` left behind the text of a line as well.
+        let bytes = text.len() as isize;
+        let line = terminated(&text);
         old_bytes += bytes;
         if !unique || i == 0 || compare_text(line, terminated(&previous)) != 0 {
             let appended = append_line(target, line);
@@ -524,6 +526,7 @@ fn uniq_range(e: &mut ExCommand<'_>) -> Option<()> {
     while i < count {
         let line = first + i;
         let equal = with_buf_line(live_buffer(), line, |bytes| {
+            let bytes = stored_text(bytes);
             let found = if span.pattern.is_some() {
                 set_text(&mut text, bytes);
                 span.of(terminated(&text))

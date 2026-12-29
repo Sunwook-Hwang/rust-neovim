@@ -8,6 +8,7 @@ use reovim_base::arena::UndoStepId;
 use reovim_base::option_text::OptionText;
 use reovim_base::{
     Position, VisualArea,
+    text::stored_text,
     typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win},
 };
 
@@ -448,7 +449,9 @@ pub fn reovim_undo_first_changed() {
     let count = buf.as_ref().line_count();
     let changed = (1..count)
         .zip(saved.iter())
-        .find(|&(line, saved)| *memline::ml_get_line_bytes(&mut buf, line) != *saved.to_bytes())
+        .find(|&(line, saved)| {
+            *stored_text(&memline::ml_get_line_bytes(&mut buf, line)) != *saved.to_bytes()
+        })
         .map(|(line, _)| line)
         .or_else(|| compute_first_changed_fallback(count, saved.len() as i32));
     steps::with_step_mut(newest, |header| {

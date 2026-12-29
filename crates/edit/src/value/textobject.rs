@@ -118,7 +118,7 @@ fn gchar_at_pos(pos: Position) -> i32 {
     let Ok(col) = usize::try_from(pos.col) else {
         return 0;
     };
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
         if col >= line.len() {
             0
         } else {
@@ -130,7 +130,7 @@ fn gchar_at_pos(pos: Position) -> i32 {
 fn ml_inc(pos: &mut Position) -> i32 {
     let line_count = lines();
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
         if pos.col != i32::MAX
             && let Ok(col) = usize::try_from(pos.col)
             && col < line.len()
@@ -177,7 +177,7 @@ fn ml_dec(pos: &mut Position) -> i32 {
     } else {
         return -1;
     };
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+    crate::storage::memline::with_stored_line(crate::cursor::curbuf(), pos.line, |line| {
         if pos.col == i32::MAX || step == 1 {
             pos.col = line.len() as i32;
         }
@@ -205,7 +205,7 @@ fn in_set(c: i32, set: &[u8]) -> bool {
     c > 0 && c < 0x80 && set.contains(&(c as u8))
 }
 fn line_empty(buffer: LiveBuffer<'_>, lnum: i32) -> bool {
-    crate::cursor::buf_line_len(buffer, lnum) == 0
+    crate::cursor::with_buf_line(buffer, lnum, <[u8]>::is_empty)
 }
 fn same(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col && a.extra == b.extra
@@ -423,17 +423,18 @@ pub(crate) fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, bot
     }
     set_cursor_line(curr);
     if curr == lines() && what != i32::from(b'}') && dir == FORWARD {
-        let last_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), curr, |line| {
-            if line.is_empty() {
-                None
-            } else {
-                // Put the cursor on the last character in the last line and make the
-                // motion inclusive.
-                let last = line.len() - 1;
-                let off = crate::value::mbyte::utf_head_off_slice(line, last);
-                Some((last - off) as i32)
-            }
-        });
+        let last_col =
+            crate::storage::memline::with_stored_line(crate::cursor::curbuf(), curr, |line| {
+                if line.is_empty() {
+                    None
+                } else {
+                    // Put the cursor on the last character in the last line and make the
+                    // motion inclusive.
+                    let last = line.len() - 1;
+                    let off = crate::value::mbyte::utf_head_off_slice(line, last);
+                    Some((last - off) as i32)
+                }
+            });
         if let Some(col) = last_col {
             set_cursor_col(col);
             *pincl = true;
@@ -788,6 +789,7 @@ fn pass_ascii_of_class(view: CurrentView<'_>, cclass: i32, dir: i32) {
             return;
         };
         crate::cursor::with_buf_line(buffer, cur.line, |line| {
+            let line = reovim_base::text::stored_text(line);
             if dir == FORWARD {
                 let rest = line.get(from..).unwrap_or_default();
                 let run = rest.iter().take_while(|&&byte| same_class(byte)).count();

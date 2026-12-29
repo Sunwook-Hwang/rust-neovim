@@ -406,13 +406,13 @@ fn dec_pos_step(pos: &mut Position) -> Option<i32> {
 }
 
 /// Second phase of `dec_cursor` (`ml_decrement`): clamps `pos.col` to the target line's
-/// NUL-terminated slice and steps back to the grapheme cluster head.
-fn dec_pos_finish_on_slice(pos: &mut Position, line_cstr: &[u8], step_result: i32) -> i32 {
+/// stored bytes and steps back to the grapheme cluster head.
+fn dec_pos_finish_on_slice(pos: &mut Position, line: &[u8], step_result: i32) -> i32 {
     if pos.col == MAXCOL || step_result == 1 {
-        pos.col = line_cstr.len().saturating_sub(1) as i32;
+        pos.col = line.len() as i32;
     }
     if let Ok(col_idx) = usize::try_from(pos.col) {
-        pos.col -= crate::value::mbyte::utf_head_off_slice(line_cstr, col_idx) as i32;
+        pos.col -= crate::value::mbyte::utf_head_off_slice(line, col_idx) as i32;
     }
     step_result
 }
@@ -981,8 +981,8 @@ pub(crate) fn dec_cursor_in(view: CurrentView<'_>) -> i32 {
         let Some(step_result) = dec_pos_step(pos) else {
             return -1;
         };
-        with_buf_line_cstr(view.buffer, pos.line, |line_cstr| {
-            dec_pos_finish_on_slice(pos, line_cstr, step_result)
+        crate::storage::memline::with_stored_line(view.buffer, pos.line, |line| {
+            dec_pos_finish_on_slice(pos, line, step_result)
         })
     })
 }
@@ -1180,15 +1180,12 @@ mod tests {
             extra: 3,
         };
         let step = dec_pos_step(&mut dec).expect("prev line");
-        assert_eq!(
-            dec_pos_finish_on_slice(&mut dec, b"a\xe2\x94\x80\0", step),
-            1
-        );
+        assert_eq!(dec_pos_finish_on_slice(&mut dec, b"a\xe2\x94\x80", step), 1);
         assert_eq!((dec.line, dec.col, dec.extra), (1, 4, 0));
 
         let step2 = dec_pos_step(&mut dec).expect("prev char");
         assert_eq!(
-            dec_pos_finish_on_slice(&mut dec, b"a\xe2\x94\x80\0", step2),
+            dec_pos_finish_on_slice(&mut dec, b"a\xe2\x94\x80", step2),
             0
         );
         assert_eq!((dec.line, dec.col), (1, 1));

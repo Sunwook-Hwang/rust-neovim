@@ -228,6 +228,13 @@ impl<D: Borrow<Vec<u8>>> LinesPage<D> {
         &self.data.borrow()[s..s + len as usize]
     }
 
+    /// The text of a line: no NUL, and not what `++bad=drop` left behind one.
+    #[inline]
+    pub(crate) fn text_of(&self, idx: usize) -> &[u8] {
+        let line = self.line_slice(idx);
+        reovim_base::text::stored_text(&line[..line.len().saturating_sub(1)])
+    }
+
     fn slice_clone(&self, lo: usize, hi: usize) -> PageCopy {
         let slice = &self.lines[lo..hi];
         let mut bytes = 0u64;
@@ -1722,8 +1729,7 @@ impl LargeFileStore {
                     let count = hi - lo;
                     let last_idx = count.saturating_sub(1);
                     for idx in 0..count {
-                        let line_nul = page.line_slice(lo + idx);
-                        let raw = &line_nul[..line_nul.len().saturating_sub(1)];
+                        let raw = page.text_of(lo + idx);
                         let has_nl = memchr::memchr(b'\n', raw).is_some();
                         if out.put(raw, has_nl).is_err()
                             || !(omit_final_eol && idx == last_idx)
@@ -2210,8 +2216,8 @@ pub fn get_line(buf: LiveBuffer<'_>, lnum: i32) -> Option<(Page, Range<usize>)> 
     })
 }
 
-/// The text of a line that stands at `start` in `data` with `len` bytes, its NUL included.
-fn stored_text(data: &[u8], start: u32, len: u32) -> &[u8] {
+/// All bytes of a line that stands at `start` in `data` with `len` bytes, its NUL included.
+fn stored_bytes(data: &[u8], start: u32, len: u32) -> &[u8] {
     let start = start as usize;
     &data[start..start + (len as usize).saturating_sub(1)]
 }
@@ -2255,7 +2261,7 @@ pub fn for_each_line_range(
                 &LineSpan::Owned { page, .. } => {
                     let page = s.pages.get(page);
                     for &(st, ln) in &page.lines[off..off + take] {
-                        cb(emitted, stored_text(&page.data, st, ln));
+                        cb(emitted, stored_bytes(&page.data, st, ln));
                         emitted += 1;
                     }
                 }
@@ -2336,7 +2342,7 @@ pub fn for_each_line_range(
                         let slot = &s.cache[at];
                         let here = (slot.lines.len() - index).min(rem);
                         for &(st, ln) in &slot.lines[index..index + here] {
-                            cb(emitted, stored_text(&slot.data, st, ln));
+                            cb(emitted, stored_bytes(&slot.data, st, ln));
                             emitted += 1;
                         }
                         orig_cur += here as u32;

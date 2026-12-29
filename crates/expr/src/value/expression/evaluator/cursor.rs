@@ -134,7 +134,7 @@ fn buf_convert_idx(buf: LiveBuffer<'_>, line: i32, col: i32, conv: BufIndexConv)
     }
     let arabic = crate::value::mbyte::arabic_shaping();
     let clamped_line = line.min(buf.line_count());
-    crate::storage::memline::with_buf_text(buf, clamped_line, |bytes| match conv {
+    crate::storage::memline::with_buf_line(buf, clamped_line, |bytes| match conv {
         BufIndexConv::ByteToChar => {
             parser::byteidx_to_charidx_bytes(bytes, col, |rest| cluster_len_bytes(rest, arabic))
         }
@@ -458,7 +458,7 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
     {
         if pos.column == i32::MAX {
             col = if pos.line <= buf.line_count() {
-                crate::storage::memline::with_buf_line(buf, pos.line, |line| line.len() as i32 + 1)
+                crate::storage::memline::buf_line_len(buf, pos.line) + 1
             } else {
                 i32::MAX
             };
@@ -543,7 +543,7 @@ pub fn reovim_f_col(args: &mut [Value], ret: &mut Value) {
 }
 
 fn blank_line(buf: LiveBuffer<'_>, line: i32) -> bool {
-    crate::storage::memline::with_buf_text(buf, line, is_blank_bytes)
+    crate::storage::memline::with_buf_line(buf, line, is_blank_bytes)
 }
 
 fn scan_nonblank_line(arg: &Value, forward: bool) -> i32 {

@@ -137,8 +137,8 @@ fn too_long() {
 #[inline]
 fn cluster_len(bytes: &[u8]) -> usize {
     match bytes {
-        [] => 0,
-        [0..0x80] | [0..0x80, 0..0x80, ..] => 1,
+        [] | [0, ..] => 0,
+        [..0x80] | [..0x80, ..0x80, ..] => 1,
         _ => crate::grapheme::cluster_len_slice::<true>(
             bytes,
             crate::value::mbyte::arabic_shaping(),

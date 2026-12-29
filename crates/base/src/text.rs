@@ -20,11 +20,17 @@ pub fn note_last_line(line: &[u8]) {
     }
 }
 
+/// Whether [`stored_text`] can be shorter than the line.
+#[inline]
+pub fn has_dropped_tail() -> bool {
+    DROPPED_TAIL.load(Relaxed)
+}
+
 /// The text of a line of a buffer: it ends at the first NUL, and what is behind that was dropped when
 /// the file was read. No line is searched for a NUL before a file with such a line was read.
 #[inline]
 pub fn stored_text(line: &[u8]) -> &[u8] {
-    if !DROPPED_TAIL.load(Relaxed) {
+    if !has_dropped_tail() {
         return line;
     }
     &line[..::memchr::memchr(0, line).unwrap_or(line.len())]

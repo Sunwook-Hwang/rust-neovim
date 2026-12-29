@@ -246,7 +246,7 @@ fn valid(window: Option<WindowId>, s: &Stack, id: u32, title: Option<&CStr>) -> 
 
 /// A copy of line `line`: the autocommands of a new buffer can change it.
 fn line_text(b: LiveBuffer<'_>, line: i32) -> CString {
-    memline::with_buf_text(b, line, |text| CString::new(text).unwrap_or_default())
+    memline::with_buf_line(b, line, |text| CString::new(text).unwrap_or_default())
 }
 
 fn record_match_entry(

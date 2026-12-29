@@ -1,6 +1,6 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{BlockSpan, Buffers, active_slots, listed_buffers, reovim_diff_check_sanity};
-use crate::{storage::memline::with_buf_text, text_unicode::utf_casecmp};
+use crate::{storage::memline::with_buf_line, text_unicode::utf_casecmp};
 use core::ffi::CStr;
 use reovim_base::diff_text::{
     ALL_SPACE, END_SPACE, IGNORE_BLANK, IGNORE_CASE, SPACE_CHANGE, compare_c_bytes,
@@ -43,10 +43,10 @@ pub(super) fn reovim_diff_equal_entry(
     let mut scratch = Vec::new();
     (0..block.count[a]).all(|off| {
         scratch.clear();
-        with_buf_text(buf_a, block.line[a] + off, |line| {
+        with_buf_line(buf_a, block.line[a] + off, |line| {
             scratch.extend_from_slice(line)
         });
-        with_buf_text(buf_b, block.line[b] + off, |line| {
+        with_buf_line(buf_b, block.line[b] + off, |line| {
             diff_cmp_bytes(&scratch, line, flags, arabic) == 0
         })
     })
@@ -75,12 +75,12 @@ pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut BlockSp
                 block.line[slot] + off
             };
             scratch.clear();
-            with_buf_text(first_buf, line(first), |line| {
+            with_buf_line(first_buf, line(first), |line| {
                 scratch.extend_from_slice(line)
             });
             let same = others.clone().all(|(slot, buf)| {
                 block.count[slot] > 0
-                    && with_buf_text(buf, line(slot), |line| {
+                    && with_buf_line(buf, line(slot), |line| {
                         diff_cmp_bytes(&scratch, line, flags, arabic) == 0
                     })
             });

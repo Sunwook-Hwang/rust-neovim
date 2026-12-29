@@ -957,7 +957,7 @@ fn adjust_mb_pos_bytes(
     ptr_cells: impl Fn(&[u8]) -> i32,
 ) {
     let col_idx = usize::try_from(p.col).unwrap_or(usize::MAX);
-    if line.is_empty() || line.len() < col_idx {
+    if line.first().is_none_or(|&byte| byte == 0) || line.len() < col_idx {
         p.col = 0;
     } else {
         let off = crate::value::mbyte::utf_head_off_slice(line, col_idx);
@@ -975,7 +975,7 @@ fn adjust_mb_pos_bytes(
 
 pub(crate) fn adjust_mb_pos(b: LiveBuffer<'_>, p: &mut Position) {
     if p.col > 0 || p.extra > 1 {
-        crate::cursor::with_buf_line(b, p.line, |line| {
+        crate::storage::memline::with_stored_line(b, p.line, |line| {
             adjust_mb_pos_bytes(
                 line,
                 p,

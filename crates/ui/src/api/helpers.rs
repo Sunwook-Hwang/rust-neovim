@@ -532,7 +532,7 @@ pub(crate) fn with_text<R>(
         set_error(err, 1, b"Invalid 'line index': out of range");
         return None;
     }
-    crate::storage::memline::with_buf_line(buf, lnum as i32, |line| {
+    crate::storage::memline::with_stored_line(buf, lnum as i32, |line| {
         let Some((offset, size)) = normalize_col_range(line.len() as i64, start, end) else {
             set_error(err, 1, b"start_col must be less than or equal to end_col");
             return None;

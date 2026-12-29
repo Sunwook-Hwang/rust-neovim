@@ -5,7 +5,8 @@ use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
 use crate::filesystem_descriptors::read_file_eintr;
 use crate::memline::{
-    ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, with_buf_line,
+    ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current,
+    with_stored_line,
 };
 use crate::undo::metadata::has_undofile;
 use crate::upcalls::{
@@ -261,7 +262,7 @@ impl BufferText {
         let mut total = 0;
         loop {
             let dst = &mut out[total..];
-            let (left, take) = with_buf_line(current, self.line, |line| {
+            let (left, take) = with_stored_line(current, self.line, |line| {
                 let src = &line[self.col..];
                 let take = src.len().min(dst.len());
                 copy_memline_chunk_to_raw(&src[..take], &mut dst[..take]);

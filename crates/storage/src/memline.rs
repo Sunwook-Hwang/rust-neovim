@@ -9,7 +9,7 @@ use reovim_base::{
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     mbyte::{cluster_len, head_off},
     sha256::reovim_sha256_update,
-    text::FileFormat,
+    text::{FileFormat, has_dropped_tail, stored_text},
     text_unicode::utflen_slice,
     typed_refs::{LiveBuffer, LiveBufferMut, buf, buffer_file_format},
 };
@@ -782,7 +782,8 @@ fn own_line(buf: &mut LiveBufferMut<'_>, n: i32, text: Page) {
 fn splice_edited(lines: &Lines, n: i32, range: Range<usize>, with: &[u8]) -> bool {
     lines
         .change_edited(n, |text| {
-            let len = text.len() - 1;
+            // Bytes changed in place left the line its dropped tail; a replacement ends it.
+            let len = stored_text(&text[..text.len() - 1]).len();
             let range = range_in(len, range);
             let new_len = len - range.len() + with.len();
             if new_len + 1 > text.len() {
@@ -1485,11 +1486,12 @@ fn remember_next_start(lines: &Lines, n: i32, start: Option<i32>) {
     }
 }
 
-/// Lends line `n` of `buf` to `f`, without the NUL that ends it. The line stays what it is while `f`
-/// runs, whatever `f` does to the buffer.
+/// Lends the text of line `n` of `buf` to `f`, without the NUL that ends it: what `++bad=drop` left
+/// behind that NUL is not in it. The line stays what it is while `f` runs, whatever `f` does to the
+/// buffer.
 #[inline]
 pub fn with_buf_line<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    lend_line(buf, n, |line| f(line))
+    lend_line(buf, n, |line| f(stored_text(line)))
 }
 
 /// Lends line `n` to `f`. The line is taken out of the cache for that time, which saves the count of its
@@ -1509,23 +1511,25 @@ fn lend_line<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&LineText) -> R) -> 
 /// [`with_buf_line`] with the NUL that ends the line.
 #[inline]
 pub fn with_buf_line_cstr<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    lend_line(buf, n, |line| f(line.with_nul()))
+    lend_line(buf, n, |line| {
+        f(&line.with_nul()[..=stored_text(line).len()])
+    })
 }
 
-/// The number of bytes of line `n`, without its NUL.
+/// [`with_buf_line`] with all the bytes of the line, also those behind the NUL that ends its text.
+/// For the few that count or give out what is stored, as nvim does with `ml_get_len()`.
+#[inline]
+pub fn with_stored_line<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    lend_line(buf, n, |line| f(line))
+}
+
+/// The number of bytes of line `n` that are stored, without its NUL (`ml_get_buf_len()`).
 #[inline]
 pub fn buf_line_len(buf: LiveBuffer<'_>, n: i32) -> i32 {
     match lines_of(buf).cached_len(n) {
         Some(len) => len,
         None => lend_line(buf, n, |line| line.len() as i32),
     }
-}
-
-/// [`with_buf_line`] with the text of the line alone: what `++bad=drop` left behind a NUL is not in it
-/// ([`line_text`]). For whoever compares, shows or stores a line.
-#[inline]
-pub fn with_buf_text<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    with_buf_line(buf, n, |line| f(line_text(line)))
 }
 
 /// The address of line `n`, for the callers that keep a position in the line over calls which can
@@ -1555,10 +1559,12 @@ pub fn deleted_bytes(buf: LiveBuffer<'_>, text: DeletedText) -> (usize, Replacem
     (bytes + more_bytes, Replacements::default())
 }
 
-fn ml_deleted_len_live(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
+/// Counts a line that goes away as deleted: its text, not what `++bad=drop` left behind it.
+fn ml_deleted_len_live(buf: &mut LiveBufferMut<'_>, line: &[u8]) {
     if reovim_base::editor_globals::inhibit_delete_count() != 0 {
         return;
     }
+    let text = stored_text(line);
     let utf_sizes = buf
         .read(buf::DELETED)
         .utf_sizes_wanted()
@@ -2149,7 +2155,7 @@ pub fn ml_mirror_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8]) {
 /// An undo went back to the state in which the buffer had no lines, unless something else left a
 /// line with text.
 pub fn ml_undone_to_no_lines(buf: &mut LiveBufferMut<'_>) {
-    if lines(buf).count() == 1 && buf_line_len(buf.as_ref(), 1) == 0 {
+    if lines(buf).count() == 1 && with_buf_line(buf.as_ref(), 1, <[u8]>::is_empty) {
         lines(buf).lost_last_line();
     }
 }
@@ -2553,8 +2559,7 @@ fn count_deleted_large_file_lines(buf: &mut LiveBufferMut<'_>, first: i32, count
     let utf_sizes_wanted = buf.read(buf::DELETED).utf_sizes_wanted();
     let (mut bytes, mut utf_sizes) = (0, (0, 0));
     large_file::for_each_line_range(buf.as_ref(), first, count as usize, |_, line| {
-        // A line that begins with a NUL reads as an empty one.
-        let line = if line.first() == Some(&0) { b"" } else { line };
+        let line = stored_text(line);
         bytes += line.len() + 1;
         if utf_sizes_wanted {
             let (points, units) = utflen_slice(line);
@@ -2568,9 +2573,10 @@ fn count_deleted_large_file_lines(buf: &mut LiveBufferMut<'_>, first: i32, count
     }
 }
 
-/// Counts `text`, a line that is deleted, for those who hear of the edit.
-fn count_deleted_line(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
+/// Counts `line`, which is deleted, for those who hear of the edit.
+fn count_deleted_line(buf: &mut LiveBufferMut<'_>, line: &[u8]) {
     if reovim_base::editor_globals::inhibit_delete_count() == 0 {
+        let text = stored_text(line);
         let wanted = buf.read(buf::DELETED).utf_sizes_wanted();
         ml_add_deleted(buf, text.len(), wanted.then(|| utflen_slice(text)));
     }
@@ -2624,17 +2630,19 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         let line = db.line_bytes(index);
         let (_, text) = line.split_last().expect("a line ends in a NUL");
         let size = line.len() as i32;
+        let text = stored_text(text);
+        let text_len = text.len();
         let utf_sizes = need_utf_sizes.then(|| utflen_slice(text));
         if count != 1 {
             db.delete_range_at(count as usize, index, 1, size as u32);
         }
-        (size, utf_sizes)
+        (size, text_len, utf_sizes)
     });
-    let Some((size, utf_sizes)) = deleted else {
+    let Some((size, text_len, utf_sizes)) = deleted else {
         return 0;
     };
     if reovim_base::editor_globals::inhibit_delete_count() == 0 {
-        ml_add_deleted(buf, size as usize - 1, utf_sizes);
+        ml_add_deleted(buf, text_len, utf_sizes);
     }
     if count == 1 {
         lines(buf).locked.set(None);
@@ -3090,10 +3098,18 @@ pub fn ml_delete_range_live(
         };
         let counted = with_data_block(lines(buf), handle, |db| {
             let total_bytes = db.range_bytes(index as usize, (index + k - 1) as usize) as u32;
+            let text_of = |slot: i32| {
+                let (_, size) = db.line_span(slot as usize);
+                stored_text(&db.line_bytes(slot as usize)[..size - 1])
+            };
+            let text_bytes = if has_dropped_tail() {
+                (index..index + k).map(|slot| text_of(slot).len() + 1).sum()
+            } else {
+                total_bytes as usize
+            };
             let utf_sizes = (!inhibit && need_codepoints).then(|| {
                 (index..index + k).fold((0, 0), |(points, units), slot| {
-                    let (_, size) = db.line_span(slot as usize);
-                    let of_line = utflen_slice(&db.line_bytes(slot as usize)[..size - 1]);
+                    let of_line = utflen_slice(text_of(slot));
                     (points + of_line.0 + 1, units + of_line.1 + 1)
                 })
             });
@@ -3107,15 +3123,13 @@ pub fn ml_delete_range_live(
             } else {
                 Vec::new()
             };
-            (total_bytes, utf_sizes, sizes)
+            (total_bytes, text_bytes, utf_sizes, sizes)
         });
-        let Some((total_bytes, utf_sizes, straddle_sizes)) = counted else {
+        let Some((total_bytes, text_bytes, utf_sizes, straddle_sizes)) = counted else {
             break;
         };
         if !inhibit {
-            buf.update(buf::DELETED, |deleted| {
-                deleted.add(total_bytes as usize, utf_sizes)
-            });
+            buf.update(buf::DELETED, |deleted| deleted.add(text_bytes, utf_sizes));
         }
         // Update chunks BEFORE mutating `DataBlock` indices (needed if straddling a chunk).
         update_chunk_delete_block(buf, first, k, total_bytes as i32, &straddle_sizes);
