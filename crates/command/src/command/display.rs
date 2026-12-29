@@ -135,13 +135,17 @@ pub(crate) fn reovim_ex_mode(e: &mut ExCommand<'_>) {
 }
 /// The current window is looked up again after each step: a fold or a decoration may run Lua.
 pub extern "C" fn reovim_update_topline_cursor() {
-    use super::ranges::live_window;
-    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(live_window());
-    super::ex_docmd_retired::update_topline(live_window());
-    if live_window().read(reovim_state::typed_refs::win::WRAP) == 0 {
-        super::ex_docmd_retired::validate_cursor(live_window());
+    // Each of these can fold lines with an expression, and that can go to another window.
+    let mut window = super::ranges::live_window();
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(window);
+    window = window.or_current();
+    super::ex_docmd_retired::update_topline(window);
+    window = window.or_current();
+    if window.read(reovim_state::typed_refs::win::WRAP) == 0 {
+        super::ex_docmd_retired::validate_cursor(window);
+        window = window.or_current();
     }
-    if live_window().read(reovim_state::typed_refs::win::SET_CURSWANT) != 0 {
+    if window.read(reovim_state::typed_refs::win::SET_CURSWANT) != 0 {
         super::ex_docmd_retired::update_curswant();
     }
 }

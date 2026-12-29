@@ -361,9 +361,10 @@ pub fn reovim_execute_normal_command(keys: &[u8], remap: i32, silent: bool) {
     reovim_execute_normal(false, false);
 }
 pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
-    let in_terminal =
-        crate::value::window::host::curbuf_live().is_some_and(|b| b.read(buf::TERMINAL).is_some());
-    if in_terminal && native::state() & id(2) != 0 {
+    if native::state() & id(2) != 0
+        && crate::value::window::host::curbuf_live()
+            .is_some_and(|b| b.read(buf::TERMINAL).is_some())
+    {
         emsg_cstr(c"Can't re-enter normal mode from terminal mode");
         return;
     }

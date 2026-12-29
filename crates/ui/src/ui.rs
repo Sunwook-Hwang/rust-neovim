@@ -585,7 +585,7 @@ fn with_ui_event_cbs<R>(f: impl FnOnce(&mut UiEventCallbackRegistry) -> R) -> R 
 }
 
 /// Pure Safe Rust mouse option matcher for `'mouse'`.
-fn mouse_option_matches(p_mouse: &[u8], mode: u8, is_help_buf: bool) -> bool {
+fn mouse_option_matches(p_mouse: &[u8], mode: u8, is_help_buf: impl Fn() -> bool) -> bool {
     for &c in p_mouse {
         match c {
             b'a' => {
@@ -594,7 +594,7 @@ fn mouse_option_matches(p_mouse: &[u8], mode: u8, is_help_buf: bool) -> bool {
                 }
             }
             b'h' => {
-                if mode != b'r' && is_help_buf {
+                if mode != b'r' && is_help_buf() {
                     return true;
                 }
             }
@@ -838,8 +838,10 @@ pub fn reovim_ui_grid_cursor_goto(grid: i32, row: i32, col: i32) {
     });
 }
 fn mouse_has(mode: i32) -> bool {
-    let is_help = crate::value::window::host::curbuf_live()
-        .is_some_and(reovim_base::typed_refs::LiveBuffer::is_help);
+    let is_help = || {
+        crate::value::window::host::curbuf_live()
+            .is_some_and(reovim_base::typed_refs::LiveBuffer::is_help)
+    };
     let mouse = reovim_base::option_values::MOUSE.read();
     u8::try_from(mode).is_ok_and(|m| mouse_option_matches(mouse.to_bytes(), m, is_help))
 }
@@ -1620,14 +1622,14 @@ mod tests {
 
     #[test]
     fn mouse_option_and_state_mapping_match_neovim_rules() {
-        assert!(mouse_option_matches(b"a", b'n', false));
-        assert!(mouse_option_matches(b"a", b'i', false));
-        assert!(!mouse_option_matches(b"a", b'r', false));
-        assert!(mouse_option_matches(b"h", b'n', true));
-        assert!(!mouse_option_matches(b"h", b'n', false));
-        assert!(!mouse_option_matches(b"h", b'r', true));
-        assert!(mouse_option_matches(b"nv", b'v', false));
-        assert!(!mouse_option_matches(b"nv", b'c', false));
+        assert!(mouse_option_matches(b"a", b'n', || false));
+        assert!(mouse_option_matches(b"a", b'i', || false));
+        assert!(!mouse_option_matches(b"a", b'r', || false));
+        assert!(mouse_option_matches(b"h", b'n', || true));
+        assert!(!mouse_option_matches(b"h", b'n', || false));
+        assert!(!mouse_option_matches(b"h", b'r', || true));
+        assert!(mouse_option_matches(b"nv", b'v', || false));
+        assert!(!mouse_option_matches(b"nv", b'c', || false));
 
         assert_eq!(mouse_mode_for_state(0, true), b'v');
         assert_eq!(mouse_mode_for_state(0x3000, false), b'r');

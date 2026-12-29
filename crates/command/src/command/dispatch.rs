@@ -314,21 +314,22 @@ fn check_and_run(
     preview: bool,
 ) -> Result<(i32, Option<CommandError>), Option<CommandError>> {
     let refused = |text| Err(Some(Cow::Borrowed(text)));
-    let buffer = super::ranges::live_buffer();
-    if buffer.modifiable() == 0
-        && e.argt & id(15) as u32 != 0
-        && !(buffer
-            .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_some()
-            && (e.cmdidx == id(16) || e.cmdidx == id(17)))
-    {
-        return refused(dispatch_error_text(2));
+    if e.argt & id(15) as u32 != 0 {
+        let buffer = super::ranges::live_buffer();
+        if buffer.modifiable() == 0
+            && !(buffer
+                .read(reovim_state::typed_refs::buf::TERMINAL)
+                .is_some()
+                && (e.cmdidx == id(16) || e.cmdidx == id(17)))
+        {
+            return refused(dispatch_error_text(2));
+        }
     }
     if e.cmdidx >= 0 {
         if reovim_base::editor_globals::cmdwin_type() != 0 && e.argt & id(18) as u32 == 0 {
             return refused(dispatch_error_text(3));
         }
-        if native::text_locked() && e.argt & id(19) as u32 == 0 {
+        if e.argt & id(19) as u32 == 0 && native::text_locked() {
             return refused(super::ex_docmd_retired::reovim_dispatch_locked_message());
         }
     }

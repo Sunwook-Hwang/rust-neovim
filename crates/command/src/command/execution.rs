@@ -275,15 +275,16 @@ fn check_allowed(e: &ExCommand<'_>, ni: bool) -> Result<(), Refused> {
     if reovim_base::editor_globals::sandbox() != 0 && e.argt & 0x40000 == 0 {
         return Err(refused(c"E48: Not allowed in sandbox"));
     }
-    let buffer = super::ranges::live_buffer();
-    if buffer.modifiable() == 0
-        && e.argt & 0x100000 != 0
-        && !(buffer
-            .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_some()
-            && (e.cmdidx == id(1) || e.cmdidx == id(2)))
-    {
-        return Err(refused(c"E21: Cannot make changes, 'modifiable' is off"));
+    if e.argt & 0x100000 != 0 {
+        let buffer = super::ranges::live_buffer();
+        if buffer.modifiable() == 0
+            && !(buffer
+                .read(reovim_state::typed_refs::buf::TERMINAL)
+                .is_some()
+                && (e.cmdidx == id(1) || e.cmdidx == id(2)))
+        {
+            return Err(refused(c"E21: Cannot make changes, 'modifiable' is off"));
+        }
     }
     if e.cmdidx >= 0 {
         if reovim_base::editor_globals::cmdwin_type() != 0 && e.argt & 0x80000 == 0 {
@@ -291,7 +292,7 @@ fn check_allowed(e: &ExCommand<'_>, ni: bool) -> Result<(), Refused> {
                 c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits",
             ));
         }
-        if dispatch_native::text_locked() && e.argt & 0x1000000 == 0 {
+        if e.argt & 0x1000000 == 0 && dispatch_native::text_locked() {
             return Err(refused(
                 crate::command::ex_docmd_retired::reovim_dispatch_locked_message(),
             ));

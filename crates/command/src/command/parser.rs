@@ -463,6 +463,8 @@ pub(crate) fn reovim_parse_address(
     result
 }
 
+/// Out of line: most commands have no address, and this one needs many registers.
+#[inline(never)]
 fn parse_addresses(
     e: &ExCommand<'_>,
     text: LineText<'_>,
