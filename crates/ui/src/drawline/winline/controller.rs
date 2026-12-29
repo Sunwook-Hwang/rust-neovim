@@ -220,7 +220,12 @@ pub(crate) fn reovim_win_line<'w>(
         text.hold_all();
     }
     let mut provider_end = i32::MAX;
-    if preparation.providers {
+    // 'statuscolumn' runs code at each row, which can move the cursor or set a provider: such a line
+    // is walked in the pieces of the providers even when there is none, as each of these settles the
+    // cursor's column.
+    let in_pieces = preparation.providers
+        || line_drawn && w.first_byte(reovim_state::typed_refs::win::STATUSCOLUMN) != 0;
+    if in_pieces {
         provider_end = crate::drawline::reovim_decor_providers_setup(
             end_row - start_row,
             start_column == 0,
@@ -338,7 +343,7 @@ pub(crate) fn reovim_win_line<'w>(
         let mut match_conceal = 0;
         let mut decoration_conceal = 0;
         let mut decremented = false;
-        if preparation.providers && position >= provider_end {
+        if in_pieces && position >= provider_end {
             // Release any `Rc<Slang>` snapshot before invoking Lua decoration providers.
             spell_checker = None;
             provider_end = crate::drawline::reovim_invoke_range_next(w, n, position, 100);
