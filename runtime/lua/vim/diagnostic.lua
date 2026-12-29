@@ -3,6 +3,7 @@ local orig_exec_autocmds = api.nvim_exec_autocmds
 local orig_get_autocmds = api.nvim_get_autocmds
 local orig_set_extmark = api.nvim_buf_set_extmark
 local orig_get_lines = api.nvim_buf_get_lines
+local orig_clear_namespace = api.nvim_buf_clear_namespace
 local orig_hl_range = rawget(vim, 'hl') and vim.hl.range or nil
 --- Whether vim.hl.range() is nvim's own. Does not load vim.hl: that creates a namespace, and in nvim
 --- the first diagnostic to be shown does it.
@@ -582,12 +583,14 @@ local function indexed_len(src)
   return n
 end
 
---- Whether the native store may draw a list. Not if the owner changed what is drawn, and not if a
---- position is outside of the buffer: nvim draws a copy then, and making it can raise.
+--- Whether the native store may draw a list. Not if the owner changed what is drawn or gave the table to
+--- another buffer, and not if a position is outside of the buffer: nvim draws a copy then, and making it
+--- can raise.
+--- @param bufnr integer
 --- @param src vim.diagnostic.Source
 --- @param last integer the last line of the buffer
 --- @return boolean
-local function is_drawn_native(src, last)
+local function is_drawn_native(bufnr, src, last)
   local list, vals = src.list, src.vals
   if not indexed_len(src) then
     return false
@@ -603,6 +606,7 @@ local function is_drawn_native(src, last)
       or d.col ~= vals[at + 4]
       or d.end_col ~= vals[at + 5]
       or tag_bits(d._tags) ~= vals[at + 6]
+      or d.bufnr ~= bufnr
       or d.lnum > last
       or d.end_lnum > last
       or d.lnum < 0
@@ -1277,8 +1281,8 @@ end
 --- @param deep_copy boolean
 --- @return vim.Diagnostic[]
 local function get_native(resolved, opts, clamp, deep_copy)
-  local parts = diag_parts(resolved, opts)
   local match_severity = opts and opts.severity and severity_predicate(opts.severity)
+  local parts = diag_parts(resolved, opts)
   local out = {}
   local n = 0
   for i = 1, #parts, 2 do
@@ -1819,6 +1823,17 @@ local function get_located_namespace(namespace)
   return ns
 end
 
+--- What the native store needs to place the extmarks at the positions: their namespace, or a function that
+--- makes it once the store has accepted the list.
+--- @return integer|fun():integer
+local function location_ns_for_store(namespace)
+  local ns = all_namespaces[namespace]
+  return ns and ns.user_data.location_ns
+    or function()
+      return get_located_namespace(namespace).user_data.location_ns
+    end
+end
+
 --- Compute positions, set them as extmarks, and store in diagnostic._extmark_id
 --- (used by get_logical_pos to adjust positions).
 local function place_extmarks(bufnr, namespace, diagnostics)
@@ -1939,12 +1954,13 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
     or not rvim_diag.lsp_diag_set
     or api.nvim_buf_set_extmark ~= orig_set_extmark
     or api.nvim_buf_get_lines ~= orig_get_lines
+    or api.nvim_buf_clear_namespace ~= orig_clear_namespace
     or not api.nvim_buf_is_loaded(bufnr)
   then
     return false
   end
   bufnr = vim._resolve_bufnr(bufnr)
-  local location_ns = get_located_namespace(namespace).user_data.location_ns
+  local location_ns = location_ns_for_store(namespace)
   -- Declined diagnostics change nothing: the store replaces the extmarks once it accepts the list.
   local ok, extmarks_placed, is_plain =
     rvim_diag.lsp_diag_set(bufnr, namespace, location_ns, lsp_diagnostics, encoding)
@@ -1965,12 +1981,13 @@ function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
     or not rvim_diag.diag_commit_parsed
     or api.nvim_buf_set_extmark ~= orig_set_extmark
     or api.nvim_buf_get_lines ~= orig_get_lines
+    or api.nvim_buf_clear_namespace ~= orig_clear_namespace
     or not api.nvim_buf_is_loaded(bufnr)
   then
     return false
   end
   bufnr = vim._resolve_bufnr(bufnr)
-  local location_ns = get_located_namespace(namespace).user_data.location_ns
+  local location_ns = location_ns_for_store(namespace)
   -- Declined diagnostics change nothing: the store replaces the extmarks once it accepts the list.
   local ok, extmarks_placed, count =
     rvim_diag.diag_commit_parsed(job_id, bufnr, namespace, location_ns, encoding)
@@ -1990,14 +2007,14 @@ local function set_native(namespace, bufnr, diagnostics)
   if not is_native_buf(bufnr) then
     return false
   end
-  local location_ns --- @type integer?
+  local location_ns --- @type (integer|fun():integer)?
   if
     api.nvim_buf_is_loaded(bufnr)
     and api.nvim_buf_set_extmark == orig_set_extmark
     and api.nvim_buf_get_lines == orig_get_lines
+    and api.nvim_buf_clear_namespace == orig_clear_namespace
   then
-    local has_ns, ns = pcall(get_located_namespace, namespace)
-    location_ns = has_ns and ns.user_data.location_ns or nil
+    location_ns = location_ns_for_store(namespace)
   end
   local ok, extmarks_placed = rvim_diag.diag_set(bufnr, namespace, location_ns, diagnostics)
   if not ok then
@@ -3017,7 +3034,7 @@ end
 
 --- What the native store needs to draw a built-in handler. It takes the values as they are, and declines
 --- those that the handler gets an error for. Raises what the handler may raise, or not: see `show_native()`.
-local function native_show_options(namespace, opts, is_signs)
+local function native_show_options(namespace, opts, is_signs, sort_mode)
   local handler_opts = is_signs and opts.signs or opts.underline
   assert(type(handler_opts) == 'table')
   local ns = M.get_namespace(namespace)
@@ -3028,8 +3045,6 @@ local function native_show_options(namespace, opts, is_signs)
     )
   end
 
-  local severity_sort = opts.severity_sort
-  local is_reversed = type(severity_sort) == 'table' and severity_sort.reverse
   local severities = 30 -- bits 1..4 (0b11110)
   if handler_opts.severity then
     local matches = severity_predicate(handler_opts.severity)
@@ -3041,10 +3056,8 @@ local function native_show_options(namespace, opts, is_signs)
     end
   end
 
-  local priority = vim.hl.priorities.diagnostics
-  if is_signs then
-    priority = handler_opts.priority or 10
-  end
+  -- `vim.hl` makes a namespace when it is loaded: not for signs, which do not need it.
+  local priority = is_signs and (handler_opts.priority or 10) or vim.hl.priorities.diagnostics
   local get_priority = severity_to_extmark_priority(priority, opts)
   local priorities = {}
   for severity = 1, 4 do
@@ -3053,7 +3066,7 @@ local function native_show_options(namespace, opts, is_signs)
   local cfg = {
     ns = ns.user_data[key],
     is_signs = is_signs and 1 or 0,
-    severity_sort = is_reversed and 2 or severity_sort and 1 or 0,
+    severity_sort = sort_mode,
     severities = severities,
     priority = priorities,
     hl = is_signs and sign_highlight_map or underline_highlight_map,
@@ -3071,11 +3084,16 @@ local function native_show_options(namespace, opts, is_signs)
   return cfg
 end
 
-local function sort_for_show(diagnostics, severity_sort)
-  if severity_sort then
-    local descending = not (type(severity_sort) == 'table' and severity_sort.reverse)
+--- @return integer : 0: as they are, 1: the worst last, 2: the worst first
+local function get_sort_mode(severity_sort)
+  local is_reversed = type(severity_sort) == 'table' and severity_sort.reverse
+  return is_reversed and 2 or severity_sort and 1 or 0
+end
+
+local function sort_for_show(diagnostics, sort_mode)
+  if sort_mode ~= 0 then
     table.sort(diagnostics, function(a, b)
-      return diagnostic_cmp(a, b, 'severity', descending)
+      return diagnostic_cmp(a, b, 'severity', sort_mode == 1)
     end)
   end
   return diagnostics
@@ -3084,13 +3102,89 @@ end
 --- Draws a built-in handler from the native store, all of it and at once: the extmarks get their ids in
 --- the order of the list, and nothing is left to do after an edit. Returns false, with nothing drawn,
 --- for what the handler itself has to draw, or to raise an error for.
-local function show_native(handler_name, handler, namespace, bufnr, opts_res)
+local function show_native(handler_name, handler, namespace, bufnr, opts_res, sort_mode)
   local is_signs = handler_name == 'signs' and is_orig_signs_handler(handler)
   if not is_signs and not (handler_name == 'underline' and is_orig_ul_handler(handler)) then
     return false
   end
-  local ok, cfg = pcall(native_show_options, namespace, opts_res, is_signs)
+  local ok, cfg = pcall(native_show_options, namespace, opts_res, is_signs, sort_mode)
   return ok and rvim_diag.diag_show_bulk(bufnr, namespace, cfg)
+end
+
+--- What `M.show()` draws from the native store. nvim takes the list of diagnostics once and gives it to
+--- each handler. The store draws the list that it has at that moment: the same one, until an option
+--- function or a handler in Lua runs. From then on the two are compared before the store draws.
+--- @class vim.diagnostic.Drawn
+--- @field last integer the last line of the buffer
+--- @field src vim.diagnostic.Source? nil: a list from a language server without tables
+--- @field items vim.Diagnostic[]? what was in the list for the handlers when it was noted
+
+--- Whether the native store may draw into a buffer.
+local function can_draw_native(bufnr)
+  return rvim_diag ~= nil
+    and api.nvim_buf_is_loaded(bufnr)
+    and api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_get_lines == orig_get_lines
+    and is_orig_hl_range()
+end
+
+--- @return vim.diagnostic.Drawn? : nil if the handlers in Lua have to draw all of the list
+local function get_drawn(bufnr, namespace)
+  if not can_draw_native(bufnr) then
+    return nil
+  end
+  local last = api.nvim_buf_line_count(bufnr) - 1
+  local sources = diag_sources[bufnr]
+  local src = sources and sources[namespace]
+  local lists = rawget(diagnostic_cache, bufnr)
+  if src and not is_drawn_native(bufnr, src, last) or lists and lists[namespace] then
+    return nil
+  end
+  return { last = last, src = src }
+end
+
+--- Notes what is in `list`, before something gets it that may change it.
+--- @param drawn vim.diagnostic.Drawn
+local function note_list(drawn, bufnr, namespace, list)
+  -- The tables of a list from a language server were made for `list`.
+  drawn.src = drawn.src or get_source(bufnr, namespace)
+  drawn.items = vim.list_slice(list)
+end
+
+--- Whether the native store still has what is in `list`, and `list` what was noted.
+--- @param drawn vim.diagnostic.Drawn
+local function is_still_drawn(drawn, bufnr, namespace, list)
+  local src, items = drawn.src, drawn.items
+  local sources = diag_sources[bufnr]
+  if
+    not (src and items and sources and sources[namespace] == src and #list == #items)
+    or not can_draw_native(bufnr)
+    or api.nvim_buf_line_count(bufnr) - 1 ~= drawn.last
+  then
+    return false
+  end
+  for i = 1, #items do
+    if list[i] ~= items[i] then
+      return false
+    end
+  end
+  return is_drawn_native(bufnr, src, drawn.last)
+end
+
+--- Whether a function of the user decides about an option.
+local function has_option_function(opts, namespace)
+  for _, values in ipairs({
+    opts or {},
+    M.get_namespace(namespace).opts or {},
+    global_diagnostic_options,
+  }) do
+    for _, value in pairs(values) do
+      if type(value) == 'function' then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 --- Hide currently displayed diagnostics.
@@ -3191,29 +3285,15 @@ function M.show(namespace, bufnr, diagnostics, opts)
     return
   end
 
-  local is_native = false
-  if
-    not diagnostics
-    and rvim_diag
-    and api.nvim_buf_is_loaded(resolved_bufnr)
-    and api.nvim_buf_set_extmark == orig_set_extmark
-    and api.nvim_buf_get_lines == orig_get_lines
-    and is_orig_hl_range()
-  then
-    local sources = diag_sources[resolved_bufnr]
-    local src = sources and sources[namespace]
-    local lists = rawget(diagnostic_cache, resolved_bufnr)
-    if src then
-      is_native = is_drawn_native(src, api.nvim_buf_line_count(resolved_bufnr) - 1)
-    else -- A list from a language server without tables: all in it can be copied.
-      is_native = not (lists and lists[namespace])
-    end
-  end
-
-  if not is_native then
-    diagnostics = diagnostics or get_diagnostics(bufnr, { namespace = namespace }, true)
-    if vim.tbl_isempty(diagnostics) then
+  local drawn = not diagnostics and get_drawn(resolved_bufnr, namespace) or nil
+  local list = diagnostics
+  if not drawn or has_option_function(opts, namespace) then
+    list = list or get_diagnostics(bufnr, { namespace = namespace }, true)
+    if vim.tbl_isempty(list) then
       return
+    end
+    if drawn then
+      note_list(drawn, resolved_bufnr, namespace, list)
     end
   end
 
@@ -3229,17 +3309,29 @@ function M.show(namespace, bufnr, diagnostics, opts)
     end
   end
 
-  local list = diagnostics and sort_for_show(diagnostics, opts_res.severity_sort)
+  local sort_mode = get_sort_mode(opts_res.severity_sort)
+  local function sort_list()
+    sort_for_show(list, sort_mode)
+    if drawn then
+      note_list(drawn, resolved_bufnr, namespace, list)
+    end
+  end
+  if list then
+    sort_list()
+  end
   for handler_name, handler in pairs(M.handlers) do
     if handler.show and opts_res[handler_name] then
+      if drawn and list and not is_still_drawn(drawn, resolved_bufnr, namespace, list) then
+        drawn = nil
+      end
       if
-        not (is_native and show_native(handler_name, handler, namespace, resolved_bufnr, opts_res))
+        not drawn
+        or not show_native(handler_name, handler, namespace, resolved_bufnr, opts_res, sort_mode)
       then
-        list = list
-          or sort_for_show(
-            get_diagnostics(bufnr, { namespace = namespace }, true),
-            opts_res.severity_sort
-          )
+        if not list then
+          list = get_diagnostics(bufnr, { namespace = namespace }, true)
+          sort_list()
+        end
         local filtered = filter_by_severity(opts_res[handler_name].severity, list)
         handler.show(namespace, bufnr, filtered, opts_res)
       end

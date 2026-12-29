@@ -2290,14 +2290,6 @@ pub struct DiagSignSpec {
     pub line_hl_ids: [i32; 5],
 }
 
-/// Resolve a highlight group name to its Neovim highlight ID on the main editor thread.
-///
-/// Must be called on the main editor thread with live Neovim state.
-pub fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
-    let mut err = OwnedError::default();
-    resolve_hl_group_name(name, err.slot())
-}
-
 fn validate_underline_bounds(line_bytes: &[u8], col: i32, end_col: i32) -> bool {
     if line_bytes.is_empty() {
         return false;

@@ -4,14 +4,16 @@ use super::diag_async_parse::{
     submit_json_parse_job, submit_parse_job,
 };
 use super::stack::{LuaStack, SafeLuaFn};
+use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id;
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
     DiagShowItem, DiagSignSpec, DiagUnderlineSpec, OffsetEncoding, RawSemanticToken,
     SemanticLegend, SemanticTokenList, apply_diag_show_batch, buf_loaded_line_count,
-    resolve_hl_group_by_name, resolve_lsp_ranges, set_diag_location_extmarks,
+    resolve_lsp_ranges, set_diag_location_extmarks,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 const LUA_REGISTRYINDEX: i32 = -10000;
 const LUA_NOREF: i32 = -2;
@@ -22,6 +24,7 @@ const LUA_TLIGHTUSERDATA: i32 = 2;
 const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
 const LUA_TTABLE: i32 = 5;
+const LUA_TFUNCTION: i32 = 6;
 const LUA_TUSERDATA: i32 = 7;
 
 pub(super) const TAG_DEPRECATED: u8 = 1;
@@ -130,7 +133,9 @@ struct DiagHookState {
 }
 
 thread_local! {
-    static STORE: RefCell<BTreeMap<(i32, i32), NamespaceStore>> = const { RefCell::new(BTreeMap::new()) };
+    /// No borrow of it is held while Lua can run. Anything that Lua allocates can run a `__gc`, which can
+    /// call `vim.diagnostic.set()`: whoever makes tables of a list holds the list, not the store.
+    static STORE: RefCell<BTreeMap<(i32, i32), Rc<NamespaceStore>>> = const { RefCell::new(BTreeMap::new()) };
     /// Active zero-C-marshal `DiagnosticChanged` dispatch state.
     static DIAG_CHANGED_HOOK: Cell<Option<DiagHookState>> = const { Cell::new(None) };
 }
@@ -138,7 +143,7 @@ thread_local! {
 /// Puts a list in the place of the one of `key`, which is the buffer and the namespace.
 fn replace_list(lua: LuaStack, key: (i32, i32), list: Option<NamespaceStore>) {
     let old = STORE.with_borrow_mut(|store| match list {
-        Some(list) => store.insert(key, list),
+        Some(list) => store.insert(key, Rc::new(list)),
         None => store.remove(&key),
     });
     if let Some(items) = old.and_then(|old| old.lsp_items) {
@@ -149,6 +154,21 @@ fn replace_list(lua: LuaStack, key: (i32, i32), list: Option<NamespaceStore>) {
 /// The buffer and the namespace in arguments `at` and `at + 1`.
 fn list_key(lua: LuaStack, at: i32) -> Option<(i32, i32)> {
     Some((lua.exact_i32(at)?, lua.exact_i32(at + 1)?))
+}
+
+/// The namespace of the extmarks at the positions: argument `at`, or what it returns if it is a function.
+/// That makes the namespace, which nvim does not do for a list that it refuses.
+fn location_namespace(lua: LuaStack, at: i32) -> Option<i32> {
+    if lua.type_at(at) != LUA_TFUNCTION {
+        return lua.exact_i32(at);
+    }
+    let base = lua.get_top();
+    lua.push_value(at);
+    let namespace = (lua.pcall(0, 1, 0) == 0)
+        .then(|| lua.exact_i32(-1))
+        .flatten();
+    lua.set_top(base);
+    namespace
 }
 
 /// Places the extmarks that follow the positions of `diags` and notes their ids. False: a position
@@ -381,8 +401,9 @@ fn position_field(lua: LuaStack, table: i32, key: i32) -> Result<Option<i32>, De
     position
 }
 
-/// `vim.rvim.diag_set(bufnr, namespace, location_ns_or_nil, diagnostics) -> ok, extmarks_placed`
+/// `vim.rvim.diag_set(bufnr, namespace, location_ns, diagnostics) -> ok, extmarks_placed`
 ///
+/// `location_ns`: see `location_namespace()`.
 /// Does what `norm_diag()` does to each table, and keeps what is drawn of it. Declined diagnostics
 /// are left as they are.
 extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
@@ -443,6 +464,9 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         lua.raw_get(item);
         let mut tags = 0;
         if lua.type_at(-1) == LUA_TTABLE {
+            if !is_plain_table_lua(lua, -1) {
+                return Err(Declined);
+            }
             let table = lua.get_top();
             for (name, bit) in [
                 (c"deprecated", TAG_DEPRECATED),
@@ -478,13 +502,17 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         return 1;
     };
 
-    let extmarks_placed = lua
-        .exact_i32(3)
+    let extmarks_placed = location_namespace(lua, 3)
         .is_some_and(|loc_ns| place_location_extmarks(key.0, loc_ns, &mut diags));
 
     for (i, d) in diags.iter().enumerate() {
         lua.raw_geti(4, (i + 1) as i32);
         let item = lua.get_top();
+        // A `__gc` can have changed the list since it was read.
+        if lua.type_at(item) != LUA_TTABLE {
+            lua.set_top(base);
+            continue;
+        }
         let set = |key: i32, value: i32| {
             lua.push_value(key);
             lua.push_integer(value as isize);
@@ -658,12 +686,13 @@ fn parse_lsp_diagnostic(
     Ok((d, (lnum, start_char, end_lnum, end_char)))
 }
 
-/// Finds the columns of `diags`, places the extmarks at the positions, and keeps the list.
+/// Finds the columns of `diags`, places the extmarks at the positions (`location_namespace(location_at)`),
+/// and keeps the list.
 /// Returns whether the extmarks are placed.
 fn keep_lsp_list(
     lua: LuaStack,
     key: (i32, i32),
-    location_ns: Option<i32>,
+    location_at: i32,
     encoding: OffsetEncoding,
     ranges: &[LspRange],
     mut list: NamespaceStore,
@@ -673,13 +702,13 @@ fn keep_lsp_list(
         d.col = col;
         d.end_col = end_col;
     }
-    let extmarks_placed =
-        location_ns.is_some_and(|loc_ns| place_location_extmarks(key.0, loc_ns, &mut list.diags));
+    let extmarks_placed = location_namespace(lua, location_at)
+        .is_some_and(|loc_ns| place_location_extmarks(key.0, loc_ns, &mut list.diags));
     replace_list(lua, key, (!list.diags.is_empty()).then_some(list));
     Ok(extmarks_placed)
 }
 
-/// `vim.rvim.lsp_diag_set(bufnr, namespace, location_ns_or_nil, lsp_diagnostics, encoding)`
+/// `vim.rvim.lsp_diag_set(bufnr, namespace, location_ns, lsp_diagnostics, encoding)`
 /// `-> ok, extmarks_placed, is_plain`
 ///
 /// `vim.lsp.diagnostic.on_publish_diagnostics` without the tables of `vim.Diagnostic`, which are made
@@ -687,7 +716,6 @@ fn keep_lsp_list(
 extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
     let set = || -> Result<(bool, bool), Declined> {
         let key = list_key(lua, 1).ok_or(Declined)?;
-        let location_ns = lua.exact_i32(3);
         if !is_plain_table_lua(lua, 4) || lua.type_at(5) != LUA_TSTRING {
             return Err(Declined);
         }
@@ -730,7 +758,7 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
             list.lsp_items = Some(lua.ref_registry(LUA_REGISTRYINDEX));
         }
         let reference = list.lsp_items;
-        let placed = keep_lsp_list(lua, key, location_ns, encoding, &ranges, list);
+        let placed = keep_lsp_list(lua, key, 3, encoding, &ranges, list);
         if let (Err(Declined), Some(reference)) = (&placed, reference) {
             lua.unref_registry(LUA_REGISTRYINDEX, reference);
         }
@@ -860,9 +888,7 @@ fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
     let sev_mask = number(c"severities").ok_or(Declined)? as u8;
     let ns = i64::from(number(c"ns").ok_or(Declined)?);
     let is_signs = number(c"is_signs") == Some(1);
-    if buf_loaded_line_count(key.0).is_none() {
-        return Err(Declined);
-    }
+    let last_line = buf_loaded_line_count(key.0).ok_or(Declined)? - 1;
 
     let mut items: Vec<DiagShowItem> = STORE
         .with_borrow(|store| {
@@ -870,6 +896,13 @@ fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
             Some(list.diags.iter().map(DiagShowItem::from).collect())
         })
         .ok_or(Declined)?;
+    // nvim takes a position that is outside of the buffer into it before it sorts.
+    for item in &mut items {
+        item.lnum = item.lnum.min(last_line).max(0);
+        item.end_lnum = item.end_lnum.min(last_line).max(0);
+        item.col = item.col.max(0);
+        item.end_col = item.end_col.max(0);
+    }
     let order = |i: &DiagShowItem| (i.severity, i.lnum, i.col, i.end_lnum, i.end_col);
     match severity_sort {
         // `severity_sort = true` -> upstream `diagnostic_cmp(..., 'severity', true)` (descending)
@@ -898,7 +931,7 @@ fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
         LUA_TNIL => Some(0),
         LUA_TSTRING => match lua.bytes_at(-1) {
             b"" => Some(0),
-            name => resolve_hl_group_by_name(plain_group_name(name)?),
+            name => existing_group(plain_group_name(name)?),
         },
         _ => None,
     };
@@ -907,15 +940,6 @@ fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
         let texts = severity_entries(lua, c"text", used, || {
             (lua.type_at(-1) == LUA_TSTRING).then(|| lua.bytes_at(-1).to_vec())
         })?;
-        // A text or a name that is refused comes before a group is made.
-        for field in [c"numhl", c"linehl"] {
-            severity_entries(lua, field, used, || {
-                let is_name = lua.type_at(-1) == LUA_TSTRING
-                    && (lua.bytes_at(-1).is_empty()
-                        || plain_group_name(lua.bytes_at(-1)).is_some());
-                (is_name || lua.type_at(-1) == LUA_TNIL).then_some(())
-            })?;
-        }
         signs = Some(DiagSignSpec {
             ns,
             sev_mask: used,
@@ -933,7 +957,7 @@ fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
                 != 0
         };
         let tag_group = |bit, name| {
-            (has_tag(bit).then(|| resolve_hl_group_by_name(name)))
+            (has_tag(bit).then(|| existing_group(name)))
                 .flatten()
                 .unwrap_or(0)
         };
@@ -952,6 +976,14 @@ fn draw_stored(lua: LuaStack) -> Result<bool, Declined> {
         underline.as_ref(),
         signs.as_ref(),
     ))
+}
+
+/// The id of a highlight group. nvim makes a group that is missing when it draws the first diagnostic with
+/// it, which decides about its id: so none is made here.
+fn existing_group(name: &str) -> Option<i32> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let id = reovim_upcall_l4d_hg_syn_name2id(&name);
+    (id > 0).then_some(id)
 }
 
 /// `name` if a highlight group can have it. nvim has a message for each other name.
@@ -1139,15 +1171,17 @@ extern "C-unwind" fn diag_list(lua: LuaStack) -> i32 {
     let Some(key) = list_key(lua, 1) else {
         return 0;
     };
-    STORE.with_borrow(|store| {
-        let Some(list) = store.get(&key) else {
-            return 0;
-        };
-        if lua.to_bool(3) && list.lsp_items.is_some() {
-            return 0;
+    let stored = || STORE.with_borrow(|store| store.get(&key).cloned());
+    // Before anything is pushed: the slot of an argument that is left out gets the next value.
+    let only_fresh = lua.to_bool(3);
+    let base = lua.get_top();
+    lua.check_stack(40);
+    let names = FieldNames::push(lua);
+    let first = lua.get_top();
+    while let Some(list) = stored() {
+        if only_fresh && list.lsp_items.is_some() {
+            break;
         }
-        lua.check_stack(40);
-        let names = FieldNames::push(lua);
         match list.lsp_items {
             Some(items) => lua.raw_geti(LUA_REGISTRYINDEX, items),
             None => lua.push_nil(),
@@ -1155,11 +1189,17 @@ extern "C-unwind" fn diag_list(lua: LuaStack) -> i32 {
         let lsp_items = lua.get_top();
         lua.create_table(list.diags.len() as i32, 0);
         for index in 0..list.diags.len() {
-            push_stored_diagnostic(&names, key, list, index, lsp_items);
+            push_stored_diagnostic(&names, key, &list, index, lsp_items);
             lua.raw_seti(-2, (index + 1) as i32);
         }
-        1
-    })
+        // A `__gc` can have stored another list meanwhile.
+        if stored().is_some_and(|now| Rc::ptr_eq(&now, &list)) {
+            return 1;
+        }
+        lua.set_top(first);
+    }
+    lua.set_top(base);
+    0
 }
 
 /// `vim.rvim.diag_count(bufnr, namespace, counts)`
@@ -1352,11 +1392,10 @@ fn raw_semantic_tokens(
 }
 
 /// `vim.rvim.semantic_tokens_set(bufnr, ns, data, token_types, token_modifiers, encoding, eol_offset) -> bool`
-/// Replaces the tokens of the buffer and namespace. Returns `false`, with none kept, for a payload
-/// that `tokens_to_ranges()` has to handle.
+/// Replaces the tokens of the buffer and namespace. Returns `false`, with those before still there, for a
+/// payload that `tokens_to_ranges()` has to handle, which may raise.
 extern "C-unwind" fn semantic_tokens_set(lua: LuaStack) -> i32 {
     let list = semantic_tokens_key(lua).and_then(|key| {
-        SEMANTIC_TOKENS.with_borrow_mut(|lists| lists.remove(&key));
         if lua.type_at(6) != LUA_TSTRING {
             return None;
         }
@@ -1503,7 +1542,7 @@ extern "C-unwind" fn diag_drop_parsed(lua: LuaStack) -> i32 {
     0
 }
 
-/// `vim.rvim.diag_commit_parsed(job_id, bufnr, namespace, location_ns_or_nil, encoding)`
+/// `vim.rvim.diag_commit_parsed(job_id, bufnr, namespace, location_ns, encoding)`
 /// `-> ok, extmarks_placed, count`
 extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
     let commit = || -> Result<(bool, usize), Declined> {
@@ -1546,7 +1585,7 @@ extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
             strings: parsed.arena,
             lsp_items: None,
         };
-        let placed = keep_lsp_list(lua, key, lua.exact_i32(4), encoding, &ranges, list)?;
+        let placed = keep_lsp_list(lua, key, 4, encoding, &ranges, list)?;
         Ok((placed, count))
     };
     let result = commit();
