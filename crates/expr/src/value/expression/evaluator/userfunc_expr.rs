@@ -7,6 +7,7 @@
 //! the parser return `None`, and the function keeps the stage-1 source-text path.
 
 use super::builtin_table::{Body, body, run};
+use super::lvalue::is_locked;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::expression::safe_tv;
@@ -520,17 +521,36 @@ impl<'a> Parser<'a, '_> {
     }
 }
 
-/// Parses a whole `:call`/`:return`/`:if` argument; a trailing `"` comment is allowed.
-/// `depth` is 0, or -1 for `:call`, whose function name `eval7` does not read.
+/// Parses a whole `:return`/`:if`/`:let` expression; a trailing `"` comment is allowed.
 #[inline(never)]
-pub(super) fn parse_expr<'a>(src: &'a [u8], env: &mut CompileEnv<'a>, depth: i32) -> Option<Expr> {
+pub(super) fn parse_expr<'a>(src: &'a [u8], env: &mut CompileEnv<'a>) -> Option<Expr> {
+    parse_whole(src, env, 0, |parser| parser.logic(false))
+}
+
+/// Parses the argument of `:call`: the name of a function and its arguments, nothing else. An
+/// expression that gives the same, such as `(F())`, is E129 for the source text to report.
+#[inline(never)]
+pub(super) fn parse_call<'a>(src: &'a [u8], env: &mut CompileEnv<'a>) -> Option<Expr> {
+    // `eval7` does not read the name.
+    let call = parse_whole(src, env, -1, |parser| {
+        (ident_len(parser.src) > 0).then(|| parser.unary())?
+    })?;
+    matches!(call, Expr::Call { .. } | Expr::Regex { kind: 0, .. }).then_some(call)
+}
+
+fn parse_whole<'a>(
+    src: &'a [u8],
+    env: &mut CompileEnv<'a>,
+    depth: i32,
+    parse: impl FnOnce(&mut Parser<'a, '_>) -> Option<Expr>,
+) -> Option<Expr> {
     let mut p = Parser {
         src,
         pos: 0,
         depth,
         env,
     };
-    let expr = p.logic(false)?;
+    let expr = parse(&mut p)?;
     p.skip_ws();
     matches!(p.peek(), None | Some(b'"')).then_some(expr)
 }
@@ -566,7 +586,7 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
         [b'=', next, ..] if !matches!(next, b'=' | b'~') => (b'=', 1),
         _ => return None,
     };
-    let rhs = parse_expr(&after[op_len..], env, 0)?;
+    let rhs = parse_expr(&after[op_len..], env)?;
     let slot = if option {
         None
     } else if op == b'=' {
@@ -798,13 +818,7 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
                     argv[..i]
                         .iter_mut()
                         .for_each(|v| TypvalMut::from_mut(v).clear());
-                    if !crate::value::expression::safe_tv::is_aborting() {
-                        let cname = CStr::from_bytes_with_nul(name).unwrap_or(c"");
-                        super::emit_funcname_error(
-                            c"E116: Invalid arguments for function %s",
-                            cname,
-                        );
-                    }
+                    report_arguments(CStr::from_bytes_with_nul(name).unwrap_or(c""));
                     return false;
                 }
             }
@@ -824,6 +838,9 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             prog,
         } => {
             if !eval(ctx, subject, out) {
+                if *kind == 0 {
+                    report_arguments(c"match");
+                }
                 return false;
             }
             // Other subjects take the generic path (List items, conversion errors).
@@ -843,9 +860,24 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             let text = safe_tv::get_string_buf(out, &mut buf).unwrap_or(c"");
             let found = regex_find(pat, prog, text, cmp_ic(*ic));
             TypvalMut::from_mut(out).clear();
+            // `match()` is a call: after one that threw, the expression ends. An operator goes on.
+            if *kind == 0 {
+                safe_tv::update_force_abort();
+                if safe_tv::is_aborting() {
+                    return false;
+                }
+            }
             TypvalMut::from_mut(out).set_number(regex_result_number(*kind, found));
             true
         }
+    }
+}
+
+/// An argument of the function `name` failed.
+#[cold]
+fn report_arguments(name: &CStr) {
+    if !safe_tv::is_aborting() {
+        super::emit_funcname_error(c"E116: Invalid arguments for function %s", name);
     }
 }
 
@@ -1007,6 +1039,14 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
     let mut cur = super::empty_value();
     if !copy_local(slot, &mut cur) {
         emit_undefined(&let_.name);
+    } else if is_locked(
+        container_lock(&cur),
+        CStr::from_bytes_until_nul(&let_.name)
+            .unwrap_or_default()
+            .into(),
+    ) {
+        // The variable itself is never locked, but it can hold a List, Dictionary or Blob that is.
+        TypvalMut::from_mut(&mut cur).clear();
     } else {
         let op = [let_.op, 0];
         let op = CStr::from_bytes_until_nul(&op).unwrap_or_default();

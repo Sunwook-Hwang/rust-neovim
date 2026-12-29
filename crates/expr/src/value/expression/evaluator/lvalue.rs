@@ -800,7 +800,7 @@ pub(super) fn with_terminated<R>(name: &[u8], f: impl FnOnce(&CStr) -> R) -> R {
 }
 
 /// Reports a locked container or value; `name` is quoted to its end.
-fn is_locked(lock: i32, name: LineText<'_>) -> bool {
+pub(super) fn is_locked(lock: i32, name: LineText<'_>) -> bool {
     let Some(message) = crate::value::refusal::lock_error(lock, true) else {
         return false;
     };

@@ -132,8 +132,13 @@ fn nul_box(s: &[u8]) -> Box<[u8]> {
 }
 
 /// Returns `true` if `s` contains an unquoted single `|` (Ex command separator)
-/// or an unquoted `=<<` (heredoc), which require the full `do_cmdline` parser.
+/// or an unquoted `=<<` (heredoc), which require the full `do_cmdline` parser, or if it is not
+/// sure where a quote ends: behind `@"` (the register) and in `$"{"a"}"`.
 fn has_unquoted_bar_or_heredoc(s: &[u8]) -> bool {
+    if s.contains(&b'\n') {
+        // Ends a command too.
+        return true;
+    }
     let (mut i, mut quote) = (0, 0u8);
     while i < s.len() {
         let b = s[i];
@@ -142,10 +147,32 @@ fn has_unquoted_bar_or_heredoc(s: &[u8]) -> bool {
             (b'\'', b'\'') if next == Some(b'\'') => i += 1,
             (b'"', b'\\') => i += 1,
             (q, c) if q != 0 && c == q => quote = 0,
+            (0, b'\'' | b'"') if i > 0 && matches!(s[i - 1], b'@' | b'$') => {
+                return s[i..].contains(&b'|') || s[i..].windows(3).any(|w| w == b"=<<");
+            }
             (0, b'\'' | b'"') => quote = b,
             (0, b'|') if next == Some(b'|') => i += 1,
             (0, b'|') => return true,
             (0, b'=') if s[i + 1..].starts_with(b"<<") => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether `||` stands outside of all quotes and brackets of `s`. Where a command wants no expression
+/// it is not an operator: it ends the command.
+fn has_bare_bars(s: &[u8]) -> bool {
+    let (mut i, mut quote, mut depth) = (0, 0u8, 0);
+    while i < s.len() {
+        match (quote, s[i]) {
+            (b'"', b'\\') => i += 1,
+            (q, c) if q != 0 && c == q => quote = 0,
+            (0, c @ (b'\'' | b'"')) => quote = c,
+            (0, b'(' | b'[' | b'{') => depth += 1,
+            (0, b')' | b']' | b'}') => depth -= 1,
+            (0, b'|') if depth <= 0 => return true,
             _ => {}
         }
         i += 1;
@@ -163,10 +190,9 @@ fn is_empty_or_comment(s: &[u8]) -> bool {
 fn compile_expr<'a>(
     rest: &'a [u8],
     env: &mut Option<&mut expr::CompileEnv<'a>>,
-    depth: i32,
 ) -> Option<expr::Expr> {
     match env {
-        Some(env) => expr::parse_expr(trim_ascii(rest), env, depth),
+        Some(env) => expr::parse_expr(trim_ascii(rest), env),
         None => Some(expr::Expr::Raw(nul_box(rest))),
     }
 }
@@ -233,7 +259,8 @@ fn compile_lines<'a>(
 
         match kw {
             b"let" | b"const" => {
-                if rest.is_empty() || !rest.contains(&b'=') {
+                let target = rest.iter().position(|&b| b == b'=').map(|at| &rest[..at]);
+                if target.is_none_or(has_bare_bars) {
                     return None;
                 }
                 if let Some(env) = env.as_deref_mut() {
@@ -251,19 +278,13 @@ fn compile_lines<'a>(
                 });
             }
             b"call" | b"cal" => {
-                if rest.is_empty() || rest[0] == b'"' {
+                if rest.is_empty() || rest[0] == b'"' || has_bare_bars(rest) {
                     return None;
                 }
-                let expr = compile_expr(rest, &mut env, -1)?;
-                // ex_call needs a function call.
-                if env.is_some()
-                    && !matches!(
-                        expr,
-                        expr::Expr::Call { .. } | expr::Expr::Regex { kind: 0, .. }
-                    )
-                {
-                    return None;
-                }
+                let expr = match &mut env {
+                    Some(env) => expr::parse_call(rest, env)?,
+                    None => expr::Expr::Raw(nul_box(rest)),
+                };
                 stmts.push(Stmt::Call { line_no, expr });
             }
             b"return" | b"retu" => {
@@ -276,7 +297,7 @@ fn compile_lines<'a>(
                 let expr = if rest.is_empty() {
                     None
                 } else {
-                    Some(compile_expr(rest, &mut env, 0)?)
+                    Some(compile_expr(rest, &mut env)?)
                 };
                 stmts.push(Stmt::Return { line_no, expr });
             }
@@ -288,7 +309,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::IfFalse {
                     line_no,
                     cmd: c"if",
-                    cond: compile_expr(rest, &mut env, 0)?,
+                    cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -316,7 +337,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::IfFalse {
                     line_no,
                     cmd: c"elseif",
-                    cond: compile_expr(rest, &mut env, 0)?,
+                    cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -370,7 +391,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::IfFalse {
                     line_no,
                     cmd: c"while",
-                    cond: compile_expr(rest, &mut env, 0)?,
+                    cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -552,6 +573,13 @@ fn set_source_line(line: i32) {
     execution_stack::set_line(line);
 }
 
+/// Releases what a `:return` would have given.
+fn forget_result(result: Option<Value>) {
+    if let Some(mut result) = result {
+        TypvalMut::from_mut(&mut result).clear();
+    }
+}
+
 /// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
 #[inline(never)]
 pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
@@ -597,8 +625,11 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
         end_line: i32,
         /// Set once its `:finally` is entered.
         pending: Option<Box<dyn core::any::Any>>,
+        /// What the `:return` gives that waits until its `:finally` is done.
+        returned: Option<Value>,
     }
     let mut tries: Vec<OpenTry> = Vec::new();
+    // A `:return` is on its way out, with no `:finally` before it that was not run.
     let mut returning = false;
     let mut pc = 0usize;
     // Leave the body, or jump to the innermost `:finally` not yet entered.
@@ -614,9 +645,21 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                     set_source_line(left.end_line);
                 }
                 body.leave_try(left.pending, false);
+                forget_result(left.returned);
             }
-            match tries.last() {
+            match tries.last_mut() {
                 Some(t) => {
+                    if returning {
+                        // The function goes on in the clause as if it never returned.
+                        returning = false;
+                        fc.state.finished.set(false);
+                        let result = fc.result.replace(super::number_value(0));
+                        if crate::value::expression::safe_tv::is_aborting() {
+                            forget_result(Some(result));
+                        } else {
+                            t.returned = Some(result);
+                        }
+                    }
                     pc = t.finally_pc;
                     continue;
                 }
@@ -753,6 +796,7 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                     finally_pc: *finally_pc,
                     end_line: *end_line,
                     pending: None,
+                    returned: None,
                 });
                 pc += 1;
                 false
@@ -770,22 +814,32 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
                     Some(left) => {
                         // A pending exception is thrown again here: its call stack names this line.
                         set_source_line(left.end_line);
-                        body.leave_try(left.pending, true) || returning
+                        let stop = body.leave_try(left.pending, true);
+                        match left.returned {
+                            // The `:return` goes on, to the next `:finally` or out.
+                            Some(result) if !stop => {
+                                super::give_result(fc, result);
+                                fc.state.finished.set(true);
+                                returning = true;
+                            }
+                            result => forget_result(result),
+                        }
+                        stop || returning
                     }
                     None => false,
                 }
             }
         };
-        if !returning && fc.state.finished.get() {
-            // `:return` in a command that this line ran, such as with `execute()`: no more lines
-            // are read, those of an open `:finally` included.
+        // get_func_line: no more lines are read, those of an open `:finally` included, after a
+        // `:return` in a command that this line ran, such as with `execute()`, or at the first error
+        // of an `abort` function that was not turned into an exception.
+        if (!returning && fc.state.finished.get()) || super::func_aborted(fp) {
             for left in tries.drain(..).rev() {
                 body.leave_try(left.pending, false);
+                forget_result(left.returned);
             }
             break;
         }
-        // get_func_line: an `abort` function stops at its first error outside `:try`.
-        let stop = stop || super::func_aborted(fp);
         if stop {
             unwind!();
         }
@@ -799,7 +853,9 @@ pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
 
 #[cfg(test)]
 mod userfunc_vm_safe_tests {
-    use super::{Exarg, has_unquoted_bar_or_heredoc, nul_box, trim_ascii, trim_ascii_start};
+    use super::{
+        Exarg, has_bare_bars, has_unquoted_bar_or_heredoc, nul_box, trim_ascii, trim_ascii_start,
+    };
 
     #[test]
     fn a_new_command_record_is_empty() {
@@ -823,5 +879,11 @@ mod userfunc_vm_safe_tests {
         assert!(!has_unquoted_bar_or_heredoc(b"let s = \"a | b\""));
         assert!(has_unquoted_bar_or_heredoc(b"let lines =<< END"));
         assert!(!has_unquoted_bar_or_heredoc(b"let s = '=<<'"));
+        assert!(has_unquoted_bar_or_heredoc(b"let s = @\" | echo 'x'"));
+        assert!(has_unquoted_bar_or_heredoc(b"let @\" =<< END"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = @\" .. 'x'"));
+        assert!(has_unquoted_bar_or_heredoc(b"let s = 1\necho s"));
+        assert!(has_bare_bars(b"F(1) || G()"));
+        assert!(!has_bare_bars(b"F(a || b, ')') \" || c"));
     }
 }
