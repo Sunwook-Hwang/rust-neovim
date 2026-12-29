@@ -459,7 +459,7 @@ pub(crate) fn last_insert_text() -> Option<RegisterLine> {
     })
 }
 pub fn reovim_get_last_insert_save() -> *mut u8 {
-    last_insert_text().map_or(ptr::null_mut(), RegisterLine::into_raw)
+    last_insert_text().map_or(ptr::null_mut(), |text| text.to_c())
 }
 pub fn reovim_set_last_insert(character: i32) {
     let mut stack = [0u8; BYTE_LIMIT * 3 + 5];

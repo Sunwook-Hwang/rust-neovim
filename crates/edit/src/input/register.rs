@@ -800,7 +800,7 @@ fn wrap_one_line(
     text: Option<RegisterLine>,
     as_list: bool,
 ) -> reovim_state::upcalls_l5_input::RegisterContents {
-    let text = text.and_then(RegisterLine::into_text);
+    let text = text.and_then(|line| line.to_text());
     if !as_list {
         return reovim_state::upcalls_l5_input::RegisterContents::Text(text);
     }

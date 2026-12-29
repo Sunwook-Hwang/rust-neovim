@@ -25,6 +25,7 @@ pub mod arena;
 pub mod arglist;
 pub mod aucmd_windows;
 pub mod c_memory;
+pub mod c_register;
 pub mod click_table;
 pub mod cmdmod;
 pub mod codec;

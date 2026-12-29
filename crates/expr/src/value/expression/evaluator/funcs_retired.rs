@@ -55,30 +55,6 @@ pub mod native {
     pub(crate) use crate::ffi::libc_ext::{strtoul, time};
     #[cfg(windows)]
     pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id as syn_name2id;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename as eval_vars;
-    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;
-    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_was_safe_state as get_was_safe_state;
-    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
-    pub(crate) use crate::upcalls_l5_input::{
-        reovim_upcall_l5i_compl_active as ins_compl_active,
-        reovim_upcall_l5i_reg_get_contents as get_reg_contents,
-        reovim_upcall_l5i_reg_get_type as get_reg_type,
-        reovim_upcall_l5i_reg_get_unname as get_unname_register,
-        reovim_upcall_l5i_reg_op_set_previous as op_reg_set_previous,
-        reovim_upcall_l5i_reg_write_contents_ex as write_reg_contents_ex,
-        reovim_upcall_l5i_reg_write_contents_lst as write_reg_contents_lst,
-    };
-    pub(crate) use reovim_display::highlight_group::retired::{
-        get_highlight_name_ext, highlight_color, highlight_has_attr, syn_get_final_id,
-    };
-    pub(crate) fn get_yank_register(
-        regname: i32,
-        mode: i32,
-    ) -> *mut crate::value::abi_types::YankRegister {
-        crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_yank(regname, mode).cast()
-    }
     pub(crate) use crate::keycodes::retired::entry_vim_strsave_escape_ks as vim_strsave_escape_ks;
     pub(crate) use crate::message::msg_putchar;
     pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
@@ -103,6 +79,9 @@ pub mod native {
     pub(crate) use crate::text::case_compare::strcasecmp;
     pub(crate) use crate::text::case_compare::strncasecmp;
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_tag_get_tags as get_tags;
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id as syn_name2id;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename as eval_vars;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value as get_sw_value;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value_col as get_sw_value_col;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
@@ -110,6 +89,19 @@ pub mod native {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_restore_lbr as restore_lbr;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_using_script as using_script;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as vgetc;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_was_safe_state as get_was_safe_state;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
+    pub(crate) use crate::upcalls_l5_input::{
+        reovim_upcall_l5i_compl_active as ins_compl_active,
+        reovim_upcall_l5i_reg_get_contents as get_reg_contents,
+        reovim_upcall_l5i_reg_get_type as get_reg_type,
+        reovim_upcall_l5i_reg_get_unname as get_unname_register,
+        reovim_upcall_l5i_reg_get_yank as get_yank_register,
+        reovim_upcall_l5i_reg_op_set_previous as op_reg_set_previous,
+        reovim_upcall_l5i_reg_write_contents_ex as write_reg_contents_ex,
+        reovim_upcall_l5i_reg_write_contents_lst as write_reg_contents_lst,
+    };
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_metadata_native as reovim_api_api_metadata_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed as reovim_api_indirect_reovim_evaluator_input_feed;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable as reovim_api_indirect_reovim_job_set_variable;
@@ -138,6 +130,9 @@ pub mod native {
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_system_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_timer_host;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
+    pub(crate) use reovim_display::highlight_group::retired::{
+        get_highlight_name_ext, highlight_color, highlight_has_attr, syn_get_final_id,
+    };
 
     pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
     pub(crate) use crate::event::channel::{

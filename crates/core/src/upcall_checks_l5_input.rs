@@ -2,11 +2,9 @@
 use crate::input::upcall_exports as defs;
 use crate::upcalls_l5_input as decls;
 use crate::value::abi_types::OperatorArguments;
-use core::ffi::c_void;
 type B = bool;
 type N = i32;
 use crate::event::multiqueue::Queue;
-type V = *mut c_void;
 type P = Option<&'static [u8]>;
 macro_rules! c {
     ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
@@ -178,7 +176,7 @@ c!(
     rust(N) -> Option<(N, Option<N>)>
 );
 c!(reovim_upcall_l5i_reg_get_unname, () -> N);
-c!(reovim_upcall_l5i_reg_get_yank, (N, N) -> V);
+c!(reovim_upcall_l5i_reg_get_yank, (N, N));
 c!(reovim_upcall_l5i_reg_op_set_previous, (i8) -> B);
 c!(reovim_upcall_l5i_edit_beginline, (N));
 c!(reovim_upcall_l5i_edit_get_literal, (B) -> N);

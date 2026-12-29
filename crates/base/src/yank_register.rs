@@ -1,25 +1,21 @@
-//! A register owns its text. The layout is that of `yankreg_T` and `String` of Neovim 0.12.6,
-//! because the exported functions of `register.c` hand out pointers to them.
+//! A register owns its text. The record that the exported functions of `register.c` hand out is
+//! [`CRegister`](crate::c_register::CRegister).
 //!
 //! Costs: replacing all lines, reading a line, and dropping the last one do not depend on the lines
 //! that stay. `append_lines` moves the array at most once (16 bytes a line, never the text), and
 //! `RegisterLine::push` copies the pushed text and at most once the line. Nothing inserts or
 //! deletes in the middle of a register.
-use crate::c_memory::{CArray, CText};
+use crate::c_memory::{self, CText};
 use crate::change_list::ExtraFields;
 use crate::heap_text::{HeapText, SizedText};
-use core::{
-    ffi::{CStr, c_void},
-    mem::offset_of,
-    ptr,
-};
+use core::ffi::CStr;
 
-/// One line of a register: `size` bytes and a NUL, allocated with `xmalloc`; or no text at all.
-#[repr(transparent)]
-pub struct RegisterLine(CArray<u8, 1>);
+/// One line of a register: its bytes and a NUL behind them, or no byte at all when there is no text.
+#[derive(Clone)]
+pub struct RegisterLine(Vec<u8>);
 
 impl RegisterLine {
-    pub const EMPTY: Self = Self(CArray::NONE);
+    pub const EMPTY: Self = Self(Vec::new());
 
     pub fn new(text: &[u8]) -> Self {
         let mut line = Self::EMPTY;
@@ -27,23 +23,29 @@ impl RegisterLine {
         line
     }
 
+    #[inline]
     pub fn as_bytes(&self) -> &[u8] {
-        self.0.as_slice()
+        self.0.split_last().map_or(&[], |(_, text)| text)
+    }
+
+    /// Whether there is a text, be it an empty one.
+    pub const fn is_text(&self) -> bool {
+        !self.0.is_empty()
     }
 
     /// The text up to its first NUL.
     pub fn as_c_str(&self) -> &CStr {
-        CStr::from_bytes_until_nul(self.0.with_tail()).unwrap_or(c"")
+        CStr::from_bytes_until_nul(&self.0).unwrap_or_default()
     }
 
-    /// Gives the allocation to C code, which frees it with `xfree`.
-    pub fn into_raw(self) -> *mut u8 {
-        self.0.into_raw()
+    /// A copy for C code, which frees it with `xfree`; null when there is no text.
+    pub fn to_c(&self) -> *mut u8 {
+        c_memory::text_or_null(self.is_text().then(|| self.as_bytes()))
     }
 
     /// The text; `None` for a line that has none.
-    pub fn into_text(self) -> Option<HeapText> {
-        (!self.0.is_none()).then(|| HeapText::copy_of(self.as_bytes()))
+    pub fn to_text(&self) -> Option<HeapText> {
+        self.is_text().then(|| HeapText::copy_of(self.as_bytes()))
     }
 
     /// Adds `text` at the end. The line grows in place when the allocator can do that.
@@ -53,17 +55,15 @@ impl RegisterLine {
 
     /// Adds the `parts` at the end; the line grows once.
     pub fn push_parts(&mut self, parts: &[&[u8]]) {
-        self.0.append_text(parts);
-    }
-}
-
-impl Clone for RegisterLine {
-    fn clone(&self) -> Self {
-        if self.0.is_none() {
-            Self::EMPTY
-        } else {
-            Self::new(self.as_bytes())
+        self.0.pop();
+        let added = parts.iter().fold(1, |sum, part| sum + part.len());
+        if self.0.is_empty() {
+            self.0.reserve_exact(added);
         }
+        for part in parts {
+            self.0.extend_from_slice(part);
+        }
+        self.0.push(0);
     }
 }
 
@@ -81,7 +81,7 @@ impl From<Option<HeapText>> for RegisterLine {
 
 impl From<CText> for RegisterLine {
     fn from(text: CText) -> Self {
-        Self(text.into())
+        Self::new(text.to_bytes())
     }
 }
 
@@ -93,9 +93,8 @@ impl From<SizedText> for RegisterLine {
 
 /// A register. One that was never written, or was cleared, has no lines (`y_array == NULL`); that
 /// is not the same as a register with zero lines, which still has a type.
-#[repr(C)]
 pub struct YankRegister {
-    lines: CArray<RegisterLine>,
+    lines: Option<Vec<RegisterLine>>,
     /// 0 characters, 1 lines, 2 a block, -1 not known yet.
     pub motion: i32,
     /// The width of a block minus one.
@@ -107,7 +106,7 @@ pub struct YankRegister {
 
 impl YankRegister {
     pub const EMPTY: Self = Self {
-        lines: CArray::NONE,
+        lines: None,
         motion: 0,
         width: 0,
         timestamp: 0,
@@ -118,93 +117,67 @@ impl YankRegister {
         motion: i32,
         width: i32,
         timestamp: u64,
-        lines: impl IntoIterator<Item = RegisterLine, IntoIter: ExactSizeIterator>,
+        lines: impl IntoIterator<Item = RegisterLine>,
     ) -> Self {
-        let mut register = Self {
-            lines: CArray::NONE,
+        Self {
+            lines: Some(lines.into_iter().collect()),
             motion,
             width,
             timestamp,
             extra: None,
-        };
-        register.append_lines(lines);
-        register
+        }
     }
 
     /// Whether something was written to it, be it no line at all.
     pub fn is_set(&self) -> bool {
-        !self.lines.is_none()
+        self.lines.is_some()
     }
 
     /// Whether it holds no text (`reg_empty`).
     pub fn is_empty(&self) -> bool {
         match self.lines() {
             [] => true,
-            [line] => self.motion == 0 && line.0.is_empty(),
+            [line] => self.motion == 0 && line.as_bytes().is_empty(),
             _ => false,
         }
     }
 
     pub fn lines(&self) -> &[RegisterLine] {
-        self.lines.as_slice()
+        self.lines.as_deref().unwrap_or_default()
     }
 
     pub fn lines_mut(&mut self) -> &mut [RegisterLine] {
-        self.lines.as_mut_slice()
+        self.lines.as_deref_mut().unwrap_or_default()
     }
 
     /// Adds `lines` at the end; the register is set afterwards.
-    pub fn append_lines(
-        &mut self,
-        lines: impl IntoIterator<Item = RegisterLine, IntoIter: ExactSizeIterator>,
-    ) {
-        let lines = lines.into_iter();
-        let added = lines.len();
-        // `take` keeps an iterator that gives too many out of what lies behind the array.
-        self.lines.append(added, |spare| {
-            lines.take(added).for_each(|line| spare.push(line))
-        });
+    pub fn append_lines(&mut self, lines: impl IntoIterator<Item = RegisterLine>) {
+        self.lines.get_or_insert_default().extend(lines);
     }
 
     /// Replaces the text; the type and the time stay.
-    pub fn set_lines(
-        &mut self,
-        lines: impl IntoIterator<Item = RegisterLine, IntoIter: ExactSizeIterator>,
-    ) {
+    pub fn set_lines(&mut self, lines: impl IntoIterator<Item = RegisterLine>) {
         self.clear();
         self.append_lines(lines);
     }
 
     /// Takes the lines out; the register is not set afterwards.
     pub fn take_lines(&mut self) -> Vec<RegisterLine> {
-        let lines = self
-            .lines_mut()
-            .iter_mut()
-            .map(|line| core::mem::replace(line, RegisterLine::EMPTY))
-            .collect();
-        self.clear();
-        lines
+        self.extra = None;
+        self.lines.take().unwrap_or_default()
     }
 
     /// Drops the last line. A register whose only line goes is still set.
     pub fn pop_line(&mut self) {
-        if let Some(last) = self.lines_mut().last_mut() {
-            *last = RegisterLine::EMPTY;
-            self.lines.truncate(self.lines.len() - 1);
+        if let Some(lines) = &mut self.lines {
+            lines.pop();
         }
     }
 
     /// Frees the text and the ShaDa data (`free_register`).
     pub fn clear(&mut self) {
         self.extra = None;
-        self.free_lines();
-    }
-
-    fn free_lines(&mut self) {
-        for line in self.lines_mut() {
-            *line = RegisterLine::EMPTY;
-        }
-        self.lines = CArray::NONE;
+        self.lines = None;
     }
 
     pub fn extra(&self) -> Option<&ExtraFields> {
@@ -217,63 +190,16 @@ impl YankRegister {
 }
 
 /// A copy has its own text and no ShaDa data: that stays with the register it was read for.
-/// What C gets for a register that it only reads: `yankreg_T` with the lines of the register itself,
-/// so it is right until the register changes. The additional data is NULL there, it is a value of ours.
-#[repr(C)]
-pub struct LentRegister {
-    lines: *const RegisterLine,
-    count: usize,
-    motion: i32,
-    width: i32,
-    timestamp: u64,
-    extra: *const c_void,
-}
-
-const _: () = {
-    assert!(offset_of!(LentRegister, motion) == offset_of!(YankRegister, motion));
-    assert!(offset_of!(LentRegister, width) == offset_of!(YankRegister, width));
-    assert!(offset_of!(LentRegister, timestamp) == offset_of!(YankRegister, timestamp));
-    assert!(offset_of!(LentRegister, extra) == offset_of!(YankRegister, extra));
-    assert!(size_of::<LentRegister>() == size_of::<YankRegister>());
-};
-
-impl From<&YankRegister> for LentRegister {
-    fn from(register: &YankRegister) -> Self {
-        let lines = register.lines();
-        Self {
-            lines: if register.is_set() {
-                lines.as_ptr()
-            } else {
-                ptr::null()
-            },
-            count: lines.len(),
-            motion: register.motion,
-            width: register.width,
-            timestamp: register.timestamp,
-            extra: ptr::null(),
-        }
-    }
-}
-
 impl Clone for YankRegister {
     fn clone(&self) -> Self {
-        let mut copy = Self {
-            lines: CArray::NONE,
-            extra: None,
+        Self {
+            // A register without lines is not set in its copy, as in `copy_register()` of nvim.
+            lines: self.lines.clone().filter(|lines| !lines.is_empty()),
             motion: self.motion,
             width: self.width,
             timestamp: self.timestamp,
-        };
-        if !self.lines().is_empty() {
-            copy.append_lines(self.lines().iter().cloned());
+            extra: None,
         }
-        copy
-    }
-}
-
-impl Drop for YankRegister {
-    fn drop(&mut self) {
-        self.free_lines();
     }
 }
 
@@ -290,13 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn layout_is_that_of_yankreg_t() {
-        assert_eq!(core::mem::offset_of!(YankRegister, motion), 16);
-        assert_eq!(core::mem::size_of::<RegisterLine>(), 16);
-        assert_eq!(core::mem::size_of::<YankRegister>(), 40);
-    }
-
-    #[test]
     fn a_line_grows_and_keeps_its_nuls() {
         let mut line = RegisterLine::new(b"one");
         line.push(b" t\0wo");
@@ -305,6 +224,9 @@ mod tests {
         assert_eq!(RegisterLine::EMPTY.as_bytes(), b"");
         assert_eq!(RegisterLine::EMPTY.as_c_str(), c"");
         assert_eq!(RegisterLine::new(b"").as_c_str(), c"");
+        assert!(RegisterLine::new(b"").is_text() && !RegisterLine::EMPTY.is_text());
+        assert_eq!(line.to_text().as_deref(), Some(c"one t"));
+        assert!(RegisterLine::EMPTY.to_text().is_none() && RegisterLine::EMPTY.to_c().is_null());
     }
 
     #[test]

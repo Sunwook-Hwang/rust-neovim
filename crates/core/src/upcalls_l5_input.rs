@@ -1,12 +1,11 @@
 //! Link-time downcalls from L1–L4 into L5 (`value::normal_mode` and `input`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::abi_types::OperatorArguments;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::typed_refs::LiveWindowMut;
 type B = bool;
 type N = i32;
 use crate::event::multiqueue::Queue;
-type V = *mut c_void;
 
 /// What a register holds for `get_reg_contents`: owned text (null when absent) or a list.
 pub enum RegisterContents {
@@ -105,7 +104,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_reg_default_name() -> N;
     pub safe fn reovim_upcall_l5i_reg_clear();
     pub safe fn reovim_upcall_l5i_reg_get_unname() -> N;
-    pub safe fn reovim_upcall_l5i_reg_get_yank(a: N, b: N) -> V;
+    pub safe fn reovim_upcall_l5i_reg_get_yank(a: N, b: N);
     pub safe fn reovim_upcall_l5i_reg_op_set_previous(a: i8) -> B;
     pub safe fn reovim_upcall_l5i_edit_beginline(a: N);
     pub safe fn reovim_upcall_l5i_edit_get_literal(a: B) -> N;
@@ -530,7 +529,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_do_execreg(N, N, N, N) -> N;
         reovim_upcall_l5i_reg_get_expr() -> N;
         reovim_upcall_l5i_reg_get_unname() -> N;
-        reovim_upcall_l5i_reg_get_yank(N, N) -> V;
+        reovim_upcall_l5i_reg_get_yank(N, N);
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;
         reovim_upcall_l5i_reg_op_yank(&mut OperatorArguments, B) -> B;
         reovim_upcall_l5i_reg_valid_yank(N, B) -> B;

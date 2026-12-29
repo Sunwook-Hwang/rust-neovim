@@ -5,17 +5,18 @@
 //! here. Every scalar host field is the value of the original C initializer and every pointer
 //! names the same object or function (checked by `tests/input_retired_register_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{SpecialRegister, YankRegister, controller, put};
+use super::{SpecialRegister, controller, put};
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{
+    cell::Cell,
     ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
     ptr, slice,
 };
 use reovim_base::{
     c_memory::{CArray, CText},
+    c_register::{CRegister, LentRegister},
     registers::{self, Slot},
-    yank_register::{LentRegister, RegisterLine},
 };
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
@@ -66,23 +67,28 @@ macro_rules! entry {
         #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
-type Register = *mut YankRegister;
+type Register = *mut CRegister;
+
+/// The address of a register, which C may keep.
+fn address(slot: Slot) -> Register {
+    registers::record(slot).as_ptr()
+}
 
 entry!(safe "get_unname_register",entry_get_unname_register,()->i32,
     registers::previous().map_or(-1,|slot| slot.index() as i32));
 entry!(safe "get_y_register",entry_get_y_register,(reg:i32)->Register,
-    usize::try_from(reg).ok().and_then(Slot::at).map_or(ptr::null_mut(),registers::address));
+    usize::try_from(reg).ok().and_then(Slot::at).map_or(ptr::null_mut(),address));
 entry!(safe "get_y_previous",entry_get_y_previous,()->Register,
-    registers::previous().map_or(ptr::null_mut(),registers::address));
+    registers::previous().map_or(ptr::null_mut(),address));
 entry!(safe "get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
 
 entry!(safe "set_expr_line",entry_set_expr_line,(new_line:Option<CText>)->(),
     super::set_expression(new_line.as_deref().map(CStr::to_bytes)));
 
 entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,
-    super::expression_result().map_or(ptr::null_mut(),RegisterLine::into_raw));
+    super::expression_result().map_or(ptr::null_mut(),|text| text.to_c()));
 entry!(safe "get_expr_line_src",entry_get_expr_line_src,()->*mut u8,
-    super::expression_source().map_or(ptr::null_mut(),RegisterLine::into_raw));
+    super::expression_source().map_or(ptr::null_mut(),|text| text.to_c()));
 entry!(safe "valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bool,
     super::reovim_valid_yank_reg(regname,writing));
 entry!(safe "get_default_register_name",entry_get_default_register_name,()->i32,
@@ -92,7 +98,7 @@ entry!(safe "get_default_register_name",entry_get_default_register_name,()->i32,
 #[unsafe(export_name = "op_reg_iter")]
 pub extern "C-unwind" fn entry_op_reg_iter(
     iter: *const c_void,
-    regs: &[YankRegister; Slot::OWN],
+    regs: &[Cell<CRegister>; Slot::OWN],
     name: &mut u8,
     reg: &mut MaybeUninit<LentRegister>,
     is_unnamed: &mut bool,
@@ -101,17 +107,17 @@ pub extern "C-unwind" fn entry_op_reg_iter(
     let from = if iter.is_null() {
         0
     } else {
-        iter.addr().wrapping_sub(regs.as_ptr().addr()) / size_of::<YankRegister>()
+        iter.addr().wrapping_sub(regs.as_ptr().addr()) / size_of::<CRegister>()
     };
-    let next = |from: usize| (from..Slot::OWN).find(|&index| !regs[index].is_empty());
+    let next =
+        |from: usize| (from..Slot::OWN).find(|&index| !CRegister::read(&regs[index]).is_empty());
     let Some(slot) = next(from).and_then(Slot::at) else {
         return ptr::null();
     };
     let found = &regs[slot.index()];
     *name = slot.name();
-    reg.write(LentRegister::from(found));
-    *is_unnamed =
-        registers::previous().is_some_and(|slot| ptr::eq(registers::address(slot), found));
+    reg.write(CRegister::lend(found));
+    *is_unnamed = registers::previous().is_some_and(|slot| ptr::eq(registers::record(slot), found));
     next(slot.index() + 1).map_or(ptr::null(), |index| ptr::from_ref(&regs[index]).cast())
 }
 
@@ -128,43 +134,45 @@ pub extern "C-unwind" fn entry_op_global_reg_iter(
         return ptr::null();
     };
     *name = slot.name();
-    reg.write(LentRegister::from(&*registers::get(slot)));
+    reg.write(CRegister::lend(registers::record(slot)));
     *is_unnamed = registers::previous() == Some(slot);
     super::next_filled(slot.index() + 1)
         .map_or(ptr::null(), |slot| ptr::without_provenance(slot.index()))
 }
 
 entry!(safe "op_reg_amount",entry_op_reg_amount,()->usize,super::filled_count());
-entry!(safe "op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,
-    Slot::of_name(i32::from(name)).map_or(ptr::null(),|slot| registers::address(slot).cast_const()));
+entry!(safe "op_reg_get",entry_op_reg_get,(name:c_char)->*const CRegister,
+    Slot::of_name(i32::from(name)).map_or(ptr::null(),|slot| address(slot).cast_const()));
 entry!(safe "op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,
     super::set_previous_by_name(name as i8));
-entry!(safe "update_yankreg_width",entry_update_yankreg_width,(reg:&mut YankRegister)->(),
-    super::widen_block(reg));
+entry!(safe "update_yankreg_width",entry_update_yankreg_width,(reg:&Cell<CRegister>)->(),
+    CRegister::change(reg,super::widen_block));
 entry!(safe "get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,
-    registers::address(super::yank_register(regname,mode)));
+    address(super::yank_register(regname,mode)));
 entry!(safe "yank_register_mline",entry_yank_register_mline,(regname:i32,reg:&mut Register)->bool,{
     *reg=ptr::null_mut();
     if (regname!=0 && !super::reovim_valid_yank_reg(regname,false)) || regname==95 {return false;}
     let slot=super::yank_register(regname,0);
-    *reg=registers::address(slot);
+    *reg=address(slot);
     registers::get(slot).motion==1
 });
 entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
-    let copy=YankRegister::clone(&registers::get(super::yank_register(name,0)));
+    let register=registers::get(super::yank_register(name,0));
+    let mut copy=CRegister::from(&*register);
+    if register.lines().is_empty() {copy.clear();}
     // C frees the block with `free_register` and `xfree`.
-    let mut block=CArray::<YankRegister>::NONE;
+    let mut block=CArray::<CRegister>::NONE;
     block.append(1,|spare| spare.push(copy));
     block.into_raw()
 });
 entry!(safe "do_record",entry_do_record,(c:i32)->i32,i32::from(super::do_record(c)));
 entry!(safe "do_execreg",entry_do_execreg,(regname:i32,colon:i32,addcr:i32,silent:i32)->i32,
     i32::from(super::do_execreg(regname,colon!=0,addcr!=0,silent!=0)));
-entry!(safe "insert_reg",entry_insert_reg,(regname:i32,reg:Option<&YankRegister>,literally_arg:bool)->i32,
-    i32::from(super::insert_reg(regname,reg,literally_arg)));
+entry!(safe "insert_reg",entry_insert_reg,(regname:i32,reg:Option<&Cell<CRegister>>,literally_arg:bool)->i32,
+    i32::from(super::insert_reg(regname,reg.map(CRegister::read).as_ref(),literally_arg)));
 entry!(safe "get_spec_reg",entry_get_spec_reg,(regname:i32,argp:&mut *mut u8,allocated:&mut bool,errmsg:bool)->bool,{
     let text=match super::special_register(regname,errmsg) {
-        SpecialRegister::Text(text)=>text.into_raw(),
+        SpecialRegister::Text(text)=>text.to_c(),
         SpecialRegister::Missing=>ptr::null_mut(),
         SpecialRegister::NotSpecial=>{*argp=ptr::null_mut();*allocated=false;return false;}
     };
@@ -175,10 +183,13 @@ entry!(safe "cmdline_paste_reg",entry_cmdline_paste_reg,(regname:i32,literally_a
     super::cmdline_paste_reg(regname,literally_arg,remcr));
 entry!(safe "shift_delete_registers",entry_shift_delete_registers,(y_append:bool)->(),
     super::reovim_shift_delete_registers(y_append));
-entry!(safe "free_register",entry_free_register,(reg:Option<&mut YankRegister>)->(),
+entry!(safe "free_register",entry_free_register,(reg:Option<&mut CRegister>)->(),
     if let Some(reg)=reg {reg.clear();});
-entry!(safe "op_yank_reg",entry_op_yank_reg,(oap:&mut OperatorArguments,message:bool,reg:&mut YankRegister,append:bool)->(),
-    controller::op_yank_into(oap,message,reg,append));
+entry!(safe "op_yank_reg",entry_op_yank_reg,(oap:&mut OperatorArguments,message:bool,reg:&Cell<CRegister>,append:bool)->(),{
+    let mut register=CRegister::read(reg);
+    controller::op_yank_into(oap,message,&mut register,append);
+    CRegister::write(reg,&register);
+});
 
 /// # Safety
 /// `buf` points to at least `buf_len` writable bytes (`buf_len > 1`).
@@ -195,12 +206,12 @@ pub unsafe extern "C-unwind" fn entry_format_reg_type(
     let _ = controller::format_reg_type_into(reg_type, reg_width, out);
 }
 
-entry!(safe "do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:&OperatorArguments,reg:&YankRegister)->(),
-    controller::do_autocmd_textyankpost(oap,reg));
+entry!(safe "do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:&OperatorArguments,reg:&Cell<CRegister>)->(),
+    controller::do_autocmd_textyankpost(oap,&CRegister::read(reg)));
 entry!(safe "op_yank",entry_op_yank,(oap:&mut OperatorArguments,message:bool)->bool,
     super::op_yank(oap,message));
-entry!(safe "do_put",entry_do_put,(regname:i32,reg:Option<&YankRegister>,dir:i32,count:i32,flags:i32)->(),
-    put::do_put(regname,reg,dir,count,flags));
+entry!(safe "do_put",entry_do_put,(regname:i32,reg:Option<&Cell<CRegister>>,dir:i32,count:i32,flags:i32)->(),
+    put::do_put(regname,reg.map(CRegister::read).as_ref(),dir,count,flags));
 entry!(safe "get_reg_type",entry_get_reg_type,(regname:i32,reg_width:Option<&mut i32>)->i32,{
     let Some((motion,width))=super::register_type(regname) else {return -1;};
     if let (Some(width),Some(output))=(width,reg_width) {*output=width;}
@@ -270,18 +281,18 @@ pub unsafe extern "C-unwind" fn entry_write_reg_contents_ex(
 }
 
 // C fills in the lines afterwards, so the old fields are overwritten and not freed.
-entry!(safe "prepare_yankreg_from_object",entry_prepare_yankreg_from_object,(reg:&mut MaybeUninit<YankRegister>,regtype:ApiString,_lines:usize)->bool,{
+entry!(safe "prepare_yankreg_from_object",entry_prepare_yankreg_from_object,(reg:&mut MaybeUninit<CRegister>,regtype:ApiString,_lines:usize)->bool,{
     let bytes=crate::script::api_value::string_bytes(&regtype);
     if let Some(register)=super::prepare_register(bytes) {
-        reg.write(register);
+        reg.write(CRegister::from(&register));
         true
     } else {
         false
     }
 });
 
-entry!(safe "finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:&mut YankRegister,clipboard_adjust:bool)->(),
-    super::finish_register(reg,clipboard_adjust));
+entry!(safe "finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:&Cell<CRegister>,clipboard_adjust:bool)->(),
+    CRegister::change(reg,|register| super::finish_register(register,clipboard_adjust)));
 
 #[cfg(test)]
 mod tests {

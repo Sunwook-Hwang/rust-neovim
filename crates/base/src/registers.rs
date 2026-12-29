@@ -5,6 +5,12 @@
 //! text is copied for it. A writer changes the register in place; it only makes a copy when it
 //! adds to a register that somebody still reads. Shifting the numbered registers moves nine
 //! pointers.
+//!
+//! A plugin can ask for the address of a register (`ffi.C.get_y_register()`) and read and write it there.
+//! From the first such call on the registers lie in one array of C records, for good, and [`get`] and the
+//! others copy from there and to there.
+use crate::c_register::CRegister;
+use crate::change_list::ExtraFields;
 use crate::yank_register::YankRegister;
 use core::{
     array,
@@ -69,22 +75,79 @@ thread_local! {
     static SLOTS: ManuallyDrop<RefCell<Slots>> =
         ManuallyDrop::new(RefCell::new(array::from_fn(|_| Rc::new(YankRegister::EMPTY))));
     static PREVIOUS: Cell<Option<Slot>> = const { Cell::new(None) };
+    /// Where C finds the registers, once it asked. [`SLOTS`] is not used any more then.
+    static RECORDS: Cell<Option<&'static Records>> = const { Cell::new(None) };
+}
+
+/// `y_regs` of nvim.
+struct Records {
+    registers: [Cell<CRegister>; Slot::COUNT + 1],
+    /// What a ShaDa file held besides, and the time of the register that it belongs to.
+    extra: RefCell<[Option<(u64, ExtraFields)>; Slot::COUNT + 1]>,
+}
+
+impl Records {
+    fn get(&self, slot: Slot) -> YankRegister {
+        let mut register = CRegister::read(&self.registers[slot.index()]);
+        if let Some((time, extra)) = &self.extra.borrow()[slot.index()]
+            && register.is_set()
+            && *time == register.timestamp
+        {
+            register.set_extra(Some(extra.clone()));
+        }
+        register
+    }
+
+    fn set(&self, slot: Slot, register: &YankRegister) {
+        let extra = register.extra().cloned();
+        self.extra.borrow_mut()[slot.index()] = extra.map(|extra| (register.timestamp, extra));
+        CRegister::write(&self.registers[slot.index()], register);
+    }
+}
+
+/// The records of C, which take the registers over at the first call.
+fn records() -> &'static Records {
+    RECORDS.get().unwrap_or_else(|| {
+        let records: &'static Records = Box::leak(Box::new(Records {
+            registers: [const { Cell::new(CRegister::EMPTY) }; Slot::COUNT + 1],
+            extra: RefCell::new([const { None }; Slot::COUNT + 1]),
+        }));
+        for index in 0..=Slot::COUNT {
+            let slot = Slot(index as u8);
+            records.set(slot, &get(slot));
+            SLOTS.with(|slots| slots.borrow_mut()[index] = Rc::new(YankRegister::EMPTY));
+        }
+        RECORDS.set(Some(records));
+        records
+    })
 }
 
 /// The register as it is now. A later write does not change what the caller holds.
 pub fn get(slot: Slot) -> Rc<YankRegister> {
+    if let Some(records) = RECORDS.get() {
+        return Rc::new(records.get(slot));
+    }
     SLOTS.with(|slots| Rc::clone(&slots.borrow()[slot.index()]))
 }
 
 /// Changes the register in place. `change` must not run anything that uses the registers.
 pub fn change<R>(slot: Slot, change: impl FnOnce(&mut YankRegister) -> R) -> R {
     debug_assert!(slot != Slot::NOTHING);
+    if let Some(records) = RECORDS.get() {
+        let mut register = records.get(slot);
+        let result = change(&mut register);
+        records.set(slot, &register);
+        return result;
+    }
     SLOTS.with(|slots| change(Rc::make_mut(&mut slots.borrow_mut()[slot.index()])))
 }
 
 /// Replaces the register.
 pub fn set(slot: Slot, register: YankRegister) {
     debug_assert!(slot != Slot::NOTHING);
+    if let Some(records) = RECORDS.get() {
+        return records.set(slot, &register);
+    }
     SLOTS.with(|slots| {
         let held = &mut slots.borrow_mut()[slot.index()];
         match Rc::get_mut(held) {
@@ -96,6 +159,9 @@ pub fn set(slot: Slot, register: YankRegister) {
 
 /// Empties the register; its type stays (`free_register`).
 pub fn clear(slot: Slot) {
+    if RECORDS.get().is_some() {
+        return change(slot, YankRegister::clear);
+    }
     SLOTS.with(|slots| {
         let held = &mut slots.borrow_mut()[slot.index()];
         match Rc::get_mut(held) {
@@ -112,6 +178,13 @@ pub fn clear(slot: Slot) {
 
 /// Moves `"1`-`"8` to `"2`-`"9`; `"1` is empty then and the text of `"9` is gone.
 pub fn shift_deleted() {
+    if let Some(records) = RECORDS.get() {
+        // The records stay where they are, and what is in them moves.
+        for index in (1..9).rev() {
+            records.set(Slot(index + 1), &records.get(Slot(index)));
+        }
+        return clear(Slot::DELETED);
+    }
     clear(Slot(9));
     SLOTS.with(|slots| slots.borrow_mut()[1..10].rotate_right(1));
     clear(Slot::DELETED);
@@ -126,16 +199,26 @@ pub fn set_previous(slot: Option<Slot>) {
     PREVIOUS.set(slot);
 }
 
-/// Where the register lies, for the C functions that hand it out. It stays there until the
-/// register is replaced while somebody reads it.
-pub fn address(slot: Slot) -> *mut YankRegister {
-    SLOTS.with(|slots| Rc::as_ptr(&slots.borrow()[slot.index()]).cast_mut())
+/// Where the register lies, for the C functions that hand it out. It stays there.
+pub fn record(slot: Slot) -> &'static Cell<CRegister> {
+    &records().registers[slot.index()]
+}
+
+/// The register that lies at `record`.
+pub fn slot_of(record: &Cell<CRegister>) -> Option<Slot> {
+    let records = RECORDS.get()?;
+    let at = |held: &Cell<CRegister>| core::ptr::eq(held, record);
+    let index = records.registers.iter().position(at)?;
+    Some(Slot(index as u8))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Slot, address, change, clear, get, set, shift_deleted};
+    use super::{Slot, change, clear, get, record, set, shift_deleted, slot_of};
+    use crate::c_register::CRegister;
+    use crate::change_list::ExtraFields;
     use crate::yank_register::{RegisterLine, YankRegister};
+    use std::rc::Rc;
 
     fn holding(text: &[u8]) -> YankRegister {
         let mut register = YankRegister::EMPTY;
@@ -191,12 +274,40 @@ mod tests {
     #[test]
     fn a_register_nobody_reads_changes_in_place() {
         let slot = Slot::of_name(i32::from(b'b')).unwrap();
-        let place = address(slot);
+        let place = Rc::as_ptr(&get(slot));
         set(slot, holding(b"x"));
         change(slot, |register| register.motion = 1);
         clear(slot);
-        assert_eq!(address(slot), place);
+        assert_eq!(Rc::as_ptr(&get(slot)), place);
         assert_eq!(get(slot).motion, 1);
+    }
+
+    #[test]
+    fn c_reads_and_writes_the_registers_themselves() {
+        let slot = Slot::of_name(i32::from(b'c')).unwrap();
+        let mut register = holding(b"before");
+        register.set_extra(ExtraFields::new(1, vec![7]));
+        set(slot, register);
+        set(Slot(1), holding(b"deleted"));
+        let lent = record(slot);
+        assert_eq!(slot_of(lent), Some(slot));
+        assert_eq!(
+            CRegister::read(lent).lines()[0].as_bytes(),
+            text(slot),
+            "what was written before the first call"
+        );
+        assert!(get(slot).extra().is_some());
+        change(slot, |register| register.lines_mut()[0].push(b"!"));
+        assert_eq!(CRegister::read(lent).lines()[0].as_bytes(), b"before!");
+        CRegister::change(lent, |register| register.motion = 1);
+        assert_eq!(get(slot).motion, 1);
+        clear(slot);
+        assert!(!CRegister::read(lent).is_set());
+        let first = record(Slot(1));
+        shift_deleted();
+        assert!(!CRegister::read(first).is_set());
+        assert_eq!(text(Slot(2)), b"deleted");
+        assert!(core::ptr::eq(record(slot), lent));
     }
 
     #[test]
