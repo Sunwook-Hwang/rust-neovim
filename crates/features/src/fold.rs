@@ -330,6 +330,10 @@ pub fn any_folding(w: LiveWindow<'_>) -> bool {
             && (!window_method(w, 3, b'u') || w.has_folds())
     })
 }
+/// [`any_folding`], also when the folds have to be computed again first.
+pub fn may_have_folds(window: LiveWindow<'_>) -> bool {
+    window.read(reovim_state::typed_refs::win::FOLDINVALID) || any_folding(window)
+}
 pub fn reovim_fold_method_manual(window: *mut c_void) -> bool {
     method(window, 3, b'u')
 }
@@ -620,8 +624,7 @@ pub fn has_fold(
     cache: bool,
     info: Option<&mut FoldInfo>,
 ) -> bool {
-    let no_folds = !window.read(reovim_state::typed_refs::win::FOLDINVALID) && !any_folding(window);
-    if no_folds {
+    if !may_have_folds(window) {
         if let Some(info) = info {
             info.level = 0;
         }

@@ -1069,43 +1069,105 @@ fn plain_start(ctx: &Context<'_>, line: &[u8], enough: usize) -> (i32, usize) {
     }
 }
 
-#[inline(never)]
-pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i32>) -> i32 {
-    let mut ctx = crate::input::empty_character_size_context(win);
-    let fast_type = init(&mut ctx, n);
-    let (off, off2) = crate::cursor::viewport::col_offsets(win);
-    let (width, width2) = compute_wrap_widths(win.read(win::VIEW_WIDTH), off, off2);
-    let measured = with_buf_line_cstr(win_buffer(win), n, |line| {
-        if line[0] == 0 && ctx.inline_marks.is_none() {
-            return Err(1);
+/// What the height of the text of a line depends on besides the line.
+struct TextRows<'a> {
+    context: Context<'a>,
+    fast: bool,
+    width: i32,
+    width2: i32,
+}
+
+impl<'a> TextRows<'a> {
+    /// For line `n` of `win`, or with 0 for the lines without inline text.
+    fn new(win: LiveWindow<'a>, n: i32) -> Self {
+        let mut context = crate::input::empty_character_size_context(win);
+        let fast = init(&mut context, n);
+        let (off, off2) = crate::cursor::viewport::col_offsets(win);
+        let (width, width2) = compute_wrap_widths(win.read(win::VIEW_WIDTH), off, off2);
+        Self {
+            context,
+            fast,
+            width,
+            width2,
         }
-        if width <= 0 {
-            return Err(32000);
-        }
-        if !fast_type {
-            return Ok(i64::from(linesize(&mut ctx, false, line, 0, i32::MAX)));
-        }
-        let full = compute_wrap_col_threshold(width, width2, limit_lines);
-        let (column, at) = plain_start(&ctx, line, full.unwrap_or(usize::MAX));
-        if let Some(limit) =
-            limit_lines.filter(|_| full.is_some_and(|full| column as usize >= full))
-        {
-            return Err(limit);
-        }
-        if line[at] == 0 {
-            return Ok(i64::from(column));
-        }
-        let total = linesize(&mut ctx, true, &line[at..], column, i32::MAX);
-        Ok(i64::from(total))
-    });
-    let mut col = match measured {
-        Ok(col) => col,
-        Err(lines) => return lines,
-    };
-    if win_show_eol(win) {
-        col += 1;
     }
-    compute_wrapped_line_count(col, width, width2)
+
+    /// The rows of line `n`, folds not looked at. The text behind `limit_lines` rows is not.
+    fn of_line(&mut self, n: i32, limit_lines: Option<i32>) -> i32 {
+        let win = self.context.window;
+        let (ctx, width, width2) = (&mut self.context, self.width, self.width2);
+        let measured = with_buf_line_cstr(win_buffer(win), n, |line| {
+            if line[0] == 0 && ctx.inline_marks.is_none() {
+                return Err(1);
+            }
+            if width <= 0 {
+                return Err(32000);
+            }
+            if !self.fast {
+                return Ok(i64::from(linesize(ctx, false, line, 0, i32::MAX)));
+            }
+            let full = compute_wrap_col_threshold(width, width2, limit_lines);
+            let (column, at) = plain_start(ctx, line, full.unwrap_or(usize::MAX));
+            if let Some(limit) =
+                limit_lines.filter(|_| full.is_some_and(|full| column as usize >= full))
+            {
+                return Err(limit);
+            }
+            if line[at] == 0 {
+                return Ok(i64::from(column));
+            }
+            let total = linesize(ctx, true, &line[at..], column, i32::MAX);
+            Ok(i64::from(total))
+        });
+        let mut col = match measured {
+            Ok(col) => col,
+            Err(lines) => return lines,
+        };
+        if win_show_eol(win) {
+            col += 1;
+        }
+        compute_wrapped_line_count(col, width, width2)
+    }
+}
+
+/// The rows of the lines of a window in which nothing but the text gives a line its height: no closed
+/// fold, no filler line, no concealed line and no inline text. What a walk over many lines needs to
+/// know of the window and its options is looked up once, before it: nothing here runs code that could
+/// change it.
+pub(super) struct PlainRows<'a>(Option<TextRows<'a>>);
+
+impl<'a> PlainRows<'a> {
+    /// `None` for a window that needs [`full`].
+    pub(super) fn of(win: LiveWindow<'a>) -> Option<Self> {
+        let buffer = win_buffer(win);
+        if win.read(win::CONCEAL) >= 2
+            || win.read(win::TOPFILL) != 0
+            || buffer.extmark_meta()[0] != 0
+            || may_fill(win)
+            || win.first_byte(win::FOLDCOLUMN) == b'a'
+            || crate::fold::may_have_folds(win)
+        {
+            return None;
+        }
+        if win.read(win::WRAP) == 0 || win.read(win::VIEW_WIDTH) == 0 {
+            return Some(Self(None));
+        }
+        let text = TextRows::new(win, 0);
+        text.fast.then_some(Self(Some(text)))
+    }
+
+    /// The rows of line `n`, as [`full`] gives them; with `limit` at most that many.
+    pub(super) fn of_line(&mut self, n: i32, limit: Option<i32>) -> i32 {
+        let Some(text) = &mut self.0 else {
+            return 1;
+        };
+        let rows = text.of_line(n, limit);
+        limit.map_or(rows, |limit| rows.min(limit))
+    }
+}
+
+pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i32>) -> i32 {
+    TextRows::new(win, n).of_line(n, limit_lines)
 }
 pub fn full(
     win: LiveWindow<'_>,
@@ -1261,6 +1323,13 @@ pub fn plines_win(win: LiveWindow<'_>, n: i32, limit: bool) -> i32 {
 pub fn plines_range(win: LiveWindow<'_>, first: i32, last: i32, maximum: i32) -> i32 {
     let mut first = first;
     let mut count = 0;
+    if let Some(mut plain) = PlainRows::of(win) {
+        while first <= last && count < maximum {
+            count += plain.of_line(first, None);
+            first += 1;
+        }
+        return count.min(maximum);
+    }
     while first <= last && count < maximum {
         let mut next = first;
         count += full(win, first, Some(&mut next), None, false, false);

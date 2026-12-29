@@ -281,6 +281,15 @@ pub fn correct_topline(
         rows
     }
 }
+/// [`correct_topline`] with at most the rows of the window, for a walk over the lines `n` of a window
+/// that are not in a fold, whose rows `plain` finds.
+fn plain_rows(win: LiveWindow<'_>, plain: &mut plines::PlainRows<'_>, n: i32) -> i32 {
+    let height = super::win_read(win, win::VIEW_HEIGHT);
+    if n == super::win_read(win, win::TOPLINE) && super::win_read(win, win::SKIPCOL) != 0 {
+        return (plain.of_line(n, None) - adjust_plines(win)).min(height);
+    }
+    plain.of_line(n, Some(height))
+}
 pub fn empty_rows(win: LiveWindow<'_>, used: i32) {
     super::win_write(win, win::FILLER_ROWS, 0);
     if used == 0 {
@@ -309,10 +318,15 @@ pub(super) fn botline(win: LiveWindow<'_>) {
     } else {
         (win.read(win::TOPLINE), 0)
     };
+    let mut plain = plines::PlainRows::of(win);
     while n <= win.buffer().expect("live w_buffer").line_count() {
         let mut last = n;
         let mut folded = false;
-        let rows = correct_topline(win, n, Some(&mut last), true, Some(&mut folded));
+        let rows = if let Some(plain) = &mut plain {
+            plain_rows(win, plain, n)
+        } else {
+            correct_topline(win, n, Some(&mut last), true, Some(&mut folded))
+        };
         if n <= super::cursor_pos(win).line && last >= super::cursor_pos(win).line {
             super::win_write(win, win::CLINE_ROW, done);
             super::win_write(win, win::CLINE_HEIGHT, rows);
@@ -442,6 +456,7 @@ pub(super) fn cursor_rows(win: LiveWindow<'_>) {
     let mut i = 0;
     super::win_write(win, win::CLINE_ROW, 0);
     let mut n = win.read(win::TOPLINE);
+    let mut plain = None;
     while n < super::cursor_pos(win).line {
         let mut valid = false;
         if !invalid && i < known {
@@ -476,6 +491,10 @@ pub(super) fn cursor_rows(win: LiveWindow<'_>) {
                 win::CLINE_ROW,
                 win.read(win::CLINE_ROW) + i32::from(entry.rows),
             );
+        } else if let Some(plain) = plain.get_or_insert_with(|| plines::PlainRows::of(win)) {
+            let rows = plain_rows(win, plain, n);
+            super::win_write(win, win::CLINE_ROW, win.read(win::CLINE_ROW) + rows);
+            n += 1;
         } else {
             let mut last = n;
             let mut folded = false;
