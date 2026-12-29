@@ -6,12 +6,11 @@ use core::{
     marker::{PhantomData, PhantomPinned},
     ops::Deref,
     ptr::{self, NonNull},
-    slice,
 };
 use reovim_base::{
     SyncCell,
     cstr_arg::CStrArg,
-    heap_text::{Allocation, HeapSlice, HeapText},
+    heap_text::{HeapSlice, HeapText},
 };
 
 #[repr(C)]
@@ -123,9 +122,9 @@ pub struct TsLanguage {
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
 
-/// Opaque Tree-sitter `TSParser`.
+/// `TSParser` of C.
 #[repr(C)]
-pub struct TsParser {
+pub struct CParser {
     _data: UnsafeCell<[u8; 0]>,
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
@@ -137,16 +136,16 @@ pub struct CTree {
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
 
-/// Opaque Tree-sitter `TSQuery`.
+/// `TSQuery` of C.
 #[repr(C)]
-pub struct TsQuery {
+pub struct CQuery {
     _data: UnsafeCell<[u8; 0]>,
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
 
-/// Opaque Tree-sitter `TSQueryCursor`.
+/// `TSQueryCursor` of C.
 #[repr(C)]
-pub struct TsQueryCursor {
+pub struct CCursor {
     _data: UnsafeCell<[u8; 0]>,
     _marker: PhantomData<(*mut u8, PhantomPinned)>,
 }
@@ -161,7 +160,7 @@ pub trait TsDelete: Sized {
     fn delete(raw: RawHandle<Self>);
 }
 
-impl TsDelete for TsParser {
+impl TsDelete for CParser {
     #[inline]
     fn delete(raw: RawHandle<Self>) {
         ts_parser_delete(raw);
@@ -175,14 +174,14 @@ impl TsDelete for CTree {
     }
 }
 
-impl TsDelete for TsQuery {
+impl TsDelete for CQuery {
     #[inline]
     fn delete(raw: RawHandle<Self>) {
         ts_query_delete(raw);
     }
 }
 
-impl TsDelete for TsQueryCursor {
+impl TsDelete for CCursor {
     #[inline]
     fn delete(raw: RawHandle<Self>) {
         ts_query_cursor_delete(raw);
@@ -199,9 +198,8 @@ impl<T: TsDelete> OwnedHandle<T> {
     }
 
     #[inline]
-    const fn object(&self) -> &T {
-        // SAFETY: the object is this owner's and lives until the owner is dropped.
-        unsafe { self.0.as_ref() }
+    const fn live(&self) -> Live<'_, T> {
+        Live(self.0, PhantomData)
     }
 }
 
@@ -211,9 +209,30 @@ impl<T: TsDelete> Drop for OwnedHandle<T> {
     }
 }
 
-pub type OwnedTsParser = OwnedHandle<TsParser>;
-pub type OwnedTsQuery = OwnedHandle<TsQuery>;
-pub type OwnedTsCursor = OwnedHandle<TsQueryCursor>;
+/// The address of an object of Tree-sitter whose owner is borrowed for `'t`.
+#[repr(transparent)]
+pub struct Live<'t, T>(NonNull<T>, PhantomData<&'t T>);
+
+impl<T> Clone for Live<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Live<'_, T> {}
+
+/// A parser with its owner.
+pub struct TsParser(OwnedHandle<CParser>);
+
+/// A query with its owner.
+pub struct TsQuery(OwnedHandle<CQuery>);
+
+/// A query cursor with its owner.
+pub struct TsQueryCursor(OwnedHandle<CCursor>);
+
+pub type OwnedTsParser = TsParser;
+pub type OwnedTsQuery = TsQuery;
+pub type OwnedTsCursor = TsQueryCursor;
 
 /// Non-null Tree-sitter `TSNode` borrowing a live [`TsTree`] for `'t`.
 ///
@@ -255,12 +274,22 @@ unsafe extern "C-unwind" {
     safe fn ts_language_is_wasm(language: &TsLanguage) -> bool;
     safe fn ts_language_metadata(language: &TsLanguage) -> Option<&'static Metadata>;
     safe fn ts_language_state_count(language: &TsLanguage) -> u32;
-    fn ts_language_subtypes(language: &TsLanguage, symbol: u16, length: &mut u32) -> *const u16;
-    safe fn ts_language_supertypes(language: &TsLanguage, length: &mut u32) -> *const u16;
+    safe fn ts_language_subtypes<'p, 's>(
+        language: Paired<'s, &'static TsLanguage>,
+        symbol: Paired<'s, u16>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Lent<'static, u16>>>;
+    safe fn ts_language_supertypes<'p>(
+        language: &'static TsLanguage,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Lent<'static, u16>>>;
     safe fn ts_language_symbol_count(language: &TsLanguage) -> u32;
     safe fn ts_language_symbol_name(language: &TsLanguage, symbol: u16)
     -> Option<CStrArg<'static>>;
-    fn ts_language_symbol_type(language: &TsLanguage, symbol: u16) -> i32;
+    safe fn ts_language_symbol_type<'s>(
+        language: Paired<'s, &'static TsLanguage>,
+        symbol: Paired<'s, u16>,
+    ) -> i32;
 
     safe fn ts_node_child(node: LiveNode<'_>, index: u32) -> Node;
     safe fn ts_node_child_count(node: LiveNode<'_>) -> u32;
@@ -301,40 +330,49 @@ unsafe extern "C-unwind" {
     safe fn ts_node_symbol(node: LiveNode<'_>) -> u16;
     safe fn ts_node_type(node: LiveNode<'_>) -> Option<CStrArg<'static>>;
 
-    safe fn ts_parser_delete(parser: RawHandle<TsParser>);
-    safe fn ts_parser_included_ranges(parser: &TsParser, length: &mut u32) -> *const Range;
-    safe fn ts_parser_language(parser: &TsParser) -> Option<&'static TsLanguage>;
-    safe fn ts_parser_logger(parser: &TsParser) -> Logger;
-    safe fn ts_parser_new() -> Option<RawHandle<TsParser>>;
-    #[link_name = "ts_parser_parse"]
-    fn parse_input(
-        parser: &TsParser,
-        old_tree: Option<NodeTree<'_>>,
-        input: Input,
-    ) -> Option<RawHandle<CTree>>;
-    fn ts_parser_parse_string(
-        parser: &TsParser,
-        old_tree: Option<NodeTree<'_>>,
-        text: *const u8,
-        length: u32,
+    safe fn ts_parser_delete(parser: RawHandle<CParser>);
+    safe fn ts_parser_included_ranges<'p, 'a>(
+        parser: Live<'a, CParser>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Lent<'a, Range>>>;
+    safe fn ts_parser_language(parser: Live<'_, CParser>) -> Option<&'static TsLanguage>;
+    safe fn ts_parser_logger(parser: Live<'_, CParser>) -> Logger;
+    safe fn ts_parser_new() -> Option<RawHandle<CParser>>;
+    safe fn ts_parser_parse_string<'l, 't>(
+        parser: Paired<'l, Live<'_, CParser>>,
+        old_tree: Paired<'l, Option<NodeTree<'_>>>,
+        text: Paired<'t, NonNull<u8>>,
+        length: Paired<'t, u32>,
     ) -> Option<RawHandle<CTree>>;
     #[link_name = "ts_parser_parse_with_options"]
-    fn parse_input_with_options(
-        parser: &TsParser,
-        old_tree: Option<NodeTree<'_>>,
-        input: Input,
-        options: ParseOptions,
+    safe fn parse_source<'l>(
+        parser: Paired<'l, Live<'_, CParser>>,
+        old_tree: Paired<'l, Option<NodeTree<'_>>>,
+        input: SourceInput,
+        options: SourceOptions,
     ) -> Option<RawHandle<CTree>>;
-    safe fn ts_parser_reset(parser: &TsParser);
-    fn ts_parser_set_included_ranges(parser: &TsParser, ranges: *const Range, length: u32) -> bool;
-    safe fn ts_parser_set_language(parser: &TsParser, language: &'static TsLanguage) -> bool;
-    pub fn ts_parser_set_logger(parser: &TsParser, logger: Logger);
+    safe fn ts_parser_reset(parser: Live<'_, CParser>);
+    safe fn ts_parser_set_included_ranges<'p>(
+        parser: Live<'_, CParser>,
+        ranges: Paired<'p, NonNull<Range>>,
+        length: Paired<'p, u32>,
+    ) -> bool;
+    safe fn ts_parser_set_language(
+        parser: Live<'_, CParser>,
+        language: &'static TsLanguage,
+    ) -> bool;
+    #[link_name = "ts_parser_set_logger"]
+    safe fn set_logger(parser: Live<'_, CParser>, logger: UsableLogger);
 
-    safe fn ts_query_capture_count(query: &TsQuery) -> u32;
-    fn ts_query_capture_name_for_id(query: &TsQuery, id: u32, length: &mut u32) -> *const u8;
-    safe fn ts_query_cursor_delete(cursor: RawHandle<TsQueryCursor>);
-    fn ts_query_cursor_exec(cursor: &TsQueryCursor, query: &TsQuery, node: LiveNode<'_>);
-    safe fn ts_query_cursor_new() -> Option<RawHandle<TsQueryCursor>>;
+    safe fn ts_query_capture_count(query: Live<'_, CQuery>) -> u32;
+    safe fn ts_query_capture_name_for_id<'p, 'i, 'a>(
+        query: Paired<'i, Live<'a, CQuery>>,
+        id: Paired<'i, Id<Captures>>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Lent<'a, u8>>>;
+    safe fn ts_query_cursor_delete(cursor: RawHandle<CCursor>);
+    fn ts_query_cursor_exec(cursor: Live<'_, CCursor>, query: Live<'_, CQuery>, node: LiveNode<'_>);
+    safe fn ts_query_cursor_new() -> Option<RawHandle<CCursor>>;
     safe fn ts_query_cursor_next_capture<'c>(
         cursor: Running<'c>,
         matched: &mut Match<'c>,
@@ -342,31 +380,39 @@ unsafe extern "C-unwind" {
     ) -> bool;
     safe fn ts_query_cursor_next_match<'c>(cursor: Running<'c>, matched: &mut Match<'c>) -> bool;
     safe fn ts_query_cursor_remove_match(cursor: Running<'_>, id: u32);
-    safe fn ts_query_cursor_set_match_limit(cursor: &TsQueryCursor, limit: u32);
-    safe fn ts_query_cursor_set_max_start_depth(cursor: &TsQueryCursor, depth: u32);
+    safe fn ts_query_cursor_set_match_limit(cursor: Live<'_, CCursor>, limit: u32);
+    safe fn ts_query_cursor_set_max_start_depth(cursor: Live<'_, CCursor>, depth: u32);
     safe fn ts_query_cursor_set_point_range(
-        cursor: &TsQueryCursor,
+        cursor: Live<'_, CCursor>,
         start: Point,
         end: Point,
     ) -> bool;
-    safe fn ts_query_delete(query: RawHandle<TsQuery>);
-    fn ts_query_disable_capture(query: &TsQuery, name: *const u8, length: u32);
-    safe fn ts_query_disable_pattern(query: &TsQuery, index: u32);
-    fn ts_query_new(
+    safe fn ts_query_delete(query: RawHandle<CQuery>);
+    safe fn ts_query_disable_capture<'p>(
+        query: Live<'_, CQuery>,
+        name: Paired<'p, NonNull<u8>>,
+        length: Paired<'p, u32>,
+    );
+    safe fn ts_query_disable_pattern(query: Live<'_, CQuery>, index: u32);
+    safe fn ts_query_new<'p>(
         language: &'static TsLanguage,
-        source: *const u8,
-        length: u32,
+        source: Paired<'p, NonNull<u8>>,
+        length: Paired<'p, u32>,
         offset: &mut u32,
         kind: &mut i32,
-    ) -> Option<RawHandle<TsQuery>>;
-    safe fn ts_query_pattern_count(query: &TsQuery) -> u32;
-    fn ts_query_predicates_for_pattern(
-        query: &TsQuery,
-        index: u32,
-        length: &mut u32,
-    ) -> *const PredicateStep;
-    safe fn ts_query_string_count(query: &TsQuery) -> u32;
-    fn ts_query_string_value_for_id(query: &TsQuery, id: u32, length: &mut u32) -> *const u8;
+    ) -> Option<RawHandle<CQuery>>;
+    safe fn ts_query_pattern_count(query: Live<'_, CQuery>) -> u32;
+    safe fn ts_query_predicates_for_pattern<'p, 'i, 'a>(
+        query: Paired<'i, Live<'a, CQuery>>,
+        index: Paired<'i, Id<Patterns>>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Lent<'a, PredicateStep>>>;
+    safe fn ts_query_string_count(query: Live<'_, CQuery>) -> u32;
+    safe fn ts_query_string_value_for_id<'p, 'i, 'a>(
+        query: Paired<'i, Live<'a, CQuery>>,
+        id: Paired<'i, Id<Strings>>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Lent<'a, u8>>>;
 
     pub fn ts_set_allocator(
         malloc: unsafe extern "C" fn(usize) -> *mut c_void,
@@ -378,14 +424,42 @@ unsafe extern "C-unwind" {
     safe fn ts_tree_copy(tree: NodeTree<'_>) -> Option<RawHandle<CTree>>;
     safe fn ts_tree_delete(tree: RawHandle<CTree>);
     safe fn ts_tree_edit(tree: NodelessTree<'_>, edit: &Edit);
-    fn ts_tree_get_changed_ranges(
-        old_tree: NodeTree<'_>,
-        new_tree: NodeTree<'_>,
-        length: &mut u32,
-    ) -> Option<Allocation>;
-    safe fn ts_tree_included_ranges(tree: NodeTree<'_>, length: &mut u32) -> Option<Allocation>;
+    safe fn ts_tree_get_changed_ranges<'p, 'l>(
+        old_tree: Paired<'l, NodeTree<'_>>,
+        new_tree: Paired<'l, NodeTree<'_>>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Given<Range>>>;
+    safe fn ts_tree_included_ranges<'p>(
+        tree: NodeTree<'_>,
+        count: Paired<'p, &'p mut u32>,
+    ) -> Paired<'p, Option<Given<Range>>>;
     safe fn ts_tree_language(tree: NodeTree<'_>) -> Option<&'static TsLanguage>;
     safe fn ts_tree_root_node(tree: NodeTree<'_>) -> Node;
+}
+
+/// [`Input`] that C can read from as long as the call takes. Only an unsafe function makes one, whose
+/// caller answers for the callback and its payload.
+#[repr(transparent)]
+struct SourceInput(Input);
+
+/// `TSParseOptions` whose callback, if there is one, can be called as long as the call takes. Made as
+/// [`SourceInput`].
+#[repr(C)]
+struct SourceOptions {
+    payload: *mut c_void,
+    progress: Option<unsafe extern "C" fn(*mut ParseState) -> bool>,
+}
+
+/// [`Logger`] that C can call until it has another one. [`UsableLogger::NONE`] calls nothing; any other
+/// is made by [`ts_parser_set_logger`], whose caller answers for it.
+#[repr(transparent)]
+struct UsableLogger(Logger);
+
+impl UsableLogger {
+    const NONE: Self = Self(Logger {
+        payload: ptr::null_mut(),
+        callback: None,
+    });
 }
 
 /// C `ts_parser_parse()`. An `old_tree` of another language than the parser's is left out.
@@ -397,8 +471,12 @@ pub unsafe fn ts_parser_parse(
     old_tree: Option<&TsTree>,
     input: Input,
 ) -> Option<RawHandle<CTree>> {
-    // SAFETY: the caller answers for `input`, and the tree is of the parser's language.
-    unsafe { parse_input(parser, parser.reusable(old_tree), input) }
+    // C does the same without options as with empty ones.
+    let options = SourceOptions {
+        payload: ptr::null_mut(),
+        progress: None,
+    };
+    parser.parse_source(old_tree, SourceInput(input), options)
 }
 
 /// C `ts_parser_parse_with_options()`, otherwise as [`ts_parser_parse`].
@@ -411,16 +489,175 @@ pub unsafe fn ts_parser_parse_with_options(
     input: Input,
     options: ParseOptions,
 ) -> Option<RawHandle<CTree>> {
-    // SAFETY: the caller answers for `input` and `options`, and the tree is of the parser's language.
-    unsafe { parse_input_with_options(parser, parser.reusable(old_tree), input, options) }
+    let options = SourceOptions {
+        payload: options.payload,
+        progress: Some(options.progress),
+    };
+    parser.parse_source(old_tree, SourceInput(input), options)
 }
 
-/// Whether the numbers in what belongs to `left` mean the same in `right`. C looks them up in the tables
-/// of one language without a bound.
-fn is_same_language(left: Option<&TsLanguage>, right: Option<&TsLanguage>) -> bool {
-    left.zip(right)
-        .is_some_and(|(left, right)| ptr::eq(left, right))
+/// C `ts_parser_set_logger()`.
+///
+/// # Safety
+/// `logger.callback` can be called with `logger.payload` until the parser has another logger or is gone.
+pub unsafe fn ts_parser_set_logger(parser: &TsParser, logger: Logger) {
+    set_logger(parser.0.live(), UsableLogger(logger));
 }
+
+/// Arguments of one C call that say something about each other, and what C returns in two parts.
+mod paired {
+    use super::{
+        CParser, CQuery, HeapSlice, Live, NodeTree, TsLanguage, ts_language_symbol_count,
+        ts_parser_language, ts_query_capture_count, ts_query_pattern_count, ts_query_string_count,
+        ts_tree_language,
+    };
+    use core::{cell::Cell, marker::PhantomData, ptr, ptr::NonNull, slice};
+    use reovim_base::heap_text::Allocation;
+
+    /// One of two values that belong together. The functions here give both to a closure that has to take
+    /// any `'p`, so nothing with another `'p` fits beside them and none of them gets out.
+    #[repr(transparent)]
+    pub struct Paired<'p, T>(T, PhantomData<Cell<&'p ()>>);
+
+    const fn paired<'p, T>(value: T) -> Paired<'p, T> {
+        Paired(value, PhantomData)
+    }
+
+    /// The address of `values` and how many there are.
+    #[inline]
+    pub fn slice<T, R>(
+        values: &[T],
+        call: impl for<'p> FnOnce(Paired<'p, NonNull<T>>, Paired<'p, u32>) -> R,
+    ) -> R {
+        call(
+            paired(NonNull::from(values).cast()),
+            paired(values.len() as u32),
+        )
+    }
+
+    /// A language and a number that its tables have; `None` for another number.
+    #[inline]
+    pub fn symbol<R>(
+        language: &'static TsLanguage,
+        symbol: u16,
+        call: impl for<'p> FnOnce(Paired<'p, &'static TsLanguage>, Paired<'p, u16>) -> R,
+    ) -> Option<R> {
+        (u32::from(symbol) < ts_language_symbol_count(language))
+            .then(|| call(paired(language), paired(symbol)))
+    }
+
+    /// Whether numbers of one mean the same in the other. C looks them up in the tables of one language
+    /// without a bound.
+    fn is_same_language(left: Option<&TsLanguage>, right: Option<&TsLanguage>) -> bool {
+        left.zip(right)
+            .is_some_and(|(left, right)| ptr::eq(left, right))
+    }
+
+    /// Two trees of one language; `None` for two languages.
+    #[inline]
+    pub fn trees<'t, R>(
+        old: NodeTree<'t>,
+        new: NodeTree<'t>,
+        call: impl for<'p> FnOnce(Paired<'p, NodeTree<'t>>, Paired<'p, NodeTree<'t>>) -> R,
+    ) -> Option<R> {
+        is_same_language(ts_tree_language(old), ts_tree_language(new))
+            .then(|| call(paired(old), paired(new)))
+    }
+
+    /// A parser and an old tree of its language: a tree of another language is left out.
+    #[inline]
+    pub fn parser<'t, R>(
+        parser: Live<'t, CParser>,
+        old_tree: Option<NodeTree<'t>>,
+        call: impl for<'p> FnOnce(Paired<'p, Live<'t, CParser>>, Paired<'p, Option<NodeTree<'t>>>) -> R,
+    ) -> R {
+        let old_tree = old_tree
+            .filter(|tree| is_same_language(ts_tree_language(*tree), ts_parser_language(parser)));
+        call(paired(parser), paired(old_tree))
+    }
+
+    /// A table of a query.
+    pub trait Table {
+        fn length(query: Live<'_, CQuery>) -> u32;
+    }
+
+    pub struct Captures;
+    pub struct Strings;
+    pub struct Patterns;
+
+    impl Table for Captures {
+        fn length(query: Live<'_, CQuery>) -> u32 {
+            ts_query_capture_count(query)
+        }
+    }
+
+    impl Table for Strings {
+        fn length(query: Live<'_, CQuery>) -> u32 {
+            ts_query_string_count(query)
+        }
+    }
+
+    impl Table for Patterns {
+        fn length(query: Live<'_, CQuery>) -> u32 {
+            ts_query_pattern_count(query)
+        }
+    }
+
+    /// An index into the table `K`.
+    #[repr(transparent)]
+    pub struct Id<K>(u32, PhantomData<K>);
+
+    /// A query and an index that its table `K` has; `None` for one behind its end.
+    #[inline]
+    pub fn entry<'q, K: Table, R>(
+        query: Live<'q, CQuery>,
+        id: u32,
+        call: impl for<'p> FnOnce(Paired<'p, Live<'q, CQuery>>, Paired<'p, Id<K>>) -> R,
+    ) -> Option<R> {
+        (id < K::length(query)).then(|| call(paired(query), paired(Id(id, PhantomData))))
+    }
+
+    /// The address of values that C keeps for `'a`. Only C makes one.
+    #[repr(transparent)]
+    pub struct Lent<'a, T>(NonNull<T>, PhantomData<&'a [T]>);
+
+    /// Values that C allocated for the caller. Only C makes one.
+    #[repr(transparent)]
+    pub struct Given<T>(Allocation, PhantomData<T>);
+
+    /// What `call` got from C: the address that C returned and the count that it wrote for it.
+    #[inline]
+    fn counted<S>(
+        call: impl for<'p> FnOnce(Paired<'p, &'p mut u32>) -> Paired<'p, S>,
+    ) -> (S, usize) {
+        let mut count = 0;
+        let start = call(paired(&mut count)).0;
+        (start, count as usize)
+    }
+
+    /// The values that C lends; none for NULL.
+    #[inline]
+    pub fn lent<'a, T>(
+        call: impl for<'p> FnOnce(Paired<'p, &'p mut u32>) -> Paired<'p, Option<Lent<'a, T>>>,
+    ) -> &'a [T] {
+        let (Some(start), count) = counted(call) else {
+            return &[];
+        };
+        // SAFETY: C returned this address with this count, and keeps the values for `'a`.
+        unsafe { slice::from_raw_parts(start.0.as_ptr(), count) }
+    }
+
+    /// The values that C allocated; none for NULL.
+    #[inline]
+    pub fn given<T>(
+        call: impl for<'p> FnOnce(Paired<'p, &'p mut u32>) -> Paired<'p, Option<Given<T>>>,
+    ) -> HeapSlice<T> {
+        let (start, count) = counted(call);
+        // SAFETY: C returned this memory with this count, and allocates with `xmalloc`.
+        unsafe { HeapSlice::from_parts(start.map(|start| start.0), count) }
+    }
+}
+use paired::{Captures, Given, Id, Lent, Paired, Patterns, Strings};
 
 impl<'t> NodeTree<'t> {
     #[inline]
@@ -583,14 +820,6 @@ impl<'t> LiveNode<'t> {
 pub struct TsRanges(HeapSlice<Range>);
 
 impl TsRanges {
-    /// What `call` returns; it is one of the two C functions and gets the place for the count.
-    fn from_call(call: impl FnOnce(&mut u32) -> Option<Allocation>) -> Self {
-        let mut count = 0;
-        let start = call(&mut count);
-        // SAFETY: both allocate with `xmalloc` and write how many ranges they put there.
-        Self(unsafe { HeapSlice::from_parts(start, count as usize) })
-    }
-
     /// From where the first of the two begins to where the last one ends: what
     /// `ts_tree_get_changed_ranges` returns when the roots are of different kinds.
     fn all_of(old: LiveNode<'_>, new: LiveNode<'_>) -> Self {
@@ -685,61 +914,34 @@ impl TsLanguageRef {
     /// Returns `TSSymbolType` (`3` Auxiliary when `symbol >= symbol_count()`).
     #[inline]
     pub fn symbol_type(self, symbol: u16) -> i32 {
-        if u32::from(symbol) >= self.symbol_count() {
-            return 3;
-        }
-        // SAFETY: `symbol < symbol_count()` bounds the `symbol_metadata` table lookup.
-        unsafe { ts_language_symbol_type(self.0, symbol) }
+        paired::symbol(self.0, symbol, |language, symbol| {
+            ts_language_symbol_type(language, symbol)
+        })
+        .unwrap_or(3)
     }
 
     #[inline]
     pub fn supertypes(self) -> &'static [u16] {
-        let mut len = 0u32;
-        let ptr = ts_language_supertypes(self.0, &mut len);
-        if ptr.is_null() || len == 0 {
-            &[]
-        } else {
-            // SAFETY: Static `supertype_symbols` slice of `len` elements inside `TSLanguage`.
-            unsafe { slice::from_raw_parts(ptr, len as usize) }
-        }
+        paired::lent(|count| ts_language_supertypes(self.0, count))
     }
 
     #[inline]
     pub fn subtypes(self, symbol: u16) -> &'static [u16] {
-        if u32::from(symbol) >= self.symbol_count() {
-            return &[];
-        }
-        let mut len = 0u32;
-        // SAFETY: `symbol < symbol_count()` bounds `ts_language_symbol_metadata`; returned slice
-        // points into static `supertype_map_entries` of `TSLanguage`.
-        unsafe {
-            let ptr = ts_language_subtypes(self.0, symbol, &mut len);
-            if ptr.is_null() || len == 0 {
-                &[]
-            } else {
-                slice::from_raw_parts(ptr, len as usize)
-            }
-        }
+        paired::symbol(self.0, symbol, |language, symbol| {
+            paired::lent(|count| ts_language_subtypes(language, symbol, count))
+        })
+        .unwrap_or_default()
     }
 
     /// Compiles a Tree-sitter query from `source`, returning `(error_offset, error_kind)` on failure.
     pub fn compile_query(self, source: &[u8]) -> Result<OwnedTsQuery, (u32, i32)> {
         let mut offset = 0u32;
         let mut kind = 0i32;
-        // SAFETY: `source` is valid for `source.len()` bytes during `ts_query_new`.
-        let raw = unsafe {
-            ts_query_new(
-                self.0,
-                source.as_ptr(),
-                source.len() as u32,
-                &mut offset,
-                &mut kind,
-            )
-        };
-        match raw {
-            Some(q) => Ok(OwnedHandle::owning(q)),
-            None => Err((offset, kind)),
-        }
+        paired::slice(source, |source, length| {
+            ts_query_new(self.0, source, length, &mut offset, &mut kind)
+        })
+        .map(|query| TsQuery(OwnedHandle::owning(query)))
+        .ok_or((offset, kind))
     }
 }
 
@@ -800,23 +1002,27 @@ impl TsTree {
 
     #[inline]
     pub fn included_ranges(&self) -> TsRanges {
-        TsRanges::from_call(|count| ts_tree_included_ranges(self.address(), count))
+        TsRanges(paired::given(|count| {
+            ts_tree_included_ranges(self.address(), count)
+        }))
     }
 
     /// The ranges whose syntax is another one in `new_tree`: all of both for trees of two languages.
     #[inline]
     pub fn changed_ranges(&self, new_tree: &Self) -> TsRanges {
         let (old, new) = (self.address(), new_tree.address());
-        if !is_same_language(ts_tree_language(old), ts_tree_language(new)) {
-            return old
+        let changed = paired::trees(old, new, |old, new| {
+            paired::given(|count| ts_tree_get_changed_ranges(old, new, count))
+        });
+        match changed {
+            Some(changed) => TsRanges(changed),
+            None => old
                 .root_node()
                 .zip(new.root_node())
                 .map_or(TsRanges(HeapSlice::NONE), |(old, new)| {
                     TsRanges::all_of(old, new)
-                });
+                }),
         }
-        // SAFETY: C reads the numbers of both trees with the tables of the language that both have.
-        TsRanges::from_call(|count| unsafe { ts_tree_get_changed_ranges(old, new, count) })
     }
 }
 
@@ -852,204 +1058,146 @@ impl OwnedTsTree {
 }
 
 impl TsParser {
+    /// A new parser for `lang`; `None` when it cannot have that language.
+    pub fn new_with_language(lang: TsLanguageRef) -> Option<Self> {
+        let parser = Self(OwnedHandle::owning(ts_parser_new()?));
+        ts_parser_set_language(parser.0.live(), lang.0).then_some(parser)
+    }
+
     #[inline]
     pub fn reset(&self) {
-        ts_parser_reset(self);
+        ts_parser_reset(self.0.live());
     }
 
     #[inline]
     pub fn language(&self) -> Option<TsLanguageRef> {
-        ts_parser_language(self).map(TsLanguageRef)
-    }
-
-    /// `old_tree` if its parts can be used again: only those of the parser's own language can.
-    #[inline]
-    fn reusable<'t>(&self, old_tree: Option<&'t TsTree>) -> Option<NodeTree<'t>> {
-        old_tree
-            .map(TsTree::address)
-            .filter(|tree| is_same_language(ts_tree_language(*tree), ts_parser_language(self)))
+        ts_parser_language(self.0.live()).map(TsLanguageRef)
     }
 
     #[inline]
     pub fn logger(&self) -> Logger {
-        ts_parser_logger(self)
+        ts_parser_logger(self.0.live())
     }
 
     /// Clears any installed parser logger (`callback = None`).
     #[inline]
     pub fn clear_logger(&self) {
-        // SAFETY: A `Logger` with `callback: None` never dereferences `payload`.
-        unsafe {
-            ts_parser_set_logger(
-                self,
-                Logger {
-                    payload: ptr::null_mut(),
-                    callback: None,
-                },
-            );
-        }
+        set_logger(self.0.live(), UsableLogger::NONE);
     }
 
+    /// The parser's own memory: [`Self::set_included_ranges`] moves it, so the ranges are copied or
+    /// used up before that. The Lua bridge takes them in this form.
     #[inline]
     pub fn included_ranges(&self) -> &[Range] {
-        let mut len = 0u32;
-        let ptr = ts_parser_included_ranges(self, &mut len);
-        if ptr.is_null() || len == 0 {
-            &[]
-        } else {
-            // SAFETY: `ts_parser_included_ranges` borrows `len` ranges owned by `self`.
-            unsafe { slice::from_raw_parts(ptr, len as usize) }
-        }
+        paired::lent(|count| ts_parser_included_ranges(self.0.live(), count))
     }
 
     #[inline]
     pub fn set_included_ranges(&self, ranges: &[Range]) -> bool {
-        // SAFETY: `ranges` is valid for `ranges.len()` items; tree-sitter copies them.
-        unsafe { ts_parser_set_included_ranges(self, ranges.as_ptr(), ranges.len() as u32) }
+        paired::slice(ranges, |ranges, length| {
+            ts_parser_set_included_ranges(self.0.live(), ranges, length)
+        })
     }
 
     #[inline]
     pub fn parse_string(&self, old_tree: Option<&TsTree>, text: &[u8]) -> OwnedTsTree {
-        let old_tree = self.reusable(old_tree);
-        // SAFETY: `text` is readable for `text.len()` bytes during `ts_parser_parse_string`, and the tree
-        // is of the parser's language.
-        let raw =
-            unsafe { ts_parser_parse_string(self, old_tree, text.as_ptr(), text.len() as u32) };
-        OwnedTsTree::from_option(raw)
+        let old_tree = old_tree.map(TsTree::address);
+        OwnedTsTree::from_option(paired::parser(self.0.live(), old_tree, |parser, tree| {
+            paired::slice(text, |text, length| {
+                ts_parser_parse_string(parser, tree, text, length)
+            })
+        }))
     }
-}
 
-impl OwnedTsParser {
-    /// Allocates a new `TSParser` and binds `lang`, freeing the parser if binding fails.
-    pub fn new_with_language(lang: TsLanguageRef) -> Option<Self> {
-        let parser = Self::owning(ts_parser_new()?);
-        if !ts_parser_set_language(&parser, lang.0) {
-            return None;
-        }
-        Some(parser)
-    }
-}
-
-impl Deref for OwnedTsParser {
-    type Target = TsParser;
-
-    #[inline]
-    fn deref(&self) -> &TsParser {
-        self.object()
+    fn parse_source(
+        &self,
+        old_tree: Option<&TsTree>,
+        input: SourceInput,
+        options: SourceOptions,
+    ) -> Option<RawHandle<CTree>> {
+        let old_tree = old_tree.map(TsTree::address);
+        paired::parser(self.0.live(), old_tree, |parser, tree| {
+            parse_source(parser, tree, input, options)
+        })
     }
 }
 
 impl TsQuery {
     #[inline]
     pub fn as_addr(&self) -> usize {
-        ptr::from_ref(self) as usize
+        self.0.0.as_ptr() as usize
     }
 
     #[inline]
     pub fn pattern_count(&self) -> u32 {
-        ts_query_pattern_count(self)
+        ts_query_pattern_count(self.0.live())
     }
 
     #[inline]
     pub fn capture_count(&self) -> u32 {
-        ts_query_capture_count(self)
+        ts_query_capture_count(self.0.live())
     }
 
     #[inline]
     pub fn string_count(&self) -> u32 {
-        ts_query_string_count(self)
+        ts_query_string_count(self.0.live())
     }
 
     #[inline]
     pub fn disable_pattern(&self, index: u32) {
-        ts_query_disable_pattern(self, index);
+        ts_query_disable_pattern(self.0.live(), index);
     }
 
     #[inline]
     pub fn disable_capture(&self, name: &[u8]) {
-        // SAFETY: `name` is valid for `name.len()` bytes during `ts_query_disable_capture`.
-        unsafe { ts_query_disable_capture(self, name.as_ptr(), name.len() as u32) };
-    }
-
-    fn query_slice_by_id<T>(
-        &self,
-        id: u32,
-        limit: u32,
-        fetch: unsafe extern "C-unwind" fn(&TsQuery, u32, &mut u32) -> *const T,
-    ) -> &[T] {
-        if id >= limit {
-            return &[];
-        }
-        let mut len = 0u32;
-        // SAFETY: `id < limit` bounds the query table lookup; returned slice is owned by `self`.
-        unsafe {
-            let ptr = fetch(self, id, &mut len);
-            if ptr.is_null() || len == 0 {
-                &[]
-            } else {
-                slice::from_raw_parts(ptr, len as usize)
-            }
-        }
+        paired::slice(name, |name, length| {
+            ts_query_disable_capture(self.0.live(), name, length);
+        });
     }
 
     #[inline]
     pub fn capture_name(&self, id: u32) -> &[u8] {
-        self.query_slice_by_id(id, self.capture_count(), ts_query_capture_name_for_id)
+        paired::entry(self.0.live(), id, |query, id| {
+            paired::lent(|count| ts_query_capture_name_for_id(query, id, count))
+        })
+        .unwrap_or_default()
     }
 
     #[inline]
     pub fn string_value(&self, id: u32) -> &[u8] {
-        self.query_slice_by_id(id, self.string_count(), ts_query_string_value_for_id)
+        paired::entry(self.0.live(), id, |query, id| {
+            paired::lent(|count| ts_query_string_value_for_id(query, id, count))
+        })
+        .unwrap_or_default()
     }
 
     #[inline]
     pub fn predicates_for_pattern(&self, pattern: u32) -> &[PredicateStep] {
-        self.query_slice_by_id(
-            pattern,
-            self.pattern_count(),
-            ts_query_predicates_for_pattern,
-        )
-    }
-}
-
-impl Deref for OwnedTsQuery {
-    type Target = TsQuery;
-
-    #[inline]
-    fn deref(&self) -> &TsQuery {
-        self.object()
+        paired::entry(self.0.live(), pattern, |query, pattern| {
+            paired::lent(|count| ts_query_predicates_for_pattern(query, pattern, count))
+        })
+        .unwrap_or_default()
     }
 }
 
 impl TsQueryCursor {
+    pub fn new() -> Option<Self> {
+        Some(Self(OwnedHandle::owning(ts_query_cursor_new()?)))
+    }
+
     #[inline]
     pub fn set_point_range(&self, start: Point, end: Point) -> bool {
-        ts_query_cursor_set_point_range(self, start, end)
+        ts_query_cursor_set_point_range(self.0.live(), start, end)
     }
 
     #[inline]
     pub fn set_match_limit(&self, limit: u32) {
-        ts_query_cursor_set_match_limit(self, limit);
+        ts_query_cursor_set_match_limit(self.0.live(), limit);
     }
 
     #[inline]
     pub fn set_max_start_depth(&self, depth: u32) {
-        ts_query_cursor_set_max_start_depth(self, depth);
-    }
-}
-
-impl OwnedTsCursor {
-    pub fn new() -> Option<Self> {
-        Some(Self::owning(ts_query_cursor_new()?))
-    }
-}
-
-impl Deref for OwnedTsCursor {
-    type Target = TsQueryCursor;
-
-    #[inline]
-    fn deref(&self) -> &TsQueryCursor {
-        self.object()
+        ts_query_cursor_set_max_start_depth(self.0.live(), depth);
     }
 }
 
@@ -1205,10 +1353,10 @@ impl MatchCaptureCache {
 /// A cursor with the query and the tree that it runs on.
 mod execution {
     use super::{
-        LiveCapture, LiveNode, NodeTree, OwnedTsCursor, OwnedTsQuery, OwnedTsTree, QueryMatch,
-        TsQueryCursor, ts_query_cursor_exec,
+        CCursor, Live, LiveCapture, LiveNode, NodeTree, OwnedTsCursor, OwnedTsQuery, OwnedTsTree,
+        QueryMatch, TsQueryCursor, ts_query_cursor_exec,
     };
-    use core::{marker::PhantomData, ptr::NonNull, slice};
+    use core::{marker::PhantomData, slice};
     use std::rc::Rc;
 
     /// The cursor in C keeps the addresses of the query and the tree, so both are held until the
@@ -1221,7 +1369,7 @@ mod execution {
     /// `TSQueryCursor *` of an [`Execution`] whose query and tree live for `'c`. One call uses it up,
     /// and nothing else moves the cursor while a result of that call is in use.
     #[repr(transparent)]
-    pub struct Running<'c>(NonNull<TsQueryCursor>, PhantomData<&'c mut Execution>);
+    pub struct Running<'c>(Live<'c, CCursor>, PhantomData<&'c mut Execution>);
 
     /// `TSQueryMatch` that is empty or was written by a cursor that ran for `'c`.
     #[repr(transparent)]
@@ -1258,7 +1406,7 @@ mod execution {
                 "BoundTsCursor::exec node does not belong to bound tree"
             );
             // SAFETY: `self.bound` retains `query` and `tree` until the next `exec` or drop.
-            unsafe { ts_query_cursor_exec(&self.cursor, &query, node) };
+            unsafe { ts_query_cursor_exec(self.cursor.0.live(), query.0.live(), node) };
             self.bound = Some((query, tree));
         }
 
@@ -1266,8 +1414,7 @@ mod execution {
         #[inline]
         pub fn running(&mut self) -> Option<Running<'_>> {
             self.bound.as_ref()?;
-            let cursor: &TsQueryCursor = &self.cursor;
-            Some(Running(NonNull::from(cursor), PhantomData))
+            Some(Running(self.cursor.0.live(), PhantomData))
         }
     }
 
