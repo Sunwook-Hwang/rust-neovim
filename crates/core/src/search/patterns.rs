@@ -1561,6 +1561,9 @@ enum IndexLookup {
     },
 }
 
+/// Finds what the scan of `searchit()` would find from `start_pos`. As there, a match is behind a
+/// position when it starts behind the whole character there, whose length `char_len` tells, and a
+/// virtual column does not count.
 fn lookup_match_index(
     key: IndexKey,
     pat_bytes: &[u8],
@@ -1569,8 +1572,8 @@ fn lookup_match_index(
     count: i32,
     include_start: bool,
     wrap: bool,
+    char_len: impl Fn(crate::value::mbyte::Position) -> i32,
 ) -> IndexLookup {
-    let order = |p: crate::value::mbyte::Position| (p.line, p.col, p.extra);
     MATCH_INDEX.with_borrow(|slot| {
         let Some(idx) = slot.as_ref() else {
             return IndexLookup::Miss;
@@ -1586,14 +1589,16 @@ fn lookup_match_index(
         let mut wrapped = false;
         let mut found_idx: usize = 0;
         for _ in 0..count.max(1) {
+            let extra_col = if include_start == (dir == 1) {
+                0
+            } else {
+                char_len(cur)
+            };
+            let border = (cur.line, cur.col.saturating_add(extra_col));
+            let i = idx
+                .positions
+                .partition_point(|&(s, _)| (s.line, s.col) < border);
             if dir == 1 {
-                let i = if include_start {
-                    idx.positions
-                        .partition_point(|&(s, _)| order(s) < order(cur))
-                } else {
-                    idx.positions
-                        .partition_point(|&(s, _)| order(s) <= order(cur))
-                };
                 if i < n {
                     found_idx = i;
                 } else if wrap {
@@ -1602,22 +1607,13 @@ fn lookup_match_index(
                 } else {
                     return IndexLookup::NotFound;
                 }
+            } else if i > 0 {
+                found_idx = i - 1;
+            } else if wrap {
+                found_idx = n - 1;
+                wrapped = true;
             } else {
-                let i = if include_start {
-                    idx.positions
-                        .partition_point(|&(s, _)| order(s) <= order(cur))
-                } else {
-                    idx.positions
-                        .partition_point(|&(s, _)| order(s) < order(cur))
-                };
-                if i > 0 {
-                    found_idx = i - 1;
-                } else if wrap {
-                    found_idx = n - 1;
-                    wrapped = true;
-                } else {
-                    return IndexLookup::NotFound;
-                }
+                return IndexLookup::NotFound;
             }
             cur = idx.positions[found_idx].0;
         }
@@ -1627,6 +1623,21 @@ fn lookup_match_index(
             end,
             wrapped,
         }
+    })
+}
+
+/// Whether the match from `start` to the column `end` of its line ends inside of the character that it
+/// starts in. With `c` in 'cpoptions' a search goes on at the end of a match: backwards it finds one
+/// more in the rest of that character, forwards it does not, so one list cannot serve both.
+fn ends_inside(
+    buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    start: crate::value::mbyte::Position,
+    end: i32,
+) -> bool {
+    crate::storage::memline::with_buf_line(buf, start.line, |line| {
+        let (start, end) = (start.col as usize, end as usize);
+        // No character goes on with an ASCII byte.
+        line.get(end).is_some_and(|&byte| byte >= 0x80) && cluster_len(&line[start..]) > end - start
     })
 }
 
@@ -1858,7 +1869,11 @@ fn update_search_stat(
                         }
                         if indexable {
                             let s = entry.cache.last;
-                            if s.line == end.line && s.col < end.col {
+                            if s.line == end.line
+                                && s.col < end.col
+                                && !(cur_key.cpo_c
+                                    && cur_live_buf.is_some_and(|buf| ends_inside(buf, s, end.col)))
+                            {
                                 collected.push((s, end));
                             } else {
                                 indexable = false;
@@ -2156,6 +2171,27 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         }
         return 0;
     }
+    // The bytes of the whole character at a position.
+    let char_len_at = |pos: crate::value::mbyte::Position| {
+        if pos.col == i32::MAX {
+            0
+        } else if pos.line >= 1
+            && pos.line <= lines()
+            && pos.col < i32::MAX - 2
+            && let Some(b) = live_buf
+        {
+            crate::storage::memline::with_stored_line(b, pos.line, |line| {
+                let col = pos.col.max(0) as usize;
+                if col >= line.len() {
+                    1
+                } else {
+                    cluster_len(&line[col..]) as i32
+                }
+            })
+        } else {
+            1
+        }
+    };
     // Fast path (RS-167): serve `n`/`N`/search directly from the shared MatchIndex
     // in O(log M) with 0 regex executions when the index covers this buffer & pattern.
     if !COUNT_ONLY
@@ -2174,7 +2210,16 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         let include_start = (options & 0x100) != 0;
         let key = index_key(BufferText::current(), matched.ic, magic);
 
-        match lookup_match_index(key, pat_bytes, *pos, dir, count, include_start, wrap) {
+        match lookup_match_index(
+            key,
+            pat_bytes,
+            *pos,
+            dir,
+            count,
+            include_start,
+            wrap,
+            char_len_at,
+        ) {
             IndexLookup::Miss => {}
             IndexLookup::NotFound => {
                 if options & 0x0c == 0x0c {
@@ -2241,24 +2286,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         None
     };
     loop {
-        let char_len = if pos.col == i32::MAX {
-            0
-        } else if pos.line >= 1
-            && pos.line <= lines()
-            && pos.col < i32::MAX - 2
-            && let Some(b) = live_buf
-        {
-            crate::storage::memline::with_stored_line(b, pos.line, |line| {
-                let col = pos.col.max(0) as usize;
-                if col >= line.len() {
-                    1
-                } else {
-                    cluster_len(&line[col..]) as i32
-                }
-            })
-        } else {
-            1
-        };
+        let char_len = char_len_at(*pos);
         let extra_col = if dir == 1 {
             if options & 0x100 != 0 { 0 } else { char_len }
         } else if options & 0x100 != 0 {
