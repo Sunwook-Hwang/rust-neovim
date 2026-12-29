@@ -708,15 +708,13 @@ impl<Tag> TypedRef<Tag> {
     /// Writes a value to the field described by `offset`. What the field owned is not dropped.
     #[inline(always)]
     pub fn write<T>(self, offset: FieldOffset<Tag, T>, value: T) {
+        core::mem::forget(self.replace(offset, value));
+    }
+
+    #[inline(always)]
+    fn replace<T>(self, offset: FieldOffset<Tag, T>, value: T) -> T {
         // SAFETY: as in `read`. A block is made of cells and lent to nobody as anything but cells.
-        unsafe {
-            self.ptr
-                .as_ptr()
-                .cast::<u8>()
-                .add(offset.offset)
-                .cast::<T>()
-                .write(value);
-        }
+        unsafe { self.field(offset).replace(value) }
     }
 
     /// Returns the address `offset` bytes into the struct (e.g. table-driven copy/save loops).
@@ -1021,14 +1019,13 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     /// Safely writes a value to the field described by `offset`.
     #[inline(always)]
     pub fn write<T>(&mut self, offset: FieldOffset<Tag, T>, value: T) {
-        core::mem::forget(self.replace(offset, value));
+        self.raw.write(offset, value);
     }
 
     /// Stores `value` and hands the previous one, with what it owns, to the caller.
     #[inline(always)]
     pub fn replace<T>(&mut self, offset: FieldOffset<Tag, T>, value: T) -> T {
-        // SAFETY: `LiveRefMut<'a, Tag>` guarantees `self.raw` points to a live writable `Tag`.
-        unsafe { self.field_ptr(offset).replace(value) }
+        self.raw.replace(offset, value)
     }
 
     /// Changes a copy of the `Copy` field described by `offset` with `change`, then stores it.
