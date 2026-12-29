@@ -561,10 +561,17 @@ pub fn set_vim_numbers<const N: usize>(values: [(i32, i64); N]) {
 }
 /// Stores a copy of `text`, up to its first NUL, in the `v:` variable at `index`. `None` unsets it.
 pub fn set_vim_string(index: i32, text: Option<&[u8]>) {
-    let text = text.map(HeapText::copy_until_nul);
+    let text = text.map(reovim_base::text_scan::until_nul);
     with_vim_value_mut(index, |output| {
-        output.clear();
-        output.set_owned_string(text);
+        // `v:operator` gets the same text at each command: that takes no new memory.
+        let same = output.kind == STRING
+            && text.is_some_and(|text| output.as_text().is_some_and(|old| old.to_bytes() == text));
+        if same {
+            output.lock = 0;
+        } else {
+            output.clear();
+            output.set_owned_string(text.map(HeapText::copy_of));
+        }
     });
 }
 /// Sets `v:char` to `character`.
