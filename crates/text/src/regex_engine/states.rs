@@ -13,6 +13,11 @@ pub struct StateId(u32);
 impl StateId {
     /// No state. [`States`] keeps an unused state there, so that following it is harmless.
     pub const NONE: Self = Self(0);
+
+    /// Counted from 1, as 0 is [`StateId::NONE`].
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
 }
 
 pub struct State {

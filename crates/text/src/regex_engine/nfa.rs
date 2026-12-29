@@ -1046,7 +1046,7 @@ pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Code)> {
     let first = nfa_get_regstart(first_state, 0);
     let anchored = nfa_get_reganch(first_state, 0) != 0;
     let text = first_state.and_then(nfa_get_match_text);
-    let first_bytes = if first == 0 {
+    let first_bytes = if first == 0 && !look_around_moves_match(&states) {
         FirstBytes::of(first_state)
     } else {
         FirstBytes::default()
@@ -1071,6 +1071,38 @@ pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Code)> {
         states,
     };
     Some((prog_flags, Code::Nfa(program)))
+}
+/// Whether a look-around has a `\zs` or `\ze` in it. What such a look-around finds stays in the
+/// captures that the later starts of the match begin with, a line included. So it matters at which
+/// places it was tried, and none may be left out.
+fn look_around_moves_match(states: &States) -> bool {
+    let moves = |state: &State| matches!(state.c, NFA_ZSTART | NFA_ZEND);
+    if !states.iter().any(moves) {
+        return false;
+    }
+    let mut seen = vec![false; states.count() + 1];
+    let mut open = Vec::new();
+    for state in states.iter() {
+        if !(NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c) {
+            continue;
+        }
+        // From the first state inside to the one that ends the look-around.
+        open.push(state.out);
+        while let Some(id) = open.pop() {
+            if id == StateId::NONE
+                || id == state.out1
+                || core::mem::replace(&mut seen[id.index()], true)
+            {
+                continue;
+            }
+            let inner = &states[id];
+            if moves(inner) {
+                return true;
+            }
+            open.extend([inner.out, inner.out1]);
+        }
+    }
+    false
 }
 /// Pure Safe Rust size pass for `post2nfa`: counts the exact number of NFA states needed
 /// for a compiled postfix opcode stream (including the terminating match state).
