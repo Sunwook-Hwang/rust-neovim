@@ -54,7 +54,8 @@ fn decode_utf16_or_ucs2_back(
     let low = decode_u16([data[*end], data[*end + 1]], little);
     if is_utf16 && (0xdc00..=0xdfff).contains(&low) {
         if *end < 2 {
-            (u32::from(low), true)
+            // Kept as half of a pair, like a low word behind any other word.
+            (0x10000 + (u32::from(low) & 0x3ff), true)
         } else {
             *end -= 2;
             let high = decode_u16([data[*end], data[*end + 1]], little);
@@ -433,7 +434,7 @@ mod tests {
         let mut end = 2;
         assert_eq!(
             decode_utf16_or_ucs2_back(&[0x00, 0xde], &mut end, true, true),
-            (0xde00, true)
+            (0x10200, true)
         );
         assert_eq!(end, 0);
 
