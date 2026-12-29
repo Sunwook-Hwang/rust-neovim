@@ -357,10 +357,12 @@ impl<L: Clone> DerefMut for SharedList<L> {
 /// The state of the line being matched outlives a change of the patterns, and names them by their
 /// place. A place that lost its pattern keeps what was there until another one is put into it, as
 /// the memory behind nvim's array does: an index reads such a place too, everything else does not.
+/// An index behind all places, which are gone with their block, reads a pattern without contents.
 #[derive(Clone, Default)]
 struct Patterns {
     places: Vec<SynPattern>,
     used: usize,
+    blank: SynPattern,
 }
 
 impl Patterns {
@@ -395,7 +397,7 @@ impl Deref for Patterns {
 impl Index<usize> for Patterns {
     type Output = SynPattern;
     fn index(&self, place: usize) -> &SynPattern {
-        &self.places[place]
+        self.places.get(place).unwrap_or(&self.blank)
     }
 }
 
@@ -2945,6 +2947,11 @@ fn syntax_clear(block: &SynBlock) {
     block.iskeyword.take();
     syn_stack_free_all(block.key);
     invalidate_current_state();
+    with_rt_mut(|rt| {
+        if rt.block_key() == key {
+            rt.next_match_idx = -1;
+        }
+    });
     syn_hf::set_running_syn_inc_tag(0);
 }
 /// `syntax_clear()` for the block of a buffer that is emptied or goes away.
@@ -3104,7 +3111,9 @@ fn in_id_list_ids(
         }
         if value >= 23000
             && depth < 30
-            && let Some(nested) = &clusters[(i32::from(value) - 23000) as usize].list
+            && let Some(nested) = clusters
+                .get((i32::from(value) - 23000) as usize)
+                .and_then(|cluster| cluster.list.as_ref())
             && in_id_list_ids(clusters, nested, syn, flags, depth + 1)
         {
             return positive;
@@ -7551,6 +7560,9 @@ mod tests {
         assert_eq!((ids(&pats), pats[1].syn.id), (vec![10], 30));
         pats.push(mk_pat(40, 0, -1));
         assert_eq!((ids(&pats), pats[2].syn.id), (vec![10, 40], 30));
+        // An index from a block that is gone finds no contents.
+        assert_eq!((pats[3].kind, pats[usize::MAX].syn.id), (0, 0));
+        assert_eq!(Patterns::default()[0].kind, 0);
 
         // Character-offset stepper handles forward, backward, multibyte steps, and clamping.
         assert_eq!(step_line_by_chars(10, 2, 3, |_| 2, |_| 1), 8);
