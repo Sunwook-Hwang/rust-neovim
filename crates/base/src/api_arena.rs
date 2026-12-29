@@ -221,10 +221,10 @@ mod tests {
     fn a_large_array_leaves_the_usual_chunk_in_use() {
         let mut pool = Pool::<u64>::EMPTY;
         let first = pool.add(&[1], 0);
-        let large = pool.add(&[2; 257], 0);
+        let large = pool.add(&[2; 512], 0);
         assert_eq!(pool.add(&[3], 0).addr(), first.addr() + 8);
         assert_eq!((pool.full.len(), pool.chunk.len()), (1, 2));
-        assert_eq!(items_at(&pool, large, 257), [2; 257]);
+        assert_eq!(items_at(&pool, large, 512), [2; 512]);
         // Exactly the rest of a chunk fits, one more does not.
         pool.add(&[4; 255], 0);
         pool.add(&[5; 255], 0);
