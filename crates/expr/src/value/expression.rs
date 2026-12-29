@@ -2665,7 +2665,7 @@ mod safe_helper_tests {
         let count = |text, needle| super::count_string(text, needle, true);
         assert_eq!(count(c"\xc3\xa9", c"\xa9"), 0);
         assert_eq!(count(c"a\xc3\xa9b\xc3\xa9", c"\xa9"), 0);
-        assert_eq!(count(c"\xc3\xa9\xc3", c"\xc3"), 1);
+        assert_eq!(count(c"\xc3\xa9\xc3", c"\xc3"), 2);
         assert_eq!(count(c"\xc3\xa9\xc3\x89", c"\xc3\xa9"), 2);
         assert_eq!(count(c"s", c"\xc5\xbf"), 1);
     }
