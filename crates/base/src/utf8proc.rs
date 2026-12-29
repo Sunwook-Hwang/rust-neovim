@@ -196,6 +196,13 @@ pub struct CaseRecord {
     pub casefold_packed: u32,
 }
 
+/// Which of 256 code points have a `CaseRecord`, and for each word of `present` the number of the
+/// record of its first one.
+struct CasePage {
+    present: [u64; 4],
+    first: [u16; 4],
+}
+
 include!(concat!(env!("OUT_DIR"), "/utf8proc_tables.rs"));
 
 /// O(1) two-level lookup matching `utf8proc_get_property(c)`.
@@ -249,12 +256,18 @@ pub fn unicode_property_bits(c: i32) -> u32 {
     charwidth | ambiguous | emoji
 }
 
-/// Binary-search lookup in `CASE_RECORDS` for U3 (`tolower`, `toupper`, `casefold`).
+/// O(1) lookup in `CASE_RECORDS` for U3 (`tolower`, `toupper`, `casefold`).
 #[inline]
-pub fn case_record(c: i32) -> Option<CaseRecord> {
+pub fn case_record(c: i32) -> Option<&'static CaseRecord> {
     let cp = u32::try_from(c).ok()?;
-    let idx = CASE_RECORDS.binary_search_by_key(&cp, |r| r.cp).ok()?;
-    Some(CASE_RECORDS[idx])
+    let page = &CASE_PAGES[usize::from(*CASE_PAGE_OF.get((cp >> 8) as usize)?)];
+    let (word, bit) = ((cp >> 6) as usize & 3, 1 << (cp & 63));
+    let present = page.present[word];
+    if present & bit == 0 {
+        return None;
+    }
+    let before = (present & (bit - 1)).count_ones();
+    CASE_RECORDS.get(usize::from(page.first[word]) + before as usize)
 }
 
 /// Returns the multi-codepoint casefold sequence slice when `casefold_packed` has bit 31 set.
@@ -457,7 +470,7 @@ mod tests {
             let toupper = u32::from_le_bytes(data[pos + 8..pos + 12].try_into().unwrap());
             let cf = u32::from_le_bytes(data[pos + 12..pos + 16].try_into().unwrap());
             pos += 16;
-            let rec = case_record(cp as i32).expect("case record present");
+            let rec = *case_record(cp as i32).expect("case record present");
             assert_eq!(
                 rec,
                 CaseRecord {

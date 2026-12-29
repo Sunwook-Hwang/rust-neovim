@@ -74,35 +74,49 @@ pub fn utf8_char_byte_len(c: i32) -> usize {
 
 /// `strcase_save()`, for tolower() and toupper().
 pub fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
+    /// 'casemap' has "internal": letters behind ASCII do not depend on the locale.
+    const CMP_INTERNAL: u32 = 1;
     /// 'casemap' has "keepascii": ASCII letters do not depend on the locale.
     const CMP_KEEP_ASCII: u32 = 2;
-    let map_char = if upper {
-        retired::mb_toupper
-    } else {
-        retired::mb_tolower
+    let flags = reovim_base::editor_globals::CMP_FLAGS.get();
+    let internal = flags & CMP_INTERNAL != 0;
+    let map_char = |c: i32| match (internal && c >= 0x80, upper) {
+        (true, true) => reovim_base::utf8proc::toupper(c),
+        (true, false) => reovim_base::utf8proc::tolower(c),
+        (false, true) => retired::mb_toupper(c),
+        (false, false) => retired::mb_tolower(c),
     };
-    let keep_ascii = reovim_base::editor_globals::CMP_FLAGS.get() & CMP_KEEP_ASCII != 0;
+    let keep_ascii = flags & CMP_KEEP_ASCII != 0;
     let mut out = Vec::with_capacity(source.len());
-    let mut rest = source;
-    while !rest.is_empty() {
+    // `source[copied..at]` is the same in the result and not in `out` yet.
+    let (mut copied, mut at) = (0, 0);
+    while at < source.len() {
+        let rest = &source[at..];
         if keep_ascii && rest[0].is_ascii() {
-            let (run, behind) = rest.split_at(crate::text_unicode::ascii_run_bytes(rest));
-            let start = out.len();
-            out.extend_from_slice(run);
+            let run = crate::text_unicode::ascii_run_bytes(rest);
+            at += run;
+            out.extend_from_slice(&source[copied..at]);
+            copied = at;
+            let start = out.len() - run;
             if upper {
                 out[start..].make_ascii_uppercase();
             } else {
                 out[start..].make_ascii_lowercase();
             }
-            rest = behind;
             continue;
         }
         let (step, c) = crate::utf8::decode_with_length_slice(rest);
         let mapped = map_char(c);
-        let mut buf = [0u8; 7];
-        out.extend_from_slice(super::safe_tv::encode_utf_char(mapped, &mut buf));
-        rest = &rest[step..];
+        // A single byte can be an illegal one, and a longer form than needed gets short.
+        if mapped != c || step == 1 || step != reovim_base::unicode::char_encoded_len(c) {
+            let mut buf = [0u8; 7];
+            out.extend_from_slice(&source[copied..at]);
+            out.extend_from_slice(super::safe_tv::encode_utf_char(mapped, &mut buf));
+            copied = at + step;
+        }
+        at += step;
     }
+    out.extend_from_slice(&source[copied..]);
     out
 }
 
