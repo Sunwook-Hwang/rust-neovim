@@ -2,18 +2,16 @@
 use crate::event::proc::{ChildPid, Pty, PtyStart, StartedPty};
 #[cfg(target_os = "linux")]
 use crate::ffi::libc_ext::{POLL_ONE, PollFd, poll_one};
-use crate::ffi::libc_ext::{PTSNAME_CAP, PtsNameBuf, ioctl, killpg, ptsname_r};
-use core::{
-    cell::RefCell,
-    ffi::{CStr, c_ulong},
+use crate::ffi::libc_ext::{
+    PTSNAME_CAP, PtsNameBuf, TerminalRequest, killpg, ptsname_r, request_terminal,
 };
+use core::{cell::RefCell, ffi::CStr};
 use std::{
     ffi::CString,
     os::fd::{AsRawFd, OwnedFd},
 };
 
 pub struct Config {
-    pub(super) set_winsize: c_ulong,
     pub(super) cont: i32,
     #[cfg(target_os = "linux")]
     pub(super) interrupted: i32,
@@ -37,14 +35,7 @@ impl Pty for UnixPty {
     fn resize(&self, width: u16, height: u16) {
         let size = window_size(width, height);
         if let Some(master) = &*self.master.borrow() {
-            // SAFETY: The descriptor is open, and the request reads a `struct winsize`.
-            unsafe {
-                ioctl(
-                    master.as_raw_fd(),
-                    reovim_unix_pty.set_winsize,
-                    &raw const size,
-                )
-            };
+            request_terminal(master.as_raw_fd(), TerminalRequest::SetWindowSize(size));
         }
     }
 

@@ -1093,8 +1093,7 @@ fn setup_stdio_fds() -> (i32, i32) {
     } else if reovim_base::editor_globals::embedded_mode() {
         input = retired::fd_duplicate(0);
         output = retired::fd_duplicate(1);
-        retired::fd_redirect(2, 1);
-        retired::fd_redirect(2, 0);
+        retired::stdio_to_stderr();
     }
     (input, output)
 }

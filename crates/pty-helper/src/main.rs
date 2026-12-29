@@ -9,19 +9,16 @@
 //! identically to `forkpty` + `reovim_init_child`), and exits `122` on exec failure.
 
 #[cfg(unix)]
-use reovim_base::libc_ext::{_exit, POLL_ONE, PollFd, getpid, ioctl, kill, poll_one};
+use reovim_base::libc_ext::{
+    _exit, POLL_ONE, PollFd, TerminalRequest, getpid, kill, poll_one, request_terminal,
+};
 
 /// Makes the terminal at descriptor 0 that of this session; false when its other side is closed already.
 #[cfg(unix)]
 fn take_terminal() -> bool {
     const POLLIN: i16 = 1;
     const POLLHUP: i16 = 0x10;
-    #[cfg(target_os = "macos")]
-    const TIOCSCTTY: core::ffi::c_ulong = 0x2000_7461;
-    #[cfg(target_os = "linux")]
-    const TIOCSCTTY: core::ffi::c_ulong = 0x540E;
-    // SAFETY: `TIOCSCTTY` takes an integer argument (`0`) and acquires fd 0 as the controlling terminal.
-    let _ = unsafe { ioctl(0, TIOCSCTTY, 0i32) };
+    let _ = request_terminal(0, TerminalRequest::BecomeControlling);
     // macOS says nothing of a terminal that no event is asked of.
     let mut fd = PollFd {
         fd: 0,

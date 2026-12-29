@@ -462,10 +462,9 @@ fn full_fsync(file: &File) -> bool {
 fn barrier_fsync(file: &File) -> bool {
     #[cfg(target_os = "macos")]
     {
+        use reovim_base::libc_ext::{DescriptorCommand, control_descriptor};
         use std::os::fd::AsRawFd;
-        const F_BARRIERFSYNC: i32 = 85;
-        // SAFETY: `file` keeps the descriptor open; F_BARRIERFSYNC takes no argument.
-        if unsafe { reovim_base::libc_ext::fcntl(file.as_raw_fd(), F_BARRIERFSYNC) } != -1 {
+        if control_descriptor(file.as_raw_fd(), DescriptorCommand::WriteBarrier) != -1 {
             return true;
         }
     }

@@ -5,10 +5,6 @@ use super::{Config as PtyConfig, spawn::Config as SpawnConfig};
 
 pub static reovim_unix_pty: PtyConfig = PtyConfig {
     #[cfg(target_os = "macos")]
-    set_winsize: 0x8008_7467,
-    #[cfg(target_os = "linux")]
-    set_winsize: 0x5414,
-    #[cfg(target_os = "macos")]
     cont: 19,
     #[cfg(target_os = "linux")]
     cont: 18,

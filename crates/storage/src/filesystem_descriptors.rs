@@ -76,16 +76,11 @@ pub static reovim_fs_io: IoConstants = IoConstants {
     error_level: 4,
 };
 
-#[cfg(unix)]
-use reovim_base::libc_ext::fcntl;
-
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
 }
-
-use crate::filesystem_buffered::errno_ptr;
 
 #[cfg(windows)]
 /// # Safety
@@ -148,24 +143,23 @@ pub(crate) fn uv_error(error: std::io::Error) -> i32 {
 /// Sets `FD_CLOEXEC` (or clears `HANDLE_FLAG_INHERIT` on Windows) on `fd`; -1 when that fails.
 pub fn os_set_cloexec(fd: i32) -> i32 {
     #[cfg(unix)]
-    // SAFETY: `fcntl` with these commands takes any number for a descriptor and touches no memory of
-    // ours, and the error number of the thread can always be read and written.
-    unsafe {
-        const GET_FLAGS: i32 = 1;
-        const SET_FLAGS: i32 = 2;
-        const CLOSE_ON_EXEC: i32 = 1;
-        let errno = errno_ptr();
-        let flags = fcntl(fd, GET_FLAGS);
+    {
+        use reovim_base::libc_ext::{
+            CLOSE_ON_EXEC, DescriptorCommand, control_descriptor, errno_cell,
+        };
+        let flags = control_descriptor(fd, DescriptorCommand::GetFlags);
         let prefix = if flags < 0 {
             "Failed to get flags on descriptor"
-        } else if flags & CLOSE_ON_EXEC == 0 && fcntl(fd, SET_FLAGS, flags | CLOSE_ON_EXEC) == -1 {
+        } else if flags & CLOSE_ON_EXEC == 0
+            && control_descriptor(fd, DescriptorCommand::SetFlags(flags | CLOSE_ON_EXEC)) == -1
+        {
             "Failed to set CLOEXEC on descriptor"
         } else {
             return 0;
         };
-        let saved = *errno;
+        let saved = errno_cell().get();
         log_cloexec_err(reovim_fs_io.error_level, prefix, fd, saved, line!());
-        *errno = saved;
+        errno_cell().set(saved);
         -1
     }
     #[cfg(windows)]

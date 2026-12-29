@@ -647,23 +647,145 @@ pub struct CpuSetSize(usize);
 #[cfg(target_os = "linux")]
 pub const LINUX_CPU_SET_SIZE: CpuSetSize = CpuSetSize(128);
 
-/// Socket option name known to take a single `c_int` value in `setsockopt`.
-#[cfg(target_os = "macos")]
+/// Name of a socket option whose value is one `c_int`.
+#[cfg(unix)]
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct SockOptIntName(c_int);
 
 #[cfg(target_os = "macos")]
+pub const SO_TYPE: SockOptIntName = SockOptIntName(0x1008);
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const SO_TYPE: SockOptIntName = SockOptIntName(3);
+
+#[cfg(target_os = "macos")]
 pub const SO_NOSIGPIPE: SockOptIntName = SockOptIntName(0x1022);
 
-/// Exact option length (`size_of::<c_int>()`) paired with `&c_int` in `setsockopt_int`.
-#[cfg(target_os = "macos")]
+/// Exact option length (`size_of::<c_int>()`) paired with a `c_int` in `setsockopt_int` and `getsockopt_int`, which
+/// never makes it longer.
+#[cfg(unix)]
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct SockOptIntLen(u32);
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub const SOCKOPT_INT_LEN: SockOptIntLen = SockOptIntLen(core::mem::size_of::<c_int>() as u32);
+
+/// Room for the longest address that a socket can have: 128 bytes on Linux, and 255 on macOS, where one byte holds
+/// its length. The length that `getsockname` writes, which may be that of an address it cut, is right for it too.
+#[cfg(unix)]
+#[repr(C, align(8))]
+pub struct SockAddrBuf(pub [u8; 256]);
+
+#[cfg(unix)]
+#[repr(transparent)]
+pub struct SockAddrLen(u32);
+
+#[cfg(unix)]
+impl SockAddrLen {
+    pub const fn new() -> Self {
+        Self(core::mem::size_of::<SockAddrBuf>() as u32)
+    }
+}
+
+#[cfg(unix)]
+impl Default for SockAddrLen {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The three descriptors that every process has and nobody owns: they may be made to name something else at any time.
+#[cfg(unix)]
+#[repr(i32)]
+#[derive(Clone, Copy, Debug)]
+pub enum StdDescriptor {
+    Input = 0,
+    Output = 1,
+    Error = 2,
+}
+
+/// What `fcntl` is asked for a descriptor. Each takes a number or nothing, and none reads memory.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub enum DescriptorCommand {
+    /// A copy with this number or the next free one, closed in a child.
+    DuplicateFrom(i32),
+    GetFlags,
+    SetFlags(i32),
+    GetStatus,
+    SetStatus(i32),
+    /// Orders the writes so far before all later ones, without the full flush of the device.
+    #[cfg(target_os = "macos")]
+    WriteBarrier,
+}
+
+/// `FD_CLOEXEC` of [`DescriptorCommand::SetFlags`].
+#[cfg(unix)]
+pub const CLOSE_ON_EXEC: i32 = 1;
+
+/// `fcntl(2)`; -1 is a failure, also for a number that names no descriptor.
+#[cfg(unix)]
+pub fn control_descriptor(fd: i32, command: DescriptorCommand) -> i32 {
+    #[cfg(target_os = "macos")]
+    const F_DUPFD_CLOEXEC: i32 = 67;
+    #[cfg(not(target_os = "macos"))]
+    const F_DUPFD_CLOEXEC: i32 = 1030;
+    let (number, argument) = match command {
+        DescriptorCommand::DuplicateFrom(least) => (F_DUPFD_CLOEXEC, least),
+        DescriptorCommand::GetFlags => (1, 0),
+        DescriptorCommand::SetFlags(flags) => (2, flags),
+        DescriptorCommand::GetStatus => (3, 0),
+        DescriptorCommand::SetStatus(flags) => (4, flags),
+        #[cfg(target_os = "macos")]
+        DescriptorCommand::WriteBarrier => (85, 0),
+    };
+    // SAFETY: each of these commands takes an `int` or ignores its argument, and uses no memory of the process.
+    unsafe { fcntl(fd, number, argument) }
+}
+
+/// What a terminal is asked to do by `ioctl`.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub enum TerminalRequest {
+    /// Rows, columns, and two sizes in pixels: `struct winsize`.
+    SetWindowSize([u16; 4]),
+    /// Becomes the terminal of the session that the process leads.
+    BecomeControlling,
+}
+
+/// `ioctl(2)` for a terminal; -1 is a failure, also for what is no terminal.
+#[cfg(unix)]
+pub fn request_terminal(fd: i32, request: TerminalRequest) -> i32 {
+    #[cfg(target_os = "macos")]
+    const NUMBERS: [c_ulong; 2] = [0x8008_7467, 0x2000_7461];
+    #[cfg(not(target_os = "macos"))]
+    const NUMBERS: [c_ulong; 2] = [0x5414, 0x540E];
+    let (number, argument) = match &request {
+        TerminalRequest::SetWindowSize(size) => (NUMBERS[0], size.as_ptr()),
+        TerminalRequest::BecomeControlling => (NUMBERS[1], core::ptr::null()),
+    };
+    // SAFETY: the first request reads the eight bytes of a `struct winsize`, which live until the end of this
+    // function; the second takes the number zero in the place of an address.
+    unsafe { ioctl(fd, number, argument) }
+}
+
+/// `st_mode` of what is open as `fd`: its kind and its permissions. `None` when the descriptor cannot be asked.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn open_mode(fd: i32) -> Option<u32> {
+    let mut stat = StatBuf([0; 18]);
+    if fstat(fd, &mut stat) != 0 {
+        return None;
+    }
+    // The device takes four bytes on macOS, and the number of links comes before the mode on x86_64 Linux only.
+    #[cfg(target_os = "macos")]
+    let mode = (stat.0[0] >> 32) as u32 & 0xffff;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let mode = stat.0[3] as u32;
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+    let mode = stat.0[2] as u32;
+    Some(mode)
+}
 
 /// 72-byte, 8-byte-aligned buffer matching `struct termios` on Unix targets
 /// (`sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
@@ -681,8 +803,9 @@ impl TermiosBuf {
     }
 }
 
-/// `struct stat` of macOS with 64-bit inodes: 144 bytes, `st_size` at byte 96.
-#[cfg(target_os = "macos")]
+/// `struct stat`: 144 bytes on macOS with 64-bit inodes, where `st_size` is at byte 96, and on x86_64 Linux; less on
+/// other Linux systems.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[repr(C)]
 pub struct StatBuf([i64; 18]);
 
@@ -926,8 +1049,11 @@ unsafe extern "C" {
     pub fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
     pub safe fn tcgetattr(fd: i32, termios_p: &mut TermiosBuf) -> i32;
-    #[cfg(target_os = "macos")]
-    #[cfg_attr(target_arch = "x86_64", link_name = "fstat$INODE64")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "fstat$INODE64"
+    )]
     safe fn fstat(fd: i32, stat: &mut StatBuf) -> i32;
     pub fn time(tloc: *mut i64) -> i64;
     pub safe fn tolower(c: i32) -> i32;
@@ -975,7 +1101,7 @@ unsafe extern "C" {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub safe fn ptsname_r(fd: i32, buf: &mut PtsNameBuf, len: PtsNameCap) -> i32;
     #[cfg(unix)]
-    pub fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
+    fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
     #[cfg(unix)]
     pub safe fn setsid() -> i32;
     pub safe fn getrlimit(resource: i32, limit: &mut Limit) -> i32;
@@ -1085,9 +1211,10 @@ unsafe extern "C" {
     pub fn getpwuid(uid: u32) -> *mut c_void;
     #[cfg(unix)]
     pub fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
-    pub fn dup2(oldfd: i32, newfd: i32) -> i32;
-    pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    pub fn freopen(path: *const c_char, mode: *const c_char, stream: *mut c_void) -> *mut c_void;
+    #[cfg(unix)]
+    pub safe fn dup2(from: std::os::fd::BorrowedFd<'_>, to: StdDescriptor) -> i32;
+    #[cfg(unix)]
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
     pub safe static stdout: *mut c_void;
     pub fn setbuf(stream: *mut c_void, buf: *mut c_char);
@@ -1268,17 +1395,18 @@ unsafe extern "C" {
         domain: c_int,
         kind: c_int,
         protocol: c_int,
-        sv: &mut [c_int; 2],
+        sv: &mut [Option<std::os::fd::OwnedFd>; 2],
     ) -> c_int;
     #[cfg(unix)]
     pub safe fn isatty(fd: c_int) -> c_int;
     #[cfg(unix)]
-    pub fn getsockopt(
+    #[link_name = "getsockopt"]
+    pub safe fn getsockopt_int(
         socket: c_int,
         level: c_int,
-        name: c_int,
-        value: *mut c_void,
-        option_len: *mut u32,
+        name: SockOptIntName,
+        value: &mut c_int,
+        option_len: &mut SockOptIntLen,
     ) -> c_int;
     #[cfg(target_os = "macos")]
     #[link_name = "setsockopt"]
@@ -1290,7 +1418,11 @@ unsafe extern "C" {
         option_len: SockOptIntLen,
     ) -> c_int;
     #[cfg(unix)]
-    pub fn getsockname(socket: c_int, address: *mut c_void, address_len: *mut u32) -> c_int;
+    pub safe fn getsockname(
+        socket: c_int,
+        address: &mut SockAddrBuf,
+        address_len: &mut SockAddrLen,
+    ) -> c_int;
     #[cfg(target_os = "macos")]
     pub safe fn arc4random() -> u32;
     #[cfg(unix)]

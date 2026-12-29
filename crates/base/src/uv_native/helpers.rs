@@ -6,21 +6,12 @@
 #![allow(dead_code)]
 
 use core::ffi::c_int;
-use core::mem::ManuallyDrop;
-use std::fs::File;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::FileTypeExt;
+use std::os::fd::{AsRawFd, OwnedFd};
 
-use crate::ffi::libc_ext;
+use crate::ffi::libc_ext::{self, CLOSE_ON_EXEC, DescriptorCommand, control_descriptor};
 
 const EINVAL: i32 = 22;
 pub(super) const UV_NONBLOCK_PIPE: i32 = 64;
-
-const F_GETFD: c_int = 1;
-const F_SETFD: c_int = 2;
-const F_GETFL: c_int = 3;
-const F_SETFL: c_int = 4;
-const FD_CLOEXEC: c_int = 1;
 
 #[cfg(target_os = "macos")]
 const O_NONBLOCK: c_int = 0x0004;
@@ -48,13 +39,6 @@ const SOL_SOCKET: c_int = 1;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SOL_SOCKET: c_int = 1;
 
-#[cfg(target_os = "macos")]
-const SO_TYPE: c_int = 0x1008;
-#[cfg(target_os = "linux")]
-const SO_TYPE: c_int = 3;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-const SO_TYPE: c_int = 3;
-
 // libuv handle kind discriminants
 const UV_UNKNOWN_HANDLE: i32 = 0;
 const UV_NAMED_PIPE: i32 = 7;
@@ -70,26 +54,35 @@ fn last_neg_errno() -> i32 {
         .unwrap_or(EINVAL)
 }
 
-fn set_fd_flag(fd: c_int, get_cmd: c_int, set_cmd: c_int, bit: c_int) -> i32 {
-    // SAFETY: `fcntl(F_GET*/F_SET*)` safely returns `-1`/`EBADF` on invalid fds.
-    unsafe {
-        let flags = libc_ext::fcntl(fd, get_cmd);
-        if flags < 0 {
-            return last_neg_errno();
-        }
-        if (flags & bit) == 0 && libc_ext::fcntl(fd, set_cmd, flags | bit) < 0 {
-            return last_neg_errno();
-        }
+fn set_fd_flag(
+    fd: c_int,
+    get: DescriptorCommand,
+    set: fn(c_int) -> DescriptorCommand,
+    bit: c_int,
+) -> i32 {
+    let flags = control_descriptor(fd, get);
+    if flags < 0 || ((flags & bit) == 0 && control_descriptor(fd, set(flags | bit)) < 0) {
+        return last_neg_errno();
     }
     0
 }
 
 fn set_cloexec(fd: c_int) -> i32 {
-    set_fd_flag(fd, F_GETFD, F_SETFD, FD_CLOEXEC)
+    set_fd_flag(
+        fd,
+        DescriptorCommand::GetFlags,
+        DescriptorCommand::SetFlags,
+        CLOSE_ON_EXEC,
+    )
 }
 
 pub fn set_nonblock(fd: c_int) -> i32 {
-    set_fd_flag(fd, F_GETFL, F_SETFL, O_NONBLOCK)
+    set_fd_flag(
+        fd,
+        DescriptorCommand::GetStatus,
+        DescriptorCommand::SetStatus,
+        O_NONBLOCK,
+    )
 }
 
 fn configure_fd_pair(pair: &[OwnedFd; 2], flags0: i32, flags1: i32) -> i32 {
@@ -148,16 +141,20 @@ pub fn socketpair_owned(
     if (flags0 & !UV_NONBLOCK_PIPE) != 0 || (flags1 & !UV_NONBLOCK_PIPE) != 0 {
         return Err(-EINVAL);
     }
-    let mut raw = [-1i32; 2];
-    if libc_ext::socketpair(AF_UNIX, kind, protocol, &mut raw) != 0 {
+    let mut opened = [None, None];
+    if libc_ext::socketpair(AF_UNIX, kind, protocol, &mut opened) != 0 {
         return Err(last_neg_errno());
     }
+    let [Some(first), Some(second)] = opened else {
+        return Err(-EINVAL);
+    };
+    let pair = [first, second];
     #[cfg(target_os = "macos")]
     {
         let one: c_int = 1;
-        for fd in raw {
+        for fd in &pair {
             let _ = libc_ext::setsockopt_int(
-                fd,
+                fd.as_raw_fd(),
                 SOL_SOCKET,
                 libc_ext::SO_NOSIGPIPE,
                 &one,
@@ -165,8 +162,6 @@ pub fn socketpair_owned(
             );
         }
     }
-    // SAFETY: `socketpair` just created two fresh, uniquely owned descriptors in `raw`.
-    let pair = unsafe { [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])] };
     let rc = configure_fd_pair(&pair, flags0, flags1);
     if rc != 0 {
         return Err(rc);
@@ -181,47 +176,33 @@ pub fn uv_guess_handle(fd: i32) -> i32 {
     if libc_ext::isatty(fd) != 0 {
         return UV_TTY;
     }
-    // SAFETY: Wrapped in `ManuallyDrop` so we never close the caller's fd.
-    let file = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
-    let Ok(meta) = file.metadata() else {
-        return UV_UNKNOWN_HANDLE;
-    };
-    let ft = meta.file_type();
-    if ft.is_file() || ft.is_char_device() {
-        return UV_FILE;
-    }
-    if ft.is_fifo() {
-        return UV_NAMED_PIPE;
-    }
-    if !ft.is_socket() {
-        return UV_UNKNOWN_HANDLE;
+    const KIND: u32 = 0o170_000;
+    const REGULAR: u32 = 0o100_000;
+    const CHARACTER_DEVICE: u32 = 0o020_000;
+    const FIFO: u32 = 0o010_000;
+    const SOCKET: u32 = 0o140_000;
+    match libc_ext::open_mode(fd).map(|mode| mode & KIND) {
+        Some(REGULAR | CHARACTER_DEVICE) => return UV_FILE,
+        Some(FIFO) => return UV_NAMED_PIPE,
+        Some(SOCKET) => {}
+        _ => return UV_UNKNOWN_HANDLE,
     }
 
     let mut sock_type: c_int = 0;
-    let mut sock_type_len: u32 = core::mem::size_of::<c_int>() as u32;
-    let mut addr_buf = [0u8; 128];
-    let mut addr_len: u32 = addr_buf.len() as u32;
-    // SAFETY: `sock_type` and `addr_buf` (128 bytes, >= sizeof(sockaddr_storage)) are valid
-    // writable buffers for querying the verified socket descriptor `fd`.
-    let ok = unsafe {
-        libc_ext::getsockopt(
-            fd,
-            SOL_SOCKET,
-            SO_TYPE,
-            (&raw mut sock_type).cast(),
-            &raw mut sock_type_len,
-        ) == 0
-            && libc_ext::getsockname(fd, addr_buf.as_mut_ptr().cast(), &raw mut addr_len) == 0
-    };
-    if !ok {
+    let mut addr = libc_ext::SockAddrBuf([0; 256]);
+    if libc_ext::getsockopt_int(fd, SOL_SOCKET, libc_ext::SO_TYPE, &mut sock_type, &mut {
+        libc_ext::SOCKOPT_INT_LEN
+    }) != 0
+        || libc_ext::getsockname(fd, &mut addr, &mut libc_ext::SockAddrLen::new()) != 0
+    {
         return UV_UNKNOWN_HANDLE;
     }
 
     // On macOS/BSD `sa_family` is byte 1 (`u8`); on Linux `sa_family` is bytes 0..2 (`u16` LE).
     #[cfg(target_os = "macos")]
-    let family = i32::from(addr_buf[1]);
+    let family = i32::from(addr.0[1]);
     #[cfg(not(target_os = "macos"))]
-    let family = i32::from(u16::from_ne_bytes([addr_buf[0], addr_buf[1]]));
+    let family = i32::from(u16::from_ne_bytes([addr.0[0], addr.0[1]]));
 
     if sock_type == SOCK_DGRAM && (family == AF_INET || family == AF_INET6) {
         return UV_UDP;
@@ -253,7 +234,7 @@ pub fn random_fill(slice: &mut [u8]) -> i32 {
     #[cfg(not(target_os = "macos"))]
     {
         use std::io::Read;
-        match File::open("/dev/urandom").and_then(|mut f| f.read_exact(slice)) {
+        match std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(slice)) {
             Ok(()) => 0,
             Err(e) => -e.raw_os_error().unwrap_or(EINVAL),
         }
@@ -272,6 +253,17 @@ mod tests {
 
         let sock_fds = socketpair_owned(SOCK_STREAM, 0, UV_NONBLOCK_PIPE, 0).unwrap();
         assert_eq!(uv_guess_handle(sock_fds[0].as_raw_fd()), UV_NAMED_PIPE);
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert_eq!(uv_guess_handle(tcp.as_raw_fd()), UV_TCP);
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert_eq!(uv_guess_handle(udp.as_raw_fd()), UV_UDP);
+        let null = std::fs::File::open("/dev/null").unwrap();
+        assert_eq!(uv_guess_handle(null.as_raw_fd()), UV_FILE);
+        let program = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(uv_guess_handle(program.as_raw_fd()), UV_FILE);
+        let directory = std::fs::File::open("/").unwrap();
+        assert_eq!(uv_guess_handle(directory.as_raw_fd()), UV_UNKNOWN_HANDLE);
+        assert_eq!(uv_guess_handle(i32::MAX), UV_UNKNOWN_HANDLE);
 
         assert_eq!(uv_kill(std::process::id() as i32, 0), 0);
 

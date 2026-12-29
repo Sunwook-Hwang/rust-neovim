@@ -2,10 +2,9 @@
 //! `NEXT_CHAN_ID`), OS/message shims, and the `#[no_mangle]` `channel_close` FFI export.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use crate::{
-    ffi::libc_ext::{dup2, fcntl, freopen, stderr},
-    runtime_rs::uv::error::UvError,
-};
+#[cfg(unix)]
+use crate::ffi::libc_ext::{DescriptorCommand, StdDescriptor, control_descriptor, dup2};
+use crate::runtime_rs::uv::error::UvError;
 use core::{
     ffi::CStr,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -19,10 +18,6 @@ pub(super) use crate::upcalls_l6_grid::{
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server;
 
 const LOGLVL_ERR: i32 = 4;
-#[cfg(target_os = "macos")]
-const F_DUPFD_CLOEXEC: i32 = 67;
-#[cfg(target_os = "linux")]
-const F_DUPFD_CLOEXEC: i32 = 1030;
 
 // File-scope statics previously defined in `channel.c`.
 pub(super) static DID_STDIO: AtomicBool = AtomicBool::new(false);
@@ -49,22 +44,36 @@ pub(super) fn set_did_stdio(v: bool) {
     DID_STDIO.store(v, Ordering::Relaxed);
 }
 
+/// Nothing that is written to stderr from now on is seen.
 pub(super) fn stderr_redirect() {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    // SAFETY: `/dev/null` and `"w"` are valid NUL-terminated static strings and `stderr` is the libc stream.
-    unsafe {
-        let _ = freopen(c"/dev/null".as_ptr(), c"w".as_ptr(), stderr);
+    #[cfg(unix)]
+    if let Ok(null) = std::fs::File::options().write(true).open("/dev/null") {
+        use std::os::fd::AsFd;
+        let _ = dup2(null.as_fd(), StdDescriptor::Error);
     }
 }
 
+/// A copy of stdin or stdout that no child gets, away from the numbers of the standard streams.
 pub(super) fn fd_duplicate(fd: i32) -> i32 {
-    // SAFETY: `fcntl(F_DUPFD_CLOEXEC)` on an integer descriptor is memory-safe (returns `EBADF` if invalid).
-    unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3i32) }
+    #[cfg(unix)]
+    {
+        control_descriptor(fd, DescriptorCommand::DuplicateFrom(3))
+    }
+    #[cfg(windows)]
+    {
+        crate::ffi::libc_ext::dup(fd)
+    }
 }
 
-pub(super) fn fd_redirect(from: i32, to: i32) -> i32 {
-    // SAFETY: `dup2` on integer descriptors is memory-safe (returns `EBADF` if invalid).
-    unsafe { dup2(from, to) }
+/// Makes stdin and stdout name what stderr names: what prints there does not disturb the channel.
+pub(super) fn stdio_to_stderr() {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        for stream in [StdDescriptor::Output, StdDescriptor::Input] {
+            let _ = dup2(std::io::stderr().as_fd(), stream);
+        }
+    }
 }
 
 pub(super) fn console_noop(_op: i32, _arg: isize) -> isize {
