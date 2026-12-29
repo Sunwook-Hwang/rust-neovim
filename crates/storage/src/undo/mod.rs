@@ -244,7 +244,6 @@ fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
     ) {
         return;
     }
-    clear_line(buf);
     buf.write(buf::U_LINE_LNUM, line);
     let col = current_window_mut().map_or(0, |win| {
         if win.as_ref().read(win::BUFFER) == buf.as_ptr() {
@@ -255,8 +254,8 @@ fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
         }
     });
     buf.write(buf::U_LINE_COLNR, col);
-    let saved = memline::with_buf_line(buf.as_ref(), line, OptionText::copy_of);
-    buf.set_text(buf::U_LINE_PTR, Some(saved));
+    let saved = buf.as_ref().cell(buf::U_LINE_PTR);
+    memline::with_buf_line(buf.as_ref(), line, |text| saved.refill(text));
 }
 
 /// Buffer owns its saved U line and current window's cursor is readable.

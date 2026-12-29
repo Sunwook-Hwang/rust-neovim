@@ -239,6 +239,22 @@ mod table {
         ascii.is_some_and(|ascii| ascii >> flag & 1 != 0)
     }
 
+    /// Puts `text` in the place of the one of `word`, when nobody else has that, and returns the new word.
+    pub fn refill(word: u64, text: &[u8]) -> Option<u64> {
+        let (place, store) = word::place(word);
+        TABLE.with(|table| {
+            let table = &mut *table.borrow_mut();
+            let entry = table.entries.get_mut(place)?;
+            let held = entry.text.as_mut().filter(|_| entry.store == store)?;
+            if !held.refill(text) {
+                return None;
+            }
+            entry.ascii.set(0);
+            let first = held.to_bytes().first().copied().unwrap_or(0);
+            Some(word::long(first, place, store))
+        })
+    }
+
     /// Takes the text out and frees its place.
     pub fn take(word: u64) -> Option<HeapText> {
         let (place, store) = word::place(word);
@@ -687,7 +703,27 @@ impl StringOption {
 
     /// Store a copy of `text` without running the `did_set` callback.
     pub fn set(&self, text: &[u8]) {
-        drop(self.replace(OptionText::copy_of(text)));
+        self.put_word(word::of(text).unwrap_or_else(|| table::put(HeapText::copy_of(text))));
+    }
+
+    /// Like [`set`](Self::set) for a text that changes often: a longer one goes into the memory of the
+    /// old one, unless somebody reads that. `text` is not what [`address`](Self::address) lent.
+    pub fn refill(&self, text: &[u8]) {
+        let old = self.word();
+        if word::is_long(old)
+            && word::of(text).is_none()
+            && let Some(word) = table::refill(old, text)
+        {
+            self.0.store(word, Ordering::Relaxed);
+        } else {
+            self.set(text);
+        }
+    }
+
+    /// Stores a word that owns its text and frees the text of the old one.
+    #[inline]
+    fn put_word(&self, word: u64) {
+        release(self.0.swap(word, Ordering::Relaxed));
     }
 
     /// Store `text` and return the value it replaces.
@@ -713,7 +749,7 @@ impl StringOption {
     pub fn override_with(&'static self, text: OptionText) -> OverriddenOption {
         OverriddenOption {
             option: self,
-            saved: Some(self.replace(text)),
+            saved: Some(self.0.swap(text.into_word(), Ordering::Relaxed)),
         }
     }
 }
@@ -727,10 +763,15 @@ impl Default for StringOption {
 impl Drop for StringOption {
     #[inline]
     fn drop(&mut self) {
-        let word = *self.0.get_mut();
-        if word::is_long(word) {
-            drop(table::take(word));
-        }
+        release(*self.0.get_mut());
+    }
+}
+
+/// Frees the text of a word that is in no slot any more.
+#[inline]
+fn release(word: u64) {
+    if word::is_long(word) {
+        drop(table::take(word));
     }
 }
 
@@ -738,7 +779,8 @@ impl Drop for StringOption {
 #[derive(Debug)]
 pub struct OverriddenOption {
     option: &'static StringOption,
-    saved: Option<OptionText>,
+    /// The word of the old value, which is in no slot meanwhile.
+    saved: Option<u64>,
 }
 
 impl OverriddenOption {
@@ -747,10 +789,10 @@ impl OverriddenOption {
     pub fn restore_unless_set(mut self) -> Option<OptionText> {
         let saved = self.saved.take()?;
         if self.option.word() == UNSET {
-            self.option.replace(saved);
+            self.option.put_word(saved);
             None
         } else {
-            Some(saved)
+            Some(OptionText::of_word(saved))
         }
     }
 }
@@ -758,7 +800,7 @@ impl OverriddenOption {
 impl Drop for OverriddenOption {
     fn drop(&mut self) {
         if let Some(saved) = self.saved.take() {
-            self.option.replace(saved);
+            self.option.put_word(saved);
         }
     }
 }
@@ -1009,6 +1051,57 @@ mod tests {
         OPTION.set(b"");
         assert_eq!(blanked.restore_unless_set().as_deref(), Some(c"old"));
         assert_eq!(&*OPTION.read(), c"");
+    }
+
+    #[test]
+    fn a_text_filled_again_is_a_new_value() {
+        static OPTION: StringOption = StringOption::new();
+        let texts = [
+            &b"a long first text"[..],
+            b"short",
+            b"",
+            b"another, longer than one word",
+            &[b'z'; 300],
+            b"0123456789",
+        ];
+        for old in texts {
+            for new in texts {
+                OPTION.set(old);
+                assert!(!OPTION.has_flag(b'?') && OPTION.has_flag(b'l') == old.contains(&b'l'));
+                let reader = OPTION.read();
+                OPTION.refill(new);
+                assert_eq!(reader.to_bytes(), old);
+                drop(reader);
+                OPTION.refill(old);
+                OPTION.refill(new);
+                assert_eq!(&*OPTION.read_bytes(), new);
+                assert_eq!(OPTION.first_byte(), new.first().copied().unwrap_or(0));
+                assert_eq!(OPTION.has_flag(b'l'), new.contains(&b'l'));
+            }
+        }
+        OPTION.refill(b"up to the\0NUL");
+        assert_eq!(&*OPTION.read(), c"up to the");
+    }
+
+    #[test]
+    fn a_long_value_survives_being_blank() {
+        static OPTION: StringOption = StringOption::new();
+        OPTION.set(b"a value that is longer than a word");
+        for _ in 0..3 {
+            let outer = OPTION.override_with(OptionText::copy_of(b"another one that is long"));
+            drop(OPTION.blank());
+            assert_eq!(&*OPTION.read(), c"another one that is long");
+            drop(outer);
+            assert!(OPTION.is(b"a value that is longer than a word"));
+        }
+        let blanked = OPTION.blank();
+        OPTION.set(b"set meanwhile, and long as well");
+        let saved = blanked.restore_unless_set();
+        assert_eq!(
+            saved.as_deref(),
+            Some(c"a value that is longer than a word")
+        );
+        assert!(OPTION.is(b"set meanwhile, and long as well"));
     }
 
     #[test]

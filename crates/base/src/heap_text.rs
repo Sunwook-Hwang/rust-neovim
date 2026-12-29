@@ -13,6 +13,9 @@ use std::{ffi::CString, rc::Rc};
 /// The longest text that lies beside its count, without memory of its own.
 const SHORT: usize = 29;
 
+/// Memory of this size stays with a text that gets a much shorter one.
+const KEPT: usize = 1024;
+
 /// A copy of `text` up to its first NUL that has one owner.
 #[must_use]
 pub fn c_string(text: &[u8]) -> CString {
@@ -81,12 +84,13 @@ impl Body {
 
     /// The memory of a longer text to add to.
     fn growing(&mut self) -> &mut Vec<u8> {
-        let bytes = match core::mem::replace(self, Self::EMPTY) {
-            Self::Short { len, bytes } => bytes[..=usize::from(len)].to_vec(),
-            Self::Long(text) => text.into_bytes_with_nul(),
-            Self::Growing(bytes) => bytes,
-        };
-        *self = Self::Growing(bytes);
+        if !matches!(self, Self::Growing(_)) {
+            *self = Self::Growing(match core::mem::replace(self, Self::EMPTY) {
+                Self::Short { len, bytes } => bytes[..=usize::from(len)].to_vec(),
+                Self::Long(text) => text.into_bytes_with_nul(),
+                Self::Growing(bytes) => bytes,
+            });
+        }
         match self {
             Self::Growing(bytes) => bytes,
             _ => unreachable!("it was made one above"),
@@ -145,6 +149,28 @@ impl HeapText {
                 bytes.push(0);
             }
         }
+    }
+
+    /// Makes this a copy of `text` up to its first NUL, in the memory it has. False, with the text as it
+    /// was, when somebody else has it as well.
+    pub(crate) fn refill(&mut self, text: &[u8]) -> bool {
+        let Some(body) = Rc::get_mut(&mut self.0) else {
+            return false;
+        };
+        let text = until_nul(text);
+        if text.len() <= SHORT && !matches!(body, Body::Growing(_)) {
+            *body = Body::joined(&[text]);
+            return true;
+        }
+        let bytes = body.growing();
+        if bytes.capacity() > KEPT.max(4 * text.len()) {
+            *bytes = Vec::new();
+        }
+        bytes.clear();
+        bytes.reserve(text.len() + 1);
+        bytes.extend_from_slice(text);
+        bytes.push(0);
+        true
     }
 
     #[inline]
@@ -274,6 +300,23 @@ mod tests {
                 assert_eq!(grown, text);
                 assert_eq!((*grown).to_bytes(), bytes);
             }
+        }
+    }
+
+    #[test]
+    fn a_text_is_filled_again_only_by_its_one_owner() {
+        let texts = [0, 5, SHORT, SHORT + 1, 200, 3, 5000, 40, 0].map(|len| vec![b'x'; len]);
+        for first in &texts {
+            let mut text = HeapText::copy_of(first);
+            for next in &texts {
+                assert!(text.refill(next));
+                assert_eq!(text.to_bytes(), next);
+                assert_eq!((*text).to_bytes(), next);
+            }
+            assert!(text.refill(b"a\0b"));
+            let other = text.clone();
+            assert!(!text.refill(b"new"));
+            assert_eq!((text.to_bytes(), other.to_bytes()), (&b"a"[..], &b"a"[..]));
         }
     }
 
