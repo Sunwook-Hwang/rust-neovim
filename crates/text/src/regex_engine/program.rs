@@ -84,6 +84,17 @@ pub(crate) struct BtProgram {
     pub zgroups: bool,
 }
 
+impl BtProgram {
+    /// What an earlier run left in the program is gone, as in one that was compiled just now.
+    pub fn forget_runs(&self) {
+        if let Some(must) = self.must {
+            let text = &self.code[must..];
+            let length = memchr::memchr(0, text).unwrap_or(text.len());
+            self.must_length.set(length as i32);
+        }
+    }
+}
+
 /// One owner of a compiled pattern. The cache and every user of the pattern have their own.
 #[derive(Clone)]
 pub struct Program(pub(super) Rc<Compiled>);
