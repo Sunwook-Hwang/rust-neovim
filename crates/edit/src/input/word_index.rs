@@ -400,14 +400,11 @@ fn snapshot_ascii_lines(
         let page = memline::data_page(lines, id)?;
         let block = memline::DataBlockRef::new(&page)?;
         for lnum in cur_lnum..=high.min(line_count) {
-            if let [line @ .., _] = block.line_bytes((lnum - low) as usize)
-                && line.first().is_some_and(|&b| b != 0)
-            {
-                if !line.is_ascii() {
-                    return None;
-                }
-                packed.extend_from_slice(line);
+            let line = block.text((lnum - low) as usize);
+            if !line.is_ascii() {
+                return None;
             }
+            packed.extend_from_slice(line);
             packed.push(0);
         }
         cur_lnum = high.saturating_add(1);
@@ -569,9 +566,8 @@ fn build_index(
         let block = memline::DataBlockRef::new(&page)?;
 
         for lnum in cur_lnum..=high {
-            let text = block.line_bytes((lnum - low) as usize);
-            let line_len = text.len().saturating_sub(1);
-            let line = &text[..line_len];
+            let line = block.text((lnum - low) as usize);
+            let line_len = line.len();
             if line.is_empty() {
                 continue;
             }

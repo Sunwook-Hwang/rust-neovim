@@ -316,9 +316,16 @@ impl<H: Deref<Target = [u8; DATA_HEADER_BYTES]>, B: Deref<Target = [u8]>> Locked
         (start, end - start)
     }
 
-    /// Line `i` of the block with its NUL.
+    /// The text of line `i`, up to its first NUL.
     #[inline]
-    pub fn line_bytes(&self, i: usize) -> &[u8] {
+    pub fn text(&self, i: usize) -> &[u8] {
+        line_text(self.stored_line(i))
+    }
+
+    /// All bytes that are stored for line `i`, with the NUL at the end: a dropped tail is behind another
+    /// one. Only storage sees them.
+    #[inline]
+    fn stored_line(&self, i: usize) -> &[u8] {
         let (start, len) = self.line_span(i);
         let rel = start - DATA_HEADER_BYTES;
         &self.body[rel..rel + len]
@@ -2627,7 +2634,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
     lines(buf).lines_deleted(1);
     let need_utf_sizes = buf.read(buf::DELETED).utf_sizes_wanted();
     let deleted = change_data_block(lines(buf), handle, Texts::Move, |mut db| {
-        let line = db.line_bytes(index);
+        let line = db.stored_line(index);
         let (_, text) = line.split_last().expect("a line ends in a NUL");
         let size = line.len() as i32;
         let text = stored_text(text);
@@ -3098,7 +3105,7 @@ pub fn ml_delete_range_live(
             let total_bytes = db.range_bytes(index as usize, (index + k - 1) as usize) as u32;
             let text_of = |slot: i32| {
                 let (_, size) = db.line_span(slot as usize);
-                stored_text(&db.line_bytes(slot as usize)[..size - 1])
+                stored_text(&db.stored_line(slot as usize)[..size - 1])
             };
             let text_bytes = if has_dropped_tail() {
                 (index..index + k).map(|slot| text_of(slot).len() + 1).sum()
@@ -3770,7 +3777,7 @@ mod tests {
         data.insert_line_at(1, -1, b"one\0", true);
         assert_eq!((data.count(), data.free()), (2, 8168 - 16));
         assert_eq!(
-            (data.line_bytes(0), data.line_bytes(1)),
+            (data.stored_line(0), data.stored_line(1)),
             (&b"one\0"[..], &b"two\0"[..])
         );
         assert!(data.is_marked(0) && !data.is_marked(1));
@@ -3779,11 +3786,11 @@ mod tests {
             Some((8185, 3))
         );
         assert_eq!(
-            (data.line_bytes(0), data.line_bytes(1)),
+            (data.stored_line(0), data.stored_line(1)),
             (&b"longer\0"[..], &b"two\0"[..])
         );
         data.delete_range_at(2, 0, 1, 7);
-        assert_eq!((data.count(), data.line_bytes(0)), (1, &b"two\0"[..]));
+        assert_eq!((data.count(), data.stored_line(0)), (1, &b"two\0"[..]));
 
         let id = new_pointer_block(&mut file);
         let mut pointer = LockedPointerBlock::new(file.block_mut(id)).unwrap();
@@ -3884,7 +3891,7 @@ mod tests {
         let block = super::DataBlockMut::new(file.block_mut(data).data_mut()).unwrap();
         assert_eq!((block.count(), block.start()), (1, end - 1));
         assert_eq!(block.free(), end - 5 - super::DATA_HEADER_BYTES as u32);
-        assert_eq!(block.line_bytes(0), b"\0");
+        assert_eq!(block.stored_line(0), b"\0");
 
         // Without block 0 the numbers are wrong.
         assert_eq!(
@@ -4112,11 +4119,11 @@ mod tests {
         });
         assert_ne!(page_of(), before);
         let old = super::DataBlockRef::new(&held).unwrap();
-        assert_eq!(old.line_bytes(0), b"uno\0");
+        assert_eq!(old.stored_line(0), b"uno\0");
         let now = super::data_page(&lines, id).unwrap();
         let now = super::DataBlockRef::new(&now).unwrap();
         assert_eq!(
-            (now.line_bytes(0), now.line_bytes(1)),
+            (now.stored_line(0), now.stored_line(1)),
             (&b"eins\0"[..], &b"two\0"[..])
         );
     }

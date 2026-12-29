@@ -83,9 +83,10 @@ impl<'a> BlockView<'a> {
         start_of(index)..end.min(self.raw.len())
     }
 
-    /// Extracts line slice (without trailing NUL) for `lnum` inside this block.
+    /// All bytes that are stored for the line `lnum` of this block, without the NUL at the end. The text can
+    /// end before, at a NUL.
     #[inline]
-    pub(crate) fn line_bytes(&self, lnum: i32) -> &'a [u8] {
+    pub(crate) fn stored_line(&self, lnum: i32) -> &'a [u8] {
         let raw_line = self.raw.get(self.line_span(lnum)).unwrap_or_default();
         if raw_line.first() == Some(&0) {
             &[]
@@ -248,7 +249,7 @@ mod tests {
         let view = BlockView::new(&raw, 7..=8, &(8..=20)).expect("a data block");
         assert_eq!((view.scan_lo, view.scan_hi, view.byte_len()), (8, 8, 8));
         assert_eq!(
-            (view.line_bytes(7), view.line_bytes(8)),
+            (view.stored_line(7), view.stored_line(8)),
             (&b"one"[..], &b"two"[..])
         );
         assert_eq!(view.block_text(), b"two\0one\0");

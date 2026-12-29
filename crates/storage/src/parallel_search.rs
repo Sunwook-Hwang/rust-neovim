@@ -387,7 +387,7 @@ impl<'a> PreparedMatcher<'a> {
             let before = &blk.raw[blk.line_span(lnum).start.max(at)..hit];
             let needs_verify = match blk.raw.get(hit + self.needle.len()) {
                 Some(..0x80) if memchr::memchr(0, before).is_none() => Some(false),
-                _ => self.match_line(blk.line_bytes(lnum)),
+                _ => self.match_line(blk.stored_line(lnum)),
             };
             hits.extend(needs_verify.map(|needs_combining_verify| LineHit {
                 lnum,
@@ -496,7 +496,7 @@ fn scan_block_chunk_all(
             continue;
         }
         for lnum in blk.scan_lo..=blk.scan_hi {
-            let line = blk.line_bytes(lnum);
+            let line = blk.stored_line(lnum);
             if let Some(needs_verify) = matcher.match_line(line) {
                 hits.push(LineHit {
                     lnum,
@@ -1079,7 +1079,7 @@ fn find_first_in_batch(
                 }
                 Literal::Found(clean) => blk.text_start + clean,
             };
-            let matches = |&lnum: &i32| matcher.match_line(blk.line_bytes(lnum)).is_some();
+            let matches = |&lnum: &i32| matcher.match_line(blk.stored_line(lnum)).is_some();
             let mut lines = blk.scan_lo..=blk.scan_hi;
             let (hit, first, last) = if forward {
                 let hit = lines.find(matches);
@@ -1241,9 +1241,9 @@ mod tests {
         };
         assert_eq!(view.byte_len(), 9);
         assert_eq!(view.block_text(), &raw[1..]);
-        assert_eq!(view.line_bytes(10), b"foo");
-        assert_eq!(view.line_bytes(11), b"");
-        assert_eq!(view.line_bytes(12), b"bar");
+        assert_eq!(view.stored_line(10), b"foo");
+        assert_eq!(view.stored_line(11), b"");
+        assert_eq!(view.stored_line(12), b"bar");
     }
 
     #[test]
@@ -1283,7 +1283,7 @@ mod tests {
                 matcher.push_containing(&blk, &mut hits);
                 let expected: Vec<_> = (scan_lo..=scan_hi)
                     .filter_map(|lnum| {
-                        let needs_combining_verify = matcher.match_line(blk.line_bytes(lnum))?;
+                        let needs_combining_verify = matcher.match_line(blk.stored_line(lnum))?;
                         Some(LineHit {
                             lnum,
                             needs_combining_verify,
