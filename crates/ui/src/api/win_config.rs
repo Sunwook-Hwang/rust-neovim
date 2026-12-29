@@ -21,6 +21,7 @@ use reovim_base::float_config::{
     Anchor, Border, BorderChunk, BorderText, FloatConfig, RelativeTo, SplitDir, TextAlign,
     TextPlace, WinStyle,
 };
+use reovim_base::text_scan::until_nul;
 pub use reovim_state::script::keyset::KeyDict_win_config as Options;
 use std::ffi::CString;
 use std::rc::Rc;
@@ -248,16 +249,17 @@ fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<Te
     if value.is_empty() {
         return Ok(is_new_window.then_some(TextAlign::Left));
     }
-    TextAlign::from_bytes(value).map(Some).ok_or(())
+    TextAlign::from_bytes(until_nul(value)).map(Some).ok_or(())
 }
 fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
-    if text.is_empty() || text == b"none" {
+    let name = until_nul(text);
+    if text.is_empty() || name == b"none" {
         c.border = None;
         c.title = None;
         c.footer = None;
         return;
     }
-    let Some(chars) = border_preset_chars(text) else {
+    let Some(chars) = border_preset_chars(name) else {
         invalid(e, c"border", text);
         return;
     };
@@ -350,7 +352,7 @@ fn parse_border(style: Object, c: &mut FloatConfig, e: &mut Error) {
                 expect_bytes(e, c"border", c"corner char between edge chars", None);
             }
         }
-        Some(ApiValue::String(s)) => apply_border_preset(helpers::text_bytes(s), c, e),
+        Some(ApiValue::String(s)) => apply_border_preset(helpers::string_bytes(s), c, e),
         _ => {}
     }
 }
@@ -607,7 +609,7 @@ fn parse_config(
         if e.kind != -1 {
             return false;
         }
-        let title_pos_bytes = helpers::text_bytes(&o.title_pos);
+        let title_pos_bytes = helpers::string_bytes(&o.title_pos);
         match resolve_bordertext_pos(wp.is_none(), title_pos_bytes) {
             Ok(Some(align)) => c.title_pos = align,
             Ok(None) => {}
@@ -629,7 +631,7 @@ fn parse_config(
         if e.kind != -1 {
             return false;
         }
-        let footer_pos_bytes = helpers::text_bytes(&o.footer_pos);
+        let footer_pos_bytes = helpers::string_bytes(&o.footer_pos);
         match resolve_bordertext_pos(wp.is_none(), footer_pos_bytes) {
             Ok(Some(align)) => c.footer_pos = align,
             Ok(None) => {}

@@ -1,5 +1,6 @@
 //! Highlight key dictionaries retain Native optional-key masks and error ordering.
 use super::*;
+use reovim_base::text_scan::until_nul;
 use reovim_state::highlight::HighlightError;
 pub use reovim_state::highlight::core::dictionary::KeyHighlight;
 use reovim_state::script::{
@@ -37,7 +38,7 @@ const FLAGS: [i32; 19] = [
 ];
 #[inline]
 fn is_none_color_name(bytes: &[u8]) -> bool {
-    bytes.is_empty() || bytes.eq_ignore_ascii_case(b"NONE")
+    bytes.is_empty() || until_nul(bytes).eq_ignore_ascii_case(b"NONE")
 }
 
 fn apply_highlight_flags(mut mask: i32, dict: &KeyHighlight, rgb: bool) -> i32 {
