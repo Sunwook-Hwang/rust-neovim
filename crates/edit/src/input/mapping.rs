@@ -14,6 +14,7 @@ use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ops::Range;
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use reovim_base::api_string::ApiString;
 use reovim_base::expand::{self, Expand};
 use reovim_base::found_names::{FoundNames, NameMatches, highest_first};
@@ -702,6 +703,20 @@ fn is_abbreviation(lhs: &[u8]) -> bool {
         && !lhs.iter().any(|byte| matches!(byte, b' ' | b'\t'))
 }
 
+/// Whether some buffer had a mapping of <C-C> of its own. Hardly one ever has, and every read of a
+/// key asks.
+static BUFFER_MAPS_CTRL_C: AtomicBool = AtomicBool::new(false);
+
+/// The modes in which <C-C> is mapped, for the current buffer or for all.
+pub(super) fn ctrl_c_modes() -> i32 {
+    let local = if BUFFER_MAPS_CTRL_C.load(Relaxed) {
+        crate::cursor::curbuf().read(buf::MAPPED_CTRL_C)
+    } else {
+        0
+    };
+    reovim_base::editor_globals::mapped_ctrl_c() | local
+}
+
 /// Changes the modes in which <C-C> is mapped for `place`.
 fn set_ctrl_c_mapped(place: Place, buffer: &mut LiveBufferMut<'_>, change: impl Fn(i32) -> i32) {
     if place == Place::Global {
@@ -709,8 +724,9 @@ fn set_ctrl_c_mapped(place: Place, buffer: &mut LiveBufferMut<'_>, change: impl 
             reovim_base::editor_globals::mapped_ctrl_c(),
         ));
     } else {
-        let modes = buffer.as_ref().read(buf::MAPPED_CTRL_C);
-        buffer.write(buf::MAPPED_CTRL_C, change(modes));
+        let modes = change(buffer.as_ref().read(buf::MAPPED_CTRL_C));
+        buffer.write(buf::MAPPED_CTRL_C, modes);
+        BUFFER_MAPS_CTRL_C.fetch_or(modes != 0, Relaxed);
     }
 }
 

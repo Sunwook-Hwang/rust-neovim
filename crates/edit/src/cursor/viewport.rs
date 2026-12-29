@@ -116,8 +116,8 @@ pub(crate) fn col_offsets(win: LiveWindow<'_>) -> (i32, i32) {
     })
 }
 pub(super) fn redraw_column(win: LiveWindow<'_>) {
-    if win == super::curwin()
-        && win.read(win::CONCEAL) > 0
+    if win.read(win::CONCEAL) > 0
+        && win.is_current()
         && crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(win)
     {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(
@@ -133,8 +133,10 @@ pub(super) fn redraw_column(win: LiveWindow<'_>) {
     } else if win.read(win::CURSORLINE) != 0 && win.read(win::CURSORLINE_FLAGS) & 2 != 0 {
         super::win_redraw(win, 10);
     }
-    if reovim_base::editor_globals::visual_active() && win.buffer() == Some(super::curbuf()) {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(super::curbuf(), 20);
+    if reovim_base::editor_globals::visual_active()
+        && let Some(buffer) = win.buffer().filter(|buffer| buffer.is_current())
+    {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer, 20);
     }
 }
 fn redraw_line(win: LiveWindow<'_>) {

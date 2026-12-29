@@ -3,6 +3,7 @@ use super::textobject_retired as retired;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use reovim_base::typed_refs::buf;
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
@@ -23,6 +24,7 @@ macro_rules! export {
 }
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
 // these Rust owners. Word motions run them per character, so they call them directly.
+use crate::cursor::gchar_cursor_in;
 use crate::cursor::has_folding;
 use crate::cursor::reovim_dec_cursor as dec_cursor;
 use crate::cursor::reovim_gchar_cursor as gchar_cursor;
@@ -492,22 +494,21 @@ fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
 }
 export!(safe reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
 
-std::thread_local! {
-    /// True for "W", "B" or "E" (bigword class mode in `cls()`).
-    static CLS_BIGWORD: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
-}
+static CLS_BIGWORD: AtomicBool = AtomicBool::new(false);
 
 /// Class of the character under the cursor: 0 for blank or NUL, 1 for
 /// punctuation, 2 or higher for keyword characters.  With a big word every
 /// non-blank is class 1.
 fn cls() -> i32 {
-    let mut c = gchar_cursor();
+    // The window and the buffer are looked up once: a word motion asks for every character.
+    let buffer = curbuf_live();
+    let c = gchar_cursor_in(crate::cursor::curwin(), buffer);
     if c == 32 || c == 9 || c == 0 {
         return 0;
     }
-    c = retired::utf_class(c);
+    let c = retired::utf_class_in(buffer, c);
     // If cls_bigword is true, report all non-blank characters as class 1.
-    if c != 0 && CLS_BIGWORD.with(core::cell::Cell::get) {
+    if c != 0 && CLS_BIGWORD.load(Relaxed) {
         return 1;
     }
     c
@@ -517,7 +518,7 @@ fn cls() -> i32 {
 /// at the end of the line (for operators).
 fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
     update_cursor(|cur| cur.extra = 0);
-    CLS_BIGWORD.with(|c| c.set(bigword));
+    CLS_BIGWORD.store(bigword, Relaxed);
     loop {
         count -= 1;
         if count < 0 {
@@ -585,7 +586,7 @@ export!(safe reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
 /// change of class.
 fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
     update_cursor(|cur| cur.extra = 0);
-    CLS_BIGWORD.with(|c| c.set(bigword));
+    CLS_BIGWORD.store(bigword, Relaxed);
     loop {
         count -= 1;
         if count < 0 {
@@ -646,7 +647,7 @@ export!(safe reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32)
 /// change of class; with "empty" also stop on an empty line.
 fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
     update_cursor(|cur| cur.extra = 0);
-    CLS_BIGWORD.with(|c| c.set(bigword));
+    CLS_BIGWORD.store(bigword, Relaxed);
 
     // If adjusted cursor position previously, unadjust it.
     if selection_first_byte() == b'e'
@@ -719,7 +720,7 @@ export!(safe reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bo
 /// the end of the line.
 fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
     update_cursor(|cur| cur.extra = 0);
-    CLS_BIGWORD.with(|c| c.set(bigword));
+    CLS_BIGWORD.store(bigword, Relaxed);
     loop {
         count -= 1;
         if count < 0 {
@@ -768,7 +769,7 @@ export!(safe reovim_bckend_word,bckend_word,(count:i32,bigword:bool,eol:bool) ->
 fn pass_ascii_of_class(cclass: i32, dir: i32) {
     let buffer = curbuf_live();
     let chartab = buffer.read(buf::CHARTAB);
-    let bigword = CLS_BIGWORD.with(core::cell::Cell::get);
+    let bigword = CLS_BIGWORD.load(Relaxed);
     let same_class = |byte: u8| {
         let class = reovim_base::unicode::utf_class_with(i32::from(byte), &chartab, |_| 0);
         byte.is_ascii() && (if bigword { class.min(1) } else { class }) == cclass
@@ -884,7 +885,7 @@ pub(crate) fn current_word(
     let mut inclusive = true;
     let mut include_white = false;
 
-    CLS_BIGWORD.with(|c| c.set(bigword));
+    CLS_BIGWORD.store(bigword, Relaxed);
 
     // Correct cursor when 'selection' is exclusive
     if reovim_base::editor_globals::visual_active()

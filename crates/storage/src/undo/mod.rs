@@ -144,7 +144,7 @@ const fn compute_undo_bottom(
 }
 
 fn current() -> *mut c_void {
-    memline::current_live_mut().map_or(ptr::null_mut(), |buf| buf.as_ptr())
+    reovim_base::live_state::current_buffer_ptr()
 }
 pub(crate) fn current_live_mut<'a>() -> LiveBufferMut<'a> {
     memline::current_live_mut().expect("curbuf must be live")

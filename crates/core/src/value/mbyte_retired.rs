@@ -250,10 +250,12 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
 }
 
 pub extern "C" fn utf_class(c: i32) -> i32 {
-    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
-        return 0;
-    };
-    let chartab = live_buf.read(buf::CHARTAB);
+    crate::value::window::host::curbuf_live().map_or(0, |buffer| utf_class_in(buffer, c))
+}
+
+/// [`utf_class`] with the word characters of `buffer`.
+pub fn utf_class_in(buffer: reovim_base::typed_refs::LiveBuffer<'_>, c: i32) -> i32 {
+    let chartab = buffer.read(buf::CHARTAB);
     crate::unicode::utf_class_with(c, &chartab, crate::utf8proc::unicode_property_bits)
 }
 

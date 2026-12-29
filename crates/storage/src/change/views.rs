@@ -169,17 +169,20 @@ pub extern "C-unwind" fn reovim_change_lines(
 /// Marks line `line` of the current buffer as changed from column `col` on: windows, diffs, the
 /// change list and listeners.
 pub fn changed_bytes(line: i32, col: i32) {
-    redraw_range(super::curbuf(), line, line + 1, 0);
-    common::change_common(super::curbuf(), line, col, line + 1, 0);
+    let buffer = super::curbuf();
+    redraw_range(buffer, line, line + 1, 0);
+    common::change_common(buffer, line, col, line + 1, 0);
     let window = reovim_base::live_state::current_window_ptr();
     {
+        // Code that ran for the first change of the buffer can have gone to another one.
+        let buffer = super::curbuf();
         if retired::spell_check_window(window)
-            && line < super::curbuf().line_count()
+            && line < buffer.line_count()
             && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
         {
             retired::window_redraw_line(window, line + 1);
         }
-        retired::update_changes(current(), line, 1, 1);
+        retired::update_changes(buffer.as_ptr(), line, 1, 1);
     }
     if super::curwin().read(win::DIFF) != 0 {
         diff_redraw(line, line + 1);

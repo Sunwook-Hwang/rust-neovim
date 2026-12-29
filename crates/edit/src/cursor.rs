@@ -922,8 +922,12 @@ pub fn reovim_get_cursor_pos_len() -> i32 {
     buf_line_len(curbuf(), pos.line) - pos.col
 }
 pub fn reovim_gchar_cursor() -> i32 {
-    let pos = cursor_pos(curwin());
-    with_buf_line(curbuf(), pos.line, |line| gchar_at_col(line, pos.col))
+    gchar_cursor_in(curwin(), curbuf())
+}
+/// [`reovim_gchar_cursor`] for a caller that has the current window and its buffer.
+pub(crate) fn gchar_cursor_in(window: LiveWindow<'_>, buffer: LiveBuffer<'_>) -> i32 {
+    let pos = cursor_pos(window);
+    with_buf_line(buffer, pos.line, |line| gchar_at_col(line, pos.col))
 }
 /// The byte at `pos`, 0 at the end of the line only: [`reovim_gchar_cursor`] also gives 0 for an
 /// overlong NUL (`C0 80`).

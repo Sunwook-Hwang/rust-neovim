@@ -4386,7 +4386,7 @@ fn enter_place(place: OptionPlace<'_>) -> Result<LeftPlace, &'static CStr> {
     match place {
         OptionPlace::Global => Ok(LeftPlace::Same),
         OptionPlace::Window(window) => {
-            if current_window().map(LiveWindow::raw) == Some(window.raw()) {
+            if window.is_current() {
                 return Ok(LeftPlace::Same);
             }
             let mut saved = crate::value::window::SwitchWin::default();

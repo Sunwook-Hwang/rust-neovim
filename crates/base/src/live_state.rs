@@ -101,6 +101,22 @@ pub fn current_buffer_ptr() -> *mut c_void {
     globals::curbuf.load(Relaxed)
 }
 
+impl LiveWindow<'_> {
+    /// Whether this is the current window. Compares addresses, which costs less than to find it.
+    #[inline]
+    pub fn is_current(self) -> bool {
+        self.as_ptr() == current_window_ptr()
+    }
+}
+
+impl LiveBuffer<'_> {
+    /// Whether this is the current buffer: see [`LiveWindow::is_current`].
+    #[inline]
+    pub fn is_current(self) -> bool {
+        self.as_ptr() == current_buffer_ptr()
+    }
+}
+
 /// The first buffer as the C handle; null before there is one.
 #[inline]
 pub fn first_buffer_ptr() -> *mut c_void {

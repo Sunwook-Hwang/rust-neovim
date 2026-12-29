@@ -696,13 +696,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                 if mapped.unwrap_or_else(buffer::reovim_typebuf_maplen) != 0 {
                     super::os::reovim_line_breakcheck();
                 } else {
-                    let local_control = crate::value::window::host::curbuf_live()
-                        .expect("live curbuf")
-                        .read(buf::MAPPED_CTRL_C);
-                    if (reovim_base::editor_globals::mapped_ctrl_c() | local_control)
-                        & state::reovim_get_real_state()
-                        != 0
-                    {
+                    if super::mapping::ctrl_c_modes() & state::reovim_get_real_state() != 0 {
                         reovim_base::editor_globals::set_ctrl_c_interrupts(false);
                     }
                     polled = polled.or_else(super::os::breakcheck_due);

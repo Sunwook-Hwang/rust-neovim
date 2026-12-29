@@ -718,11 +718,7 @@ pub fn reovim_input_get(
         return count;
     }
 
-    let mapped = crate::cursor::curbuf().read(buf::MAPPED_CTRL_C);
-    if (reovim_base::editor_globals::mapped_ctrl_c() | mapped)
-        & super::state::reovim_get_real_state()
-        != 0
-    {
+    if super::mapping::ctrl_c_modes() & super::state::reovim_get_real_state() != 0 {
         reovim_base::editor_globals::set_ctrl_c_interrupts(false);
     }
     let mut result;

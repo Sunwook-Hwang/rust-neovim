@@ -1520,9 +1520,12 @@ pub(crate) fn reset_lbr() -> bool {
 
 /// Restore 'linebreak' and take care of side effects.
 pub(crate) fn restore_lbr(lbr_saved: bool) {
+    if !lbr_saved {
+        return;
+    }
     let w = crate::cursor::curwin();
     let lbr_field = reovim_state::typed_refs::win::LINEBREAK;
-    if crate::cursor::win_read(w, lbr_field) != 0 || !lbr_saved {
+    if crate::cursor::win_read(w, lbr_field) != 0 {
         return;
     }
 
@@ -4373,8 +4376,6 @@ fn adjust_exclusive_linewise_end(oap: &mut OperatorArguments, cap_retval: i32) {
 /// "gui_yank" is true when yanking text for the clipboard.
 #[allow(clippy::cognitive_complexity)]
 pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
-    let lbr_saved = curwin_live().read(win::LINEBREAK) != 0;
-    let old_cursor = cursor();
     let finish_op = reovim_base::editor_globals::finish_op();
     let visual_active: bool = reovim_base::editor_globals::visual_active();
 
@@ -4387,8 +4388,9 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
         // for the clipboard.
         let redo_yank = cpo_has(cpo::YANK) && !gui_yank;
 
+        let old_cursor = cursor();
         // Avoid a problem with unwanted linebreaks.
-        reset_lbr();
+        let lbr_saved = reset_lbr();
 
         oap.visual = visual_active;
         apply_pending_motion_force(oap);
@@ -4792,8 +4794,8 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
         }
         crate::value::normal_mode::reovim_clearop(oap);
         reovim_base::editor_globals::set_motion_force(0);
+        restore_lbr(lbr_saved);
     }
-    restore_lbr(lbr_saved);
 }
 
 struct AddsubFormatSpec {

@@ -27,6 +27,9 @@ fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i
 pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i32, extra: i32) {
     let buffer = buf_ref.as_ptr();
     notify::reovim_change_modified(buffer);
+    // Nothing from here on can switch windows.
+    let current = super::curwin();
+    let is_current = current.read(win::BUFFER) == buffer;
     let mut in_diff_mode = false;
     buf_ref.for_each_window(|win| in_diff_mode |= win.read(win::DIFF) != 0);
     if in_diff_mode && retired::diff_internal() != 0 {
@@ -41,8 +44,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
     }
     if reovim_base::live_state::command_modifiers() & KEEP_JUMPS == 0 {
         let mut view = View::NONE;
-        let mut current = super::curwin_mut();
-        let is_current = current.read(win::BUFFER) == buffer;
+        let mut current = current.to_mut();
         if is_current && line >= current.read(win::TOPLINE) && line <= current.read(win::BOTLINE) {
             view = View {
                 top_offset: current.read(win::CURSOR).line - current.read(win::TOPLINE),
@@ -81,11 +83,10 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             current.write(win::CHANGELIST_INDEX, index + 1);
         }
     }
-    if reovim_base::editor_globals::visual_active() && super::curwin().read(win::BUFFER) == buffer {
+    if is_current && reovim_base::editor_globals::visual_active() {
         retired::check_visual_pos();
     }
     // The current window has a part below that asks for `line` as the windows before it left it.
-    let is_current = super::curwin().read(win::BUFFER) == buffer;
     let mut shown = buf_ref.windows();
     let mut every = reovim_base::live_state::all_windows();
     let windows = core::iter::from_fn(|| {
@@ -150,10 +151,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
         }
     }
     retired::set_must_redraw(views::UPD_VALID);
-    let current = super::curwin();
     let cursor = current.read(win::CURSOR).line;
     if reovim_base::live_state::last_cursormoved_window_ptr() == current.as_ptr()
-        && current.read(win::BUFFER) == buffer
+        && is_current
         && line <= cursor
         && end + extra.abs() > cursor
     {

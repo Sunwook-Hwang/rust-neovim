@@ -95,7 +95,7 @@ pub(crate) fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     p.cast::<u8>().wrapping_add(offset).cast_mut().cast()
 }
 fn is_current_win(win: WindowRef) -> bool {
-    host::curwin_live().is_some_and(|cur| cur.raw() == win)
+    win.as_live().is_current()
 }
 fn has_pending_untyped_input() -> bool {
     let avail = crate::input::buffer::reovim_char_avail();
@@ -410,9 +410,9 @@ pub fn reovim_conceal_check_cursor_line() {
     let Some(mut curwin) = host::curwin_live_mut() else {
         return;
     };
-    let should = conceal_cursor_line(curwin.as_ref());
     if curwin.read(win::CONCEAL) <= 0
-        || SCREEN_FLAGS.with(|f| f.conceal_cursor_used.get()) == should
+        || SCREEN_FLAGS.with(|f| f.conceal_cursor_used.get())
+            == conceal_cursor_line(curwin.as_ref())
     {
         return;
     }
