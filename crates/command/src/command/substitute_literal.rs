@@ -112,8 +112,13 @@ pub(super) fn substitute_text(
     while !reovim_aborting()
         && let Some(line) = candidates.next()
     {
+        let buffer = live_buffer();
+        // A listener can leave a shorter buffer current.
+        if line > buffer.line_count() {
+            break;
+        }
         let mut replaced = false;
-        let matched = with_buf_line(live_buffer(), line, |text| {
+        let matched = with_buf_line(buffer, line, |text| {
             replace.replace(stored_text(text), &mut out, || {
                 // CTRL-C ends the line after the match that is found next, as in nvim.
                 if replaced {

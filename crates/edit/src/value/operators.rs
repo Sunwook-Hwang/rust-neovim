@@ -2929,6 +2929,10 @@ pub(crate) fn do_join(
                 sp,
                 i64::from(sp),
             );
+            // A listener left another buffer current (by ffi). The joined text is not of that one.
+            if !curbuf_ref.is_current() {
+                return 0;
+            }
         }
         let curr_slice = &orig_bytes[curr_off..];
         currsize = curr_slice.len() as i32;

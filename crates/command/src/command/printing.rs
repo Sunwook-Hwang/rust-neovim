@@ -570,7 +570,6 @@ pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
     let textwidth = buf_ref.read(buf::TEXTWIDTH);
     let wrapmargin = buf_ref.read(buf::WRAPMARGIN);
     let view_width = win_ref.read(win::VIEW_WIDTH);
-    let buf_ptr = buf_ref.as_ptr();
 
     let mode = AlignMode::from_cmdidx(e.cmdidx, rightleft);
     e.set_cmdidx(mode.into_cmdidx());
@@ -586,14 +585,18 @@ pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
         return;
     }
     let mut scratch = Vec::new();
-    for line in e.line1..=e.line2 {
-        set_cursor_line(line);
+    // As in nvim the cursor counts: a listener that leaves another window current goes on there. It
+    // is below the range at the end: a change that includes the cursor line makes CursorMoved fire
+    // even when the cursor ends where it was.
+    set_cursor_line(e.line1);
+    while current_cursor().line <= e.line2 {
         let new_indent = if mode == AlignMode::Left {
             indent
         } else {
             let measured = measure_cursor_line_width(&mut scratch);
             let len = measured.len - super::ex_cmds_retired::get_indent();
             if len <= 0 {
+                set_cursor_line(current_cursor().line + 1);
                 continue;
             }
             if mode == AlignMode::Center {
@@ -621,11 +624,10 @@ pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
             }
         };
         super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
+        set_cursor_line(current_cursor().line + 1);
     }
-    // As in nvim the cursor is below the range here: a change that includes the cursor line
-    // makes CursorMoved fire even when the cursor ends where it was.
-    set_cursor_line(e.line2 + 1);
-    crate::storage::change::views::changed_lines(buf_ptr, e.line1, 0, e.line2 + 1, 0, true);
+    let buffer = curbuf_live().as_ptr();
+    crate::storage::change::views::changed_lines(buffer, e.line1, 0, e.line2 + 1, 0, true);
     set_current_cursor(saved);
     crate::command::ex_docmd_retired::beginline(id(6));
 }
