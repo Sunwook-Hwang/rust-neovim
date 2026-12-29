@@ -1,6 +1,6 @@
 //! `vim.lpeg` on the editor's Lua stack.
 
-use reovim_lpeg::{Helper, MatchError, Stack, Type};
+use reovim_lpeg::{MatchError, Stack, Type};
 
 use std::ffi::{CStr, CString};
 
@@ -11,9 +11,6 @@ const GLOBALS: i32 = -10002;
 const METATABLE: i32 = -10003;
 /// Upvalue of the functions but `match`: the place in [`reovim_lpeg::FUNCTIONS`].
 const FUNCTION: i32 = -10004;
-/// Upvalues of `match`: the Lua functions that it calls.
-const EQUAL: i32 = -10004;
-const INDEX: i32 = -10005;
 /// The name of the metatable, which is the type in error messages.
 const PATTERN: &CStr = c"lpeg-pattern";
 
@@ -96,8 +93,11 @@ impl Stack for LuaStack<'_> {
     fn raw_set(self, table: i32) {
         self.raw_set(table);
     }
-    fn call(self, arguments: i32) -> bool {
-        self.pcall(arguments, -1, 0) == 0
+    fn call(self, arguments: i32) {
+        self.call(arguments, -1);
+    }
+    fn equal(self, left: i32, right: i32) -> bool {
+        self.equal(left, right)
     }
     fn check_match_arguments(self, count: i32) -> i64 {
         if count < 2 {
@@ -158,12 +158,6 @@ impl Stack for LuaStack<'_> {
         self.check_udata(index, PATTERN);
         "malformed pattern".into()
     }
-    fn push_helper(self, helper: Helper) {
-        self.push_value(match helper {
-            Helper::Equal => EQUAL,
-            Helper::Index => INDEX,
-        });
-    }
 }
 
 /// Pushes the library table and enters it as the global `lpeg`.
@@ -183,13 +177,7 @@ pub(super) fn open(lua: LuaStack) {
         lua.set_field(if in_metatable { metatable } else { library }, name);
     }
     lua.push_value(metatable);
-    for helper in [
-        &b"local a, b = ... return a == b"[..],
-        b"local t, k = ... return t[k]",
-    ] {
-        lua.load_buffer(helper, c"=lpeg");
-    }
-    lua.push_cclosure(lpeg_match, 3);
+    lua.push_cclosure(lpeg_match, 1);
     lua.set_field(library, c"match");
     lua.push_bytes(b"LPeg 1.1.0");
     lua.set_field(library, c"version");

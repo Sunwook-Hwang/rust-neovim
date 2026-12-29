@@ -40,6 +40,7 @@ unsafe extern "C-unwind" {
     pub(super) safe fn lua_toboolean(lua: LuaStack<'_>, at: Slot) -> i32;
     pub(super) safe fn lua_isnumber(lua: LuaStack<'_>, at: Slot) -> i32;
     pub(super) safe fn lua_objlen(lua: LuaStack<'_>, at: Slot) -> usize;
+    pub(super) safe fn lua_equal(lua: LuaStack<'_>, left: Slot, right: Slot) -> i32;
     pub(super) safe fn lua_rawequal(lua: LuaStack<'_>, left: Slot, right: Slot) -> i32;
     pub(super) safe fn lua_tocfunction(lua: LuaStack<'_>, at: Slot) -> Option<SafeLuaFn>;
     pub(super) safe fn lua_touserdata(lua: LuaStack<'_>, at: Slot) -> *mut c_void;

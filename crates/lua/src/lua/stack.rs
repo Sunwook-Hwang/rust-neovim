@@ -10,17 +10,17 @@ mod native;
 
 use super::converter::State;
 use native::{
-    Collect, lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_dump, lua_error,
-    lua_gc, lua_getfenv, lua_getfield, lua_getinfo, lua_getmetatable, lua_getstack, lua_gettable,
-    lua_gettop, lua_insert, lua_isnumber, lua_newuserdata, lua_next, lua_objlen, lua_pcall,
-    lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring,
-    lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset,
-    lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_sethook, lua_setmetatable,
-    lua_settable, lua_settop, lua_toboolean, lua_tocfunction, lua_tointeger, lua_tolstring,
-    lua_tonumber, lua_topointer, lua_touserdata, lua_type, luaL_argerror, luaL_checkinteger,
-    luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_checkudata, luaL_getmetafield,
-    luaL_loadbuffer, luaL_newmetatable, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref,
-    luaL_where,
+    Collect, lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_dump, lua_equal,
+    lua_error, lua_gc, lua_getfenv, lua_getfield, lua_getinfo, lua_getmetatable, lua_getstack,
+    lua_gettable, lua_gettop, lua_insert, lua_isnumber, lua_newuserdata, lua_next, lua_objlen,
+    lua_pcall, lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata,
+    lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget,
+    lua_rawgeti, lua_rawset, lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield,
+    lua_sethook, lua_setmetatable, lua_settable, lua_settop, lua_toboolean, lua_tocfunction,
+    lua_tointeger, lua_tolstring, lua_tonumber, lua_topointer, lua_touserdata, lua_type,
+    luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
+    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_newstate,
+    luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 
 /// `LJ_MAX_STR`: LuaJIT makes no string of this length or above.
@@ -509,6 +509,12 @@ impl<'l> LuaStack<'l> {
     #[inline]
     pub(crate) fn get_metafield(self, at: impl At, name: &CStr) -> bool {
         luaL_getmetafield(self, at.slot(self), name.into()) != 0
+    }
+
+    /// Whether the values are equal, with their metamethod, whose error goes to the caller.
+    #[inline]
+    pub(crate) fn equal(self, a: impl At, b: impl At) -> bool {
+        lua_equal(self, a.slot(self), b.slot(self)) != 0
     }
 
     #[inline]

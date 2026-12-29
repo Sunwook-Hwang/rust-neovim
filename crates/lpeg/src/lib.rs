@@ -12,7 +12,7 @@ mod vm;
 use std::cell::Cell;
 
 pub use api::{FUNCTIONS, Function, call, match_pattern};
-pub use stack::{Helper, MatchError, Message, Stack, Type};
+pub use stack::{MatchError, Message, Stack, Type};
 
 use tree::Key;
 

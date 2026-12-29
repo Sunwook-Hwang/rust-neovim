@@ -561,7 +561,7 @@ fn run_time<S: Stack>(
     if stack.top() == function + 2 {
         stack.push_bytes(&inp.bytes[entry.pos..pos]);
     }
-    let results = eval.call(function)?;
+    let results = eval.call(function);
     let newpos = match stack.type_at(function) {
         Type::None | Type::Nil => None,
         Type::Boolean => stack.bool_at(function).then_some(pos),

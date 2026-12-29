@@ -38,9 +38,12 @@ pub trait Stack: Copy {
     fn raw_seti(self, table: i32, key: i32);
     /// Pops a value and its key and stores them.
     fn raw_set(self, table: i32);
-    /// Calls the function below `arguments` values, keeping every result.
-    /// On false the error value is the only result.
-    fn call(self, arguments: i32) -> bool;
+    /// Calls the function below `arguments` values, keeping every result. Its error goes on to who
+    /// called the library, through the frames here: nothing in them has to be done behind the call
+    /// but to give back what they own. A message handler and a traceback see the whole stack so.
+    fn call(self, arguments: i32);
+    /// Whether the values are equal, with their metamethod. May raise a Lua error.
+    fn equal(self, left: i32, right: i32) -> bool;
     /// Checks the subject and the initial position among the first `count`
     /// values and returns the position. May raise a Lua error.
     fn check_match_arguments(self, count: i32) -> i64;
@@ -71,16 +74,6 @@ pub trait Stack: Copy {
     fn check_type(self, index: i32, expected: Type);
     /// Raises the Lua error for a value at `index` that is no pattern.
     fn no_pattern(self, index: i32) -> MatchError;
-    fn push_helper(self, helper: Helper);
-}
-
-/// The Lua functions that a match calls.
-#[derive(Clone, Copy)]
-pub enum Helper {
-    /// `function(a, b) return a == b end`
-    Equal,
-    /// `function(t, k) return t[k] end`
-    Index,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,7 +112,7 @@ impl Type {
 /// result with a number in it stays in registers.
 pub enum MatchError {
     Message(Box<Message>),
-    /// The error value of a Lua function, on top of the stack.
+    /// The error value is on top of the stack.
     Raised,
 }
 

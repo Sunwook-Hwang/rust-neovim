@@ -26,7 +26,7 @@
 
 use super::api::shown_name;
 use super::compile::Program;
-use super::stack::{Helper, MatchError, Stack, Type};
+use super::stack::{MatchError, Stack, Type};
 use super::tree::{Cap, Key};
 
 /// A longer capture is never a full one in LPeg (`UCHAR_MAX`).
@@ -130,27 +130,14 @@ impl<'a, S: Stack> Eval<'a, S> {
     }
 
     /// Calls the function at `function` with the values above it.
-    pub fn call(&self, function: i32) -> Result<i32, MatchError> {
+    pub fn call(&self, function: i32) -> i32 {
         self.call_with(function, self.stack.top() - function)
     }
 
     /// Calls the function at `function` with the `arguments` values above it.
-    fn call_with(&self, function: i32, arguments: i32) -> Result<i32, MatchError> {
-        if self.stack.call(arguments) {
-            Ok(self.stack.top() - function + 1)
-        } else {
-            Err(MatchError::Raised)
-        }
-    }
-
-    /// Calls a helper function with the values from `first` up, which its result
-    /// replaces.
-    fn helper(&self, helper: Helper, first: i32) -> Result<(), MatchError> {
-        self.stack.push_helper(helper);
-        self.stack.insert(first);
-        self.call(first)?;
-        self.stack.set_top(first);
-        Ok(())
+    fn call_with(&self, function: i32, arguments: i32) -> i32 {
+        self.stack.call(arguments);
+        self.stack.top() - function + 1
     }
 
     /// Evaluates the captures in `from..to` (complete captures at the
@@ -329,7 +316,7 @@ impl<'a, S: Stack> Eval<'a, S> {
                 self.push_constant(*function);
                 self.stack.push_copy(previous);
                 self.push_nested_or_match(i)?;
-                self.call(previous + 1)?;
+                self.call(previous + 1);
                 self.stack.set_top(previous + 1);
                 self.stack.replace(previous);
                 self.accumulated = true;
@@ -360,10 +347,10 @@ impl<'a, S: Stack> Eval<'a, S> {
                 self.stack.insert(first);
                 if self.stack.type_at(first) == Type::Table && !self.stack.has_metatable(first) {
                     self.stack.raw_get(first);
-                    self.stack.replace(first);
                 } else {
-                    self.helper(Helper::Index, first)?;
+                    self.stack.get(first);
                 }
+                self.stack.replace(first);
                 if self.stack.type_at(first) == Type::Nil {
                     self.stack.set_top(first - 1);
                     return Ok(0);
@@ -374,17 +361,17 @@ impl<'a, S: Stack> Eval<'a, S> {
                 let first = self.stack.top() + 1;
                 self.push_constant(*function);
                 let n = self.push_nested_or_match(i)?;
-                Ok(self.call_with(first, n as i32)? as usize)
+                Ok(self.call_with(first, n as i32) as usize)
             }
         }
     }
 
     /// Whether `e` is a group named by the value on the top of the stack.
-    fn is_group_named(&self, e: &Entry) -> Result<bool, MatchError> {
+    fn is_group_named(&self, e: &Entry) -> bool {
         let stack = self.stack;
         let key = stack.top();
         if !matches!(e.kind, Kind::Open | Kind::Full) {
-            return Ok(false);
+            return false;
         }
         match self.cap_def(e) {
             Cap::Group(Some(group)) => {
@@ -398,17 +385,15 @@ impl<'a, S: Stack> Eval<'a, S> {
                         && matches!(kind, Type::Table | Type::Userdata)
                 {
                     // LuaJIT also applies equality metamethods.
-                    stack.push_copy(key);
-                    self.helper(Helper::Equal, key + 1)?;
-                    stack.bool_at(key + 1)
+                    stack.equal(key, key + 1)
                 } else {
                     false
                 };
                 stack.set_top(key);
-                Ok(equal)
+                equal
             }
-            Cap::Group(None) => Ok(stack.type_at(key) == Type::Nil),
-            _ => Ok(false),
+            Cap::Group(None) => stack.type_at(key) == Type::Nil,
+            _ => false,
         }
     }
 
@@ -444,7 +429,7 @@ impl<'a, S: Stack> Eval<'a, S> {
                 // An open entry here encloses the reference.
                 Kind::Open | Kind::Dyn => continue,
             }
-            if self.is_group_named(&self.caps[j])? {
+            if self.is_group_named(&self.caps[j]) {
                 self.stack.set_top(slot - 1);
                 return Ok(j);
             }
@@ -590,7 +575,7 @@ impl<'a, S: Stack> Eval<'a, S> {
             self.push_constant(function);
             self.stack.insert(accumulator);
             self.push_capture(i)?;
-            self.call(accumulator)?;
+            self.call(accumulator);
             self.stack.set_top(accumulator);
         }
         self.end = self.caps[*i].pos;
