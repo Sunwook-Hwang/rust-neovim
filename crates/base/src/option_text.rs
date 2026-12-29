@@ -128,6 +128,9 @@ mod word {
 use word::{NULL, UNSET};
 
 /// The longer texts.
+///
+/// These functions are not inlined: a reader of an option has only the look at its word in line, which is
+/// all that most options need.
 mod table {
     use super::word;
     use crate::heap_text::HeapText;
@@ -173,6 +176,7 @@ mod table {
     static STORES: AtomicU32 = AtomicU32::new(1);
 
     /// Puts `text` into the table and returns its word.
+    #[inline(never)]
     pub fn put(text: HeapText) -> u64 {
         let store = STORES.fetch_add(1, Ordering::Relaxed) & 0x00ff_ffff;
         let first = text.to_bytes().first().copied().unwrap_or(0);
@@ -206,29 +210,25 @@ mod table {
     }
 
     /// One more owner of the text.
-    #[inline]
+    #[inline(never)]
     pub fn get(word: u64) -> Option<HeapText> {
         entry(word, |entry| entry.text.clone()).flatten()
     }
 
-    #[inline]
-    pub fn read<R>(word: u64, read: impl FnOnce(&[u8]) -> R) -> R {
-        let mut read = Some(read);
-        let found = entry(word, |entry| {
-            let text = entry.text.as_ref().map_or(&[][..], HeapText::to_bytes);
-            read.take().map(|read| read(text))
+    /// Whether the text is `text`.
+    #[inline(never)]
+    pub fn is(word: u64, text: &[u8]) -> bool {
+        let same = entry(word, |entry| {
+            let held = entry.text.as_ref();
+            held.map_or(&[][..], HeapText::to_bytes) == text
         });
-        match (found.flatten(), read) {
-            (Some(result), _) => result,
-            (None, Some(read)) => read(&[]),
-            (None, None) => unreachable!("it was called once"),
-        }
+        same.unwrap_or(text.is_empty())
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn has(word: u64, flag: u8) -> bool {
         if flag > 127 {
-            return read(word, |text| text.contains(&flag));
+            return get(word).is_some_and(|text| text.to_bytes().contains(&flag));
         }
         let ascii = entry(word, |entry| {
             if entry.ascii.get() == 0 {
@@ -256,6 +256,7 @@ mod table {
     }
 
     /// Takes the text out and frees its place.
+    #[inline(never)]
     pub fn take(word: u64) -> Option<HeapText> {
         let (place, store) = word::place(word);
         TABLE.with(|table| {
@@ -349,10 +350,16 @@ impl Deref for OptionTextRef {
     #[inline]
     fn deref(&self) -> &CStr {
         match self {
-            Self::Short { bytes, .. } => CStr::from_bytes_until_nul(bytes).unwrap_or_default(),
+            Self::Short { bytes, .. } => c_str(bytes),
             Self::Long(text) => text,
         }
     }
+}
+
+/// The search for the NUL is much code for a short text, and one of it is enough.
+#[inline(never)]
+fn c_str(bytes: &[u8; word::ROOM + 1]) -> &CStr {
+    CStr::from_bytes_until_nul(bytes).unwrap_or_default()
 }
 
 impl AsRef<CStr> for OptionTextRef {
@@ -631,7 +638,7 @@ impl StringOption {
     pub fn is(&self, text: &[u8]) -> bool {
         let word = self.word();
         if word::is_long(word) {
-            table::read(word, |value| value == text)
+            table::is(word, text)
         } else {
             word::is(word, text)
         }
