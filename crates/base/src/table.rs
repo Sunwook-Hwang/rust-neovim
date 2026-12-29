@@ -3,6 +3,7 @@
 //! Scripts see the order of the slots in `keys()`, `items()`, `string()`, `:let` and so on. So the hash,
 //! the probes, the marks of removed items and the sizes are those of nvim.
 use crate::hashtab::{compute_resize_target, next_probe};
+use std::collections::HashMap;
 
 const SMALL: usize = 16;
 
@@ -52,6 +53,17 @@ impl<V> Slots<'_, V> {
     }
 }
 
+/// The items that came to a locked table when it had one unused slot left. That one stays unused, as the
+/// end of every search; nvim fills it, and then its next search never ends. The places of these items go
+/// on behind the slots of the table.
+struct Late<V> {
+    slots: Vec<Slot<V>>,
+    /// Where the items are in `slots`, by their names.
+    index: HashMap<Box<[u8]>, usize>,
+    /// The places in `slots` whose item is gone.
+    free: Vec<usize>,
+}
+
 pub struct Table<V> {
     /// The slots while they are more than [`SMALL`]; their number is a power of two.
     large: Option<Box<[Slot<V>]>>,
@@ -61,6 +73,8 @@ pub struct Table<V> {
     filled: usize,
     changed: i32,
     locked: i32,
+    /// Only in a table that was locked while it got full, until the lock is gone.
+    late: Option<Box<Late<V>>>,
 }
 
 impl<V> Default for Table<V> {
@@ -77,6 +91,7 @@ impl<V> Table<V> {
         filled: 0,
         changed: 0,
         locked: 0,
+        late: None,
     };
 
     #[inline]
@@ -85,6 +100,12 @@ impl<V> Table<V> {
             None => &self.small,
             Some(slots) => slots,
         }
+    }
+
+    /// The slots behind those of the table.
+    #[inline]
+    fn late_slots(&self) -> &[Slot<V>] {
+        self.late.as_ref().map_or(&[], |late| &late.slots)
     }
 
     /// The items by their slots, for a caller that asks for several.
@@ -114,7 +135,7 @@ impl<V> Table<V> {
     /// How many slots there are: every place is below this.
     #[inline]
     pub fn size(&self) -> usize {
-        self.slots().len()
+        self.slots().len() + self.late_slots().len()
     }
 
     /// A number that is another one after every change of the slots.
@@ -125,19 +146,32 @@ impl<V> Table<V> {
 
     #[inline]
     pub fn get(&self, at: usize) -> Option<&V> {
-        self.slots().get(at)?.item.as_ref()
+        let slots = self.slots();
+        match slots.get(at) {
+            Some(slot) => slot.item.as_ref(),
+            None => self.late_slots().get(at - slots.len())?.item.as_ref(),
+        }
     }
 
     #[inline]
     pub fn get_mut(&mut self, at: usize) -> Option<&mut V> {
-        self.slots_mut().get_mut(at)?.item.as_mut()
+        let size = self.slots().len();
+        if at < size {
+            return self.slots_mut()[at].item.as_mut();
+        }
+        let late = self.late.as_mut()?;
+        late.slots.get_mut(at - size)?.item.as_mut()
     }
 
     /// The items from the slot at `from` on, with their places and hashes.
     #[inline]
     pub fn entries_from(&self, from: usize) -> impl Iterator<Item = (usize, &V, usize)> {
-        let slots = self.slots().get(from..).unwrap_or_default().iter();
+        let slots = self.slots();
+        let late = from.saturating_sub(slots.len());
+        let late = self.late_slots().get(late..).unwrap_or_default();
+        let slots = slots.get(from..).unwrap_or_default().iter();
         slots
+            .chain(late)
             .enumerate()
             .filter_map(move |(at, slot)| Some((from + at, slot.item.as_ref()?, slot.hash)))
     }
@@ -145,7 +179,7 @@ impl<V> Table<V> {
     /// The items with the hashes of their names.
     #[inline]
     pub fn entries(&self) -> impl Iterator<Item = (&V, usize)> {
-        let slots = self.slots().iter();
+        let slots = self.slots().iter().chain(self.late_slots());
         slots
             .filter_map(|slot| Some((slot.item.as_ref()?, slot.hash)))
             .take(self.used)
@@ -178,12 +212,24 @@ impl<V: Named> Table<V> {
                 Some(item) if slot.hash == hash && item.name() == name => {
                     return Place::Taken(index & mask);
                 }
-                None if slot.hash == 0 => return Place::Free(free.unwrap_or(index & mask)),
+                None if slot.hash == 0 => {
+                    return match self.late_place(name) {
+                        Some(at) => Place::Taken(at),
+                        None => Place::Free(free.unwrap_or(index & mask)),
+                    };
+                }
                 None if free.is_none() => free = Some(index & mask),
                 _ => {}
             }
             (index, perturb) = next_probe(index, perturb);
         }
+    }
+
+    /// The place of `name` behind the slots of the table.
+    #[inline(always)]
+    fn late_place(&self, name: &[u8]) -> Option<usize> {
+        let late = self.late.as_ref()?;
+        Some(self.slots().len() + late.index.get(name)?)
     }
 
     /// Where a name with this hash lies when no other one was there before it.
@@ -202,7 +248,7 @@ impl<V: Named> Table<V> {
             let slot = &slots[index & mask];
             match &slot.item {
                 Some(item) if slot.hash == hash && item.name() == name => return Some(item),
-                None if slot.hash == 0 => return None,
+                None if slot.hash == 0 => return self.get(self.late_place(name)?),
                 _ => {}
             }
             (index, perturb) = next_probe(index, perturb);
@@ -213,8 +259,14 @@ impl<V: Named> Table<V> {
     /// [`Self::place`] gave.
     #[inline]
     pub fn put(&mut self, at: usize, hash: usize, item: V) -> &mut V {
-        let slot = &mut self.slots_mut()[at];
+        let filled = self.filled;
+        let slots = self.slots_mut();
+        let is_full = filled + 1 == slots.len();
+        let slot = &mut slots[at];
         let first_use = slot.is_unused();
+        if first_use && is_full {
+            return self.put_late(hash, item);
+        }
         slot.hash = hash;
         slot.item = Some(item);
         self.used += 1;
@@ -225,10 +277,48 @@ impl<V: Named> Table<V> {
         slot.item.as_mut().expect("the slot of the new item")
     }
 
+    /// Puts an item that no slot of the locked table is left for behind them.
+    #[cold]
+    #[inline(never)]
+    fn put_late(&mut self, hash: usize, item: V) -> &mut V {
+        self.used += 1;
+        self.changed = self.changed.wrapping_add(1);
+        let late = self.late.get_or_insert_with(|| {
+            Box::new(Late {
+                slots: Vec::new(),
+                index: HashMap::new(),
+                free: Vec::new(),
+            })
+        });
+        let at = late.free.pop().unwrap_or(late.slots.len());
+        if at == late.slots.len() {
+            late.slots.push(Slot::EMPTY);
+        }
+        late.index.insert(item.name().into(), at);
+        let slot = &mut late.slots[at];
+        slot.hash = hash;
+        slot.item.insert(item)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn remove_late(&mut self, at: usize) -> Option<V> {
+        let at = at - self.slots().len();
+        let late = self.late.as_mut()?;
+        let item = late.slots.get_mut(at)?.item.take()?;
+        late.index.remove(item.name());
+        late.free.push(at);
+        self.used -= 1;
+        self.changed = self.changed.wrapping_add(1);
+        Some(item)
+    }
+
     /// Takes the item at `at` out.
     #[inline]
     pub fn remove(&mut self, at: usize) -> Option<V> {
-        let slot = self.slots_mut().get_mut(at)?;
+        let Some(slot) = self.slots_mut().get_mut(at) else {
+            return self.remove_late(at);
+        };
         let item = slot.item.take()?;
         slot.hash = REMOVED;
         self.used -= 1;
@@ -255,7 +345,7 @@ impl<V: Named> Table<V> {
     /// an item: those that are left may have moved.
     #[inline]
     pub fn keep_first(&mut self, places: &[usize], mut gone: impl FnMut(V)) -> bool {
-        if self.large.is_some() || self.filled != self.used {
+        if self.large.is_some() || self.late.is_some() || self.filled != self.used {
             return false;
         }
         for (at, slot) in self.small.iter_mut().enumerate() {
@@ -279,6 +369,17 @@ impl<V: Named> Table<V> {
     /// The table is as new after the call that gives `None`.
     #[inline]
     pub fn drain_next(&mut self, at: &mut usize) -> Option<V> {
+        while let Some(late) = &mut self.late {
+            let Some(slot) = late.slots.pop() else {
+                self.late = None;
+                break;
+            };
+            if let Some(item) = slot.item {
+                late.index.remove(item.name());
+                self.used -= 1;
+                return Some(item);
+            }
+        }
         while self.filled > 0 {
             let Some(slot) = self.slots_mut().get_mut(*at) else {
                 // An item came to a slot that was empty already.
@@ -310,7 +411,7 @@ impl<V: Named> Table<V> {
         if self.locked > 0 || self.filled < SMALL - 1 && self.large.is_none() {
             return at;
         }
-        let (old_size, is_small) = (self.size(), self.large.is_none());
+        let (old_size, is_small) = (self.slots().len(), self.large.is_none());
         match compute_resize_target(old_size, self.used, self.filled, is_small, 0) {
             Some(size) => self.resize(size, at),
             None => at,
@@ -321,6 +422,7 @@ impl<V: Named> Table<V> {
     fn resize(&mut self, size: usize, at: usize) -> usize {
         let small = core::mem::replace(&mut self.small, [const { Slot::EMPTY }; SMALL]);
         let large = self.large.take();
+        let late = self.late.take();
         if size > SMALL {
             let slots = core::iter::repeat_with(|| Slot::EMPTY).take(size);
             self.large = Some(slots.collect());
@@ -330,6 +432,9 @@ impl<V: Named> Table<V> {
             Some(old) => move_items(old.into_vec(), slots, at),
             None => move_items(small, slots, at),
         };
+        if let Some(late) = late {
+            move_items(late.slots, slots, usize::MAX);
+        }
         self.finish_resize();
         at
     }
@@ -422,6 +527,58 @@ mod tests {
         assert_eq!(names(&table), ["a", "b", "c"]);
         table.unlock();
         assert_eq!(names(&table), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_locked_table_takes_more_than_its_slots() {
+        let mut table = Table::EMPTY;
+        for name in ["a", "b", "c"] {
+            add(&mut table, name);
+        }
+        table.lock();
+        let hash = |name: &str| hash_bytes(name.as_bytes());
+        let first = ["a", "b", "c"].map(|name| table.place(name.as_bytes(), hash(name)));
+        (0..100).for_each(|n| add(&mut table, &format!("k{n}")));
+        assert_eq!((table.len(), table.filled), (103, SMALL - 1));
+        assert!(table.find(b"no", hash("no")).is_none());
+        for name in ["b", "k3", "k50", "k99"] {
+            remove(&mut table, name);
+            assert!(table.find(name.as_bytes(), hash(name)).is_none());
+            add(&mut table, name);
+            assert_eq!(
+                table.find(name.as_bytes(), hash(name)).map(String::as_str),
+                Some(name)
+            );
+        }
+        assert_eq!(first[0], table.place(b"a", hash("a")));
+        assert_eq!(first[2], table.place(b"c", hash("c")));
+        let places: Vec<usize> = table.entries_from(0).map(|(at, ..)| at).collect();
+        assert_eq!(places.len(), 103);
+        for at in places {
+            let name = table.get(at).expect("an item").clone();
+            assert_eq!(table.place(name.as_bytes(), hash(&name)), Place::Taken(at));
+            assert_eq!(table.get_mut(at), Some(&mut name.clone()));
+            let next = table.entries_from(at).next();
+            assert_eq!(next.map(|(at, ..)| at), Some(at));
+        }
+        assert_eq!(names(&table).len(), 103);
+        table.unlock();
+        assert!(table.late.is_none());
+        assert_eq!((table.len(), table.size()), (103, 512));
+        let found = |n| table.find(format!("k{n}").as_bytes(), hash(&format!("k{n}")));
+        assert!((0..100).all(|n| found(n).is_some()));
+    }
+
+    #[test]
+    fn a_full_locked_table_is_drained_to_the_end() {
+        let mut table = Table::EMPTY;
+        table.lock();
+        (0..40).for_each(|n| add(&mut table, &format!("k{n}")));
+        let (mut at, mut count) = (0, 0);
+        while table.drain_next(&mut at).is_some() {
+            count += 1;
+        }
+        assert_eq!((count, table.len(), table.size()), (40, 0, SMALL));
     }
 
     #[test]
