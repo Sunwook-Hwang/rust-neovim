@@ -7,9 +7,8 @@ pub(super) use core::ffi::CStr;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// The `has()` features of this build, in `eval/funcs.c` order. Build-configuration macros
-/// follow the REOVIM_RUST_CORE build: the terminfo reader is built in (`HAVE_UNIBILIUM`), libintl is
-/// not used (`HAVE_WORKING_LIBINTL` unset), `HAVE_XATTR` is the Linux `sys/xattr.h` check,
-/// and `CASE_INSENSITIVE_FILENAME` is set for Windows and macOS.
+/// follow the REOVIM_RUST_CORE build: the terminfo reader is built in (`HAVE_UNIBILIUM`),
+/// `HAVE_XATTR` is the Linux `sys/xattr.h` check, and `CASE_INSENSITIVE_FILENAME` is set for Windows and macOS.
 pub(super) const FEATURES: &[&CStr] = &[
     #[cfg(target_os = "android")]
     c"android",
@@ -62,6 +61,7 @@ pub(super) const FEATURES: &[&CStr] = &[
     c"folding",
     #[cfg(unix)]
     c"fork",
+    c"gettext",
     c"iconv",
     c"insert_expand",
     c"jumplist",

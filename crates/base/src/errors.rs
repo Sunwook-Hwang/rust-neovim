@@ -35,7 +35,11 @@ pub static E_ZEROCOUNT: &CStr = c"E939: Positive count required";
 /// `e_val_too_large`
 pub static E_VAL_TOO_LARGE: &CStr = c"E1510: Value too large: %s";
 /// `e_invalid_value_for_blob_nr`
+// `PRIX64` of the C library: nvim's formatter does not know it and prints its letters.
+#[cfg(target_os = "macos")]
 pub static E_INVALID_VALUE_FOR_BLOB_NR: &CStr = c"E1239: Invalid value for blob: 0xllX";
+#[cfg(not(target_os = "macos"))]
+pub static E_INVALID_VALUE_FOR_BLOB_NR: &CStr = c"E1239: Invalid value for blob: 0xlX";
 /// `e_letwrong`
 pub static E_LETWRONG: &CStr = c"E734: Wrong variable type for %s=";
 /// `e_cannot_mod`

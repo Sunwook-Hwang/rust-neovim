@@ -88,7 +88,9 @@ fn refine_words(
             let start = blocks[idx + 1].line[slot] - 1;
             let map = &maps[slot];
             let prev_pos = if end == 0 {
-                Some((0, 0))
+                // nvim reads the entry before its table here. With the allocator of macOS that is
+                // zeros, with glibc the header of the block, which never leaves a gap to join.
+                (!cfg!(target_os = "linux")).then_some((0, 0))
             } else {
                 usize::try_from(end - 1)
                     .ok()

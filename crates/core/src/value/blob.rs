@@ -312,7 +312,7 @@ pub fn f_list2blob(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         }
         let Ok(byte) = u8::try_from(number) else {
             // Neovim's formatter does not know `%llX`, so its message has no number.
-            emsg_cstr(c"E1239: Invalid value for blob: 0xllX");
+            emsg_cstr(reovim_base::errors::E_INVALID_VALUE_FOR_BLOB_NR);
             return;
         };
         bytes.push(byte);

@@ -1,6 +1,7 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
 use super::{history::*, *};
 use crate::{
+    format::printf::address_text,
     search::patterns::state::remembered_pattern,
     value::{DictItem, Value, mbyte::Position, window::frame::direct::buflist_findnr},
 };
@@ -267,9 +268,13 @@ fn zero_line_error(jumps: &[Jump], i: usize) {
     let len = crate::message::format_into_stack_buf(
         &mut buf,
         format_args!(
-            "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
-            jumps.get(i + 1).map_or(ptr::null(), ptr::from_ref),
-            jumps.as_ptr(),
+            "ShaDa: mark lnum zero (ji:{}, js:{}, len:{})",
+            address_text(
+                jumps
+                    .get(i + 1)
+                    .map_or(0, |jump| ptr::from_ref(jump).addr())
+            ),
+            address_text(jumps.as_ptr().addr()),
             jumps.len(),
         ),
     );

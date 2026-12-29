@@ -226,7 +226,7 @@ fn float_text(value: f64, spec: u8, sign: Option<u8>, precision: Option<usize>) 
 }
 
 /// `%p`, in the wording of the C library of the platform.
-fn address_text(address: usize) -> String {
+pub fn address_text(address: usize) -> String {
     if cfg!(windows) {
         format!("{address:0width$X}", width = 2 * size_of::<usize>())
     } else if cfg!(all(target_os = "linux", target_env = "gnu")) && address == 0 {

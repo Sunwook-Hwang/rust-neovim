@@ -190,7 +190,8 @@ const fn s(text: &CStr) -> *const u8 {
 // File-scope data of the retired file.
 
 /// `static const char *command_complete[]`, indexed by `EXPAND_*` (64 entries; `None` where the C
-/// designated initializer left a gap, including `EXPAND_LOCALES` without libintl).
+/// designated initializer left a gap). nvim's Linux release has libintl and with it `EXPAND_LOCALES`,
+/// the macOS release has not.
 pub(in crate::completion) static command_complete: [Option<&CStr>; 64] = {
     let mut t = [None; 64];
     t[47] = Some(c"arglist");
@@ -238,6 +239,9 @@ pub(in crate::completion) static command_complete: [Option<&CStr>; 64] = {
     t[49] = Some(c"breakpoint");
     t[50] = Some(c"scriptnames");
     t[56] = Some(c"dir_in_path");
+    if cfg!(target_os = "linux") {
+        t[39] = Some(c"locale");
+    }
     t
 };
 
