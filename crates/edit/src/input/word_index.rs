@@ -5,7 +5,7 @@
 //! (`current == true`) is intentionally left on the zero-allocation native scanner so rapid Insert
 //! typing never triggers per-keystroke full-buffer index rebuilds or RSS churn.
 //!
-//! Keyed by `(buf_ptr, b_fnum, changedtick, b_chartab, line_count)` so any edit, undo/redo,
+//! Keyed by `(buf_ptr, b_fnum, changedtick, b_chartab, line_count, arabic_shaping)` so any edit, undo/redo,
 //! `:bwipeout!` pointer reuse, or `'iskeyword'` change automatically invalidates the affected
 //! buffer's index while all other unchanged buffers remain warm.
 
@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, mpsc};
 
+use crate::value::mbyte::CharacterKey;
 use reovim_state::typed_refs::{BufferRef, LiveBuffer};
 
 const MAX_CACHED_BUFFERS: usize = 64;
@@ -88,6 +89,8 @@ pub(crate) struct BufferWordIndex {
     chartab: [u64; 4],
     line_count: i32,
     last_used: u64,
+    /// `arabic_shaping()` when the lines were cut into words; it matters for `has_non_ascii`.
+    arabic: bool,
     has_non_ascii: bool,
     has_cross_class_boundary: bool,
     /// NUL-terminated word bytes packed contiguously.
@@ -173,7 +176,7 @@ pub(crate) struct ScanQuery<'a> {
 /// The hits of the last query asked of one index, in the query's scan order.
 struct CachedQuery {
     /// 'casemap' and Arabic shaping the scores were computed with.
-    char_options: (u32, bool),
+    char_options: Option<CharacterKey>,
     pattern: Vec<u8>,
     min_word_len: usize,
     min_word_chars: usize,
@@ -185,7 +188,7 @@ struct CachedQuery {
 }
 
 impl CachedQuery {
-    fn answers(&self, q: &ScanQuery<'_>, char_options: (u32, bool)) -> bool {
+    fn answers(&self, q: &ScanQuery<'_>, char_options: Option<CharacterKey>) -> bool {
         self.char_options == char_options
             && self.pattern == q.pattern
             && self.min_word_len == q.min_word_len
@@ -328,6 +331,7 @@ impl IndexBuilder {
             chartab,
             line_count,
             last_used: 0,
+            arabic: false,
             has_non_ascii,
             has_cross_class_boundary,
             arena: self.arena,
@@ -648,14 +652,15 @@ fn build_index(
         cur_lnum = high + 1;
     }
 
-    Some(builder.finish(
+    let index = builder.finish(
         fnum,
         changedtick,
         chartab,
         line_count,
         has_non_ascii,
         has_cross_class_boundary,
-    ))
+    );
+    Some(BufferWordIndex { arabic, ..index })
 }
 
 #[inline]
@@ -805,11 +810,8 @@ pub(crate) fn next_match(
         return None;
     }
     // Locale case mapping (`:language`) has no key: its fuzzy scores are never cached.
-    let char_options = (
-        crate::value::mbyte::cmp_flags(),
-        crate::value::mbyte::arabic_shaping(),
-    );
-    if query.fuzzy && char_options.0 & crate::value::mbyte::CMP_INTERNAL == 0 {
+    let char_options = CharacterKey::now();
+    if query.fuzzy && char_options.is_none() {
         return None;
     }
     let fnum = buf.number();
@@ -836,6 +838,7 @@ pub(crate) fn next_match(
                 || idx.changedtick != changedtick
                 || idx.chartab != chartab
                 || idx.line_count != line_count
+                || idx.has_non_ascii && idx.arabic != crate::value::mbyte::arabic_shaping()
         });
         if need_rebuild {
             let job_key = (key, fnum, changedtick, chartab_hash(&chartab));

@@ -25,6 +25,7 @@
 
 use crate::message::{FormatArg, semsg_fmt};
 use crate::value::list_walk::ListWalk;
+use crate::value::mbyte::CharacterKey;
 use crate::value::{Callback, DICT, Value, ValueRef, ValueView};
 use core::ffi::CStr;
 use reovim_base::errors;
@@ -58,13 +59,13 @@ trait FuzzyCharOps {
     fn is_lower(&self, ch: i32) -> bool;
     /// Cache key for `NEEDLE_CACHE`: every option `to_lower` and cluster boundaries depend on.
     /// `None` when the lowered needle must not be cached.
-    fn cache_key(&self) -> Option<(bool, u32)> {
+    fn cache_key(&self) -> Option<CharacterKey> {
         None
     }
 }
 
 struct EditorFuzzyEnv {
-    cmp_flags: u32,
+    characters: Option<CharacterKey>,
     ascii_cmp: bool,
     arabic: bool,
     chartab: [u64; 4],
@@ -77,7 +78,7 @@ impl EditorFuzzyEnv {
             .expect("live curbuf")
             .read(reovim_state::typed_refs::buf::CHARTAB);
         Self {
-            cmp_flags,
+            characters: CharacterKey::now(),
             ascii_cmp: (cmp_flags & 2) != 0,
             arabic: crate::value::mbyte::arabic_shaping(),
             chartab,
@@ -126,10 +127,8 @@ impl FuzzyCharOps for EditorFuzzyEnv {
         }
     }
     #[inline]
-    fn cache_key(&self) -> Option<(bool, u32)> {
-        // Without the internal tables, case mapping follows the C locale (`:language`).
-        (self.cmp_flags & crate::value::mbyte::CMP_INTERNAL != 0)
-            .then_some((self.arabic, self.cmp_flags))
+    fn cache_key(&self) -> Option<CharacterKey> {
+        self.characters
     }
 }
 
@@ -286,6 +285,18 @@ fn prepare_match_state(
     state.haystack_length = i as i32;
 }
 
+/// `(j * SCORE_GAP_LEADING) + match_bonus[j]`. The compiler of nvim makes one instruction of it that
+/// rounds once where the processor has one, always on arm64. The last bit decides which of two equally
+/// good places is taken, so this has to round as often.
+#[inline]
+fn gap_and_bonus(leading: f64, bonus: f64) -> f64 {
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        leading.mul_add(-0.005, bonus)
+    } else {
+        leading * -0.005 + bonus
+    }
+}
+
 fn match_row<const FIRST: bool, I: Iterator<Item = (f64, f64)>>(
     needle: i32,
     gap: f64,
@@ -310,7 +321,7 @@ fn match_row<const FIRST: bool, I: Iterator<Item = (f64, f64)>>(
         let score = if !matched {
             f64::NEG_INFINITY
         } else if FIRST {
-            j as f64 * -0.005 + bonus
+            gap_and_bonus(j as f64, bonus)
         } else if j != 0 {
             maximum(previous_m + bonus, previous_d + 1.0)
         } else {
@@ -439,7 +450,7 @@ fn match_rows<const POSITIONS: bool>(
 }
 
 struct NeedleCacheEntry {
-    flags: (bool, u32),
+    flags: CharacterKey,
     raw: Vec<u8>,
     lowered: Vec<i32>,
 }
@@ -628,6 +639,14 @@ fn accumulate_fuzzy_score(total: i32, current: i32) -> i32 {
     } else {
         total + current
     }
+}
+
+/// What the places of a fuzzy match depend on besides the two texts: the characters, and which of
+/// them are in words of the current buffer. `None`: they must not be kept.
+pub fn match_key() -> Option<(CharacterKey, [u64; 4])> {
+    let chartab =
+        crate::value::window::host::curbuf_live()?.read(reovim_state::typed_refs::buf::CHARTAB);
+    Some((CharacterKey::now()?, chartab))
 }
 
 /// Safe `fuzzy_match_str_with_pos`: byte-character positions of `pattern` matched in

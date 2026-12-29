@@ -915,14 +915,16 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
     fill_text_attrs(text, leader, in_fuzzy, unmatched_attr, matched_attr)
 }
 /// Rows whose fuzzy match positions were computed for `leader`. Moving the selection
-/// redraws the same rows with the same leader, so each row is matched once per leader.
+/// redraws the same rows with the same leader, so each row is matched once per leader and
+/// `fuzzy::match_key()`.
 struct FuzzyRows {
+    key: Option<(crate::value::mbyte::CharacterKey, [u64; 4])>,
     leader: Vec<u8>,
     rows: Vec<(Vec<u8>, Option<Vec<u32>>)>,
 }
 thread_local! {
     static FUZZY_ROWS: core::cell::RefCell<FuzzyRows> =
-        const { core::cell::RefCell::new(FuzzyRows { leader: Vec::new(), rows: Vec::new() }) };
+        const { core::cell::RefCell::new(FuzzyRows { key: None, leader: Vec::new(), rows: Vec::new() }) };
     /// Fuzzy match positions of the row `text_attrs` is filling.
     static ROW_POSITIONS: core::cell::RefCell<Vec<u32>> = const { core::cell::RefCell::new(Vec::new()) };
 }
@@ -931,8 +933,14 @@ thread_local! {
 fn fuzzy_positions(text: &CStr, leader: &CStr) -> bool {
     let text_bytes = text.to_bytes();
     let leader_bytes = leader.to_bytes();
+    let key = reovim_display::fuzzy::match_key();
     FUZZY_ROWS.with_borrow_mut(|cache| {
-        if cache.leader != leader_bytes || cache.rows.len() >= 256 {
+        if key.is_none()
+            || cache.key != key
+            || cache.leader != leader_bytes
+            || cache.rows.len() >= 256
+        {
+            cache.key = key;
             cache.leader.clear();
             cache.leader.extend_from_slice(leader_bytes);
             cache.rows.clear();

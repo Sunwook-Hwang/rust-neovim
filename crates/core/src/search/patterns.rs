@@ -1469,6 +1469,8 @@ struct IndexKey {
     magic: bool,
     /// The options every compile reads; `is_indexable_pattern` excludes other editor state.
     compile_options: reovim_base::globals_retired::RegexCompileKey,
+    /// Without case, a character is compared with both of its cases while the pattern runs.
+    casemap: u32,
     /// A warm index must not hide a reduced regex execution limit.
     maxmem: i64,
     /// `'cpoptions'` contains `c` (forward search resumes at the end of a match).
@@ -1496,6 +1498,7 @@ fn index_key(text: BufferText, ic: i32, magic: bool) -> IndexKey {
         ic,
         magic,
         compile_options: crate::regex::compile_options_key(),
+        casemap: crate::value::mbyte::cmp_flags(),
         maxmem: retired::maxmempattern_val(),
         cpo_c: retired::cpo_contains(b'c'),
     }
@@ -1831,6 +1834,7 @@ fn update_search_stat(
                 let verbose = cur_key.compile_options.verbose;
                 let mut indexable = !verbose
                     && is_indexable_pattern(pat_bytes)
+                    && (cur_key.ic == 0 || crate::value::mbyte::CharacterKey::now().is_some())
                     && order(entry.cache.last) == (0, 0, 0);
                 let mut collected: Vec<(Position, Position)> = Vec::new();
                 let cur_win = crate::value::window::host::curwin_live();

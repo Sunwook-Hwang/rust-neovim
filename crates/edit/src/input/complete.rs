@@ -3,6 +3,7 @@
 #![allow(clippy::while_immutable_condition)]
 use crate::value::ValueView;
 use crate::value::event::EventScope;
+use crate::value::mbyte::CharacterKey;
 use crate::value::shared::OwnedDict;
 use crate::{
     cursor::{
@@ -2102,6 +2103,18 @@ fn prepend_startcol_text(source: &[u8], start: i32) -> StateText {
     })
 }
 
+/// The column where the first source starts that starts before the completion, and the text from there
+/// to the completion: the matches of such sources are compared with this too, and it can change.
+fn text_before_completion() -> Option<(i32, Vec<u8>)> {
+    let start = compl_state(|s| {
+        (0..s.source_count.get().max(0) as usize)
+            .filter_map(|source| s.source_at(source).map(|src| src.start_column))
+            .filter(|&start| start >= 0 && start < s.column.get())
+            .min()
+    })?;
+    Some((start, prepend_startcol_text(&[], start).to_vec()))
+}
+
 pub(crate) fn find_word_end_bytes(bytes: &[u8]) -> usize {
     find_word_end_offset(bytes, host::word_class, advance_cluster)
 }
@@ -2649,9 +2662,15 @@ fn set_fuzzy_score() {
         return;
     }
     let mut source_leader = SourceLeader::new();
-    let skip_missed = use_leader
-        && LAST_FUZZY_SCORE
-            .with_borrow(|last| last.as_ref().is_some_and(|last| leader.starts_with(last)));
+    let characters = CharacterKey::now().filter(|_| use_leader);
+    let before = characters.and_then(|_| text_before_completion());
+    let skip_missed = LAST_FUZZY_SCORE.with_borrow(|last| {
+        last.as_ref().is_some_and(|last| {
+            Some(last.characters) == characters
+                && last.before == before
+                && leader.starts_with(&last.leader)
+        })
+    });
     let mut entry = Some(first);
     while let Some(node) = entry {
         let m = node.get();
@@ -2670,14 +2689,24 @@ fn set_fuzzy_score() {
         }
         entry = next;
     }
-    LAST_FUZZY_SCORE.with_borrow_mut(|last| *last = use_leader.then(|| leader.to_vec()));
+    LAST_FUZZY_SCORE.set(characters.map(|characters| FuzzyLeader {
+        leader: leader.to_vec(),
+        before,
+        characters,
+    }));
+}
+
+/// The leader of the last fuzzy scoring. A fuzzy pattern matches as a subsequence, so a leader that
+/// extends it cannot match an entry it missed: those keep `i32::MIN` without a new match, while the
+/// text before the completion and the characters are what they were. Adding a match forgets it.
+struct FuzzyLeader {
+    leader: Vec<u8>,
+    before: Option<(i32, Vec<u8>)>,
+    characters: CharacterKey,
 }
 
 thread_local! {
-    /// The leader of the last fuzzy scoring. A fuzzy pattern matches as a subsequence,
-    /// so a leader that extends it cannot match an entry it missed: those keep
-    /// `i32::MIN` without a new match. Adding a match forgets it.
-    static LAST_FUZZY_SCORE: core::cell::RefCell<Option<Vec<u8>>> = const { core::cell::RefCell::new(None) };
+    static LAST_FUZZY_SCORE: core::cell::RefCell<Option<FuzzyLeader>> = const { core::cell::RefCell::new(None) };
 }
 
 fn ins_compl_update_shown_match() {
@@ -3842,6 +3871,7 @@ pub fn reovim_ins_compl_need_restart() -> bool {
 /// in the popup. Adding a match, a fuzzy build or a per-source cap forgets it.
 struct PumFilter {
     leader: Vec<u8>,
+    before: Option<(i32, Vec<u8>)>,
     mode: i32,
     flags: u32,
     ignore_case: bool,
@@ -3860,10 +3890,12 @@ fn ins_compl_build_pum() -> i32 {
     let leader_opt = leader_text.text();
     let ignore_case = leader_opt.is_some_and(|b| host::case_insensitive_bytes(b) != 0);
     let (mode, flags) = (compl_state(|s| s.mode.get()), completion_flags());
+    let before = text_before_completion();
     let narrow = !fuzzy()
         && LAST_PUM_FILTER.with_borrow(|last| {
             last.as_ref().is_some_and(|last| {
                 last.mode == mode
+                    && last.before == before
                     && last.flags == flags
                     && (last.ignore_case || !ignore_case)
                     && leader_opt.is_some_and(|text| text.starts_with(&last.leader))
@@ -3977,6 +4009,7 @@ fn ins_compl_build_pum() -> i32 {
     }
     let filter = (!fuzzy() && !truncated).then(|| PumFilter {
         leader: leader_opt.unwrap_or_default().to_vec(),
+        before,
         mode,
         flags,
         ignore_case,

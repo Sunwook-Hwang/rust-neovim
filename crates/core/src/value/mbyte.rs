@@ -148,6 +148,26 @@ pub const CMP_INTERNAL: u32 = 1;
 pub fn cmp_flags() -> u32 {
     reovim_base::editor_globals::CMP_FLAGS.get()
 }
+
+/// What the case and the borders of the characters of a text depend on besides the text. All that is
+/// kept of a comparison without case, or of a fuzzy match, has it in its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterKey {
+    casemap: u32,
+    arabic: bool,
+}
+
+impl CharacterKey {
+    /// `None` when the case is that of the C locale, which `:language` changes: then nothing is kept.
+    #[inline]
+    pub fn now() -> Option<Self> {
+        let casemap = cmp_flags();
+        (casemap & CMP_INTERNAL != 0).then(|| Self {
+            casemap,
+            arabic: arabic_shaping(),
+        })
+    }
+}
 fn mb_case(c: i32, upper: bool) -> i32 {
     let flags = cmp_flags();
     if c < 128 && flags & 2 != 0 {
