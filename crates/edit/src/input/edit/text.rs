@@ -294,7 +294,7 @@ pub fn reovim_insertchar(character: i32, flags: i32, second_indent: i32) {
         let mut internal = true;
         if flags & NO_FORMAT_EXPRESSION == 0
             && (forced || column > width)
-            && !current_buffer().read_cstr_bytes(buf::FORMATEXPR).is_empty()
+            && current_buffer().first_byte(buf::FORMATEXPR) != 0
         {
             internal = expression_format(cursor().line, 1, character) != 0;
             with_edit_state(|s| s.ins_need_undo = true);

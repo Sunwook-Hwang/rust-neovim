@@ -708,7 +708,7 @@ pub fn reovim_expand_filename(e: &mut ExCommand<'_>) -> Result<(), Option<&'stat
 /// The function of 'findfunc': the one of the current buffer, or else the global one.
 fn find_callback() -> HeldCallback {
     let buffer = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-    let owner = if buffer.read_cstr_bytes(buf::FIND_FUNCTION).is_empty() {
+    let owner = if buffer.first_byte(buf::FIND_FUNCTION) == 0 {
         CallbackOwner::Global
     } else {
         CallbackOwner::Buffer(BufferNumber::of(buffer))

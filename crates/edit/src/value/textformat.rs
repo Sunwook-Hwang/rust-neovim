@@ -1243,7 +1243,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                     } else if curbuf_live().read(buf::LISP) != 0 {
                         retired::get_lisp_indent()
                     } else if crate::value::cindent::reovim_cindent_on() {
-                        if !curbuf_live().read_cstr_bytes(buf::INDENTEXPR).is_empty() {
+                        if curbuf_live().first_byte(buf::INDENTEXPR) != 0 {
                             crate::value::indent::reovim_get_expr_indent()
                         } else {
                             crate::value::cindent::reovim_get_c_indent()

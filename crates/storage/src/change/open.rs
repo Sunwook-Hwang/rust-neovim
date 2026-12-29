@@ -608,7 +608,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
     w.truncate = dir == retired::FORWARD && reovim_base::editor_globals::did_ai();
     smart(&mut w, curbuf, dir, flags, second, do_si);
     let do_cindent = !reovim_base::live_state::paste()
-        && (curbuf.read(buf::CINDENT) != 0 || !curbuf.read_cstr_bytes(buf::INDENTEXPR).is_empty())
+        && (curbuf.read(buf::CINDENT) != 0 || curbuf.first_byte(buf::INDENTEXPR) != 0)
         && retired::open_cinkeys(dir, retired::linewhite(cursor().line))
         && flags & 64 == 0;
     comment(&mut w, curbuf, dir, flags, do_si, do_cindent, did_comment);

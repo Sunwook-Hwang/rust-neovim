@@ -255,7 +255,7 @@ pub fn get_text(
     if !state.error {
         reovim_base::editor_globals::set_did_emsg(0);
     }
-    if !window.read_cstr_bytes(win::FOLDTEXT).is_empty() {
+    if window.first_byte(win::FOLDTEXT) != 0 {
         let (dashes, level) = fold_dashes(info.level);
         retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
         retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);

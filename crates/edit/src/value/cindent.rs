@@ -478,8 +478,7 @@ pub(crate) fn cin_is_cinword(line: &[u8]) -> bool {
 /// Whether C indenting (or an indent expression) is in effect.
 fn cindent_on() -> bool {
     let buf = curbuf_live();
-    !is_paste_mode()
-        && (buf.read(buf::CINDENT) != 0 || !buf.read_cstr_bytes(buf::INDENTEXPR).is_empty())
+    !is_paste_mode() && (buf.read(buf::CINDENT) != 0 || buf.first_byte(buf::INDENTEXPR) != 0)
 }
 export!(safe reovim_cindent_on,cindent_on,() -> bool);
 
@@ -4311,7 +4310,7 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
     }
 
     let buf = curbuf_live();
-    let raw = if !buf.read_cstr_bytes(buf::INDENTEXPR).is_empty() {
+    let raw = if buf.first_byte(buf::INDENTEXPR) != 0 {
         buf.read_cstr_bytes(buf::INDENTKEYS) // 'indentexpr' set: use 'indentkeys'
     } else {
         buf.read_cstr_bytes(buf::CINKEYS) // 'indentexpr' empty: use 'cinkeys'
@@ -4615,7 +4614,7 @@ mod cinkeys_tests {
 /// Do C or expression indenting on the current line.
 fn do_c_expr_indent() {
     use crate::value::indent::fixthisline;
-    if curbuf_live().read_cstr_bytes(buf::INDENTEXPR).is_empty() {
+    if curbuf_live().first_byte(buf::INDENTEXPR) == 0 {
         fixthisline(|| retired::get_c_indent_c());
     } else {
         fixthisline(|| retired::get_expr_indent());

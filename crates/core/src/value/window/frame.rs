@@ -689,7 +689,7 @@ pub extern "C" fn reovim_last_status(more: bool) {
 }
 pub fn set_winbar_win(live_wp: &mut LiveWindowMut<'_>, room: bool, valid: bool) -> i32 {
     use reovim_base::typed_refs::win;
-    let has_local = !live_wp.read_cstr_bytes(win::LOCALBAR).is_empty();
+    let has_local = live_wp.first_byte(win::LOCALBAR) != 0;
     let bar = desired_winbar_height(
         live_wp.as_ref().is_floating(),
         has_local,
@@ -5509,7 +5509,7 @@ pub fn win_new_float<'a>(
     live_win.write(
         win::STATUS_HEIGHT,
         i32::from(
-            !live_win.read_cstr_bytes(win::STATUSLINE).is_empty()
+            live_win.first_byte(win::STATUSLINE) != 0
                 && (super::host::last_status_val() == 1 || super::host::last_status_val() == 2),
         ),
     );

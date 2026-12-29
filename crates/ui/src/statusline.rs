@@ -443,7 +443,7 @@ pub fn is_window_connected(w: LiveWindow<'_>) -> bool {
 fn should_redraw_winbar(w: LiveWindow<'_>, global_winbar: &[u8]) -> bool {
     w.bar_height() != 0
         && crate::screen::reovim_redrawing()
-        && (!global_winbar.is_empty() || !w.read_cstr_bytes(win::WINBAR).is_empty())
+        && (!global_winbar.is_empty() || w.first_byte(win::WINBAR) != 0)
 }
 
 /// Writes the name `which` of `buffer` to `out`, without characters that cannot be printed and as much as
@@ -502,7 +502,7 @@ pub fn reovim_win_redr_status(win_live: LiveWindow<'_>) {
         reovim_base::editor_globals::set_redraw_cmdline(true);
     } else if !crate::screen::reovim_redrawing() {
         win_live.to_mut().set_redr_status(true);
-    } else if !win_live.read_cstr_bytes(win::STATUSLINE).is_empty()
+    } else if win_live.first_byte(win::STATUSLINE) != 0
         || !win_live.is_floating()
         || (global && is_curwin)
     {

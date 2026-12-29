@@ -39,7 +39,7 @@ fn prepare_spell_window<'a>() -> Option<(reovim_base::typed_refs::LiveWindowMut<
     let has_lang = cw
         .as_ref()
         .read_linked::<SynBlockTag>(win::SYNTAX)
-        .is_some_and(|syn| !syn.read_cstr_bytes(synblock::SPELL_LANGUAGE).is_empty());
+        .is_some_and(|syn| syn.first_byte(synblock::SPELL_LANGUAGE) != 0);
     if !has_lang {
         safe_tv::emit_error(c"E756: Spell checking is not possible");
         cw.write(win::SPELL, saved);
@@ -64,9 +64,9 @@ pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
     let mut nav_buf = Vec::new();
     if let Some(arg0) = args.first() {
         let buf_has_lang = crate::value::window::host::curbuf_live().is_some_and(|cb| {
-            !cb.sub_ref(buf::SYNBLOCK)
-                .read_cstr_bytes(synblock::SPELL_LANGUAGE)
-                .is_empty()
+            cb.sub_ref(buf::SYNBLOCK)
+                .first_byte(synblock::SPELL_LANGUAGE)
+                != 0
         });
         if buf_has_lang && let Some(text) = safe_tv::get_string_buf(arg0, &mut argbuf) {
             let bytes = text.to_bytes();

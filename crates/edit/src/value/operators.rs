@@ -4667,11 +4667,9 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
             }
 
             OP_FORMAT => {
-                if !curbuf_live().read_cstr_bytes(buf::FORMATEXPR).is_empty() {
+                if curbuf_live().first_byte(buf::FORMATEXPR) != 0 {
                     ops_hf::op_formatexpr(oap); // use expression
-                } else if !formatprg_is_empty()
-                    || !curbuf_live().read_cstr_bytes(buf::FORMATPRG).is_empty()
-                {
+                } else if !formatprg_is_empty() || curbuf_live().first_byte(buf::FORMATPRG) != 0 {
                     op_colon(oap); // use external command
                 } else {
                     ops_hf::op_format(oap, false); // use internal function

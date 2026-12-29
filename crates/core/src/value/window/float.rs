@@ -92,7 +92,7 @@ fn clear_window_option_if_nonempty(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
     opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
 ) -> bool {
-    if win.read_cstr_bytes(opt).is_empty() {
+    if win.first_byte(opt) == 0 {
         return false;
     }
     super::host::replace_string_option(win, opt, None);
@@ -122,7 +122,7 @@ pub fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut
     if w.read_cstr_bytes(win::FOLDCOLUMN).first() != Some(&b'0') {
         replace_window_option(w, win::FOLDCOLUMN, b"0");
     }
-    if !w.read_cstr_bytes(win::COLORCOLUMN).is_empty() {
+    if w.first_byte(win::COLORCOLUMN) != 0 {
         replace_window_option(w, win::COLORCOLUMN, b"");
     }
     clear_window_option_if_nonempty(w, win::STATUSCOLUMN);
@@ -188,7 +188,7 @@ pub fn win_config_float(
 ) {
     use reovim_base::typed_refs::win;
     let show_status = should_show_float_statusline(
-        !w.read_cstr_bytes(win::STATUSLINE).is_empty(),
+        w.first_byte(win::STATUSLINE) != 0,
         super::host::last_status_val(),
     );
     let status_height = w.read(win::STATUS_HEIGHT);
@@ -362,9 +362,7 @@ pub fn win_float_update_statusline() {
         if !win.is_floating() {
             break;
         }
-        let has_stl = !win
-            .read_cstr_bytes(reovim_base::typed_refs::win::STATUSLINE)
-            .is_empty();
+        let has_stl = win.first_byte(reovim_base::typed_refs::win::STATUSLINE) != 0;
         let show = should_show_float_statusline(has_stl, last_status);
         if show != (win.status_height() > 0) {
             to_reconfig.push(win.raw());

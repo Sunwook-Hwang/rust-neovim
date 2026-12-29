@@ -479,9 +479,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
         }
         12 | 16 | 14 => {
             if (raw == 12 && !complete::tail::reovim_ctrl_x_mode_whole_line())
-                || (crate::cursor::curbuf()
-                    .read_cstr_bytes(buf::COMPLETE_TEXT)
-                    .is_empty()
+                || (crate::cursor::curbuf().first_byte(buf::COMPLETE_TEXT) == 0
                     && (complete::tail::reovim_ctrl_x_mode_normal()
                         || complete::tail::reovim_ctrl_x_mode_whole_line())
                     && !complete::reovim_compl_status_local())

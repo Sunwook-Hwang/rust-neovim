@@ -833,10 +833,7 @@ pub(super) fn reovim_winline_highlights(
     }
     let cursorline = || super::reovim_use_cursor_line_highlight(w, n);
     let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
-    if !live_win
-        .read_cstr_bytes(win_fields::STATUSCOLUMN)
-        .is_empty()
-    {
+    if live_win.first_byte(win_fields::STATUSCOLUMN) != 0 {
         status.draw = true;
         status.signs = line.sign_attributes;
         status.line = n;

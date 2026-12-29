@@ -2020,7 +2020,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         }
         if super::host::curbuf_live().is_some_and(|b| b.read(buf::MEMFILE).is_null()) {
             if let Some(mut cur_buf) = super::host::curbuf_live_mut()
-                && cur_buf.read_cstr_bytes(buf::FILETYPE).is_empty()
+                && cur_buf.first_byte(buf::FILETYPE) == 0
             {
                 cur_buf.write(buf::DID_FILETYPE, false);
             }
@@ -2062,8 +2062,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             && cur_win.read(win::SPELL) != 0
             && cur_win.read_linked(win::SYNTAX)
                 .is_some_and(|sb| {
-                    !sb.read_cstr_bytes(reovim_base::typed_refs::synblock::SPELL_LANGUAGE)
-                        .is_empty()
+                    sb.first_byte(reovim_base::typed_refs::synblock::SPELL_LANGUAGE) != 0
                 })
         {
             crate::upcalls_l3::reovim_upcall_l3_spell_option_language(cur_win);

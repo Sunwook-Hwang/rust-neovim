@@ -1068,7 +1068,7 @@ pub fn reovim_did_set_modified(args: &mut OptionSet<'_>) -> Option<OptionError> 
     None
 }
 pub fn reovim_did_set_number_relativenumber(args: &mut OptionSet<'_>) -> Option<OptionError> {
-    if !args.window.read_cstr_bytes(win::STATUSCOLUMN).is_empty() {
+    if args.window.first_byte(win::STATUSCOLUMN) != 0 {
         args.window.write(win::NRWIDTH_LINES, 0);
     }
     check_signcolumn(None, Some(&mut args.window));
@@ -2143,7 +2143,7 @@ pub fn reovim_did_set_keymap(args: &mut OptionSet<'_>) -> Option<OptionError> {
     if result.is_none() {
         let mut insert = args.buffer.read(buf::INSERT_MODE);
         let mut search = args.buffer.read(buf::SEARCH_MODE);
-        if !args.buffer.read_cstr_bytes(buf::KEYMAP).is_empty() {
+        if args.buffer.first_byte(buf::KEYMAP) != 0 {
             insert = 1;
             if search != -1 {
                 search = 1;
@@ -2677,7 +2677,7 @@ pub extern "C" fn reovim_didset_options2() {
 /// when it is not valid.
 pub fn parse_winhighlight(text: Option<&[u8]>, mut window: Option<&mut LiveWindowMut<'_>>) -> bool {
     let own = |window: Option<&LiveWindowMut<'_>>| {
-        window.is_none_or(|window| window.read_cstr_bytes(win::HIGHLIGHT).is_empty())
+        window.is_none_or(|window| window.first_byte(win::HIGHLIGHT) == 0)
     };
     if text.map_or_else(|| own(window.as_deref()), <[u8]>::is_empty) {
         if let Some(window) = window

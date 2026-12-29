@@ -1349,7 +1349,7 @@ pub(super) fn echo_progress(text: &[u8], highlight: i32, id: &CStr, status: &CSt
 
 fn redraw_status(wref: LiveWindow<'_>, opts: &RedrawOptions, flush: &mut bool) {
     let mut wmut = wref.to_mut();
-    if opts.statuscolumn && !wref.read_cstr_bytes(win::STATUSCOLUMN).is_empty() {
+    if opts.statuscolumn && wref.first_byte(win::STATUSCOLUMN) != 0 {
         wmut.write(win::NRWIDTH_LINES, 0);
         crate::cursor::viewport::changed_window_setting(wref);
     }

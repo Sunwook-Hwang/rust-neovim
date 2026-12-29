@@ -120,7 +120,7 @@ pub(crate) fn may_do_si() -> bool {
     let b = crate::value::window::host::curbuf_live().expect("live curbuf");
     if b.read(buf::SMARTINDENT) == 0
         || b.read(buf::CINDENT) != 0
-        || !b.read_cstr_bytes(buf::INDENTEXPR).is_empty()
+        || b.first_byte(buf::INDENTEXPR) != 0
     {
         return false;
     }
@@ -138,7 +138,7 @@ pub(crate) fn emsg_text_too_long() {
 pub(crate) fn use_indentexpr_for_lisp() -> bool {
     let b = crate::value::window::host::curbuf_live().expect("live curbuf");
     let lisp = b.read(buf::LISP) != 0;
-    let has_indentexpr = !b.read_cstr_bytes(buf::INDENTEXPR).is_empty();
+    let has_indentexpr = b.first_byte(buf::INDENTEXPR) != 0;
     let lop_bytes = b.read_cstr_bytes(buf::LISPOPTIONS);
     is_lisp_indentexpr_option(lisp, has_indentexpr, &lop_bytes)
 }

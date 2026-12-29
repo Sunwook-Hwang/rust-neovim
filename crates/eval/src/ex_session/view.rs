@@ -136,7 +136,7 @@ pub(super) fn put_view(
         let alternate = LiveBuffer::from_raw(super::retired::buflist_findnr(alt_fnum));
         if options.is_session()
             && let Some(alt) = alternate
-            && !alt.read_cstr_bytes(buf::FNAME).is_empty()
+            && alt.first_byte(buf::FNAME) != 0
             && alt.read(buf::LISTED) != 0
             && !(alt.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't')
                 && options.bits() & 65536 == 0)
@@ -181,7 +181,7 @@ pub(super) fn put_view(
     if options.bits() & 8192 != 0
         && let Some(win_buf) = window.buffer()
         && win_buf.has_text(buf::FULL_NAME)
-        && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
+        && (win_buf.first_byte(buf::BUFTYPE) == 0 || win_buf.is_help())
         && !crate::fold::finish::session_lines(window)
             .iter()
             .all(|line| out.put_line(line))

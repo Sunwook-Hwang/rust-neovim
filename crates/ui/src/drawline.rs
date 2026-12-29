@@ -1521,10 +1521,7 @@ pub(crate) fn reovim_draw_statuscol(
         highlights,
         column,
     );
-    let empty = live_win
-        .as_ref()
-        .read_cstr_bytes(win::STATUSCOLUMN)
-        .is_empty();
+    let empty = live_win.as_ref().first_byte(win::STATUSCOLUMN) == 0;
     if empty || (width > column.width && column.width < MAXIMUM_STATUS_WIDTH) {
         if empty {
             live_win.write(win::NRWIDTH_LINES, 0);

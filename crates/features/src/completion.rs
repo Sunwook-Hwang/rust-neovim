@@ -6736,9 +6736,7 @@ fn set_context_by_cmdname(
 pub fn findfunc_is_set() -> bool {
     reovim_base::option_values::FINDFUNC.first_byte() != 0
         || crate::value::window::host::curbuf_live().is_some_and(|buffer| {
-            !buffer
-                .read_cstr_bytes(reovim_base::typed_refs::buf::FIND_FUNCTION)
-                .is_empty()
+            buffer.first_byte(reovim_base::typed_refs::buf::FIND_FUNCTION) != 0
         })
 }
 /// The command arguments that another part of the editor parses.
@@ -7595,9 +7593,9 @@ pub(crate) fn reovim_command_line_enter(
             let mut found = false;
             for window in windows_live_iter() {
                 if reovim_base::option_values::STATUSLINE.first_byte() != 0
-                    || !window.read_cstr_bytes(win::STATUSLINE).is_empty()
+                    || window.first_byte(win::STATUSLINE) != 0
                     || reovim_base::option_values::WINBAR.first_byte() != 0
-                    || !window.read_cstr_bytes(win::WINBAR).is_empty()
+                    || window.first_byte(win::WINBAR) != 0
                 {
                     if let Some(mut win_mut) = LiveWindowMut::find(window.as_ptr()) {
                         win_mut.set_redr_status(true);

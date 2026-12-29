@@ -996,6 +996,12 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
         self.as_ref().read_cstr(field)
     }
 
+    /// See [`LiveRef::first_byte`].
+    #[inline(always)]
+    pub fn first_byte(&self, field: impl TextField<Tag>) -> u8 {
+        self.as_ref().first_byte(field)
+    }
+
     /// See [`LiveRef::has_text`].
     #[inline(always)]
     pub fn has_text(&self, field: impl TextField<Tag>) -> bool {

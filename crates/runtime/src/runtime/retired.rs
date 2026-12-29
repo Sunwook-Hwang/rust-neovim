@@ -89,7 +89,7 @@ pub(super) fn rtp_cstring() -> std::ffi::CString {
 #[cfg(windows)]
 #[inline]
 pub(super) fn ffs_is_empty() -> bool {
-    reovim_base::option_values::FILEFORMATS.read().is_empty()
+    reovim_base::option_values::FILEFORMATS.is_empty()
 }
 
 #[inline]

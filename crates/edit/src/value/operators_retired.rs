@@ -395,7 +395,7 @@ pub(crate) fn reovim_ops_op_reindent_internal(op: &crate::value::abi_types::Oper
     let source = select_indent_source(
         buf.read(buf::LISP) != 0,
         use_indentexpr_for_lisp(),
-        !buf.read_cstr_bytes(buf::INDENTEXPR).is_empty(),
+        buf.first_byte(buf::INDENTEXPR) != 0,
     );
     match source {
         IndentSource::Lisp => op_reindent(op, Reindent::<fn() -> i32>::Lisp),

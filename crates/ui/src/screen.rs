@@ -343,22 +343,19 @@ impl From<crate::fold::FoldInfo> for FoldInfo {
         }
     }
 }
-fn conceal_cursor_mode_matches(concealcursor: &[u8], real_state: i32, state: i32) -> bool {
-    if concealcursor.is_empty() {
-        return false;
-    }
-    let mode = if real_state & 2 != 0 {
-        b'v'
+/// The character for the current mode in 'concealcursor'.
+const fn conceal_cursor_mode(real_state: i32, state: i32) -> Option<u8> {
+    if real_state & 2 != 0 {
+        Some(b'v')
     } else if state & 0x10 != 0 {
-        b'i'
+        Some(b'i')
     } else if state & 1 != 0 {
-        b'n'
+        Some(b'n')
     } else if state & 8 != 0 {
-        b'c'
+        Some(b'c')
     } else {
-        return false;
-    };
-    concealcursor.contains(&mode)
+        None
+    }
 }
 
 fn should_cursorline_standout(
@@ -372,10 +369,13 @@ fn should_cursorline_standout(
 
 /// Whether the cursor line in `live_win` should be concealed in the current mode.
 pub(crate) fn conceal_cursor_line(live_win: LiveWindow<'_>) -> bool {
+    let modes = live_win.cell(win::CONCEALCURSOR);
+    if modes.is_empty() {
+        return false;
+    }
     let real_state = crate::input::state::reovim_get_real_state();
-    let concealcursor = live_win.read_cstr_bytes(win::CONCEALCURSOR);
     let state = reovim_base::live_state::mode_state();
-    conceal_cursor_mode_matches(&concealcursor, real_state, state)
+    conceal_cursor_mode(real_state, state).is_some_and(|mode| modes.has_flag(mode))
 }
 /// Whether the cursor line in `live_win` should stand out.
 pub(crate) fn win_cursorline_standout(live_win: LiveWindow<'_>) -> bool {
@@ -452,7 +452,7 @@ fn number_width_live(live_win: &mut LiveWindowMut<'_>) -> i32 {
         return wref.read(win::NRWIDTH_WIDTH);
     }
     live_win.write(win::NRWIDTH_LINES, line);
-    if !live_win.read_cstr_bytes(win::STATUSCOLUMN).is_empty() {
+    if live_win.first_byte(win::STATUSCOLUMN) != 0 {
         live_win.write(win::STATUSCOL_LINE_COUNT, 0);
         let width =
             i32::from(live_win.read(win::NUMBER) != 0 || live_win.read(win::RELATIVENUMBER) != 0)
@@ -492,7 +492,7 @@ fn trim_trailing_zero_sign_width(mut maximum: i32, counts: &[i32; 9]) -> i32 {
 
 /// Checks whether sign columns in `live_win` changed width and need redraw.
 pub fn reovim_win_redraw_signcols(live_win: &mut LiveWindowMut<'_>) -> bool {
-    let statuscol_non_empty = !live_win.read_cstr_bytes(win::STATUSCOLUMN).is_empty();
+    let statuscol_non_empty = live_win.first_byte(win::STATUSCOLUMN) != 0;
     let min_sign = live_win.read(win::MIN_SIGN_WIDTH);
     let max_sign = live_win.read(win::MAX_SIGN_WIDTH);
     let (maximum, mut width, rebuild, has_sign_meta) = {
@@ -1418,10 +1418,7 @@ pub fn reovim_update_screen() -> i32 {
         if curwin.read(win::REDRAW_TYPE) < 40 {
             let width = if curwin.read(win::NUMBER) != 0
                 || curwin.read(win::RELATIVENUMBER) != 0
-                || !curwin
-                    .as_ref()
-                    .read_cstr_bytes(win::STATUSCOLUMN)
-                    .is_empty()
+                || curwin.as_ref().first_byte(win::STATUSCOLUMN) != 0
             {
                 number_width_live(&mut curwin)
             } else {
@@ -1704,7 +1701,7 @@ pub fn reovim_show_cursor_info_later(force: bool) {
         } else {
             reovim_base::editor_globals::set_redraw_cmdline(true);
         }
-        if global_winbar_nonempty || !curwin.read_cstr_bytes(win::WINBAR).is_empty() {
+        if global_winbar_nonempty || curwin.first_byte(win::WINBAR) != 0 {
             curwin.write(win::REDR_STATUS, true);
         }
         reovim_redraw_custom_title_later();
@@ -1963,7 +1960,7 @@ pub(crate) fn reovim_win_update_modified_range(
     let top_to_modified = &mut rows.top_to_modification;
     let number_width = if win.read(win::NUMBER) != 0
         || win.read(win::RELATIVENUMBER) != 0
-        || !win.as_ref().read_cstr_bytes(win::STATUSCOLUMN).is_empty()
+        || win.as_ref().first_byte(win::STATUSCOLUMN) != 0
     {
         number_width_live(win)
     } else {
@@ -2667,7 +2664,7 @@ impl RenderPlan {
 
     fn begin(win_ref: LiveWindow<'_>, buf_ref: LiveBuffer<'_>) -> RenderPlanGuard {
         let win = win_ref.as_ptr();
-        let has_statuscolumn = !win_ref.read_cstr_bytes(win::STATUSCOLUMN).is_empty();
+        let has_statuscolumn = win_ref.first_byte(win::STATUSCOLUMN) != 0;
         let has_dynamic_provider = crate::decoration::has_active_line_or_range_provider();
         let has_fold_expr = crate::fold::reovim_fold_method_expr(win);
         let plan = if has_dynamic_provider || has_statuscolumn || has_fold_expr {
@@ -2819,8 +2816,8 @@ fn win_update_rows(
                 {
                     crate::syntax::reovim_syntax_end_parsing(win.as_ref(), state.syntax_last + 1);
                 }
-                let display_buffer_line = !concealed
-                    && (fold.lines == 0 || win.as_ref().read_cstr_bytes(win::FOLDTEXT).is_empty());
+                let display_buffer_line =
+                    !concealed && (fold.lines == 0 || win.as_ref().first_byte(win::FOLDTEXT) == 0);
                 state.row = retired::reovim_screen_draw_line(
                     win.as_ref(),
                     state.line,
@@ -3380,17 +3377,15 @@ use reovim_base::editor_globals::EditSubmode;
 
 #[cfg(test)]
 mod tests {
-    use super::{align_skip_column, conceal_cursor_mode_matches, should_cursorline_standout};
+    use super::{align_skip_column, conceal_cursor_mode, should_cursorline_standout};
 
     #[test]
     fn conceal_cursor_matches_active_mode_flags() {
-        assert!(!conceal_cursor_mode_matches(b"", 0, 1));
-        assert!(conceal_cursor_mode_matches(b"nv", 2, 1));
-        assert!(!conceal_cursor_mode_matches(b"ni", 2, 1));
-        assert!(conceal_cursor_mode_matches(b"i", 0, 0x10));
-        assert!(conceal_cursor_mode_matches(b"n", 0, 1));
-        assert!(conceal_cursor_mode_matches(b"c", 0, 8));
-        assert!(!conceal_cursor_mode_matches(b"nvic", 0, 0));
+        assert_eq!(conceal_cursor_mode(2, 1), Some(b'v'));
+        assert_eq!(conceal_cursor_mode(0, 0x10), Some(b'i'));
+        assert_eq!(conceal_cursor_mode(0, 1), Some(b'n'));
+        assert_eq!(conceal_cursor_mode(0, 8), Some(b'c'));
+        assert_eq!(conceal_cursor_mode(0, 0), None);
     }
 
     #[test]

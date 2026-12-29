@@ -17,7 +17,7 @@ pub(super) struct Search<'a> {
 
 fn apply(s: &mut State, search: &Search<'_>) -> i32 {
     let has_function = crate::value::window::host::curbuf_live()
-        .is_some_and(|buffer| !buffer.read_cstr_bytes(buf::TAGFUNC).is_empty());
+        .is_some_and(|buffer| buffer.first_byte(buf::TAGFUNC) != 0);
     if s.flags & 256 != 0 || super::retired::tfu_in_use() || !has_function {
         return 2;
     }

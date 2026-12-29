@@ -96,7 +96,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
         CallbackOwner::Buffer(BufferNumber::of(buffer)),
         CallbackUse::Tag,
     );
-    if buffer.read_cstr_bytes(buf::TAGFUNC).is_empty() || held.is_none() {
+    if buffer.first_byte(buf::TAGFUNC) == 0 || held.is_none() {
         return 0;
     }
     let mut flags_string = [0u8; 4];
