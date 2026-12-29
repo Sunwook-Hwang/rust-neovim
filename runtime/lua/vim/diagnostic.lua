@@ -472,6 +472,9 @@ local diag_ns_keys = {} --- @type table<integer,table<integer,integer>>
 --- and the copy in the native store only draws, as long as it has the same values (`is_drawn_native()`).
 local diag_sources = {} --- @type table<integer,table<integer,vim.diagnostic.Source>>
 local SOURCE_VALS = 6
+--- How often a list was set or removed. A `__gc` can do that whenever a table is made, so also between the
+--- native store and `diag_sources`, which have to be about the same list.
+local n_changes = 0
 --- @class vim.diagnostic.Shown
 --- @field bufnr integer
 --- @field namespace integer
@@ -496,6 +499,7 @@ local function visit_buffer(bufnr)
       buf = bufnr,
       callback = function()
         keep_shown_list(bufnr, nil)
+        n_changes = n_changes + 1
         diag_sources[bufnr] = nil
         diag_ns_keys[bufnr] = nil
         if rvim_diag then
@@ -539,8 +543,9 @@ end
 --- @param bufnr integer
 --- @param namespace integer
 --- @param list vim.Diagnostic[]
---- @return vim.diagnostic.Source
-local function add_source(bufnr, namespace, list)
+--- @param change integer `n_changes` when the store had this list
+--- @return vim.diagnostic.Source? : nil: another list may be in the store now, so nothing is remembered
+local function add_source(bufnr, namespace, list, change)
   local n = #list
   local vals = table_new(n * SOURCE_VALS, 0)
   local last = 0
@@ -563,8 +568,12 @@ local function add_source(bufnr, namespace, list)
     is_in_order = last == n and getmetatable(list) == nil,
     vals = vals,
   }
-  diag_sources[bufnr] = diag_sources[bufnr] or {}
-  diag_sources[bufnr][namespace] = src
+  local sources = diag_sources[bufnr] or {}
+  if n_changes ~= change then
+    return nil
+  end
+  diag_sources[bufnr] = sources
+  sources[namespace] = src
   return src
 end
 
@@ -656,11 +665,19 @@ end
 local function get_source(bufnr, namespace)
   local sources = diag_sources[bufnr]
   local src = sources and sources[namespace]
-  if not src and rvim_diag then
+  while not src and rvim_diag do
+    local change = n_changes
     local list = rvim_diag.diag_list(bufnr, namespace)
-    src = list and add_source(bufnr, namespace, list)
+    if not list then
+      return nil
+    end
+    src = add_source(bufnr, namespace, list, change)
+    if not src then
+      sources = diag_sources[bufnr]
+      src = sources and sources[namespace]
+    end
   end
-  return src or nil
+  return src
 end
 
 --- Comes before a list changes in the native store, or all lists of the buffer.
@@ -692,6 +709,7 @@ end
 --- Everything that goes with a new list, once it is stored and before anything that may raise.
 local function mark_diag_ns(bufnr, namespace, is_empty)
   local keys = visit_buffer(bufnr)
+  n_changes = n_changes + 1
   if is_empty then
     keys[namespace] = nil
   else
@@ -1102,12 +1120,13 @@ local function is_enabled_pair(b, ns_id)
   return M.is_enabled({ bufnr = b, ns_id = ns_id })
 end
 
---- The parts of a query in the order nvim looks at the diagnostics: buffer 1, namespace 1, buffer 2, ...
+--- Visits the lists of a query as nvim looks at them: buffer 1, namespace 1, buffer 2, ... A `__gc` that
+--- runs meanwhile can change them, so what a visit finds is of that moment.
 --- @param resolved integer?
 --- @param opts vim.diagnostic.GetOpts?
---- @return integer[]
-local function diag_parts(resolved, opts)
-  local parts = {}
+--- @param visit fun(out:table,n:integer,bufnr:integer,namespace:integer,opts:vim.diagnostic.GetOpts?,...:any):integer
+--- @param out table What the visits fill, `n` from 0 on is the result of the last one.
+local function each_list(resolved, opts, visit, out, match_severity, clamp, deep_copy)
   local n = 0
   local namespaces = opts and opts.namespace
   if type(namespaces) == 'number' then
@@ -1120,18 +1139,15 @@ local function diag_parts(resolved, opts)
     if namespaces then
       for _, namespace in ipairs(namespaces) do
         if keys[namespace] then
-          parts[n + 1], parts[n + 2] = bufnr, namespace
-          n = n + 2
+          n = visit(out, n, bufnr, namespace, opts, match_severity, clamp, deep_copy)
         end
       end
     else
       for namespace in pairs(keys) do
-        parts[n + 1], parts[n + 2] = bufnr, namespace
-        n = n + 2
+        n = visit(out, n, bufnr, namespace, opts, match_severity, clamp, deep_copy)
       end
     end
   end
-  return parts
 end
 
 --- @param value any
@@ -1297,6 +1313,11 @@ local function count_listed(count, list, len)
   end
 end
 
+local function get_visited(out, n, bufnr, namespace, opts, match_severity, clamp, deep_copy)
+  local src = get_source(bufnr, namespace)
+  return src and add_listed(out, n, src, bufnr, opts, match_severity, clamp, deep_copy) or n
+end
+
 --- @param resolved integer?
 --- @param opts vim.diagnostic.GetOpts?
 --- @param clamp boolean
@@ -1304,14 +1325,30 @@ end
 --- @return vim.Diagnostic[]
 local function get_native(resolved, opts, clamp, deep_copy)
   local match_severity = opts and opts.severity and severity_predicate(opts.severity)
-  local parts = diag_parts(resolved, opts)
   local out = {}
-  local n = 0
-  for i = 1, #parts, 2 do
-    local src = assert(get_source(parts[i], parts[i + 1]))
-    n = add_listed(out, n, src, parts[i], opts, match_severity, clamp, deep_copy)
-  end
+  each_list(resolved, opts, get_visited, out, match_severity, clamp, deep_copy)
   return out
+end
+
+local function count_visited(count, n, bufnr, namespace, opts, match_severity)
+  local sources = diag_sources[bufnr]
+  local src = sources and sources[namespace]
+  if src and match_severity then
+    local matching = {}
+    local len = add_listed(matching, 0, src, bufnr, opts, match_severity, false, false)
+    count_listed(count, matching, len)
+  elseif src then
+    count_listed(count, src.list, indexed_len(src))
+  else
+    local counts = rvim_diag.diag_count(bufnr, namespace)
+    for j = 1, #counts, 2 do
+      local severity = counts[j]
+      if not match_severity or match_severity({ severity = severity }) then
+        count[severity] = (count[severity] or 0) + counts[j + 1]
+      end
+    end
+  end
+  return n
 end
 
 --- @param resolved integer?
@@ -1325,26 +1362,7 @@ local function count_native(resolved, opts)
     return count
   end
   local match_severity = opts and opts.severity and severity_predicate(opts.severity)
-  local parts = diag_parts(resolved, opts)
-  for i = 1, #parts, 2 do
-    local sources = diag_sources[parts[i]]
-    local src = sources and sources[parts[i + 1]]
-    if src and match_severity then
-      local matching = {}
-      local n = add_listed(matching, 0, src, parts[i], opts, match_severity, false, false)
-      count_listed(count, matching, n)
-    elseif src then
-      count_listed(count, src.list, indexed_len(src))
-    else
-      local counts = rvim_diag.diag_count(parts[i], parts[i + 1])
-      for j = 1, #counts, 2 do
-        local severity = counts[j]
-        if not match_severity or match_severity({ severity = severity }) then
-          count[severity] = (count[severity] or 0) + counts[j + 1]
-        end
-      end
-    end
-  end
+  each_list(resolved, opts, count_visited, count, match_severity)
   return count
 end
 
@@ -1451,18 +1469,18 @@ local function get_diagnostics(bufnr, opts, clamp)
   end
 
   if not namespace and not bufnr then
-    for _, buf in ipairs(vim.tbl_keys(diag_ns_keys)) do
-      for _, iter_namespace in ipairs(vim.tbl_keys(visit_buffer(buf))) do
-        add_all_diags(buf, buf_diagnostics(buf, iter_namespace))
+    for buf, keys in pairs(diag_ns_keys) do
+      for iter_namespace in pairs(keys) do
+        add_all_diags(buf, buf_diagnostics(buf, iter_namespace) or {})
       end
     end
   elseif not namespace then
     bufnr = vim._resolve_bufnr(bufnr)
-    for _, iter_namespace in ipairs(vim.tbl_keys(visit_buffer(bufnr))) do
-      add_all_diags(bufnr, buf_diagnostics(bufnr, iter_namespace))
+    for iter_namespace in pairs(visit_buffer(bufnr)) do
+      add_all_diags(bufnr, buf_diagnostics(bufnr, iter_namespace) or {})
     end
   elseif bufnr == nil then
-    for _, buf in ipairs(vim.tbl_keys(diag_ns_keys)) do
+    for buf in pairs(diag_ns_keys) do
       for _, iter_namespace in ipairs(namespace) do
         add_all_diags(buf, buf_diagnostics(buf, iter_namespace) or {})
       end
@@ -1806,11 +1824,14 @@ function M.config(opts, namespace)
     t[k] = v
   end
 
-  for _, bufnr in ipairs(vim.tbl_keys(diag_ns_keys)) do
-    for _, ns in ipairs(vim.tbl_keys(visit_buffer(bufnr))) do
-      if namespace == nil or namespace == ns then
+  -- What is shown can change the table, and `pairs()` goes on in the changed one, as in nvim.
+  for bufnr, keys in pairs(diag_ns_keys) do
+    if not namespace then
+      for ns in pairs(keys) do
         M.show(ns, bufnr)
       end
+    elseif keys[namespace] then
+      M.show(namespace, bufnr)
     end
   end
 end
@@ -2061,16 +2082,20 @@ local function set_native(namespace, bufnr, diagnostics)
   then
     location_ns = location_ns_for_store(namespace)
   end
-  local ok, extmarks_placed = rvim_diag.diag_set(bufnr, namespace, location_ns, diagnostics)
-  if not ok then
-    return false
+  local is_empty = next(diagnostics) == nil
+  while true do
+    local ok, extmarks_placed = rvim_diag.diag_set(bufnr, namespace, location_ns, diagnostics)
+    if not ok then
+      return false
+    end
+    local change = n_changes + 1
+    drop_lua_list(bufnr, namespace)
+    mark_diag_ns(bufnr, namespace, is_empty)
+    -- Again if a `__gc` has set another list meanwhile: this one is the last.
+    if is_empty or add_source(bufnr, namespace, diagnostics, change) then
+      return true, extmarks_placed
+    end
   end
-  drop_lua_list(bufnr, namespace)
-  mark_diag_ns(bufnr, namespace, next(diagnostics) == nil)
-  if next(diagnostics) ~= nil then
-    add_source(bufnr, namespace, diagnostics)
-  end
-  return true, extmarks_placed
 end
 
 --- Set diagnostics for the given namespace and buffer.
@@ -3310,13 +3335,13 @@ function M.show(namespace, bufnr, diagnostics, opts)
   if not bufnr or not namespace then
     assert(not diagnostics, 'Cannot show diagnostics without a buffer and namespace')
     if not bufnr then
-      for _, iter_bufnr in ipairs(vim.tbl_keys(diag_ns_keys)) do
+      for iter_bufnr in pairs(diag_ns_keys) do
         M.show(namespace, iter_bufnr, nil, opts)
       end
     else
       -- namespace is nil
       bufnr = vim._resolve_bufnr(bufnr)
-      for _, iter_namespace in ipairs(vim.tbl_keys(visit_buffer(bufnr))) do
+      for iter_namespace in pairs(visit_buffer(bufnr)) do
         M.show(iter_namespace, bufnr, nil, opts)
       end
     end
@@ -3688,6 +3713,7 @@ function M.reset(namespace, bufnr)
         data = { diagnostics = {} },
       })
     else
+      n_changes = n_changes + 1
       diag_sources[iter_bufnr] = nil
       diag_ns_keys[iter_bufnr] = nil
       if rvim_diag then
