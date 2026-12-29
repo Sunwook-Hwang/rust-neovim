@@ -1,9 +1,4 @@
-local api = vim.api
-local orig_set_extmark = api.nvim_buf_set_extmark
-local orig_get_lines = api.nvim_buf_get_lines
-local orig_exec_autocmds = api.nvim_exec_autocmds
-local orig_get_autocmds = api.nvim_get_autocmds
-local rvim_st = vim.rvim and vim.rvim.semantic_tokens_set and vim.rvim or nil
+local api, quick = vim.api, {} -- rvim: `quick` is filled at the end, so that nvim's lines keep their numbers
 local bit = require('bit')
 local util = require('vim.lsp.util')
 local Range = require('vim.treesitter._range')
@@ -26,7 +21,6 @@ local M = {}
 --- @field version? integer document version associated with this result
 --- @field result_id? string resultId from the server; used with delta requests
 --- @field highlights? STTokenRange[] cache of highlight ranges for this document version
---- @field native? boolean whether the ranges are in the native token list, not in `highlights`
 --- @field tokens? integer[] raw token array as received by the server. used for calculating delta responses
 --- @field namespace_cleared? boolean whether the namespace was cleared for this result yet
 
@@ -79,28 +73,7 @@ local function modifiers_from_number(x, modifiers_table)
   return modifiers
 end
 
---- Returns true if no `LspTokenUpdate` autocmd can fire for `bufnr` and APIs are unpatched.
----@param bufnr integer
----@return boolean
-local function can_fast_apply_tokens(bufnr)
-  if
-    not rvim_st
-    or api.nvim_buf_set_extmark ~= orig_set_extmark
-    or api.nvim_buf_get_lines ~= orig_get_lines
-    or api.nvim_exec_autocmds ~= orig_exec_autocmds
-    or api.nvim_get_autocmds ~= orig_get_autocmds
-  then
-    return false
-  end
-  local aus = orig_get_autocmds({ event = 'LspTokenUpdate' })
-  for i = 1, #aus do
-    local b = aus[i].buffer
-    if b == nil or b == bufnr then
-      return false
-    end
-  end
-  return true
-end
+--- Converts a raw token list to a list of highlight ranges used by the on_win callback
 ---
 ---@async
 ---@param data integer[]
@@ -235,17 +208,6 @@ local function tokens_to_ranges(data, bufnr, client, request, ranges)
   return ranges
 end
 
---- Moves the tokens of the native list, which are those of the current result, to its highlights.
----@param bufnr integer
----@param state STClientState
-local function leave_native(bufnr, state)
-  local current_result = state.current_result
-  if current_result.native then
-    current_result.native = false
-    current_result.highlights = rvim_st.semantic_tokens_take(bufnr, state.namespace)
-  end
-end
-
 ---@package
 function STHighlighter:on_attach(client_id)
   local client = vim.lsp.get_client_by_id(client_id)
@@ -308,8 +270,7 @@ end
 function STHighlighter:on_detach(client_id)
   local state = self.client_state[client_id]
   if state then
-    leave_native(self.bufnr, state)
-    --TODO: delete namespace if/when that becomes possible
+    quick.drop(self.bufnr, state) --TODO: delete namespace if/when that becomes possible (rvim)
     api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
     api.nvim_clear_autocmds({ group = self.augroup })
     self.client_state[client_id] = nil
@@ -593,42 +554,7 @@ function STHighlighter:process_response(response, client, request_id, version, i
 
   local current_result = state.current_result
   local version_changed = version ~= current_result.version
-  local legend = client.server_capabilities
-    and client.server_capabilities.semanticTokensProvider
-    and client.server_capabilities.semanticTokensProvider.legend
-
-  if
-    not is_range_request
-    and (version_changed or not (current_result.highlights or current_result.native))
-    and legend
-    and can_fast_apply_tokens(self.bufnr)
-    and rvim_st.semantic_tokens_set(
-      self.bufnr,
-      state.namespace,
-      tokens,
-      legend.tokenTypes,
-      legend.tokenModifiers,
-      client.offset_encoding or 'utf-16',
-      vim.bo.fileformat[self.bufnr] == 'dos' and 2 or 1
-    )
-  then
-    state.has_full_result = true
-    active_request.request_id = nil
-    active_request.version = nil
-    current_result.version = version
-    current_result.result_id = response.resultId
-    current_result.tokens = tokens
-    current_result.highlights = nil
-    current_result.native = true
-    if version_changed then
-      current_result.namespace_cleared = false
-    end
-    api.nvim__redraw({ buf = self.bufnr, valid = true })
-    return
-  end
-
-  leave_native(self.bufnr, state)
-  local highlights = {} --- @type STTokenRange[]
+  if quick.set(self.bufnr, client, state, tokens, version, response.resultId, is_range_request) then return end local highlights = {} --- @type STTokenRange[] (rvim)
   if current_result.highlights and not version_changed then
     highlights = assert(current_result.highlights)
   end
@@ -718,26 +644,6 @@ function STHighlighter:on_win(topline, botline)
         current_result.namespace_cleared = true
       end
 
-      if
-        current_result.native
-        and not (
-          can_fast_apply_tokens(self.bufnr)
-          and rvim_st.semantic_tokens_apply(
-            self.bufnr,
-            state.namespace,
-            vim.bo[self.bufnr].filetype,
-            vim.hl.priorities.semantic_tokens,
-            topline,
-            botline
-          )
-        )
-      then
-        -- An LspTokenUpdate autocommand or a wrapped API function came after the response.
-        leave_native(self.bufnr, state)
-      end
-
-      if not current_result.native then
-
       -- We can't use ephemeral extmarks because the buffer updates are not in
       -- sync with the list of semantic tokens. There's a delay between the
       -- buffer changing and when the LSP server can respond with updated
@@ -775,7 +681,7 @@ function STHighlighter:on_win(topline, botline)
       end
 
       local ft = vim.bo[self.bufnr].filetype
-      local highlights = assert(current_result.highlights)
+      local highlights = quick.apply(self.bufnr, state, ft, topline, botline) and {} or assert(current_result.highlights) -- rvim
       local first = vim.list.bisect(highlights, { end_line = topline }, {
         key = function(highlight)
           return highlight.end_line
@@ -815,7 +721,6 @@ function STHighlighter:on_win(topline, botline)
           })
         end
       end
-      end
     end
   end
 end
@@ -826,8 +731,7 @@ end
 function STHighlighter:reset()
   for client_id, state in pairs(self.client_state) do
     api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
-    leave_native(self.bufnr, state)
-    state.current_result = {}
+    quick.drop(self.bufnr, state) state.current_result = {} -- rvim
     state.has_full_result = false
     self:cancel_active_request(client_id)
   end
@@ -982,7 +886,6 @@ function M.get_at_pos(bufnr, row, col)
 
   local tokens = {} --- @type STTokenRangeInspect[]
   for client_id, client in pairs(highlighter.client_state) do
-    leave_native(bufnr, client)
     local highlights = client.current_result.highlights
     if highlights then
       local idx = vim.list.bisect(highlights, { end_line = row }, {
@@ -1111,5 +1014,126 @@ M.enable(true)
 ---
 ---@private
 M.__STHighlighter = STHighlighter
+
+-- The tokens of a whole result stay in a native list, and `current_result.highlights` is made when
+-- it is read: by an LspTokenUpdate autocommand, a wrapper of an API function, get_at_pos() or a plugin.
+
+--- The results whose highlights are in the native list of their buffer and namespace.
+--- @type table<STCurrentResult, { bufnr: integer, namespace: integer }>
+local native = setmetatable({}, { __mode = 'k' })
+
+local lazy_highlights = {
+  __index = function(current_result, key)
+    if key == 'highlights' then
+      local list = native[current_result]
+      native[current_result] = nil
+      setmetatable(current_result, nil)
+      current_result.highlights = vim.rvim.semantic_tokens_take(list.bufnr, list.namespace)
+      return current_result.highlights
+    end
+  end,
+}
+
+--- Whether nothing of the user sees the tokens of `bufnr` being marked.
+---@param bufnr integer
+---@return boolean
+local function is_unseen(bufnr)
+  local original = vim.rvim and vim.rvim.original
+  if not original then
+    return false
+  end
+  for _, name in ipairs({
+    'nvim_buf_set_extmark',
+    'nvim_buf_get_lines',
+    'nvim_exec_autocmds',
+    'nvim_get_autocmds',
+  }) do
+    if api[name] ~= original['vim.api.' .. name] then
+      return false
+    end
+  end
+  for _, autocmd in ipairs(api.nvim_get_autocmds({ event = 'LspTokenUpdate' })) do
+    if autocmd.buffer == nil or autocmd.buffer == bufnr then
+      return false
+    end
+  end
+  return true
+end
+
+--- Takes a whole result into the native list. False: nothing was done.
+---@param bufnr integer
+---@param client vim.lsp.Client
+---@param state STClientState
+---@param tokens integer[]
+---@param version integer
+---@param result_id string?
+---@param is_range_request boolean?
+---@return boolean
+function quick.set(bufnr, client, state, tokens, version, result_id, is_range_request)
+  local current_result = state.current_result
+  local version_changed = version ~= current_result.version
+  local provider = client.server_capabilities and client.server_capabilities.semanticTokensProvider
+  local legend = type(provider) == 'table' and provider.legend
+  if
+    is_range_request
+    or not (version_changed or not (native[current_result] or current_result.highlights))
+    or type(legend) ~= 'table'
+    or not is_unseen(bufnr)
+    or not vim.rvim.semantic_tokens_set(
+      bufnr,
+      state.namespace,
+      tokens,
+      legend.tokenTypes,
+      legend.tokenModifiers,
+      client.offset_encoding,
+      vim.bo.fileformat[bufnr] == 'dos' and 2 or 1
+    )
+  then
+    return false
+  end
+
+  state.has_full_result = true
+  state.active_request.request_id = nil
+  state.active_request.version = nil
+  current_result.version = version
+  current_result.result_id = result_id
+  current_result.tokens = tokens
+  rawset(current_result, 'highlights', nil)
+  if version_changed then
+    current_result.namespace_cleared = false
+  end
+  native[current_result] = { bufnr = bufnr, namespace = state.namespace }
+  setmetatable(current_result, lazy_highlights)
+  api.nvim__redraw({ buf = bufnr, valid = true })
+  return true
+end
+
+--- Marks the tokens of the native list in the drawn lines. False: they are not there, or an
+--- LspTokenUpdate autocommand or a wrapped API function came after the response.
+---@param bufnr integer
+---@param state STClientState
+---@param filetype string
+---@param topline integer
+---@param botline integer
+---@return boolean
+function quick.apply(bufnr, state, filetype, topline, botline)
+  return native[state.current_result] ~= nil
+    and is_unseen(bufnr)
+    and vim.rvim.semantic_tokens_apply(
+      bufnr,
+      state.namespace,
+      filetype,
+      vim.hl.priorities.semantic_tokens,
+      topline,
+      botline
+    )
+end
+
+--- Frees the native list of a result that is given up. Who still holds the result sees its highlights.
+---@param bufnr integer
+---@param state STClientState
+function quick.drop(bufnr, state)
+  local _ = native[state.current_result] and state.current_result.highlights
+end
 
 return M
