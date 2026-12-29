@@ -19,6 +19,13 @@ macro_rules! c {
         const _: extern $abi fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
         const _: extern $abi fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
     };
+    ($n:ident, rust ($($t:ty),*) $(-> $r:ty)?) => {
+        c!("C-unwind" $n, ($($t),*) $(-> $r)?);
+    };
+    ($abi:tt $n:ident, rust ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: extern $abi fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: extern $abi fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
+    };
 }
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
@@ -90,7 +97,10 @@ c!(reovim_upcall_l4e_t_char2cells, (N) -> N);
 c!(reovim_upcall_l4e_t_transchar, (N, &mut [u8; 11]));
 r!(reovim_upcall_l4e_t_trans_characters, (&mut [u8]));
 c!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize);
-c!(reovim_upcall_l4e_t_buf_init_chartab, (&mut reovim_base::typed_refs::LiveBufferMut<'_>, B) -> B);
+r!(
+    reovim_upcall_l4e_t_buf_init_chartab,
+    (&mut reovim_base::typed_refs::LiveBufferMut<'_>, B) -> B
+);
 r!(reovim_upcall_l4e_t_valid_isopt, (&[u8]) -> B);
 r!(reovim_upcall_l4e_t_shellescape, (&[u8], B, B) -> Vec<u8>);
 r!(reovim_upcall_l4e_t_strcase_save, (&[u8], B) -> Vec<u8>);

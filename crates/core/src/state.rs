@@ -185,6 +185,12 @@ macro_rules! upcall_link_test_stubs {
             CELL.get().cast()
         }
     )*};
+    (rust: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
+        #[unsafe(export_name = stringify!($n))]
+        pub(crate) fn $n($(_: $t),*) $(-> $r)? {
+            crate::StubDefault::stub_default()
+        }
+    )*};
     (safe: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
         #[unsafe(export_name = stringify!($n))]
         #[allow(non_snake_case)]

@@ -306,25 +306,25 @@ check_upcall_same!(
     reovim_upcall_feat_fold_has_any_folding,
     reovim_state::upcalls_features::reovim_upcall_feat_fold_has_any_folding,
     reovim_features::reovim_upcall_feat_fold_has_any_folding,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_feat_fold_has_folding,
     reovim_state::upcalls_features::reovim_upcall_feat_fold_has_folding,
     reovim_features::reovim_upcall_feat_fold_has_folding,
-    extern "C-unwind" fn(_, _, _, _) -> _
+    fn(_, _, _, _) -> _
 );
 check_upcall_same!(
     reovim_upcall_feat_fold_has_folding_win,
     reovim_state::upcalls_features::reovim_upcall_feat_fold_has_folding_win,
     reovim_features::reovim_upcall_feat_fold_has_folding_win,
-    extern "C-unwind" fn(_, _, _, _, _) -> _
+    fn(_, _, _, _, _) -> _
 );
 check_upcall_same!(
     reovim_upcall_feat_fold_method_manual,
     reovim_state::upcalls_features::reovim_upcall_feat_fold_method_manual,
     reovim_features::reovim_upcall_feat_fold_method_manual,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_feat_fold_open_cursor,
@@ -336,7 +336,7 @@ check_upcall_same!(
     reovim_upcall_feat_fold_update,
     reovim_state::upcalls_features::reovim_upcall_feat_fold_update,
     reovim_features::reovim_upcall_feat_fold_update,
-    extern "C-unwind" fn(_, _, _) -> _
+    fn(_, _, _) -> _
 );
 check_upcall_same!(
     reovim_upcall_feat_prof_add,
@@ -432,19 +432,19 @@ check_upcall_same!(
     reovim_upcall_l2_diff_buf_adjust,
     reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_adjust,
     reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_adjust,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_l2_diff_buf_delete,
     reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_delete,
     reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_delete,
-    extern "C-unwind" fn(_, _) -> _
+    fn(_, _) -> _
 );
 check_upcall_same!(
     reovim_upcall_l2_diff_mode_buf,
     reovim_state::upcalls_l2::reovim_upcall_l2_diff_mode_buf,
     reovim_display::upcall_exports::reovim_upcall_l2_diff_mode_buf,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_l2_diffanchors_changed,
@@ -492,7 +492,7 @@ check_upcall_same!(
     reovim_upcall_l2_extmark_free_all,
     reovim_state::upcalls_l2::reovim_upcall_l2_extmark_free_all,
     reovim_display::upcall_exports::reovim_upcall_l2_extmark_free_all,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_l2_get_buffer_signs,
@@ -534,7 +534,7 @@ check_upcall_same!(
     reovim_upcall_l3_match_clear_matches,
     reovim_state::upcalls_l3::reovim_upcall_l3_match_clear_matches,
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_match_clear_matches,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_l3_reset_expand_highlight,
@@ -546,7 +546,7 @@ check_upcall_same!(
     reovim_upcall_l3_reset_synblock,
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_synblock,
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_synblock,
-    extern "C-unwind" fn(_) -> _
+    fn(_) -> _
 );
 check_upcall_same!(
     reovim_upcall_l4e_cause_errthrow,

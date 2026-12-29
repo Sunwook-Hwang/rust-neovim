@@ -24,6 +24,12 @@ macro_rules! e {
             $b
         }
     };
+    (rust $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
 }
 e!(
     safe reovim_upcall_l5i_nm_init_normal_cmds,
@@ -50,7 +56,7 @@ e!(
 pub fn reovim_upcall_l5i_nm_ident_under_cursor(flags: N) -> Option<(Vec<u8>, usize)> {
     nm::ident::ident_under_cursor(flags)
 }
-e!(safe reovim_upcall_l5i_nm_get_vtopline, (window: LiveWindow<'_>) -> N, nm::scrollbind::reovim_get_vtopline(window));
+e!(rust reovim_upcall_l5i_nm_get_vtopline, (window: LiveWindow<'_>) -> N, nm::scrollbind::reovim_get_vtopline(window));
 e!(safe reovim_upcall_l5i_nm_do_check_scrollbind, (a: B), nmr::entry_do_check_scrollbind(a));
 e!(safe reovim_upcall_l5i_nm_check_scrollbind, (a: N, b: N), nm::scrollbind::direct::check_scrollbind(a, b));
 #[unsafe(no_mangle)]
@@ -320,8 +326,8 @@ e!(safe
     (),
     ier::entry_replace_push_nul()
 );
-e!(safe reovim_upcall_l5i_edit_cursor_down_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_down(a, b, c));
-e!(safe reovim_upcall_l5i_edit_cursor_up_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_up(a, b, c));
+e!(rust reovim_upcall_l5i_edit_cursor_down_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_down(a, b, c));
+e!(rust reovim_upcall_l5i_edit_cursor_up_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_up(a, b, c));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_buf_open_scriptin(name: &core::ffi::CStr) -> B {
     ib::reovim_open_scriptin(name)

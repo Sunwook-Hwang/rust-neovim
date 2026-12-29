@@ -16,30 +16,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_m_free_all();
     pub safe fn reovim_upcall_l5e_m_adjust(a: N, b: N, c: N, d: N, e: N);
     pub safe fn reovim_upcall_l5e_m_adjust_nofold(a: N, b: N, c: N, d: N, e: N);
-    pub safe fn reovim_upcall_l5e_m_adjust_buf(
-        a: LiveBuffer<'_>,
-        b: N,
-        c: N,
-        d: N,
-        e: N,
-        f: B,
-        g: N,
-        h: N,
-    );
     pub safe fn reovim_upcall_l5e_m_col_adjust(a: N, b: N, c: N, d: N, e: N);
     /// Implemented by the safe `marks::reovim_setpcmark()`.
     pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub safe fn reovim_upcall_l5e_m_checkpcmark();
     pub safe fn reovim_upcall_l5e_m_setmark(a: N) -> N;
     pub safe fn reovim_upcall_l5e_m_setmark_pos(name: N, place: &Position, buffer: N) -> N;
-    pub safe fn reovim_upcall_l5e_m_set_last_cursor(a: LiveWindow<'_>);
-    pub safe fn reovim_upcall_l5e_m_clrallmarks(a: LiveBuffer<'_>, b: u64);
-    pub safe fn reovim_upcall_l5e_m_cleanup_jumplist(window: LiveWindow<'_>, load: B);
-    pub safe fn reovim_upcall_l5e_m_fmarks_check_names(a: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l5e_m_view_restore(a: Option<&Mark>);
-    pub safe fn reovim_upcall_l5e_m_view_make(a: LiveWindow<'_>, b: Position) -> MarkView;
-    pub safe fn reovim_upcall_l5e_m_mb_adjustpos(buffer: LiveBuffer<'_>, place: &mut Position);
-    pub safe fn reovim_upcall_l5e_m_forget_file(window: LiveWindow<'_>, buffer: N);
     pub safe fn reovim_upcall_l5e_i_set_indent(a: N, b: N) -> B;
     pub safe fn reovim_upcall_l5e_i_get_indent() -> N;
     pub safe fn reovim_upcall_l5e_i_get_indent_lnum(a: N) -> N;
@@ -51,19 +34,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_ci_dump_cinkeys_stats();
     pub safe fn reovim_upcall_l5e_i_inindent(a: N) -> B;
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> N;
-    pub safe fn reovim_upcall_l5e_ci_parse_cino(buffer: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: N, b: N, c: B) -> B;
     pub safe fn reovim_upcall_l5e_op_do_join(a: usize, b: B, c: B, d: B, e: B) -> N;
     pub safe fn reovim_upcall_l5e_op_delete(operator: &mut OperatorArguments) -> N;
     pub safe fn reovim_upcall_l5e_op_shift(operator: &mut OperatorArguments, b: B, c: N);
-    pub safe fn reovim_upcall_l5e_op_get_region_bytecount(
-        buffer: LiveBuffer<'_>,
-        b: N,
-        c: N,
-        d: N,
-        e: N,
-    ) -> I;
     pub safe fn reovim_upcall_l5e_op_reset_lbr() -> B;
     pub safe fn reovim_upcall_l5e_op_restore_lbr(a: B);
     pub safe fn reovim_upcall_l5e_op_block_prep(
@@ -79,6 +54,34 @@ unsafe extern "C-unwind" {
     ) -> BlockSpan;
     pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: B) -> N;
     pub safe fn reovim_upcall_l5e_tf_has_format_option(a: N) -> B;
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l5e_m_adjust_buf(
+        a: LiveBuffer<'_>,
+        b: N,
+        c: N,
+        d: N,
+        e: N,
+        f: B,
+        g: N,
+        h: N,
+    );
+    pub safe fn reovim_upcall_l5e_m_set_last_cursor(a: LiveWindow<'_>);
+    pub safe fn reovim_upcall_l5e_m_clrallmarks(a: LiveBuffer<'_>, b: u64);
+    pub safe fn reovim_upcall_l5e_m_cleanup_jumplist(window: LiveWindow<'_>, load: B);
+    pub safe fn reovim_upcall_l5e_m_fmarks_check_names(a: LiveBuffer<'_>);
+    pub safe fn reovim_upcall_l5e_m_view_make(a: LiveWindow<'_>, b: Position) -> MarkView;
+    pub safe fn reovim_upcall_l5e_m_mb_adjustpos(buffer: LiveBuffer<'_>, place: &mut Position);
+    pub safe fn reovim_upcall_l5e_m_forget_file(window: LiveWindow<'_>, buffer: N);
+    pub safe fn reovim_upcall_l5e_ci_parse_cino(buffer: &mut LiveBufferMut<'_>);
+    pub safe fn reovim_upcall_l5e_op_get_region_bytecount(
+        buffer: LiveBuffer<'_>,
+        b: N,
+        c: N,
+        d: N,
+        e: N,
+    ) -> I;
 }
 
 // Marks by value: both sides are Rust.
@@ -191,7 +194,6 @@ mod link_test_stubs {
         0
     }
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
         reovim_upcall_l5e_i_dump_breakindent_stats();
         reovim_upcall_l5e_ci_dump_cinkeys_stats();
         reovim_upcall_l5e_i_get_indent() -> N;
@@ -199,28 +201,32 @@ mod link_test_stubs {
         reovim_upcall_l5e_i_inindent(N) -> B;
         reovim_upcall_l5e_i_set_indent(N, N) -> B;
         reovim_upcall_l5e_m_adjust(N, N, N, N, N);
-        reovim_upcall_l5e_m_adjust_buf(LiveBuffer<'_>, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_adjust_nofold(N, N, N, N, N);
         reovim_upcall_l5e_m_checkpcmark();
+        reovim_upcall_l5e_m_setmark(N) -> N;
+        reovim_upcall_l5e_m_setmark_pos(N, &Position, N) -> N;
+        reovim_upcall_l5e_m_view_restore(Option<&Mark>);
+        reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
+        reovim_upcall_l5e_op_charwise_block_prep(Position, Position, N, B) -> BlockSpan;
+        reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;
+        reovim_upcall_l5e_op_do_join(usize, B, B, B, B) -> N;
+        reovim_upcall_l5e_op_reset_lbr() -> B;
+        reovim_upcall_l5e_op_restore_lbr(B);
+        reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
+        reovim_upcall_l5e_tf_comp_textwidth(B) -> N;
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
+        reovim_upcall_l5e_m_adjust_buf(LiveBuffer<'_>, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_cleanup_jumplist(LiveWindow<'_>, B);
         reovim_upcall_l5e_m_clrallmarks(LiveBuffer<'_>, u64);
         reovim_upcall_l5e_m_fmarks_check_names(LiveBuffer<'_>);
         reovim_upcall_l5e_m_forget_file(LiveWindow<'_>, N);
         reovim_upcall_l5e_m_mb_adjustpos(LiveBuffer<'_>, &mut Position);
         reovim_upcall_l5e_m_set_last_cursor(LiveWindow<'_>);
-        reovim_upcall_l5e_m_setmark(N) -> N;
-        reovim_upcall_l5e_m_setmark_pos(N, &Position, N) -> N;
         reovim_upcall_l5e_m_view_make(LiveWindow<'_>, Position) -> MarkView;
-        reovim_upcall_l5e_m_view_restore(Option<&Mark>);
-        reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
-        reovim_upcall_l5e_op_charwise_block_prep(Position, Position, N, B) -> BlockSpan;
-        reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;
-        reovim_upcall_l5e_op_do_join(usize, B, B, B, B) -> N;
         reovim_upcall_l5e_op_get_region_bytecount(LiveBuffer<'_>, N, N, N, N) -> I;
-        reovim_upcall_l5e_op_reset_lbr() -> B;
-        reovim_upcall_l5e_op_restore_lbr(B);
-        reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
-        reovim_upcall_l5e_tf_comp_textwidth(B) -> N;
     }
     crate::upcall_link_test_stubs! {
         safe:

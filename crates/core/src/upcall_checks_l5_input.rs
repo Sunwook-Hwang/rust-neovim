@@ -16,6 +16,9 @@ macro_rules! c {
     ($n:ident, ($($a:ty),* $(,)?)) => {
         const _: () = { let _: extern "C-unwind" fn($($a),*) = decls::$n; let _: extern "C-unwind" fn($($a),*) = defs::$n; };
     };
+    ($n:ident, rust ($($a:ty),* $(,)?)) => {
+        const _: () = { let _: fn($($a),*) = decls::$n; let _: fn($($a),*) = defs::$n; };
+    };
 }
 c!(reovim_upcall_l5i_nm_init_normal_cmds, ());
 c!(reovim_upcall_l5i_nm_normal_enter, (B, B));
@@ -23,7 +26,10 @@ c!(reovim_upcall_l5i_nm_end_visual_mode, ());
 c!(reovim_upcall_l5i_nm_reset_visual_and_resel, ());
 c!(reovim_upcall_l5i_nm_reset_visual, ());
 c!(reovim_upcall_l5i_nm_ident_under_cursor, rust (N) -> Option<(Vec<u8>, usize)>);
-c!(reovim_upcall_l5i_nm_get_vtopline, (reovim_base::typed_refs::LiveWindow<'_>) -> N);
+c!(
+    reovim_upcall_l5i_nm_get_vtopline,
+    rust(reovim_base::typed_refs::LiveWindow<'_>) -> N
+);
 c!(reovim_upcall_l5i_nm_do_check_scrollbind, (B));
 c!(reovim_upcall_l5i_nm_check_scrollbind, (N, N));
 c!(reovim_upcall_l5i_nm_find_decl, rust (&[u8], B, B, N) -> B);
@@ -186,11 +192,11 @@ c!(reovim_upcall_l5i_edit_replace_push, rust (&[u8]) -> ());
 c!(reovim_upcall_l5i_edit_replace_push_nul, ());
 c!(
     reovim_upcall_l5i_edit_cursor_down_inner,
-    (&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
+    rust(&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
 );
 c!(
     reovim_upcall_l5i_edit_cursor_up_inner,
-    (&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
+    rust(&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
 );
 c!(reovim_upcall_l5i_buf_open_scriptin, rust (&core::ffi::CStr) -> B);
 c!(reovim_upcall_l5i_buf_close_all_scripts, ());
@@ -203,7 +209,10 @@ mod b6 {
     use reovim_base::expand::{Expand, TakeName};
     use reovim_edit::upcall_exports as defs;
     c!(reovim_upcall_l5i_nm_op_pending, () -> B);
-    c!(reovim_upcall_l5i_st_virtual_active, (reovim_base::typed_refs::LiveWindow<'_>) -> B);
+    c!(
+        reovim_upcall_l5i_st_virtual_active,
+        rust(reovim_base::typed_refs::LiveWindow<'_>) -> B
+    );
     c!(reovim_upcall_l5i_st_get_mode, (&mut [u8; 4]));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(

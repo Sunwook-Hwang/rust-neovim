@@ -10,15 +10,10 @@ use reovim_base::typed_refs::LiveWindowMut;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_dump_set_option_copy_stats();
-    pub safe fn reovim_upcall_opt_lc_reovim_check_blending(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_opt_lc_reovim_option_was_set(index: i32) -> bool;
     pub safe fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index: i32);
     pub safe fn reovim_upcall_opt_lc_set_init_tablocal();
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
-    pub safe fn reovim_upcall_opt_didset_window_options(
-        window: &mut LiveWindowMut<'_>,
-        valid_cursor: bool,
-    );
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
@@ -31,17 +26,25 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_set_init_2(headless: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_3();
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
-    pub safe fn reovim_upcall_opt_reovim_check_buf_options(
-        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    );
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     pub safe fn reovim_upcall_opt_reovim_magic_isset() -> bool;
     pub safe fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool;
-    pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32);
     pub safe fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32);
 
     pub safe fn reovim_upcall_opt_reovim_ui_refresh_options();
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_opt_lc_reovim_check_blending(window: &mut LiveWindowMut<'_>);
+    pub safe fn reovim_upcall_opt_didset_window_options(
+        window: &mut LiveWindowMut<'_>,
+        valid_cursor: bool,
+    );
+    pub safe fn reovim_upcall_opt_reovim_check_buf_options(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
+    pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
 }
 
 // The names that the generic completion asks for one at a time: the completion is lent, so the

@@ -129,10 +129,6 @@ unsafe extern "C-unwind" {
     /// `os_breakcheck` callback for `memfile`.
     /// `os_char_avail` callback for `memfile`.
     pub safe fn reovim_upcall_l5i_os_char_avail() -> bool;
-    /// `ml_open_file` callback for `memfile`.
-    pub safe fn reovim_upcall_l2s_storage_open_file(
-        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    );
     /// `options::reovim_default_fileformat` callback for `fileio_read_lines`.
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
@@ -155,45 +151,14 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked_msg();
-    pub safe fn reovim_upcall_l5c_check_cursor(a: reovim_base::typed_refs::LiveWindow<'_>);
-    pub safe fn reovim_upcall_l5c_check_cursor_col(a: reovim_base::typed_refs::LiveWindow<'_>);
-    pub safe fn reovim_upcall_l5c_coladvance(
-        a: reovim_base::typed_refs::LiveWindow<'_>,
-        b: i32,
-    ) -> i32;
     pub safe fn reovim_upcall_l5c_getviscol() -> i32;
-    pub safe fn reovim_upcall_l5c_check_cursor_lnum(a: reovim_base::typed_refs::LiveWindow<'_>);
-    pub safe fn reovim_upcall_l5c_check_pos(
-        a: reovim_base::typed_refs::LiveBuffer<'_>,
-        b: &mut reovim_base::Position,
-    );
     pub safe fn reovim_upcall_l5e_m_adjust(l1: i32, l2: i32, amt: i32, amt_after: i32, ext: i32);
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
     pub safe fn reovim_upcall_l5i_edit_beginline(flags: i32);
     pub safe fn reovim_upcall_l5i_os_fast_breakcheck();
-    pub safe fn reovim_upcall_l6s_redraw_later(
-        wp: reovim_base::typed_refs::LiveWindow<'_>,
-        kind: i32,
-    );
-    pub safe fn reovim_upcall_l6s_redraw_winline(
-        window: reovim_base::typed_refs::LiveWindow<'_>,
-        line: i32,
-    );
     pub safe fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
-    pub safe fn reovim_upcall_l2s_update_unload(buffer: &mut LiveBufferMut<'_>, reload: bool);
-    pub safe fn reovim_upcall_l4d_em_splice_cols(
-        buf: &mut LiveBufferMut<'_>,
-        row: i32,
-        col: i32,
-        old_col: i32,
-        new_col: i32,
-        undo: i32,
-    );
-    pub safe fn reovim_upcall_l5i_st_virtual_active(
-        wp: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> bool;
     pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub safe fn reovim_upcall_ev_ac_block_autocmds();
     pub safe fn reovim_upcall_ev_ac_unblock_autocmds();
@@ -211,13 +176,80 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     pub safe fn reovim_upcall_l4d_diff_internal() -> i32;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: i32);
+    pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
+    pub safe fn reovim_upcall_l5c_check_visual_pos();
+    pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
+    pub safe fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
+    pub safe fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
+    pub safe fn reovim_upcall_l5e_i_fixthisline(a: extern "C" fn() -> i32);
+    pub safe fn reovim_upcall_l5e_i_may_do_si() -> bool;
+    pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
+    pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
+    pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: i32, b: i32, c: bool) -> bool;
+    pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: bool) -> i32;
+    pub safe fn reovim_upcall_l5e_tf_has_format_option(a: i32) -> bool;
+    pub safe fn reovim_upcall_l5i_compl_active() -> bool;
+    pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
+    pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
+    pub safe fn reovim_upcall_l6s_showmode() -> i32;
+    pub safe fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2_chg_update_changes(
+        buf: *mut c_void,
+        lnum: i32,
+        added: i64,
+        removed: i64,
+    );
+    pub safe fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
+    pub safe fn reovim_upcall_l2_chg_msg_clr_eos();
+    pub safe fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);
+    pub safe fn reovim_upcall_l2_chg_wait_return(redraw: i32);
+    pub safe fn reovim_upcall_l2_chg_readonly_warning();
+    pub safe fn reovim_upcall_l6u_active() -> usize;
+    pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
+    pub safe fn reovim_upcall_l2_chg_open_lisp_indent();
+    pub safe fn reovim_upcall_l2_chg_mb_adjust_cursor();
+}
+
+unsafe extern "Rust" {
+    /// `ml_open_file` callback for `memfile`.
+    pub safe fn reovim_upcall_l2s_storage_open_file(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
+    pub safe fn reovim_upcall_l5c_check_cursor(a: reovim_base::typed_refs::LiveWindow<'_>);
+    pub safe fn reovim_upcall_l5c_check_cursor_col(a: reovim_base::typed_refs::LiveWindow<'_>);
+    pub safe fn reovim_upcall_l5c_coladvance(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+        b: i32,
+    ) -> i32;
+    pub safe fn reovim_upcall_l5c_check_cursor_lnum(a: reovim_base::typed_refs::LiveWindow<'_>);
+    pub safe fn reovim_upcall_l5c_check_pos(
+        a: reovim_base::typed_refs::LiveBuffer<'_>,
+        b: &mut reovim_base::Position,
+    );
+    pub safe fn reovim_upcall_l6s_redraw_later(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+        kind: i32,
+    );
+    pub safe fn reovim_upcall_l6s_redraw_winline(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+    );
+    pub safe fn reovim_upcall_l2s_update_unload(buffer: &mut LiveBufferMut<'_>, reload: bool);
+    pub safe fn reovim_upcall_l4d_em_splice_cols(
+        buf: &mut LiveBufferMut<'_>,
+        row: i32,
+        col: i32,
+        old_col: i32,
+        new_col: i32,
+        undo: i32,
+    );
+    pub safe fn reovim_upcall_l5i_st_virtual_active(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l4d_diff_lnum_win(
         lnum: i32,
         wp: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> i32;
-    pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
-    pub safe fn reovim_upcall_l5c_check_visual_pos();
-    pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
     pub safe fn reovim_upcall_l5c_getvcol(
         window: reovim_base::typed_refs::LiveWindow<'_>,
         pos: &mut reovim_base::Position,
@@ -246,31 +278,10 @@ unsafe extern "C-unwind" {
         a: reovim_base::typed_refs::LiveWindow<'_>,
         b: i32,
     ) -> i32;
-    pub safe fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
-    pub safe fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
-    pub safe fn reovim_upcall_l5e_i_fixthisline(a: extern "C" fn() -> i32);
-    pub safe fn reovim_upcall_l5e_i_may_do_si() -> bool;
-    pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
-    pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
-    pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: i32, b: i32, c: bool) -> bool;
-    pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: bool) -> i32;
-    pub safe fn reovim_upcall_l5e_tf_has_format_option(a: i32) -> bool;
-    pub safe fn reovim_upcall_l5i_compl_active() -> bool;
-    pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
-    pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_buf_status_later(
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     );
-    pub safe fn reovim_upcall_l6s_showmode() -> i32;
     pub safe fn reovim_upcall_l2s_storage_set_flags(buf: &mut LiveBufferMut<'_>);
-    pub safe fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
-    pub safe fn reovim_upcall_l2_chg_update_changes(
-        buf: *mut c_void,
-        lnum: i32,
-        added: i64,
-        removed: i64,
-    );
-    pub safe fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
     pub safe fn reovim_upcall_l4d_em_adjust(
         buf: &mut LiveBufferMut<'_>,
         line1: i32,
@@ -302,14 +313,6 @@ unsafe extern "C-unwind" {
         last: Option<&mut i32>,
         cache: bool,
     ) -> bool;
-    pub safe fn reovim_upcall_l2_chg_msg_clr_eos();
-    pub safe fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);
-    pub safe fn reovim_upcall_l2_chg_wait_return(redraw: i32);
-    pub safe fn reovim_upcall_l2_chg_readonly_warning();
-    pub safe fn reovim_upcall_l6u_active() -> usize;
-    pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
-    pub safe fn reovim_upcall_l2_chg_open_lisp_indent();
-    pub safe fn reovim_upcall_l2_chg_mb_adjust_cursor();
 }
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).

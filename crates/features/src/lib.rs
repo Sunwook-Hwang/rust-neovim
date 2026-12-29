@@ -97,7 +97,7 @@ pub mod upcall_exports {
     use crate::quickfix::retired as qr;
 
     #[unsafe(export_name = "reovim_upcall_feat_qf_current_entry")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(
+    pub fn reovim_upcall_feat_qf_current_entry(
         window: reovim_state::typed_refs::LiveWindow<'_>,
     ) -> i32 {
         qf::window_state::reovim_qf_current(Some(window))
@@ -115,7 +115,7 @@ pub mod upcall_exports {
         qf::reovim_qf_resize_global(n)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ll_resize_stack")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(
+    pub fn reovim_upcall_feat_qf_ll_resize_stack(
         window: reovim_state::typed_refs::LiveWindow<'_>,
         n: i32,
     ) {
@@ -171,7 +171,7 @@ pub mod upcall_exports {
         qr::qf_init_stack()
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_mark_adjust")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
+    pub fn reovim_upcall_feat_qf_mark_adjust(
         buffer: reovim_state::typed_refs::LiveBuffer<'_>,
         window: Option<reovim_state::typed_refs::LiveWindow<'_>>,
         line1: i32,
@@ -404,39 +404,33 @@ pub mod upcall_exports {
 }
 
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_expr")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_method_expr(
-    window: reovim_state::typed_refs::LiveWindow<'_>,
-) -> bool {
+pub fn reovim_upcall_l2_fold_method_expr(window: reovim_state::typed_refs::LiveWindow<'_>) -> bool {
     crate::fold::window_method(window, 1, b'x')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_indent")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_method_indent(
+pub fn reovim_upcall_l2_fold_method_indent(
     window: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> bool {
     crate::fold::window_method(window, 0, b'i')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_marker")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_method_marker(
+pub fn reovim_upcall_l2_fold_method_marker(
     window: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> bool {
     crate::fold::window_method(window, 2, b'r')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_diff")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_method_diff(
-    window: reovim_state::typed_refs::LiveWindow<'_>,
-) -> bool {
+pub fn reovim_upcall_l2_fold_method_diff(window: reovim_state::typed_refs::LiveWindow<'_>) -> bool {
     crate::fold::window_method(window, 0, b'd')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_syntax")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_method_syntax(
+pub fn reovim_upcall_l2_fold_method_syntax(
     window: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> bool {
     crate::fold::window_method(window, 0, b's')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_update_all")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_update_all(
-    window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
-) {
+pub fn reovim_upcall_l2_fold_update_all(window: &mut reovim_state::typed_refs::LiveWindowMut<'_>) {
     crate::fold::update_all(window)
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_new_level")]
@@ -444,19 +438,19 @@ pub extern "C-unwind" fn reovim_upcall_l2_fold_new_level() {
     crate::fold::reovim_fold_new_level()
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_deepest_window")]
-pub extern "C-unwind" fn reovim_upcall_l2_fold_deepest_window(
+pub fn reovim_upcall_l2_fold_deepest_window(
     window: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> i32 {
     crate::fold::deepest(window)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_any_folding")]
-pub extern "C-unwind" fn reovim_upcall_feat_fold_has_any_folding(
+pub fn reovim_upcall_feat_fold_has_any_folding(
     win: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> bool {
     crate::fold::any_folding(win)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_folding")]
-pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding(
+pub fn reovim_upcall_feat_fold_has_folding(
     win: reovim_state::typed_refs::LiveWindow<'_>,
     line: i32,
     first: Option<&mut i32>,
@@ -465,7 +459,7 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding(
     crate::fold::has_folding(win, line, first, last)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_folding_win")]
-pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding_win(
+pub fn reovim_upcall_feat_fold_has_folding_win(
     win: reovim_state::typed_refs::LiveWindow<'_>,
     line: i32,
     first: Option<&mut i32>,
@@ -475,7 +469,7 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding_win(
     crate::fold::has_fold(win, line, first, last, cache, None)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_update")]
-pub extern "C-unwind" fn reovim_upcall_feat_fold_update(
+pub fn reovim_upcall_feat_fold_update(
     win: reovim_state::typed_refs::LiveWindow<'_>,
     top: i32,
     bottom: i32,
@@ -487,7 +481,7 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_open_cursor() {
     crate::fold::retired::entry_foldOpenCursor()
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_method_manual")]
-pub extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
+pub fn reovim_upcall_feat_fold_method_manual(
     win: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> bool {
     crate::fold::window_method(win, 3, b'u')

@@ -30,6 +30,18 @@ macro_rules! c {
             let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
+    ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: fn($($arg),*) -> $ret = decls::$name;
+            let _: fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
+    ($name:ident, rust ($($arg:ty),* $(,)?)) => {
+        const _: () = {
+            let _: fn($($arg),*) = decls::$name;
+            let _: fn($($arg),*) = defs::$name;
+        };
+    };
 }
 
 macro_rules! c_l2 {
@@ -45,17 +57,32 @@ macro_rules! c_l2 {
             let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
+    ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: fn($($arg),*) -> $ret = reovim_state::upcalls_l2::$name;
+            let _: fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
+    ($name:ident, rust ($($arg:ty),* $(,)?)) => {
+        const _: () = {
+            let _: fn($($arg),*) = reovim_state::upcalls_l2::$name;
+            let _: fn($($arg),*) = defs::$name;
+        };
+    };
 }
 
 // Moved L2 diff upcalls.
-c_l2!(reovim_upcall_l2_diff_mode_buf, (reovim_base::typed_refs::LiveBuffer<'_>) -> B);
+c_l2!(
+    reovim_upcall_l2_diff_mode_buf,
+    rust(reovim_base::typed_refs::LiveBuffer<'_>) -> B
+);
 c_l2!(
     reovim_upcall_l2_diff_buf_delete,
-    (reovim_base::typed_refs::LiveBuffer<'_>, N)
+    rust(reovim_base::typed_refs::LiveBuffer<'_>, N)
 );
 c_l2!(
     reovim_upcall_l2_diff_buf_adjust,
-    (reovim_base::typed_refs::LiveWindow<'_>)
+    rust(reovim_base::typed_refs::LiveWindow<'_>)
 );
 c_l2!(reovim_upcall_l2_diffanchors_changed, (B) -> N);
 c_l2!(reovim_upcall_l2_diffopt_changed, () -> N);
@@ -66,14 +93,17 @@ c_l2!(reovim_upcall_l2_diffopt_hiddenoff, () -> B);
 // L4 display (`diff`) upcalls.
 c!(
     reovim_upcall_l4d_diff_buf_add,
-    (reovim_base::typed_refs::LiveBuffer<'_>)
+    rust(reovim_base::typed_refs::LiveBuffer<'_>)
 );
 c!(reovim_upcall_l4d_diff_invalidate, (V));
-c!(reovim_upcall_l4d_diff_win_options, (LiveWindow<'_>, B));
+c!(reovim_upcall_l4d_diff_win_options, rust(LiveWindow<'_>, B));
 c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
-c!(reovim_upcall_l4d_diff_infold, (LiveWindow<'_>, N) -> B);
-c!(reovim_upcall_l4d_diff_lnum_win, (N, LiveWindow<'_>) -> N);
+c!(reovim_upcall_l4d_diff_infold, rust(LiveWindow<'_>, N) -> B);
+c!(
+    reovim_upcall_l4d_diff_lnum_win,
+    rust(N, LiveWindow<'_>) -> N
+);
 
 // L4 display (`fuzzy`) upcalls.
 c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
@@ -114,29 +144,32 @@ c!(reovim_upcall_l4d_hl_init, ());
 c!(reovim_upcall_l4d_hl_clear_tables, (B));
 
 // Moved L2 extmark upcalls.
-c_l2!(reovim_upcall_l2_extmark_free_all, (&mut LiveBufferMut<'_>));
+c_l2!(
+    reovim_upcall_l2_extmark_free_all,
+    rust(&mut LiveBufferMut<'_>)
+);
 c_l2!(reovim_upcall_l2_extmark_clear, (V, u32, N, N, N, N) -> B);
 
 // L4 display (`extmark`) upcalls.
 c!(
     reovim_upcall_l4d_em_splice,
-    (
+    rust(
         &mut LiveBufferMut<'_>,
         N,
         N,
         reovim_storage::undo::extmark::Extent,
         reovim_storage::undo::extmark::Extent,
-        N
+        N,
     )
 );
 c!(
     reovim_upcall_l4d_em_splice_cols,
-    (&mut LiveBufferMut<'_>, N, N, N, N, N)
+    rust(&mut LiveBufferMut<'_>, N, N, N, N, N)
 );
 c!(reovim_upcall_l4d_em_replace_bytes, (N, N, N));
 c!(
     reovim_upcall_l4d_em_adjust,
-    (&mut LiveBufferMut<'_>, N, N, N, N, N)
+    rust(&mut LiveBufferMut<'_>, N, N, N, N, N)
 );
 c!(
     reovim_upcall_l4d_em_apply_undo,
@@ -156,7 +189,10 @@ const _: fn(Box<dyn core::any::Any>) = defs::reovim_upcall_l3_decor_state_pop;
 
 // L4 display (`decoration`) upcalls.
 c!(reovim_upcall_l4d_decor_free_all_mem, ());
-c!(reovim_upcall_l4d_decor_conceal_line, (reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B);
+c!(
+    reovim_upcall_l4d_decor_conceal_line,
+    rust(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B
+);
 
 // L4 display (`os_shell`) upcalls.
 c!(reovim_upcall_l2_path_get_cmd_output, rust (&core::ffi::CStr, N) -> Option<Vec<u8>>);

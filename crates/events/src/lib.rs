@@ -27,7 +27,14 @@ pub mod upcall_exports {
                 $target($($arg),*)
             }
         };
-    }
+        (rust $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+            #[allow(clippy::too_many_arguments)]
+            #[unsafe(export_name = stringify!($up))]
+            pub fn $up($($arg: $ty),*) $(-> $ret)? {
+                $target($($arg),*)
+            }
+        };
+}
 
     ac_export!(safe reovim_upcall_ev_ac_autocmd_init, ar::autocmd_init, ());
     ac_export!(
@@ -122,7 +129,7 @@ pub mod upcall_exports {
     ) -> i32 {
         crate::autocmd::dispatch::reovim_autocmd_do(arg, message, did)
     }
-    ac_export!(safe reovim_upcall_ev_ac_aucmd_prepbuf, crate::autocmd::context::aucmd_prepbuf, (aco: &mut AutoCommandSave, buf: LiveBuffer<'_>));
+    ac_export!(rust reovim_upcall_ev_ac_aucmd_prepbuf, crate::autocmd::context::aucmd_prepbuf, (aco: &mut AutoCommandSave, buf: LiveBuffer<'_>));
     ac_export!(safe reovim_upcall_ev_ac_aucmd_restbuf, crate::autocmd::context::aucmd_restbuf, (aco: &mut AutoCommandSave));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_aucmd_defer(

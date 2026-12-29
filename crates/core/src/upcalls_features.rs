@@ -176,11 +176,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_do_tags(eap: *mut c_void);
 
-    // --- F2: quickfix ---
-    #[cfg(not(test))]
-    pub safe fn reovim_upcall_feat_qf_current_entry(
-        window: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> i32;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool;
     #[cfg(not(test))]
@@ -188,11 +183,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_qf_init() -> i32;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_resize_stack(n: i32);
-    #[cfg(not(test))]
-    pub safe fn reovim_upcall_feat_qf_ll_resize_stack(
-        window: reovim_base::typed_refs::LiveWindow<'_>,
-        n: i32,
-    );
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_jump(dir: i32, errornr: i32, forceit: i32);
     #[cfg(not(test))]
@@ -213,15 +203,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_qf_grep_internal(cmdidx: i32) -> i32;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_init_stack();
-    #[cfg(not(test))]
-    pub safe fn reovim_upcall_feat_qf_mark_adjust(
-        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
-        line1: i32,
-        line2: i32,
-        amount: i32,
-        amount_after: i32,
-    ) -> bool;
 
     // --- F5: completion ---
     #[cfg(not(test))]
@@ -285,31 +266,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_cmdline_wants_mouse() -> bool;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
-    pub safe fn reovim_upcall_feat_fold_has_any_folding(
-        win: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> bool;
-    pub safe fn reovim_upcall_feat_fold_has_folding(
-        win: reovim_base::typed_refs::LiveWindow<'_>,
-        line: i32,
-        first: Option<&mut i32>,
-        last: Option<&mut i32>,
-    ) -> bool;
-    pub safe fn reovim_upcall_feat_fold_has_folding_win(
-        win: reovim_base::typed_refs::LiveWindow<'_>,
-        line: i32,
-        first: Option<&mut i32>,
-        last: Option<&mut i32>,
-        cache: bool,
-    ) -> bool;
-    pub safe fn reovim_upcall_feat_fold_update(
-        win: reovim_base::typed_refs::LiveWindow<'_>,
-        top: i32,
-        bottom: i32,
-    );
     pub safe fn reovim_upcall_feat_fold_open_cursor();
-    pub safe fn reovim_upcall_feat_fold_method_manual(
-        win: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> bool;
     pub safe fn reovim_upcall_feat_ex_aborting() -> bool;
     pub safe fn reovim_upcall_feat_ex_discard_current_exception();
     pub safe fn reovim_upcall_feat_ex_aborted_in_try() -> bool;
@@ -339,6 +296,52 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_os_signal_stop();
     pub safe fn reovim_upcall_feat_os_signal_reject_deadly();
     pub safe fn reovim_upcall_feat_os_signal_accept_deadly();
+}
+
+unsafe extern "Rust" {
+    // --- F2: quickfix ---
+    #[cfg(not(test))]
+    pub safe fn reovim_upcall_feat_qf_current_entry(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> i32;
+    #[cfg(not(test))]
+    pub safe fn reovim_upcall_feat_qf_ll_resize_stack(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        n: i32,
+    );
+    #[cfg(not(test))]
+    pub safe fn reovim_upcall_feat_qf_mark_adjust(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+        line1: i32,
+        line2: i32,
+        amount: i32,
+        amount_after: i32,
+    ) -> bool;
+    pub safe fn reovim_upcall_feat_fold_has_any_folding(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
+    pub safe fn reovim_upcall_feat_fold_has_folding(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+        first: Option<&mut i32>,
+        last: Option<&mut i32>,
+    ) -> bool;
+    pub safe fn reovim_upcall_feat_fold_has_folding_win(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+        first: Option<&mut i32>,
+        last: Option<&mut i32>,
+        cache: bool,
+    ) -> bool;
+    pub safe fn reovim_upcall_feat_fold_update(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        top: i32,
+        bottom: i32,
+    );
+    pub safe fn reovim_upcall_feat_fold_method_manual(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
 }
 
 #[cfg(test)]
@@ -497,9 +500,7 @@ mod test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_: *mut c_void) {}
 
     // --- F2: quickfix ---
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(
-        _: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> i32 {
+    pub fn reovim_upcall_feat_qf_current_entry(_: reovim_base::typed_refs::LiveWindow<'_>) -> i32 {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(_: i32) -> bool {
@@ -509,7 +510,7 @@ mod test_stubs {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_resize_stack(_: i32) {}
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(
+    pub fn reovim_upcall_feat_qf_ll_resize_stack(
         _: reovim_base::typed_refs::LiveWindow<'_>,
         _: i32,
     ) {
@@ -541,7 +542,7 @@ mod test_stubs {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_init_stack() {}
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
+    pub fn reovim_upcall_feat_qf_mark_adjust(
         _: reovim_base::typed_refs::LiveBuffer<'_>,
         _: Option<reovim_base::typed_refs::LiveWindow<'_>>,
         _: i32,
@@ -599,6 +600,7 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
+        rust:
         reovim_upcall_feat_fold_has_any_folding(reovim_base::typed_refs::LiveWindow<'_>) -> bool;
         reovim_upcall_feat_fold_has_folding(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>) -> bool;
         reovim_upcall_feat_fold_has_folding_win(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>, bool) -> bool;

@@ -26,6 +26,12 @@ macro_rules! e_safe {
             $body
         }
     };
+    (rust $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub fn $n($($a: $t),*) $(-> $r)? {
+            $body
+        }
+    };
 }
 
 thread_local! {
@@ -81,7 +87,7 @@ pub fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B) {
 pub fn reovim_upcall_l4e_alist_unlink(args: &reovim_base::arglist::Args) {
     ar::unlink(args);
 }
-e_safe!(reovim_upcall_l4e_check_arg_idx, (a: LiveWindow<'_>), ar::check_arg_idx(a));
+e_safe!(rust reovim_upcall_l4e_check_arg_idx, (a: LiveWindow<'_>), ar::check_arg_idx(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_expand_sfile(text: &CStr) -> Option<std::ffi::CString> {
     cfn::reovim_expand_sfile(text)
@@ -220,7 +226,7 @@ e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclis
 pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {
     crate::command::directories::reovim_ex_cd(command);
 }
-e_safe!(reovim_upcall_l4e_cmd_can_abandon, (a: LiveBuffer<'_>, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
+e_safe!(rust reovim_upcall_l4e_cmd_can_abandon, (a: LiveBuffer<'_>, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_do_ecmd(
     number: N,
@@ -257,9 +263,9 @@ pub fn reovim_upcall_l4e_getfile(
 }
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
-e_safe!(reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));
-e_safe!(reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reovim_cmd_close_terminal(a));
-e_safe!(reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
+e_safe!(rust reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));
+e_safe!(rust reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reovim_cmd_close_terminal(a));
+e_safe!(rust reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
 
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_cmd_get_arglist_name(

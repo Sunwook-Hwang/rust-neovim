@@ -38,7 +38,7 @@ r!(
     (&reovim_base::arglist::Args)
 );
 r!(reovim_upcall_l4e_alist_add, (&core::ffi::CStr, B));
-c!(
+r!(
     reovim_upcall_l4e_check_arg_idx,
     (reovim_base::typed_refs::LiveWindow<'_>)
 );
@@ -104,7 +104,10 @@ r!(
     reovim_upcall_l4e_ex_cd,
     (&mut reovim_state::value::ex_command::ExCommand<'_>)
 );
-c!(reovim_upcall_l4e_cmd_can_abandon, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> B);
+r!(
+    reovim_upcall_l4e_cmd_can_abandon,
+    (reovim_base::typed_refs::LiveBuffer<'_>, B) -> B
+);
 r!(reovim_upcall_l4e_do_ecmd, (N, Option<&core::ffi::CStr>, N, N, Option<reovim_base::typed_refs::LiveWindow<'_>>) -> N);
 r!(reovim_upcall_l4e_do_shell, (&core::ffi::CStr, N));
 r!(reovim_upcall_l4e_vimgrep_pattern, (&core::ffi::CStr, B) -> Option<reovim_state::value::ex_command::VimgrepPattern>);
@@ -119,11 +122,17 @@ r!(
     reovim_upcall_l4e_expand_filename,
     (&mut reovim_state::value::ex_command::ExCommand<'_>) -> Result<(), Option<&'static core::ffi::CStr>>
 );
-c!(
+r!(
     reovim_upcall_l4e_cmd_dialog_changed,
     (reovim_base::typed_refs::LiveBuffer<'_>, B)
 );
 c!(reovim_upcall_l4e_ex_new_tab, ());
-c!(reovim_upcall_l4e_cmd_close_terminal, (reovim_base::typed_refs::LiveBuffer<'_>) -> B);
-c!(reovim_upcall_l4e_autowrite, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> N);
+r!(
+    reovim_upcall_l4e_cmd_close_terminal,
+    (reovim_base::typed_refs::LiveBuffer<'_>) -> B
+);
+r!(
+    reovim_upcall_l4e_autowrite,
+    (reovim_base::typed_refs::LiveBuffer<'_>, B) -> N
+);
 c!(reovim_upcall_l4e_get_local_additions, ());

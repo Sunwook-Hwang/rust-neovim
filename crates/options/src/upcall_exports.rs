@@ -18,7 +18,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_dump_set_option_copy_stats() {
     crate::options::dump_set_option_copy_stats()
 }
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_check_blending(
+pub fn reovim_upcall_opt_lc_reovim_check_blending(
     window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
 ) {
     crate::options::lifecycle::check_blending(window)
@@ -40,7 +40,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_or_c_csh_like_shell() -> i32 {
     crate::options::option_retired::c_csh_like_shell()
 }
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn reovim_upcall_opt_didset_window_options(
+pub fn reovim_upcall_opt_didset_window_options(
     window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
     valid_cursor: bool,
 ) {
@@ -147,7 +147,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool {
 }
 /// Gives the text options of `buffer` that have no value yet the empty one.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_buf_options(
+pub fn reovim_upcall_opt_reovim_check_buf_options(
     buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
 ) {
     crate::options::fill_buffer_texts(buffer);
@@ -198,7 +198,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_option_has_scope(index: i32, s
     crate::options::reovim_option_has_scope(index, scope)
 }
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn reovim_upcall_opt_read_winhighlight(
+pub fn reovim_upcall_opt_read_winhighlight(
     window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
 ) {
     crate::options::parse_winhighlight(None, Some(window));

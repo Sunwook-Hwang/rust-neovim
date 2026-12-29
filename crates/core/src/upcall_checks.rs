@@ -389,7 +389,7 @@ const _: () = {
     let _: extern "C-unwind" fn(i32) -> bool = reovim_text::upcalls::reovim_upcall_l3_text_fname;
     let _: extern "C-unwind" fn(i32) -> bool =
         reovim_expr::upcall_exports::reovim_upcall_l3_text_fname;
-    let _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>) -> bool =
+    let _: fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>) -> bool =
         reovim_text::upcalls::reovim_upcall_l2s_ml_open;
     let _: extern "C-unwind" fn(u32) = reovim_text::upcalls::reovim_upcall_l3_log_open_memline_err;
     let _: extern "C-unwind" fn(u32) =

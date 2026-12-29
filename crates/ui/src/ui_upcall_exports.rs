@@ -329,9 +329,7 @@ e!(
 
 /// Link-time L3->L6 downcall for `clear_matches`.
 #[unsafe(export_name = "reovim_upcall_l3_match_clear_matches")]
-pub extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(
-    win: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
-) {
+pub fn reovim_upcall_l3_match_clear_matches(win: &mut reovim_state::typed_refs::LiveWindowMut<'_>) {
     crate::matches::abi::reovim_match_clear_matches(win);
 }
 
@@ -343,13 +341,20 @@ macro_rules! syn_upcall {
             $body
         }
     };
+    (rust $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        /// Link-time downcall into L6 `reovim-ui::syntax`.
+        #[unsafe(export_name = stringify!($name))]
+        pub fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
 }
 syn_upcall!(
     safe reovim_upcall_l3_reset_expand_highlight,
     (),
     crate::syntax::reovim_reset_expand_highlight()
 );
-syn_upcall!(safe reovim_upcall_l3_reset_synblock, (window: &mut reovim_state::typed_refs::LiveWindowMut<'_>), crate::syntax::reset_synblock(window));
+syn_upcall!(rust reovim_upcall_l3_reset_synblock, (window: &mut reovim_state::typed_refs::LiveWindowMut<'_>), crate::syntax::reset_synblock(window));
 /// Sets what the argument of `:echohl` completes to.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_syn_set_context_echohl(
@@ -428,7 +433,7 @@ syn_upcall!(
 
 /// Whether the syntax at byte `col` of line `lnum` of `w` lets the text be spell checked.
 #[unsafe(export_name = "reovim_upcall_l3_syn_can_spell")]
-pub extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
+pub fn reovim_upcall_l3_syn_can_spell(
     w: reovim_base::typed_refs::LiveWindow<'_>,
     lnum: i32,
     col: i32,

@@ -16,12 +16,36 @@ unsafe extern "Rust" {
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    pub safe fn reovim_upcall_l6s_redraw_later(window: LiveWindow<'_>, kind: i32);
     pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
     pub safe fn reovim_upcall_l6s_screen_invalidate_highlights();
-    pub safe fn reovim_upcall_l6s_redraw_buf_later(buffer: LiveBuffer<'_>, kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_curbuf_later(kind: i32);
+    pub safe fn reovim_upcall_l6s_status_redraw_all();
+    pub safe fn reovim_upcall_l6s_status_redraw_curbuf();
+    pub safe fn reovim_upcall_l6s_redraw_statuslines();
+    pub safe fn reovim_upcall_l6s_win_redraw_last_status();
+    pub safe fn reovim_upcall_l6s_conceal_check_cursor_line();
+    pub safe fn reovim_upcall_l6s_redraw_custom_title_later() -> bool;
+    pub safe fn reovim_upcall_l6s_comp_col();
+    pub safe fn reovim_upcall_l6s_check_screensize();
+    pub safe fn reovim_upcall_l6s_redrawing() -> bool;
+    pub safe fn reovim_upcall_l6s_screen_resize(width: i32, height: i32);
+    pub safe fn reovim_upcall_l6s_update_screen() -> i32;
+    pub safe fn reovim_upcall_l6s_setcursor();
+    pub safe fn reovim_upcall_l6s_show_cursor_info_later(force: bool);
+    pub safe fn reovim_upcall_l6s_skip_showmode() -> bool;
+    pub safe fn reovim_upcall_l6s_showmode() -> i32;
+    pub safe fn reovim_upcall_l6s_unshowmode(force: bool);
+    pub safe fn reovim_upcall_l6s_clearmode();
+    pub safe fn reovim_upcall_l6s_screen_message_highlight() -> i32;
+    pub safe fn reovim_upcall_l6s_default_grid_alloc() -> bool;
+    pub safe fn reovim_upcall_l6s_screenclear();
+    pub safe fn reovim_upcall_l6s_clear();
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6s_redraw_later(window: LiveWindow<'_>, kind: i32);
+    pub safe fn reovim_upcall_l6s_redraw_buf_later(buffer: LiveBuffer<'_>, kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_win_range_later(
         window: LiveWindow<'_>,
         start: i32,
@@ -39,32 +63,11 @@ unsafe extern "C-unwind" {
         end: i32,
     );
     pub safe fn reovim_upcall_l6s_redraw_buf_status_later(buffer: LiveBuffer<'_>);
-    pub safe fn reovim_upcall_l6s_status_redraw_all();
     pub safe fn reovim_upcall_l6s_status_redraw_buf(buffer: LiveBuffer<'_>);
-    pub safe fn reovim_upcall_l6s_status_redraw_curbuf();
-    pub safe fn reovim_upcall_l6s_redraw_statuslines();
-    pub safe fn reovim_upcall_l6s_win_redraw_last_status();
     pub safe fn reovim_upcall_l6s_conceal_cursor_line(window: LiveWindow<'_>) -> bool;
     pub safe fn reovim_upcall_l6s_win_cursorline_standout(window: LiveWindow<'_>) -> bool;
-    pub safe fn reovim_upcall_l6s_conceal_check_cursor_line();
     pub safe fn reovim_upcall_l6s_number_width(window: LiveWindow<'_>) -> i32;
-    pub safe fn reovim_upcall_l6s_redraw_custom_title_later() -> bool;
-    pub safe fn reovim_upcall_l6s_comp_col();
-    pub safe fn reovim_upcall_l6s_check_screensize();
-    pub safe fn reovim_upcall_l6s_redrawing() -> bool;
-    pub safe fn reovim_upcall_l6s_screen_resize(width: i32, height: i32);
-    pub safe fn reovim_upcall_l6s_update_screen() -> i32;
-    pub safe fn reovim_upcall_l6s_setcursor();
-    pub safe fn reovim_upcall_l6s_show_cursor_info_later(force: bool);
-    pub safe fn reovim_upcall_l6s_skip_showmode() -> bool;
-    pub safe fn reovim_upcall_l6s_showmode() -> i32;
-    pub safe fn reovim_upcall_l6s_unshowmode(force: bool);
-    pub safe fn reovim_upcall_l6s_clearmode();
-    pub safe fn reovim_upcall_l6s_screen_message_highlight() -> i32;
     pub safe fn reovim_upcall_l6s_win_scroll_lines(win: LiveWindow<'_>, row: i32, count: i32);
-    pub safe fn reovim_upcall_l6s_default_grid_alloc() -> bool;
-    pub safe fn reovim_upcall_l6s_screenclear();
-    pub safe fn reovim_upcall_l6s_clear();
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.

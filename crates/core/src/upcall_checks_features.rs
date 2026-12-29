@@ -17,6 +17,18 @@ macro_rules! check_upcall_feat {
             let _: extern "C-unwind" fn($($arg),*) = defs::$name;
         };
     };
+    ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: fn($($arg),*) -> $ret = decls::$name;
+            let _: fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
+    ($name:ident, rust ($($arg:ty),* $(,)?)) => {
+        const _: () = {
+            let _: fn($($arg),*) = decls::$name;
+            let _: fn($($arg),*) = defs::$name;
+        };
+    };
 }
 
 const _: () = {
@@ -55,14 +67,14 @@ check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));
 // --- F2: quickfix ---
 check_upcall_feat!(
     reovim_upcall_feat_qf_current_entry,
-    (reovim_state::typed_refs::LiveWindow<'_>) -> i32
+    rust(reovim_state::typed_refs::LiveWindow<'_>) -> i32
 );
 check_upcall_feat!(reovim_upcall_feat_qf_set_ref_in_quickfix, (i32) -> bool);
 check_upcall_feat!(reovim_upcall_feat_qf_init, () -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_resize_stack, (i32));
 check_upcall_feat!(
     reovim_upcall_feat_qf_ll_resize_stack,
-    (reovim_state::typed_refs::LiveWindow<'_>, i32)
+    rust(reovim_state::typed_refs::LiveWindow<'_>, i32)
 );
 check_upcall_feat!(reovim_upcall_feat_qf_jump, (i32, i32, i32));
 check_upcall_feat!(reovim_upcall_feat_qf_stack_get_bufnr, () -> i32);
@@ -81,13 +93,13 @@ check_upcall_feat!(reovim_upcall_feat_qf_grep_internal, (i32) -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_init_stack, ());
 check_upcall_feat!(
     reovim_upcall_feat_qf_mark_adjust,
-    (
+    rust(
         reovim_state::typed_refs::LiveBuffer<'_>,
         Option<reovim_state::typed_refs::LiveWindow<'_>>,
         i32,
         i32,
         i32,
-        i32
+        i32,
     ) -> bool
 );
 
@@ -102,32 +114,32 @@ macro_rules! check_upcall_l2_features {
 }
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_expr,
-    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_indent,
-    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_marker,
-    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_diff,
-    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_syntax,
-    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_update_all,
-    extern "C-unwind" fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>)
+    fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>)
 );
 check_upcall_l2_features!(reovim_upcall_l2_fold_new_level, extern "C-unwind" fn());
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_deepest_window,
-    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> i32
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> i32
 );
 
 /// Downcalls defined at the `reovim-features` crate root.

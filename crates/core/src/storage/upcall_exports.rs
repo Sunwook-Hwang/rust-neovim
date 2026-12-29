@@ -13,6 +13,12 @@ macro_rules! upcall_export {
             $body
         }
     };
+    (rust $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub(crate) fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
 }
 
 // --- buffer & buffer_retired ---
@@ -40,9 +46,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_do_autochdir() {
 
 // --- change ---
 #[unsafe(no_mangle)]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_change_save_format(
-    buffer: &mut LiveBufferMut<'_>,
-) {
+pub(crate) fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>) {
     super::change::change_save_format(buffer);
 }
 upcall_export!(safe reovim_upcall_l2s_change_line_marks, (line: i32, count: i32, delete: bool), super::change::reovim_change_line_marks(line, count, delete));
@@ -104,22 +108,22 @@ pub fn reovim_upcall_l2s_ml_replace_buf(
 upcall_export!(safe reovim_upcall_l2s_ml_recover, (checkext: bool), super::memline::native::ml_recover(checkext));
 
 #[unsafe(export_name = "reovim_upcall_l2s_ml_forget_lines")]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>) {
+pub(crate) fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>) {
     super::memline::ml_forget_lines(buf);
 }
 
 #[unsafe(export_name = "reovim_upcall_l2s_ml_unloaded")]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>) {
+pub(crate) fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>) {
     super::memline::ml_unloaded(buf);
 }
 
 #[unsafe(export_name = "reovim_upcall_l2s_ml_loads_again")]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_loads_again(buf: &mut LiveBufferMut<'_>) {
+pub(crate) fn reovim_upcall_l2s_ml_loads_again(buf: &mut LiveBufferMut<'_>) {
     super::memline::ml_loads_again(buf);
 }
 
 #[unsafe(export_name = "reovim_upcall_l2s_ml_open")]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_open(buf: &mut LiveBufferMut<'_>) -> bool {
+pub(crate) fn reovim_upcall_l2s_ml_open(buf: &mut LiveBufferMut<'_>) -> bool {
     super::memline::lifecycle::open(buf)
 }
 #[unsafe(no_mangle)]
@@ -136,16 +140,14 @@ pub fn reovim_upcall_l2s_list_swap_files() {
     super::memline::native::swap_files(None);
 }
 #[unsafe(no_mangle)]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(
-    buffer: &mut LiveBufferMut<'_>,
-) {
+pub(crate) fn reovim_upcall_l2s_storage_open_file(buffer: &mut LiveBufferMut<'_>) {
     super::memline::lifecycle::open_file(buffer);
 }
 upcall_export!(safe reovim_upcall_l2s_storage_all, (mode: i32, delete: bool), super::memline::lifecycle::reovim_storage_all(mode, delete));
-upcall_export!(safe reovim_upcall_l2s_storage_set_flags, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_flags(b));
-upcall_export!(safe reovim_upcall_l2s_storage_set_name, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_name(b));
-upcall_export!(safe reovim_upcall_l2s_storage_close, (b: &mut LiveBufferMut<'_>, delete: bool), super::memline::lifecycle::close(b, delete));
-upcall_export!(safe reovim_upcall_l2s_storage_update_header, (b: &mut LiveBufferMut<'_>, what: i32), super::memline::lifecycle::update_header(b, super::memline::lifecycle::HeaderUpdateKind::from_raw(what)));
+upcall_export!(rust reovim_upcall_l2s_storage_set_flags, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_flags(b));
+upcall_export!(rust reovim_upcall_l2s_storage_set_name, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_name(b));
+upcall_export!(rust reovim_upcall_l2s_storage_close, (b: &mut LiveBufferMut<'_>, delete: bool), super::memline::lifecycle::close(b, delete));
+upcall_export!(rust reovim_upcall_l2s_storage_update_header, (b: &mut LiveBufferMut<'_>, what: i32), super::memline::lifecycle::update_header(b, super::memline::lifecycle::HeaderUpdateKind::from_raw(what)));
 upcall_export!(safe reovim_upcall_l2s_ml_close_all, (del_file: bool), super::memline::lifecycle::close_all(del_file));
 upcall_export!(
     safe reovim_upcall_l2s_ml_close_notmod,
@@ -154,22 +156,19 @@ upcall_export!(
 );
 upcall_export!(safe reovim_upcall_l2s_ml_sync_all, (check_file: i32, check_char: i32, dofsync: bool), super::memline::lifecycle::sync_all(check_file, check_char, dofsync));
 #[unsafe(no_mangle)]
-pub(crate) extern "C-unwind" fn reovim_upcall_l2s_mf_close_file(
-    buffer: &mut LiveBufferMut<'_>,
-    getlines: bool,
-) {
+pub(crate) fn reovim_upcall_l2s_mf_close_file(buffer: &mut LiveBufferMut<'_>, getlines: bool) {
     super::memfile::close_file(buffer, getlines);
 }
 
 // --- undo & updates ---
 upcall_export!(safe reovim_upcall_l2s_undo_current_changed, () -> bool, super::undo::reovim_undo_current_changed());
 upcall_export!(safe reovim_upcall_l2s_undo_sync, (force: bool), super::undo::reovim_undo_sync(force));
-upcall_export!(safe reovim_upcall_l2s_undo_reread, (b: LiveBuffer<'_>), super::undo::file::read_for(b));
-upcall_export!(safe reovim_upcall_l2s_buf_is_changed, (b: LiveBuffer<'_>) -> bool, super::undo::undo_buffer_changed(b));
+upcall_export!(rust reovim_upcall_l2s_undo_reread, (b: LiveBuffer<'_>), super::undo::file::read_for(b));
+upcall_export!(rust reovim_upcall_l2s_buf_is_changed, (b: LiveBuffer<'_>) -> bool, super::undo::undo_buffer_changed(b));
 upcall_export!(safe reovim_upcall_l2s_u_save, (top: i32, bot: i32) -> i32, super::undo::retired::entry_u_save(top, bot));
 upcall_export!(safe reovim_upcall_l2s_u_savesub, (line: i32) -> i32, super::undo::retired::entry_u_savesub(line));
-upcall_export!(safe reovim_upcall_l2s_update_unload, (b: &mut LiveBufferMut<'_>, reload: bool), super::updates::unload_live(b, reload));
-upcall_export!(safe reovim_upcall_l2s_update_free, (b: &mut LiveBufferMut<'_>), super::updates::free_live(b));
+upcall_export!(rust reovim_upcall_l2s_update_unload, (b: &mut LiveBufferMut<'_>, reload: bool), super::updates::unload_live(b, reload));
+upcall_export!(rust reovim_upcall_l2s_update_free, (b: &mut LiveBufferMut<'_>), super::updates::free_live(b));
 upcall_export!(safe reovim_upcall_l2s_attach_listener, (buf: i32, cb: UpdateCallbacks) -> bool, super::updates::attach_listener(buf, cb));
 /// The title or, with `icon`, the icon text that the UIs have.
 #[unsafe(no_mangle)]

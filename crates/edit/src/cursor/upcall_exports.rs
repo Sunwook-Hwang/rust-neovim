@@ -26,49 +26,55 @@ macro_rules! e {
             $b
         }
     };
+    (rust $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
 }
-e!(safe reovim_upcall_l5c_check_cursor, (a: W<'_>), c::check_cursor(a));
-e!(safe reovim_upcall_l5c_check_cursor_col, (a: W<'_>), c::check_cursor_col(a));
-e!(safe reovim_upcall_l5c_check_cursor_lnum, (a: W<'_>), c::check_cursor_lnum(a));
-e!(safe reovim_upcall_l5c_check_pos, (a: reovim_state::typed_refs::LiveBuffer<'_>, b: &mut Position), c::reovim_check_pos(a, b));
+e!(rust reovim_upcall_l5c_check_cursor, (a: W<'_>), c::check_cursor(a));
+e!(rust reovim_upcall_l5c_check_cursor_col, (a: W<'_>), c::check_cursor_col(a));
+e!(rust reovim_upcall_l5c_check_cursor_lnum, (a: W<'_>), c::check_cursor_lnum(a));
+e!(rust reovim_upcall_l5c_check_pos, (a: reovim_state::typed_refs::LiveBuffer<'_>, b: &mut Position), c::reovim_check_pos(a, b));
 e!(safe
     reovim_upcall_l5c_check_visual_pos,
     (),
     cr::entry_check_visual_pos()
 );
-e!(safe reovim_upcall_l5c_coladvance, (a: W<'_>, b: N) -> N, c::reovim_coladvance(a, b));
+e!(rust reovim_upcall_l5c_coladvance, (a: W<'_>, b: N) -> N, c::reovim_coladvance(a, b));
 e!(safe reovim_upcall_l5c_coladvance_force, (a: N) -> N, cr::entry_coladvance_force(a));
 e!(safe reovim_upcall_l5c_get_cursor_line_ptr, () -> *mut u8, cr::entry_get_cursor_line_ptr());
 e!(safe reovim_upcall_l5c_get_cursor_pos_ptr, () -> *mut u8, cr::entry_get_cursor_pos_ptr());
 e!(safe reovim_upcall_l5c_getviscol, () -> N, cr::entry_getviscol());
 e!(safe reovim_upcall_l5c_gchar_cursor, () -> N, c::reovim_gchar_cursor());
-e!(safe reovim_upcall_l5c_getvcol, (a: W<'_>, b: &mut Position, c: Option<&mut N>, d: Option<&mut N>, e: Option<&mut N>), pl::vcol(a, b, c, d, e));
-e!(safe reovim_upcall_l5c_plines_m_win_fill, (a: W<'_>, b: N, c: N) -> N, pl::plines_range_fill(a, b, c));
-e!(safe reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_limited(a, b, None));
+e!(rust reovim_upcall_l5c_getvcol, (a: W<'_>, b: &mut Position, c: Option<&mut N>, d: Option<&mut N>, e: Option<&mut N>), pl::vcol(a, b, c, d, e));
+e!(rust reovim_upcall_l5c_plines_m_win_fill, (a: W<'_>, b: N, c: N) -> N, pl::plines_range_fill(a, b, c));
+e!(rust reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_limited(a, b, None));
 /// The cells that `text` takes when it begins at column `col`.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N {
     pl::linetabsize_col(col, text)
 }
-e!(safe reovim_upcall_l5c_linetabsize_eol, (a: W<'_>, b: N) -> N, pl::linetabsize_eol(a, b));
+e!(rust reovim_upcall_l5c_linetabsize_eol, (a: W<'_>, b: N) -> N, pl::linetabsize_eol(a, b));
 #[unsafe(export_name = "reovim_upcall_l5c_win_chartabsize")]
 pub extern "Rust" fn reovim_upcall_l5c_win_chartabsize(window: W<'_>, text: &[u8], column: N) -> N {
     pl::chartabsize(window, text, column)
 }
-e!(safe reovim_upcall_l5c_plines_win, (a: W<'_>, b: N, c: B) -> N, pl::plines_win(a, b, c));
-e!(safe reovim_upcall_l5c_plines_win_col, (a: W<'_>, b: N, c: isize) -> N, pl::plines_col(a, b, c));
-e!(safe reovim_upcall_l5c_plines_win_nofill, (a: W<'_>, b: N, c: B) -> N, pl::nofill(a, b, c));
+e!(rust reovim_upcall_l5c_plines_win, (a: W<'_>, b: N, c: B) -> N, pl::plines_win(a, b, c));
+e!(rust reovim_upcall_l5c_plines_win_col, (a: W<'_>, b: N, c: isize) -> N, pl::plines_col(a, b, c));
+e!(rust reovim_upcall_l5c_plines_win_nofill, (a: W<'_>, b: N, c: B) -> N, pl::nofill(a, b, c));
 
-e!(safe reovim_upcall_l5c_win_text_height, (a: W<'_>, b: N, c: I, d: &mut N, e: &mut I, f: I) -> I, {
+e!(rust reovim_upcall_l5c_win_text_height, (a: W<'_>, b: N, c: I, d: &mut N, e: &mut I, f: I) -> I, {
     let measured = pl::text_height(a, b, c, *d, *e, f);
     (*d, *e) = (measured.last_line, measured.last_col);
     measured.height
 });
-e!(safe reovim_upcall_l5c_win_get_fill, (a: W<'_>, b: N) -> N, pl::fill(a, b));
-e!(safe reovim_upcall_l5c_validate_cursor, (a: W<'_>), vp::validate_cursor_win(a));
-e!(safe reovim_upcall_l5c_validate_botline_win, (a: W<'_>), vp::validate_botline_win(a));
-e!(safe reovim_upcall_l5c_invalidate_botline_win, (a: W<'_>), vp::invalidate_botline_win(a));
-e!(safe reovim_upcall_l5c_changed_window_setting, (a: W<'_>), vp::changed_window_setting(a));
+e!(rust reovim_upcall_l5c_win_get_fill, (a: W<'_>, b: N) -> N, pl::fill(a, b));
+e!(rust reovim_upcall_l5c_validate_cursor, (a: W<'_>), vp::validate_cursor_win(a));
+e!(rust reovim_upcall_l5c_validate_botline_win, (a: W<'_>), vp::validate_botline_win(a));
+e!(rust reovim_upcall_l5c_invalidate_botline_win, (a: W<'_>), vp::invalidate_botline_win(a));
+e!(rust reovim_upcall_l5c_changed_window_setting, (a: W<'_>), vp::changed_window_setting(a));
 e!(
     safe reovim_upcall_l5c_changed_window_setting_all,
     (),
@@ -79,8 +85,8 @@ e!(
     (),
     vr::entry_changed_line_abv_curs()
 );
-e!(safe reovim_upcall_l5c_changed_line_abv_curs_win, (a: W<'_>), vp::changed_line_abv_curs_win(a));
-e!(safe reovim_upcall_l5c_changed_cline_bef_curs, (a: W<'_>), vp::changed_cline_bef_curs(a));
+e!(rust reovim_upcall_l5c_changed_line_abv_curs_win, (a: W<'_>), vp::changed_line_abv_curs_win(a));
+e!(rust reovim_upcall_l5c_changed_cline_bef_curs, (a: W<'_>), vp::changed_cline_bef_curs(a));
 e!(
     safe reovim_upcall_l5c_do_check_cursorbind,
     (),
@@ -96,27 +102,27 @@ e!(
     (),
     vr::entry_scrollup_clamp()
 );
-e!(safe reovim_upcall_l5c_scrolldown, (a: W<'_>, b: N, c: B) -> B, sc::scroll_down(a, b, c));
-e!(safe reovim_upcall_l5c_scrollup, (a: W<'_>, b: N, c: B) -> B, sc::scroll_up(a, b, c));
-e!(safe reovim_upcall_l5c_check_cursor_moved, (a: W<'_>), vp::check_moved(a));
-e!(safe reovim_upcall_l5c_cursor_correct, (a: W<'_>), sc::cursor_correct(a));
-e!(safe reovim_upcall_l5c_cursor_valid, (a: W<'_>) -> B, vp::cursor_valid(a));
+e!(rust reovim_upcall_l5c_scrolldown, (a: W<'_>, b: N, c: B) -> B, sc::scroll_down(a, b, c));
+e!(rust reovim_upcall_l5c_scrollup, (a: W<'_>, b: N, c: B) -> B, sc::scroll_up(a, b, c));
+e!(rust reovim_upcall_l5c_check_cursor_moved, (a: W<'_>), vp::check_moved(a));
+e!(rust reovim_upcall_l5c_cursor_correct, (a: W<'_>), sc::cursor_correct(a));
+e!(rust reovim_upcall_l5c_cursor_valid, (a: W<'_>) -> B, vp::cursor_valid(a));
 e!(
     safe reovim_upcall_l5c_update_curswant,
     (),
     vr::entry_update_curswant()
 );
-e!(safe reovim_upcall_l5c_set_topline, (a: W<'_>, b: N), vp::set_topline(a, b));
-e!(safe reovim_upcall_l5c_win_col_off, (a: W<'_>) -> N, vp::col_off(a));
-e!(safe reovim_upcall_l5c_win_col_off2, (a: W<'_>) -> N, vp::col_off2(a));
-e!(safe reovim_upcall_l5c_approximate_botline_win, (a: W<'_>), vp::approximate_botline_win(a));
-e!(safe reovim_upcall_l5c_sms_marker_overlap, (a: W<'_>, b: N) -> N, vp::sms_marker_overlap(a, b));
-e!(safe reovim_upcall_l5c_check_topfill, (a: W<'_>, b: B), vp::check_topfill(a, b));
-e!(safe reovim_upcall_l5c_validate_virtcol, (a: W<'_>), vp::validate_vcol(a));
-e!(safe reovim_upcall_l5c_update_topline, (a: W<'_>), sc::update_topline(a));
-e!(safe reovim_upcall_l5c_curs_columns, (a: W<'_>, b: B), sc::curs_columns(a, b));
-e!(safe reovim_upcall_l5c_scroll_cursor_halfway, (a: W<'_>, b: B, c: B), sc::scroll_cursor_halfway(a, b, c));
-e!(safe reovim_upcall_l5c_textpos2screenpos, (a: W<'_>, b: &Position, c: &mut N, d: &mut N), {
+e!(rust reovim_upcall_l5c_set_topline, (a: W<'_>, b: N), vp::set_topline(a, b));
+e!(rust reovim_upcall_l5c_win_col_off, (a: W<'_>) -> N, vp::col_off(a));
+e!(rust reovim_upcall_l5c_win_col_off2, (a: W<'_>) -> N, vp::col_off2(a));
+e!(rust reovim_upcall_l5c_approximate_botline_win, (a: W<'_>), vp::approximate_botline_win(a));
+e!(rust reovim_upcall_l5c_sms_marker_overlap, (a: W<'_>, b: N) -> N, vp::sms_marker_overlap(a, b));
+e!(rust reovim_upcall_l5c_check_topfill, (a: W<'_>, b: B), vp::check_topfill(a, b));
+e!(rust reovim_upcall_l5c_validate_virtcol, (a: W<'_>), vp::validate_vcol(a));
+e!(rust reovim_upcall_l5c_update_topline, (a: W<'_>), sc::update_topline(a));
+e!(rust reovim_upcall_l5c_curs_columns, (a: W<'_>, b: B), sc::curs_columns(a, b));
+e!(rust reovim_upcall_l5c_scroll_cursor_halfway, (a: W<'_>, b: B, c: B), sc::scroll_cursor_halfway(a, b, c));
+e!(rust reovim_upcall_l5c_textpos2screenpos, (a: W<'_>, b: &Position, c: &mut N, d: &mut N), {
     let screen = sc::screen_position(a, b, true);
     (*c, *d) = (screen.row, screen.scol);
 });

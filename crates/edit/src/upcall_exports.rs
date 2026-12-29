@@ -25,7 +25,7 @@ macro_rules! e {
 }
 e!(safe reovim_upcall_l5i_nm_op_pending, () -> B, nmr::entry_op_pending());
 e!(
-    safe reovim_upcall_l5i_st_virtual_active,
+    rust reovim_upcall_l5i_st_virtual_active,
     (a: reovim_base::typed_refs::LiveWindow<'_>) -> B,
     crate::input::state::reovim_virtual_active(a)
 );

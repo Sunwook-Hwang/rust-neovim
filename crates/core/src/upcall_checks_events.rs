@@ -24,6 +24,11 @@ macro_rules! check_upcall_ev {
             decls::$name;
         const _: extern "C-unwind" fn($($arg),*) $(-> $ret)? = defs::$name;
     };
+    ($name:ident, rust ($($arg:ty),*) $(-> $ret:ty)?) => {
+        const _: fn($($arg),*) $(-> $ret)? =
+            decls::$name;
+        const _: fn($($arg),*) $(-> $ret)? = defs::$name;
+    };
 }
 
 /// The same for a function with the ABI of Rust.
@@ -77,10 +82,7 @@ r!(reovim_upcall_ev_ac_autocmd_register, (AutocmdRequest<'_>) -> bool);
 r!(reovim_upcall_ev_ac_do_doautocmd, (&core::ffi::CStr, bool, Option<&mut bool>) -> i32);
 check_upcall_ev!(
     reovim_upcall_ev_ac_aucmd_prepbuf,
-    (
-        &mut AutoCommandSave,
-        reovim_base::typed_refs::LiveBuffer<'_>
-    )
+    rust(&mut AutoCommandSave, reovim_base::typed_refs::LiveBuffer<'_>)
 );
 check_upcall_ev!(reovim_upcall_ev_ac_aucmd_restbuf, (&mut AutoCommandSave));
 check_upcall_ev!(reovim_upcall_ev_ac_has_event, (i32) -> bool);

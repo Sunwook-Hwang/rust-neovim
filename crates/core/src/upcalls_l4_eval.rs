@@ -24,7 +24,6 @@ impl PreviewModifiers {
 }
 
 unsafe extern "C-unwind" {
-    pub safe fn reovim_upcall_l4e_check_arg_idx(a: LiveWindow<'_>);
     pub safe fn reovim_upcall_l4e_compl_use_pum(a: B) -> B;
     pub safe fn reovim_upcall_l4e_cmdline_last_prompt_id() -> u32;
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
@@ -49,17 +48,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
     pub safe fn reovim_upcall_l4e_cmd_autowrite_all();
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
-    pub safe fn reovim_upcall_l4e_cmd_can_abandon(a: LiveBuffer<'_>, b: B) -> B;
     pub safe fn reovim_upcall_l4e_sub_message(a: B) -> B;
     pub safe fn reovim_upcall_l4e_prepare_tagpreview(a: B) -> B;
     pub safe fn reovim_upcall_l4e_filetype_maybe_enable();
     pub safe fn reovim_upcall_l4e_filetype_plugin_enable();
     pub safe fn reovim_upcall_l4e_free_cd_dir();
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> B;
-    pub safe fn reovim_upcall_l4e_cmd_dialog_changed(a: LiveBuffer<'_>, b: B);
     pub safe fn reovim_upcall_l4e_ex_new_tab();
-    pub safe fn reovim_upcall_l4e_cmd_close_terminal(a: LiveBuffer<'_>) -> B;
-    pub safe fn reovim_upcall_l4e_autowrite(a: LiveBuffer<'_>, b: B) -> N;
     pub safe fn reovim_upcall_l4e_get_local_additions();
 
     // C6b-2a: value::expression::text
@@ -68,10 +63,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
     pub safe fn reovim_upcall_l4e_t_transchar(a: N, b: &mut [u8; 11]);
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
-    pub safe fn reovim_upcall_l4e_t_buf_init_chartab(
-        buffer: &mut LiveBufferMut<'_>,
-        global: B,
-    ) -> B;
 
     // C6b-2b: value::expression::evaluator::{vars, parser}
     pub safe fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;
@@ -98,6 +89,18 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4e_check_arg_idx(a: LiveWindow<'_>);
+    pub safe fn reovim_upcall_l4e_cmd_can_abandon(a: LiveBuffer<'_>, b: B) -> B;
+    pub safe fn reovim_upcall_l4e_cmd_dialog_changed(a: LiveBuffer<'_>, b: B);
+    pub safe fn reovim_upcall_l4e_cmd_close_terminal(a: LiveBuffer<'_>) -> B;
+    pub safe fn reovim_upcall_l4e_autowrite(a: LiveBuffer<'_>, b: B) -> N;
+    pub safe fn reovim_upcall_l4e_t_buf_init_chartab(
+        buffer: &mut LiveBufferMut<'_>,
+        global: B,
+    ) -> B;
 }
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.

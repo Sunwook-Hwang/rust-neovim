@@ -210,7 +210,7 @@ mod c6b {
     }
     e!(safe reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
     #[unsafe(no_mangle)]
-    pub extern "C-unwind" fn reovim_upcall_l4e_t_buf_init_chartab(
+    pub fn reovim_upcall_l4e_t_buf_init_chartab(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
         global: B,
     ) -> B {

@@ -35,7 +35,7 @@ check_upcall_l2s!(reovim_upcall_l2s_do_autochdir, extern "C-unwind" fn());
 
 check_upcall_l2s!(
     reovim_upcall_l2s_change_save_format,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+    fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_change_line_marks,
@@ -106,20 +106,14 @@ check_upcall_l2s!(
 check_upcall_l2s!(reovim_upcall_l2s_ml_recover, extern "C-unwind" fn(bool));
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_open,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>) -> bool
+    fn(&mut LiveBufferMut<'_>) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_forget_lines,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+    fn(&mut LiveBufferMut<'_>)
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_ml_unloaded,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_ml_loads_again,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
-);
+check_upcall_l2s!(reovim_upcall_l2s_ml_unloaded, fn(&mut LiveBufferMut<'_>));
+check_upcall_l2s!(reovim_upcall_l2s_ml_loads_again, fn(&mut LiveBufferMut<'_>));
 check_upcall_l2s!(reovim_upcall_l2s_list_swap_files, fn());
 check_upcall_l2s!(
     reovim_upcall_l2s_append_line_bytes,
@@ -127,7 +121,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_open_file,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+    fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_all,
@@ -135,19 +129,19 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_set_flags,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+    fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_set_name,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+    fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_close,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>, bool)
+    fn(&mut LiveBufferMut<'_>, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_update_header,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>, i32)
+    fn(&mut LiveBufferMut<'_>, i32)
 );
 check_upcall_l2s!(reovim_upcall_l2s_ml_close_all, extern "C-unwind" fn(bool));
 check_upcall_l2s!(reovim_upcall_l2s_ml_close_notmod, extern "C-unwind" fn());
@@ -157,7 +151,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_mf_close_file,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>, bool)
+    fn(&mut LiveBufferMut<'_>, bool)
 );
 
 check_upcall_l2s!(
@@ -165,14 +159,8 @@ check_upcall_l2s!(
     extern "C-unwind" fn() -> bool
 );
 check_upcall_l2s!(reovim_upcall_l2s_undo_sync, extern "C-unwind" fn(bool));
-check_upcall_l2s!(
-    reovim_upcall_l2s_undo_reread,
-    extern "C-unwind" fn(LiveBuffer<'_>)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buf_is_changed,
-    extern "C-unwind" fn(LiveBuffer<'_>) -> bool
-);
+check_upcall_l2s!(reovim_upcall_l2s_undo_reread, fn(LiveBuffer<'_>));
+check_upcall_l2s!(reovim_upcall_l2s_buf_is_changed, fn(LiveBuffer<'_>) -> bool);
 check_upcall_l2s!(
     reovim_upcall_l2s_u_save,
     extern "C-unwind" fn(i32, i32) -> i32
@@ -183,12 +171,9 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_update_unload,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>, bool)
+    fn(&mut LiveBufferMut<'_>, bool)
 );
-check_upcall_l2s!(
-    reovim_upcall_l2s_update_free,
-    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
-);
+check_upcall_l2s!(reovim_upcall_l2s_update_free, fn(&mut LiveBufferMut<'_>));
 check_upcall_l2s!(
     reovim_upcall_l2s_attach_listener,
     extern "C-unwind" fn(i32, UpdateCallbacks) -> bool

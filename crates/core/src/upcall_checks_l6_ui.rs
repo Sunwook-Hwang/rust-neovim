@@ -108,17 +108,17 @@ c!(reovim_upcall_l6u_c_win_viewport, (I, N, I, I, I, I, I, I));
 c!(reovim_upcall_l6u_c_win_viewport_margins, (I, N, I, I, I, I));
 c!(reovim_upcall_l6u_free_all_mem, ());
 
-const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
+const _: fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_state::upcalls_l3::reovim_upcall_l3_match_clear_matches;
-const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
+const _: fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_match_clear_matches;
 
 const _: extern "C-unwind" fn() = reovim_state::upcalls_l3::reovim_upcall_l3_reset_expand_highlight;
 const _: extern "C-unwind" fn() =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_expand_highlight;
-const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
+const _: fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_synblock;
-const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
+const _: fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_synblock;
 r!(
     reovim_upcall_l6u_syn_set_context_echohl,
@@ -145,9 +145,9 @@ r!(reovim_upcall_l6u_syn_present, (reovim_base::typed_refs::LiveWindow<'_>) -> b
 r!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
 r!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32, &mut reovim_base::expand::TakeName<'_>) -> bool);
 c!(reovim_upcall_l6u_syn_maybe_enable, ());
-const _: extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
+const _: fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
     reovim_text::upcalls::reovim_upcall_l3_syn_can_spell;
-const _: extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
+const _: fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_can_spell;
 
 const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr) =

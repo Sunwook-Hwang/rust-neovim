@@ -136,8 +136,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ac_aubuflocal_remove(buffer: BufferNumber);
     pub safe fn reovim_upcall_ev_ac_free_all_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
-    /// Makes `buf` the current buffer, in a window that shows it or in a temporary one.
-    pub safe fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: &mut AutoCommandSave, buf: LiveBuffer<'_>);
     /// Goes back to what [`reovim_upcall_ev_ac_aucmd_prepbuf`] left.
     pub safe fn reovim_upcall_ev_ac_aucmd_restbuf(aco: &mut AutoCommandSave);
     pub safe fn reovim_upcall_ev_ac_has_event(event: i32) -> bool;
@@ -155,6 +153,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ch_init();
     pub safe fn reovim_upcall_ev_ch_teardown();
     pub safe fn reovim_upcall_ev_ch_job_running_native(id: u64) -> bool;
+}
+
+unsafe extern "Rust" {
+    /// Makes `buf` the current buffer, in a window that shows it or in a temporary one.
+    pub safe fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: &mut AutoCommandSave, buf: LiveBuffer<'_>);
 }
 
 // The argument is lent here, so the Rust ABI is used.

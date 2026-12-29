@@ -17,6 +17,12 @@ macro_rules! c {
     ($n:ident, ($($a:ty),* $(,)?)) => {
         const _: () = { let _: extern "C-unwind" fn($($a),*) = decls::$n; let _: extern "C-unwind" fn($($a),*) = defs::$n; };
     };
+    ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
+        const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
+    };
+    ($n:ident, rust ($($a:ty),* $(,)?)) => {
+        const _: () = { let _: fn($($a),*) = decls::$n; let _: fn($($a),*) = defs::$n; };
+    };
 }
 macro_rules! r {
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
@@ -39,7 +45,7 @@ c!(reovim_upcall_l5e_m_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_adjust_nofold, (N, N, N, N, N));
 c!(
     reovim_upcall_l5e_m_adjust_buf,
-    (reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N, B, N, N)
+    rust(reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N, B, N, N)
 );
 c!(reovim_upcall_l5e_m_col_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_setpcmark, ());
@@ -48,29 +54,32 @@ c!(reovim_upcall_l5e_m_setmark, (N) -> N);
 c!(reovim_upcall_l5e_m_setmark_pos, (N, &Position, N) -> N);
 c!(
     reovim_upcall_l5e_m_set_last_cursor,
-    (reovim_base::typed_refs::LiveWindow<'_>)
+    rust(reovim_base::typed_refs::LiveWindow<'_>)
 );
 c!(
     reovim_upcall_l5e_m_clrallmarks,
-    (reovim_base::typed_refs::LiveBuffer<'_>, u64)
+    rust(reovim_base::typed_refs::LiveBuffer<'_>, u64)
 );
 c!(
     reovim_upcall_l5e_m_cleanup_jumplist,
-    (reovim_base::typed_refs::LiveWindow<'_>, B)
+    rust(reovim_base::typed_refs::LiveWindow<'_>, B)
 );
 c!(
     reovim_upcall_l5e_m_fmarks_check_names,
-    (reovim_base::typed_refs::LiveBuffer<'_>)
+    rust(reovim_base::typed_refs::LiveBuffer<'_>)
 );
 c!(reovim_upcall_l5e_m_view_restore, (Option<&Mark>));
-c!(reovim_upcall_l5e_m_view_make, (reovim_base::typed_refs::LiveWindow<'_>, Position) -> MarkView);
+c!(
+    reovim_upcall_l5e_m_view_make,
+    rust(reovim_base::typed_refs::LiveWindow<'_>, Position) -> MarkView
+);
 c!(
     reovim_upcall_l5e_m_mb_adjustpos,
-    (LiveBuffer<'_>, &mut Position)
+    rust(LiveBuffer<'_>, &mut Position)
 );
 c!(
     reovim_upcall_l5e_m_forget_file,
-    (reovim_base::typed_refs::LiveWindow<'_>, N)
+    rust(reovim_base::typed_refs::LiveWindow<'_>, N)
 );
 c!(reovim_upcall_l5e_i_set_indent, (N, N) -> B);
 r!(reovim_upcall_l5e_i_copy_indent, (N, &[u8]) -> B);
@@ -90,7 +99,7 @@ c!(reovim_upcall_l5e_i_inindent, (N) -> B);
 c!(reovim_upcall_l5e_i_native_tabstop, () -> N);
 c!(
     reovim_upcall_l5e_ci_parse_cino,
-    (&mut reovim_base::typed_refs::LiveBufferMut<'_>)
+    rust(&mut reovim_base::typed_refs::LiveBufferMut<'_>)
 );
 r!(reovim_upcall_l5e_ci_is_pos_in_string, (&[u8], N) -> B);
 r!(reovim_upcall_l5e_ci_cin_is_cinword, (&[u8]) -> B);
@@ -99,7 +108,10 @@ c!(reovim_upcall_l5e_ci_in_cinkeys, (N, N, B) -> B);
 c!(reovim_upcall_l5e_op_do_join, (usize, B, B, B, B) -> N);
 c!(reovim_upcall_l5e_op_delete, (&mut OperatorArguments) -> N);
 c!(reovim_upcall_l5e_op_shift, (&mut OperatorArguments, B, N));
-c!(reovim_upcall_l5e_op_get_region_bytecount, (reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N) -> I);
+c!(
+    reovim_upcall_l5e_op_get_region_bytecount,
+    rust(reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N) -> I
+);
 c!(reovim_upcall_l5e_op_reset_lbr, () -> B);
 c!(reovim_upcall_l5e_op_restore_lbr, (B));
 c!(

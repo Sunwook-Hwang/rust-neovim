@@ -22,9 +22,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_end_visual_mode();
     pub safe fn reovim_upcall_l5i_nm_reset_visual_and_resel();
     pub safe fn reovim_upcall_l5i_nm_reset_visual();
-    pub safe fn reovim_upcall_l5i_nm_get_vtopline(
-        window: reovim_base::typed_refs::LiveWindow<'_>,
-    ) -> N;
     pub safe fn reovim_upcall_l5i_nm_do_check_scrollbind(a: B);
     pub safe fn reovim_upcall_l5i_nm_check_scrollbind(a: N, b: N);
     pub safe fn reovim_upcall_l5i_nm_may_start_select(a: N);
@@ -111,17 +108,23 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_edit_has_event(a: N) -> B;
     pub safe fn reovim_upcall_l5i_edit_free_last_insert();
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
-    pub safe fn reovim_upcall_l5i_edit_cursor_down_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
-    pub safe fn reovim_upcall_l5i_edit_cursor_up_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
     pub safe fn reovim_upcall_l5i_buf_close_all_scripts();
     pub safe fn reovim_upcall_l5i_os_input_start();
     // B6: last L1-L4 -> L5 input/normal_mode/state refs (defined in `reovim_edit::upcall_exports`).
     pub safe fn reovim_upcall_l5i_nm_op_pending() -> B;
+    pub safe fn reovim_upcall_l5i_st_get_mode(a: &mut [u8; 4]);
+    pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l5i_nm_get_vtopline(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> N;
+    pub safe fn reovim_upcall_l5i_edit_cursor_down_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
+    pub safe fn reovim_upcall_l5i_edit_cursor_up_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
     pub safe fn reovim_upcall_l5i_st_virtual_active(
         a: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> B;
-    pub safe fn reovim_upcall_l5i_st_get_mode(a: &mut [u8; 4]);
-    pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
 }
 
 // The text is lent here, so the Rust ABI is used.

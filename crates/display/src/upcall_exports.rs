@@ -24,12 +24,24 @@ macro_rules! e {
             $body
         }
     };
+    (rust $name:ident, ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    (rust $name:ident, ($($arg:ident: $ty:ty),* $(,)?), $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub fn $name($($arg: $ty),*) {
+            $body
+        }
+    };
 }
 
 // Moved L2 diff upcall exports (originally in fileio/upcall_exports.rs + upcall_exports_l2.rs).
-e!(safe reovim_upcall_l2_diff_mode_buf, (buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> B, crate::diff::reovim_diff_mode_buf(buffer.raw()));
-e!(safe reovim_upcall_l2_diff_buf_delete, (buffer: LiveBuffer<'_>, valid: N), crate::diff::reovim_diff_buf_delete(buffer.raw(), valid));
-e!(safe reovim_upcall_l2_diff_buf_adjust, (window: reovim_state::typed_refs::LiveWindow<'_>), crate::diff::retired::diff_buf_adjust(window));
+e!(rust reovim_upcall_l2_diff_mode_buf, (buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> B, crate::diff::reovim_diff_mode_buf(buffer.raw()));
+e!(rust reovim_upcall_l2_diff_buf_delete, (buffer: LiveBuffer<'_>, valid: N), crate::diff::reovim_diff_buf_delete(buffer.raw(), valid));
+e!(rust reovim_upcall_l2_diff_buf_adjust, (window: reovim_state::typed_refs::LiveWindow<'_>), crate::diff::retired::diff_buf_adjust(window));
 e!(safe reovim_upcall_l2_diffanchors_changed, (buflocal: B) -> N, crate::diff::retired::diffanchors_changed(buflocal));
 e!(safe reovim_upcall_l2_diffopt_changed, () -> N, crate::diff::retired::diffopt_changed());
 e!(safe reovim_upcall_l2_diffopt_horizontal, () -> B, crate::diff::retired::diffopt_horizontal());
@@ -37,13 +49,13 @@ e!(safe reovim_upcall_l2_diffopt_closeoff, () -> B, crate::diff::retired::diffop
 e!(safe reovim_upcall_l2_diffopt_hiddenoff, () -> B, crate::diff::retired::diffopt_hiddenoff());
 
 // L4 display (`diff`) upcall exports.
-e!(safe reovim_upcall_l4d_diff_buf_add, (buf: LiveBuffer<'_>), crate::diff::retired::diff_buf_add(buf));
+e!(rust reovim_upcall_l4d_diff_buf_add, (buf: LiveBuffer<'_>), crate::diff::retired::diff_buf_add(buf));
 e!(safe reovim_upcall_l4d_diff_invalidate, (buf: V), crate::diff::retired::diff_invalidate(buf));
-e!(safe reovim_upcall_l4d_diff_win_options, (wp: LiveWindow<'_>, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
+e!(rust reovim_upcall_l4d_diff_win_options, (wp: LiveWindow<'_>, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
 e!(safe reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());
 e!(safe reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
-e!(safe reovim_upcall_l4d_diff_infold, (wp: LiveWindow<'_>, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));
-e!(safe reovim_upcall_l4d_diff_lnum_win, (lnum: N, wp: LiveWindow<'_>) -> N, crate::diff::retired::diff_lnum_win(lnum, wp));
+e!(rust reovim_upcall_l4d_diff_infold, (wp: LiveWindow<'_>, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));
+e!(rust reovim_upcall_l4d_diff_lnum_win, (lnum: N, wp: LiveWindow<'_>) -> N, crate::diff::retired::diff_lnum_win(lnum, wp));
 
 // L4 display (`fuzzy`) upcall exports.
 #[unsafe(export_name = "reovim_upcall_l4d_fuzzy_dump_stats")]
@@ -133,14 +145,14 @@ e!(
 e!(safe reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::retired::entry_clear_hl_tables(reinit));
 
 // Moved L2 extmark upcall exports.
-e!(safe reovim_upcall_l2_extmark_free_all, (buf: &mut LiveBufferMut<'_>), crate::extmark::extmark_free_all(buf));
+e!(rust reovim_upcall_l2_extmark_free_all, (buf: &mut LiveBufferMut<'_>), crate::extmark::extmark_free_all(buf));
 e!(safe reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::extmark_clear(&mut LiveBufferMut::from_raw(buf).expect("a live buffer"), ns_id, l_row, l_col, u_row, u_col));
 
 // L4 display (`extmark`) upcall exports.
-e!(safe reovim_upcall_l4d_em_splice, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old: reovim_storage::undo::extmark::Extent, new: reovim_storage::undo::extmark::Extent, undo: N), crate::extmark::extmark_splice(buf, row, col, old, new, undo));
-e!(safe reovim_upcall_l4d_em_splice_cols, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old_col: N, new_col: N, undo: N), crate::extmark::extmark_splice_cols(buf, row, col, old_col, new_col, undo));
+e!(rust reovim_upcall_l4d_em_splice, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old: reovim_storage::undo::extmark::Extent, new: reovim_storage::undo::extmark::Extent, undo: N), crate::extmark::extmark_splice(buf, row, col, old, new, undo));
+e!(rust reovim_upcall_l4d_em_splice_cols, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old_col: N, new_col: N, undo: N), crate::extmark::extmark_splice_cols(buf, row, col, old_col, new_col, undo));
 e!(safe reovim_upcall_l4d_em_replace_bytes, (row: N, col: N, count: N), crate::extmark::extmark_replace_bytes(row, col, count));
-e!(safe reovim_upcall_l4d_em_adjust, (buf: &mut LiveBufferMut<'_>, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
+e!(rust reovim_upcall_l4d_em_adjust, (buf: &mut LiveBufferMut<'_>, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
 e!(safe reovim_upcall_l4d_em_apply_undo, (undo_info: &reovim_storage::undo::UndoObject, undo: B), crate::extmark::extmark_apply_undo(undo_info, undo));
 
 // Moved L2 decoration upcall exports.
@@ -188,7 +200,7 @@ e!(
     (),
     crate::decoration_provider::decor_free_all_mem()
 );
-e!(safe reovim_upcall_l4d_decor_conceal_line, (w: reovim_base::typed_refs::LiveWindow<'_>, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
+e!(rust reovim_upcall_l4d_decor_conceal_line, (w: reovim_base::typed_refs::LiveWindow<'_>, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
 
 // L4 display (`os_shell`) upcall exports.
 /// What the shell writes for `cmd`.

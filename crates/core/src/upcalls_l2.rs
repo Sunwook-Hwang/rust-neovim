@@ -15,27 +15,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
     pub safe fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
 
-    // --- diff ---
-    pub safe fn reovim_upcall_l2_diff_mode_buf(
-        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-    ) -> bool;
-    pub safe fn reovim_upcall_l2_diff_buf_delete(buffer: LiveBuffer<'_>, valid: i32);
-    pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
     pub safe fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
     pub safe fn reovim_upcall_l2_diffopt_changed() -> i32;
     pub safe fn reovim_upcall_l2_diffopt_horizontal() -> bool;
     pub safe fn reovim_upcall_l2_diffopt_closeoff() -> bool;
     pub safe fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
 
-    // --- fold ---
-    pub safe fn reovim_upcall_l2_fold_method_expr(window: LiveWindow<'_>) -> bool;
-    pub safe fn reovim_upcall_l2_fold_method_indent(window: LiveWindow<'_>) -> bool;
-    pub safe fn reovim_upcall_l2_fold_method_marker(window: LiveWindow<'_>) -> bool;
-    pub safe fn reovim_upcall_l2_fold_method_diff(window: LiveWindow<'_>) -> bool;
-    pub safe fn reovim_upcall_l2_fold_method_syntax(window: LiveWindow<'_>) -> bool;
-    pub safe fn reovim_upcall_l2_fold_update_all(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_l2_fold_new_level();
-    pub safe fn reovim_upcall_l2_fold_deepest_window(window: LiveWindow<'_>) -> i32;
 
     // --- highlight & highlight_group ---
     pub safe fn reovim_upcall_l2_hl_invalidate_blends();
@@ -45,9 +31,6 @@ unsafe extern "C-unwind" {
 
     // --- decoration, extmark, signs, shada ---
     pub safe fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
-    pub safe fn reovim_upcall_l2_extmark_free_all(
-        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    );
     pub safe fn reovim_upcall_l2_extmark_clear(
         buf: *mut c_void,
         ns_id: u32,
@@ -57,6 +40,26 @@ unsafe extern "C-unwind" {
         u_col: i32,
     ) -> bool;
     pub safe fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
+}
+
+unsafe extern "Rust" {
+    // --- diff ---
+    pub safe fn reovim_upcall_l2_diff_mode_buf(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    ) -> bool;
+    pub safe fn reovim_upcall_l2_diff_buf_delete(buffer: LiveBuffer<'_>, valid: i32);
+    pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
+    // --- fold ---
+    pub safe fn reovim_upcall_l2_fold_method_expr(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_indent(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_marker(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_diff(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_syntax(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_update_all(window: &mut LiveWindowMut<'_>);
+    pub safe fn reovim_upcall_l2_fold_deepest_window(window: LiveWindow<'_>) -> i32;
+    pub safe fn reovim_upcall_l2_extmark_free_all(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
 }
 // A `List` is a Rust type without a fixed layout and the argument of `:sign` is lent, so the Rust
 // ABI is used.
@@ -135,6 +138,7 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
+        rust:
         reovim_upcall_l2_fold_update_all(&mut LiveWindowMut<'_>);
     }
 }

@@ -42,19 +42,21 @@ unsafe extern "C-unwind" {
 
     // --- syntax ---
     pub safe fn reovim_upcall_l3_reset_expand_highlight();
-    pub safe fn reovim_upcall_l3_reset_synblock(window: &mut LiveWindowMut<'_>);
 
     // --- quickfix ---
 
     // --- tag ---
 
-    // --- matches ---
-    pub safe fn reovim_upcall_l3_match_clear_matches(wp: &mut LiveWindowMut<'_>);
-
     // --- fuzzy ---
 
     // --- exit diagnostics ---
     pub safe fn reovim_upcall_l3_dump_exit_stats();
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_reset_synblock(window: &mut LiveWindowMut<'_>);
+    // --- matches ---
+    pub safe fn reovim_upcall_l3_match_clear_matches(wp: &mut LiveWindowMut<'_>);
 }
 
 // A typed block is a Rust type, so the Rust ABI is used.

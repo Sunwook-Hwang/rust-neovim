@@ -11,12 +11,18 @@ macro_rules! check_upcall_opt {
             let _: extern "C-unwind" fn($($arg),*) $(-> $ret)? = defs::$name;
         };
     };
+    ($name:ident, rust ($($arg:ty),* $(,)?) $(-> $ret:ty)?) => {
+        const _: () = {
+            let _: fn($($arg),*) $(-> $ret)? = decls::$name;
+            let _: fn($($arg),*) $(-> $ret)? = defs::$name;
+        };
+    };
 }
 
 check_upcall_opt!(reovim_upcall_opt_dump_set_option_copy_stats, ());
 check_upcall_opt!(
     reovim_upcall_opt_lc_reovim_check_blending,
-    (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
+    rust(&mut reovim_base::typed_refs::LiveWindowMut<'_>)
 );
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_option_was_set, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_reset_option_was_set, (i32));
@@ -45,7 +51,7 @@ const _: fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32) =
 check_upcall_opt!(reovim_upcall_opt_reovim_can_bs, (i32) -> bool);
 check_upcall_opt!(
     reovim_upcall_opt_reovim_check_buf_options,
-    (&mut reovim_base::typed_refs::LiveBufferMut<'_>)
+    rust(&mut reovim_base::typed_refs::LiveBufferMut<'_>)
 );
 const _: fn() -> Option<&'static core::ffi::CStr> =
     decls::reovim_upcall_opt_reovim_check_chars_options;
@@ -57,11 +63,11 @@ check_upcall_opt!(reovim_upcall_opt_reovim_magic_isset, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_option_has_scope, (i32, i32) -> bool);
 check_upcall_opt!(
     reovim_upcall_opt_didset_window_options,
-    (&mut reovim_base::typed_refs::LiveWindowMut<'_>, bool)
+    rust(&mut reovim_base::typed_refs::LiveWindowMut<'_>, bool)
 );
 check_upcall_opt!(
     reovim_upcall_opt_read_winhighlight,
-    (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
+    rust(&mut reovim_base::typed_refs::LiveWindowMut<'_>)
 );
 check_upcall_opt!(reovim_upcall_opt_reovim_set_fileformat, (i32, i32));
 check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));

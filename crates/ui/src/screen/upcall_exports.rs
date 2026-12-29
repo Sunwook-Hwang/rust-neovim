@@ -25,7 +25,7 @@ macro_rules! upcall_export {
 }
 
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_later(window: LiveWindow<'_>, kind: i32) {
+pub fn reovim_upcall_l6s_redraw_later(window: LiveWindow<'_>, kind: i32) {
     super::redraw_later(window, kind)
 }
 upcall_export!(safe reovim_upcall_l6s_set_must_redraw, (kind: i32), super::reovim_set_must_redraw(kind));
@@ -36,40 +36,28 @@ upcall_export!(
     super::reovim_screen_invalidate_highlights()
 );
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_buf_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_later(buffer: LiveBuffer<'_>, kind: i32) {
+pub fn reovim_upcall_l6s_redraw_buf_later(buffer: LiveBuffer<'_>, kind: i32) {
     super::reovim_redraw_buf_later(buffer.raw(), kind);
 }
 upcall_export!(safe reovim_upcall_l6s_redraw_curbuf_later, (kind: i32), super::reovim_redraw_curbuf_later(kind));
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_win_range_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_win_range_later(
-    window: LiveWindow<'_>,
-    start: i32,
-    end: i32,
-) {
+pub fn reovim_upcall_l6s_redraw_win_range_later(window: LiveWindow<'_>, start: i32, end: i32) {
     super::reovim_redraw_win_range_later(window.raw(), start, end);
 }
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_winline")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_winline(window: LiveWindow<'_>, line: i32) {
+pub fn reovim_upcall_l6s_redraw_winline(window: LiveWindow<'_>, line: i32) {
     super::reovim_redraw_winline(window.raw(), line);
 }
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_buf_line_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_line_later(
-    buffer: LiveBuffer<'_>,
-    line: i32,
-    force: bool,
-) {
+pub fn reovim_upcall_l6s_redraw_buf_line_later(buffer: LiveBuffer<'_>, line: i32, force: bool) {
     super::redraw_buf_line_later(buffer, line, force);
 }
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_buf_range_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_range_later(
-    buffer: LiveBuffer<'_>,
-    start: i32,
-    end: i32,
-) {
+pub fn reovim_upcall_l6s_redraw_buf_range_later(buffer: LiveBuffer<'_>, start: i32, end: i32) {
     super::reovim_redraw_buf_range_later(buffer.raw(), start, end);
 }
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_buf_status_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_status_later(buffer: LiveBuffer<'_>) {
+pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: LiveBuffer<'_>) {
     super::reovim_redraw_buf_status_later(buffer.raw());
 }
 upcall_export!(
@@ -78,7 +66,7 @@ upcall_export!(
     super::reovim_status_redraw_all()
 );
 #[unsafe(export_name = "reovim_upcall_l6s_status_redraw_buf")]
-pub extern "C-unwind" fn reovim_upcall_l6s_status_redraw_buf(buffer: LiveBuffer<'_>) {
+pub fn reovim_upcall_l6s_status_redraw_buf(buffer: LiveBuffer<'_>) {
     super::status_redraw_buf(buffer.raw());
 }
 upcall_export!(
@@ -97,11 +85,11 @@ upcall_export!(
     super::reovim_win_redraw_last_status()
 );
 #[unsafe(export_name = "reovim_upcall_l6s_conceal_cursor_line")]
-pub extern "C-unwind" fn reovim_upcall_l6s_conceal_cursor_line(window: LiveWindow<'_>) -> bool {
+pub fn reovim_upcall_l6s_conceal_cursor_line(window: LiveWindow<'_>) -> bool {
     super::conceal_cursor_line(window)
 }
 #[unsafe(export_name = "reovim_upcall_l6s_win_cursorline_standout")]
-pub extern "C-unwind" fn reovim_upcall_l6s_win_cursorline_standout(window: LiveWindow<'_>) -> bool {
+pub fn reovim_upcall_l6s_win_cursorline_standout(window: LiveWindow<'_>) -> bool {
     super::win_cursorline_standout(window)
 }
 upcall_export!(
@@ -110,7 +98,7 @@ upcall_export!(
     super::reovim_conceal_check_cursor_line()
 );
 #[unsafe(export_name = "reovim_upcall_l6s_number_width")]
-pub extern "C-unwind" fn reovim_upcall_l6s_number_width(window: LiveWindow<'_>) -> i32 {
+pub fn reovim_upcall_l6s_number_width(window: LiveWindow<'_>) -> i32 {
     super::number_width(window)
 }
 upcall_export!(safe reovim_upcall_l6s_redraw_custom_title_later, () -> bool, super::reovim_redraw_custom_title_later());
@@ -138,11 +126,7 @@ upcall_export!(safe reovim_upcall_l6s_unshowmode, (force: bool), super::unshowmo
 upcall_export!(safe reovim_upcall_l6s_clearmode, (), super::reovim_clearmode());
 upcall_export!(safe reovim_upcall_l6s_screen_message_highlight, () -> i32, super::retired::reovim_screen_message_highlight());
 #[unsafe(export_name = "reovim_upcall_l6s_win_scroll_lines")]
-pub extern "C-unwind" fn reovim_upcall_l6s_win_scroll_lines(
-    win: LiveWindow<'_>,
-    row: i32,
-    count: i32,
-) {
+pub fn reovim_upcall_l6s_win_scroll_lines(win: LiveWindow<'_>, row: i32, count: i32) {
     super::win_scroll_lines(win, row, count)
 }
 upcall_export!(safe reovim_upcall_l6s_default_grid_alloc, () -> bool, super::default_grid_alloc());

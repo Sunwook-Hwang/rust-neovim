@@ -152,31 +152,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub safe fn reovim_upcall_l3_text_fname(c: i32) -> bool;
-    pub safe fn reovim_upcall_l2s_ml_open(
-        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    ) -> bool;
-    pub safe fn reovim_upcall_l2s_storage_open_file(
-        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    );
-    pub safe fn reovim_upcall_l2s_storage_close(
-        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-        delete: bool,
-    );
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub safe fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
-    pub safe fn reovim_upcall_l6s_redraw_later(
-        w: reovim_base::typed_refs::LiveWindow<'_>,
-        kind: i32,
-    );
-    pub safe fn reovim_upcall_l3_syn_can_spell(
-        w: reovim_base::typed_refs::LiveWindow<'_>,
-        lnum: i32,
-        col: i32,
-    ) -> bool;
     pub safe fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub safe fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
@@ -201,6 +182,28 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub safe fn reovim_upcall_l2_undo_msg_end() -> bool;
     pub safe fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2s_ml_open(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    ) -> bool;
+    pub safe fn reovim_upcall_l2s_storage_open_file(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
+    pub safe fn reovim_upcall_l2s_storage_close(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        delete: bool,
+    );
+    pub safe fn reovim_upcall_l6s_redraw_later(
+        w: reovim_base::typed_refs::LiveWindow<'_>,
+        kind: i32,
+    );
+    pub safe fn reovim_upcall_l3_syn_can_spell(
+        w: reovim_base::typed_refs::LiveWindow<'_>,
+        lnum: i32,
+        col: i32,
+    ) -> bool;
 }
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).

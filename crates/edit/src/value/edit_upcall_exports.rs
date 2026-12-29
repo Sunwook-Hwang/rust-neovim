@@ -37,6 +37,18 @@ macro_rules! e {
             $b
         }
     };
+    (rust $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
+    (raw $n:ident, (rust $($a:ident : $t:ty),* $(,)?), $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub unsafe fn $n($($a: $t),*) {
+            $b
+        }
+    };
 }
 macro_rules! by_value {
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $f:path) => {
@@ -59,20 +71,20 @@ by_value!(reovim_upcall_l5e_m_move_to, (mark: Option<Mark>, flags: N) -> N, m::m
 e!(safe reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
 e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_adjust_nofold, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust_nofold(a, b, c, d, e));
-e!(safe reovim_upcall_l5e_m_adjust_buf, (a: LiveBuffer<'_>, b: N, c: N, d: N, e: N, f: B, g: N, h: N), m::reovim_mark_adjust_buf(a, b, c, d, e, f, g, h));
+e!(rust reovim_upcall_l5e_m_adjust_buf, (a: LiveBuffer<'_>, b: N, c: N, d: N, e: N, f: B, g: N, h: N), m::reovim_mark_adjust_buf(a, b, c, d, e, f, g, h));
 e!(safe reovim_upcall_l5e_m_col_adjust, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_col_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_setpcmark, (), m::direct::setpcmark());
 e!(safe reovim_upcall_l5e_m_checkpcmark, (), crate::value::marks::reovim_checkpcmark());
 e!(safe reovim_upcall_l5e_m_setmark, (a: N) -> N, crate::value::marks::reovim_setmark(a));
 e!(safe reovim_upcall_l5e_m_setmark_pos, (a: N, b: &Position, c: N) -> N, mr::entry_setmark_pos(a, Some(b), c, None));
-e!(safe reovim_upcall_l5e_m_set_last_cursor, (a: LiveWindow<'_>), m::direct::set_last_cursor(a.raw()));
-e!(safe reovim_upcall_l5e_m_clrallmarks, (a: LiveBuffer<'_>, b: u64), m::reovim_clrallmarks(a.raw(), b));
-e!(safe reovim_upcall_l5e_m_cleanup_jumplist, (a: LiveWindow<'_>, b: B), m::direct::cleanup_jumplist(a.raw(), b));
-e!(safe reovim_upcall_l5e_m_fmarks_check_names, (a: LiveBuffer<'_>), m::reovim_fmarks_check_names(a.raw()));
+e!(rust reovim_upcall_l5e_m_set_last_cursor, (a: LiveWindow<'_>), m::direct::set_last_cursor(a.raw()));
+e!(rust reovim_upcall_l5e_m_clrallmarks, (a: LiveBuffer<'_>, b: u64), m::reovim_clrallmarks(a.raw(), b));
+e!(rust reovim_upcall_l5e_m_cleanup_jumplist, (a: LiveWindow<'_>, b: B), m::direct::cleanup_jumplist(a.raw(), b));
+e!(rust reovim_upcall_l5e_m_fmarks_check_names, (a: LiveBuffer<'_>), m::reovim_fmarks_check_names(a.raw()));
 e!(safe reovim_upcall_l5e_m_view_restore, (a: Option<&Mark>), m::reovim_mark_view_restore(a));
-e!(safe reovim_upcall_l5e_m_view_make, (a: LiveWindow<'_>, b: Position) -> MarkView, m::mark_view_make_live(a, b));
-e!(safe reovim_upcall_l5e_m_mb_adjustpos, (a: LiveBuffer<'_>, b: &mut Position), m::reovim_mark_mb_adjustpos(Some(a), Some(b)));
-e!(safe reovim_upcall_l5e_m_forget_file, (a: LiveWindow<'_>, b: N), m::reovim_mark_forget_file(a.raw(), b));
+e!(rust reovim_upcall_l5e_m_view_make, (a: LiveWindow<'_>, b: Position) -> MarkView, m::mark_view_make_live(a, b));
+e!(rust reovim_upcall_l5e_m_mb_adjustpos, (a: LiveBuffer<'_>, b: &mut Position), m::reovim_mark_mb_adjustpos(Some(a), Some(b)));
+e!(rust reovim_upcall_l5e_m_forget_file, (a: LiveWindow<'_>, b: N), m::reovim_mark_forget_file(a.raw(), b));
 e!(safe reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
 #[unsafe(export_name = "reovim_upcall_l5e_i_copy_indent")]
 pub extern "Rust" fn reovim_upcall_l5e_i_copy_indent(size: i32, line: &[u8]) -> B {
@@ -113,7 +125,7 @@ e!(
 by_value!(reovim_upcall_l5e_i_briopt_check, (text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>) -> B, ind::briopt_check);
 e!(safe reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a));
 e!(safe reovim_upcall_l5e_i_native_tabstop, () -> N, ir::native_tabstop());
-e!(safe reovim_upcall_l5e_ci_parse_cino, (buffer: &mut LiveBufferMut<'_>), cir::parse_cino(buffer));
+e!(rust reovim_upcall_l5e_ci_parse_cino, (buffer: &mut LiveBufferMut<'_>), cir::parse_cino(buffer));
 #[unsafe(export_name = "reovim_upcall_l5e_ci_is_pos_in_string")]
 pub extern "Rust" fn reovim_upcall_l5e_ci_is_pos_in_string(line: &[u8], col: i32) -> B {
     crate::value::cindent::is_pos_in_string_bytes(line, col)
@@ -132,7 +144,7 @@ e!(safe reovim_upcall_l5e_op_do_join, (a: usize, b: B, c: B, d: B, e: B) -> N, o
 e!(safe reovim_upcall_l5e_op_delete, (operator: &mut OperatorArguments) -> N, op::op_delete(operator));
 e!(safe reovim_upcall_l5e_op_shift, (operator: &mut OperatorArguments, b: B, c: N), op::op_shift(operator, b, c));
 e!(
-    safe reovim_upcall_l5e_op_get_region_bytecount,
+    rust reovim_upcall_l5e_op_get_region_bytecount,
     (buffer: LiveBuffer<'_>, b: N, c: N, d: N, e: N) -> I,
     op::get_region_bytecount(buffer, b, c, d, e)
 );

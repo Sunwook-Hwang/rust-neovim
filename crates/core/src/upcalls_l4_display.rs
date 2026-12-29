@@ -10,13 +10,9 @@ type B = bool;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub safe fn reovim_upcall_l4d_diff_buf_add(buf: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l4d_diff_invalidate(buf: V);
-    pub safe fn reovim_upcall_l4d_diff_win_options(wp: LiveWindow<'_>, addbuf: B);
     pub safe fn reovim_upcall_l4d_diff_internal() -> N;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);
-    pub safe fn reovim_upcall_l4d_diff_infold(wp: LiveWindow<'_>, lnum: N) -> B;
-    pub safe fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: LiveWindow<'_>) -> N;
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
     pub safe fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub safe fn reovim_upcall_l4d_hg_changed();
@@ -25,6 +21,19 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
     pub safe fn reovim_upcall_l4d_hl_init();
     pub safe fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
+    pub safe fn reovim_upcall_l4d_em_replace_bytes(row: N, col: N, count: N);
+    pub safe fn reovim_upcall_l4d_em_apply_undo(
+        undo_info: &reovim_storage::undo::UndoObject,
+        undo: B,
+    );
+    pub safe fn reovim_upcall_l4d_decor_free_all_mem();
+}
+
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4d_diff_buf_add(buf: LiveBuffer<'_>);
+    pub safe fn reovim_upcall_l4d_diff_win_options(wp: LiveWindow<'_>, addbuf: B);
+    pub safe fn reovim_upcall_l4d_diff_infold(wp: LiveWindow<'_>, lnum: N) -> B;
+    pub safe fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: LiveWindow<'_>) -> N;
     pub safe fn reovim_upcall_l4d_em_splice(
         buf: &mut LiveBufferMut<'_>,
         row: i32,
@@ -41,7 +50,6 @@ unsafe extern "C-unwind" {
         new_col: i32,
         undo: i32,
     );
-    pub safe fn reovim_upcall_l4d_em_replace_bytes(row: N, col: N, count: N);
     pub safe fn reovim_upcall_l4d_em_adjust(
         buf: &mut LiveBufferMut<'_>,
         line1: i32,
@@ -50,11 +58,6 @@ unsafe extern "C-unwind" {
         amount_after: i32,
         undo: i32,
     );
-    pub safe fn reovim_upcall_l4d_em_apply_undo(
-        undo_info: &reovim_storage::undo::UndoObject,
-        undo: B,
-    );
-    pub safe fn reovim_upcall_l4d_decor_free_all_mem();
     pub safe fn reovim_upcall_l4d_decor_conceal_line(
         w: reovim_base::typed_refs::LiveWindow<'_>,
         row: N,
@@ -152,21 +155,14 @@ mod link_test_stubs {
     }
 
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l2_diff_mode_buf(reovim_base::typed_refs::LiveBuffer<'_>) -> B;
-        reovim_upcall_l2_diff_buf_delete(LiveBuffer<'_>, N);
-        reovim_upcall_l2_diff_buf_adjust(reovim_base::typed_refs::LiveWindow<'_>);
         reovim_upcall_l2_diffanchors_changed(B) -> N;
         reovim_upcall_l2_diffopt_changed() -> N;
         reovim_upcall_l2_diffopt_horizontal() -> B;
         reovim_upcall_l2_diffopt_closeoff() -> B;
         reovim_upcall_l2_diffopt_hiddenoff() -> B;
-        reovim_upcall_l4d_diff_buf_add(LiveBuffer<'_>);
         reovim_upcall_l4d_diff_invalidate(V);
-        reovim_upcall_l4d_diff_win_options(LiveWindow<'_>, B);
         reovim_upcall_l4d_diff_internal() -> N;
         reovim_upcall_l4d_diff_update_line(N);
-        reovim_upcall_l4d_diff_infold(LiveWindow<'_>, N) -> B;
-        reovim_upcall_l4d_diff_lnum_win(N, LiveWindow<'_>) -> N;
         reovim_upcall_l4d_fuzzy_dump_stats();
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_id2attr(N) -> N;
@@ -179,15 +175,25 @@ mod link_test_stubs {
         reovim_upcall_l4d_hl_combine_attr(N, N) -> N;
         reovim_upcall_l4d_hl_init();
         reovim_upcall_l4d_hl_clear_tables(B);
-        reovim_upcall_l2_extmark_free_all(&mut LiveBufferMut<'_>);
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
-        reovim_upcall_l4d_em_splice(&mut LiveBufferMut<'_>, N, N, reovim_storage::undo::extmark::Extent, reovim_storage::undo::extmark::Extent, N);
-        reovim_upcall_l4d_em_splice_cols(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_em_replace_bytes(N, N, N);
-        reovim_upcall_l4d_em_adjust(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(&reovim_storage::undo::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
         reovim_upcall_l4d_decor_free_all_mem();
+    }
+    crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l2_diff_mode_buf(reovim_base::typed_refs::LiveBuffer<'_>) -> B;
+        reovim_upcall_l2_diff_buf_delete(LiveBuffer<'_>, N);
+        reovim_upcall_l2_diff_buf_adjust(reovim_base::typed_refs::LiveWindow<'_>);
+        reovim_upcall_l4d_diff_buf_add(LiveBuffer<'_>);
+        reovim_upcall_l4d_diff_win_options(LiveWindow<'_>, B);
+        reovim_upcall_l4d_diff_infold(LiveWindow<'_>, N) -> B;
+        reovim_upcall_l4d_diff_lnum_win(N, LiveWindow<'_>) -> N;
+        reovim_upcall_l2_extmark_free_all(&mut LiveBufferMut<'_>);
+        reovim_upcall_l4d_em_splice(&mut LiveBufferMut<'_>, N, N, reovim_storage::undo::extmark::Extent, reovim_storage::undo::extmark::Extent, N);
+        reovim_upcall_l4d_em_splice_cols(&mut LiveBufferMut<'_>, N, N, N, N, N);
+        reovim_upcall_l4d_em_adjust(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
     }
 }
