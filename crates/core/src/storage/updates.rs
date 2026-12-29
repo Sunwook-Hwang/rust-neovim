@@ -16,7 +16,7 @@ use reovim_base::{
     typed_refs::{LiveBuffer, LiveBufferMut, buf, win},
 };
 use reovim_storage::undo::extmark::Splice;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 const NATIVE_LISTENER_CHANNEL: u64 = (1u64 << 63) + 1;
 
@@ -34,7 +34,8 @@ struct BufferUpdates {
 }
 
 std::thread_local! {
-    static BUFFER_UPDATES: RefCell<HashMap<usize, BufferUpdates>> = RefCell::new(HashMap::new());
+    /// By the address of the buffer. Each change of a line looks here, and few buffers have listeners.
+    static BUFFER_UPDATES: RefCell<BTreeMap<usize, BufferUpdates>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Removes all occurrences of `target` from `channels` in place and returns the count removed.
@@ -103,7 +104,7 @@ fn mutate_updates<R>(
 }
 
 fn get_channel(buf: LiveBuffer<'_>, idx: usize) -> Option<u64> {
-    if buf.read(buf::UPDATE_CHANNELS_SIZE) == 0 {
+    if buf.read(buf::UPDATE_CHANNELS_SIZE) <= idx {
         return None;
     }
     let key = buf.as_ptr() as usize;
@@ -111,7 +112,7 @@ fn get_channel(buf: LiveBuffer<'_>, idx: usize) -> Option<u64> {
 }
 
 fn get_callback(buf: LiveBuffer<'_>, idx: usize) -> Option<Callbacks> {
-    if buf.read(buf::UPDATE_CALLBACKS_SIZE) == 0 {
+    if buf.read(buf::UPDATE_CALLBACKS_SIZE) <= idx {
         return None;
     }
     let key = buf.as_ptr() as usize;

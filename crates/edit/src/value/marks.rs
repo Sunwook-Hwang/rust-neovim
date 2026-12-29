@@ -1633,7 +1633,7 @@ fn adjust_window_topline(
 
 /// Visits the places in file `num` that the tag stack of `w` goes back to.
 fn for_each_tag_position(w: LiveWindow<'_>, num: i32, visit: impl FnMut(&mut Position)) {
-    if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+    if let Some(window) = w.id() {
         window.with_tags(|tags| tags.positions_in(num).for_each(visit));
     }
 }
@@ -1758,7 +1758,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     let curwin_raw = crate::value::window::host::curwin_live().map(LiveWindow::raw);
     let buf_lines = live_b.as_ref().line_count();
     reovim_base::live_state::for_each_window_mut(|w| {
-        if !lockmarks && let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+        if !lockmarks && let Some(window) = w.as_ref().id() {
             window.with_jumps(|jumps| {
                 shift.shift_all(jumps.positions_in(num).map(|p| &mut p.line));
             });
