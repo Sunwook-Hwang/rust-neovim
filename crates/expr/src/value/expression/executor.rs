@@ -1,5 +1,7 @@
 //! Augmented assignment stays in Rust through numeric and container operations.
 use super::*;
+use core::cell::Cell;
+use reovim_base::cstr_arg::CStrArg;
 fn try_assign_null_container(a: &mut Value, b: &Value, kind: i32) -> Option<i32> {
     if safe_tv::is_null_container(b, kind) {
         return Some(1);
@@ -178,18 +180,18 @@ pub(crate) fn mod_op_in_place(a: &mut Value, b: &Value, op: &core::ffi::CStr) ->
     scalar(a) && scalar(b) && !(float && refuses_float) && mod_op_value(a, b, op) == 1
 }
 
-/// `eexe_mod_op()`, for code that calls the C name.
-///
-/// # Safety
-/// `a` and `b` are live values, which may be the same one, and `op` is a C string.
+/// `eexe_mod_op()`, for code that calls the C name. `a` and `b` may be the same value.
 #[unsafe(export_name = "eexe_mod_op")]
-pub unsafe extern "C" fn entry_eexe_mod_op(a: *mut Value, b: *const Value, op: *const u8) -> i32 {
-    // SAFETY: the caller's contract. `right` is a copy, as the operator moves or frees what `a` has.
-    let (a, right, op) = unsafe {
-        let right = evaluator::lvalue::OwnedValue::copy_of(&*b);
-        (&mut *a, right, core::ffi::CStr::from_ptr(op.cast()))
-    };
-    mod_op_value(a, right.as_ref(), op)
+pub extern "C" fn entry_eexe_mod_op(a: &Cell<Value>, b: &Cell<Value>, op: CStrArg<'_>) -> i32 {
+    // A copy, as the operator moves or frees what `a` has.
+    let right = evaluator::lvalue::OwnedValue::copy_of(&b.get());
+    let mut left = a.get();
+    let done = mod_op_value(&mut left, right.as_ref(), op.text());
+    // An operator that refuses its values leaves them as they are.
+    if done == 1 {
+        a.set(left);
+    }
+    done
 }
 
 #[cfg(test)]

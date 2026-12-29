@@ -1073,8 +1073,7 @@ unsafe extern "C" {
         path: crate::cstr_arg::CStrArg<'_>,
         mode: crate::cstr_arg::CStrArg<'_>,
     ) -> Option<RawFile>;
-    pub fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
-    pub fn fputs(text: *const u8, stream: *mut c_void) -> i32;
+    pub safe fn fputs(text: crate::cstr_arg::CStrArg<'_>, stream: FileStream<'_>) -> i32;
     pub fn free(ptr: *mut c_void);
     #[cfg(unix)]
     pub safe fn setuid(uid: u32) -> c_int;

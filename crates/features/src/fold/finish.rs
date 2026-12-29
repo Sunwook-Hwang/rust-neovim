@@ -1,6 +1,6 @@
 //! Visual endpoints, Vimscript fold numbers and session output use Rust tree owners.
 use super::*;
-use crate::ffi::libc_ext::fprintf;
+use crate::ffi::libc_ext::{FileStream, fputs};
 use crate::value::Value;
 use std::fmt::Write as _;
 fn visual() {
@@ -147,14 +147,13 @@ pub fn session_lines(win: LiveWindow<'_>) -> Vec<String> {
     lines
 }
 /// The C entry `put_folds()`: writes [`session_lines`] of `w` to the stream `file`.
-pub(super) fn put_folds(file: *mut c_void, w: *mut c_void) -> i32 {
+pub(super) fn put_folds(file: FileStream<'_>, w: *mut c_void) -> i32 {
     let Some(win) = LiveWindow::find(w) else {
         return 1;
     };
     let written = session_lines(win).into_iter().all(|line| {
-        let line = std::ffi::CString::new(line).expect("a command of a session has no NUL");
-        // SAFETY: the C caller gives a stream that it has open; the text lives until the call ends.
-        unsafe { fprintf(file, c"%s\n".as_ptr().cast(), line.as_ptr().cast::<u8>()) >= 0 }
+        let line = std::ffi::CString::new(line + "\n").expect("a command of a session has no NUL");
+        fputs(line.as_c_str().into(), file) >= 0
     });
     i32::from(written)
 }

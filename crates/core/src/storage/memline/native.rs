@@ -33,7 +33,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
 };
-use reovim_base::cstr_arg::CStrArg;
+use reovim_base::cstr_arg::{CStrArg, CStrMut};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 use std::ffi::CString;
 
@@ -834,19 +834,20 @@ safe_entry! {
         .map_or(-1, |buf| find_line_or_offset(buf, lnum, offp, no_ff));
 }
 
-/// # Safety
-/// `dir_end` points one byte past a writable non-empty buffer inside `dir` (so `dir_end.sub(1)` is writable).
+/// `make_percent_swname()`: `dir_end` is the end of the text `dir`, whose last byte, a separator, is
+/// cut off.
 #[unsafe(export_name = "make_percent_swname")]
-pub unsafe extern "C-unwind" fn make_percent_swname(
-    dir: CStrArg<'_>,
-    dir_end: *mut u8,
+pub extern "C-unwind" fn make_percent_swname(
+    mut dir: CStrMut<'_>,
+    dir_end: *const u8,
     name: Option<CStrArg<'_>>,
 ) -> *mut u8 {
     let name = CStrArg::text_or_empty(name);
-    let percent = NameDirectory::new(dir.text().to_bytes()).percent_name(name);
-    // SAFETY: Caller guarantees `dir_end` points past a writable byte in `dir`.
-    unsafe {
-        *dir_end.sub(1) = 0;
+    let dir = dir.bytes();
+    let percent = NameDirectory::new(dir).percent_name(name);
+    let last = dir_end.addr().wrapping_sub(dir.as_ptr().addr() + 1);
+    if let Some(separator) = dir.get_mut(last) {
+        *separator = 0;
     }
     crate::value::duplicate_bytes(&percent)
 }

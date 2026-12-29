@@ -63,20 +63,15 @@ pub extern "C-unwind" fn timer_teardown() {
     super::timer::reovim_timer_teardown();
 }
 /// `skip_expr()` of the retired `eval.c`.
-///
-/// # Safety
-/// `arg` points to a cursor into a terminated text; `context` is null or a live evaluation argument.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn skip_expr(arg: *mut *mut u8, _context: *mut EvalArg) -> i32 {
-    // SAFETY: the caller keeps the contract above: `*arg` points to a NUL-terminated string,
-    // and `pos <= text.to_bytes().len()`.
-    unsafe {
-        let start = *arg;
-        let text = core::ffi::CStr::from_ptr(start.cast());
-        let (ok, pos) = super::skip_expr_text(text);
-        *arg = start.add(pos);
-        i32::from(ok)
-    }
+pub extern "C-unwind" fn skip_expr(
+    arg: &mut reovim_base::cstr_arg::CStrArg<'_>,
+    _context: *mut EvalArg,
+) -> i32 {
+    let text = arg.text();
+    let (ok, pos) = super::skip_expr_text(text);
+    *arg = text[pos..].into();
+    i32::from(ok)
 }
 /// `eval_foldexpr()` of the retired `eval.c`.
 #[unsafe(no_mangle)]
