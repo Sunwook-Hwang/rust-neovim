@@ -105,7 +105,13 @@ impl Dict {
     /// The place of the item with this name, until the dictionary changes.
     #[inline(always)]
     pub fn place_of(&self, name: &[u8]) -> Option<usize> {
-        match self.table.place(name, hash_bytes(name)) {
+        self.place_of_hashed(name, hash_bytes(name))
+    }
+
+    /// [`Self::place_of`] for a name whose hash is `hash`.
+    #[inline(always)]
+    pub fn place_of_hashed(&self, name: &[u8], hash: usize) -> Option<usize> {
+        match self.table.place(name, hash) {
             Place::Taken(at) => Some(at),
             Place::Free(_) => None,
         }

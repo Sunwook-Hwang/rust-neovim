@@ -34,7 +34,7 @@ mod frames;
 mod vm;
 use frames::{InsteadOfCurrent, has_current_call, scope_around, with_current_call};
 pub use frames::{
-    args_in_view, current_call, locals_in_view, mark_kept_calls, mark_running_calls,
+    args_in_view, current_call, locals_in_view, mark_kept_calls, mark_running_calls, read_locals,
     reovim_user_free_unref_funccal, reovim_user_restore_funccal, reovim_user_save_funccal,
     set_current_call, set_ref_in_func_scoped,
 };
@@ -817,7 +817,14 @@ pub fn add_defer(name: &CStr, args: &mut [Value]) {
     item.args[..args.len()].swap_with_slice(args);
     with_current_call(|call| call.defer.borrow_mut().push(item));
 }
+#[inline]
 fn handle_defer_one(fc: &Call) {
+    if !fc.defer.borrow().is_empty() {
+        run_deferred(fc);
+    }
+}
+#[cold]
+fn run_deferred(fc: &Call) {
     let next = || fc.defer.borrow_mut().pop();
     while let Some(mut item) = next() {
         let mut execution = FuncExec::evaluated();
@@ -932,9 +939,9 @@ fn autoload_suffix_bytes(script_bytes: &[u8]) -> Option<&[u8]> {
 /// Where the arguments of a call are, of which the first `count` are set.
 struct CallArguments<'a> {
     given: &'a mut [Value],
-    /// The arguments with those that a partial or a method call puts in front, and an end mark.
-    storage: [Value; 21],
-    stored: bool,
+    /// The arguments with those that a partial or a method call puts in front, and an end mark; `None`
+    /// when nothing is put there.
+    storage: Option<[Value; 21]>,
     count: usize,
     /// Where those that a partial puts in front are in `storage`. They are released after the call.
     bound: core::ops::Range<usize>,
@@ -949,9 +956,9 @@ impl CallArguments<'_> {
         if total > 20 {
             return Err(FuncCallError::TooManyArgs);
         }
-        copy_values_into(bound, &mut self.storage);
-        self.storage[bound.len()..total].swap_with_slice(&mut self.given[..self.count]);
-        self.stored = true;
+        let storage = self.storage.insert([const { empty_value() }; 21]);
+        copy_values_into(bound, storage);
+        storage[bound.len()..total].swap_with_slice(&mut self.given[..self.count]);
         self.count = total;
         self.bound = 0..bound.len();
         self.end = total;
@@ -961,14 +968,16 @@ impl CallArguments<'_> {
     /// Puts the receiver of a method call in front, which [`Self::finish`] gives back.
     fn put_first(&mut self, base: &mut Value) {
         self.count = self.count.min(20);
-        if self.stored {
-            self.storage[..=self.end].rotate_right(1);
+        if let Some(storage) = &mut self.storage {
+            storage[..=self.end].rotate_right(1);
         } else {
             self.end = self.count;
-            self.storage[1..=self.count].swap_with_slice(&mut self.given[..self.count]);
+            let storage = self.storage.insert([const { empty_value() }; 21]);
+            storage[1..=self.count].swap_with_slice(&mut self.given[..self.count]);
         }
-        core::mem::swap(&mut self.storage[0], base);
-        self.stored = true;
+        if let Some([first, ..]) = &mut self.storage {
+            core::mem::swap(first, base);
+        }
         self.count += 1;
         self.bound = self.bound.start + 1..self.bound.end + 1;
         self.end += 1;
@@ -976,26 +985,25 @@ impl CallArguments<'_> {
 
     /// Gives the caller its values back, and releases those of the partial.
     fn finish(&mut self, base: Option<&mut Value>) {
-        if !self.stored {
+        let Some(storage) = &mut self.storage else {
             return;
-        }
-        let own = &mut self.storage[self.bound.end..self.end];
+        };
+        let own = &mut storage[self.bound.end..self.end];
         let given = own.len();
         own.swap_with_slice(&mut self.given[..given]);
         if self.bound.start > 0
             && let Some(base) = base
         {
-            core::mem::swap(&mut self.storage[0], base);
+            core::mem::swap(&mut storage[0], base);
         }
-        clear_values_rev(&mut self.storage[self.bound.clone()]);
+        clear_values_rev(&mut storage[self.bound.clone()]);
     }
 
     /// The array that the arguments are in, with what is behind them.
     fn all(&mut self) -> &mut [Value] {
-        if self.stored {
-            &mut self.storage
-        } else {
-            self.given
+        match &mut self.storage {
+            Some(storage) => storage,
+            None => self.given,
         }
     }
 
@@ -1089,8 +1097,7 @@ pub fn call_func(
     }
     let mut arguments = CallArguments {
         given: args,
-        storage: [const { empty_value() }; 21],
-        stored: false,
+        storage: None,
         count,
         bound: 0..0,
         end: 0,
@@ -3847,8 +3854,7 @@ mod heredoc_tests {
         let mut given = [30, 0].map(super::number_value);
         let mut arguments = super::CallArguments {
             given: &mut given,
-            storage: [const { super::empty_value() }; 21],
-            stored: false,
+            storage: None,
             count: 1,
             bound: 0..0,
             end: 0,

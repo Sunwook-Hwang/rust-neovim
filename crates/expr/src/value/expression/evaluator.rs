@@ -2061,11 +2061,8 @@ pub fn prepare_vim_variable(index: i32) -> Value {
         core::mem::replace(value, empty)
     });
     let saved = saved.expect("the table has every index that nvim names");
-    if saved.kind == UNKNOWN
-        && let Some(scope) = VarScope::Vim.dict()
-        && let Some(item) = vars::retired::unpark(index)
-    {
-        let _ = scope.with_mut(|dict| dict.add_owned(item).map(|_| ()));
+    if saved.kind == UNKNOWN {
+        vars::retired::show_vim_variable(index);
     }
     saved
 }
@@ -2074,15 +2071,8 @@ pub fn prepare_vim_variable(index: i32) -> Value {
 pub fn restore_vim_variable(index: i32, saved: Value) {
     let kind = saved.kind;
     vars::with_vim_value_mut(index, |value| *value = saved);
-    if kind != UNKNOWN {
-        return;
-    }
-    let name = vars::retired::vim_name(index as usize).to_bytes();
-    let take = |dict: &mut Dict| dict.table.remove(dict.place_of(name)?);
-    let scope = VarScope::Vim.dict();
-    match scope.and_then(|scope| scope.with_mut(take)) {
-        Some(item) => vars::retired::park(index, item),
-        None => safe_tv::emit_internal_error(c"restore_vimvar()"),
+    if kind == UNKNOWN && !vars::retired::hide_vim_variable(index) {
+        safe_tv::emit_internal_error(c"restore_vimvar()");
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

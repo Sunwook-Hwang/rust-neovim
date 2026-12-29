@@ -1536,27 +1536,30 @@ fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(&mut Value) -> R) -> R {
 
 pub(super) fn set_reg_var(register: i32) {
     let name = normalize_reg_var_byte(register);
+    // Every Normal mode command comes here, and few change the register.
+    if vars::retired::has_register_name(name) {
+        return;
+    }
     with_vim_var(VimVarSlot::Register, |value| {
-        // Every Normal mode command comes here, and few change the register.
-        let text = TypvalRef::from_ref(value).as_nonnull_str_bytes();
-        if text.is_none_or(|text| text.first().copied().unwrap_or(0) != name) {
-            safe_tv::clear_val(value);
-            safe_tv::set_string_bytes(value, &[name]);
-        }
+        safe_tv::clear_val(value);
+        safe_tv::set_string_bytes(value, &[name]);
     });
+    vars::retired::note_register_name(name);
 }
 fn set_vcount(count: i64, count1: i64, previous: bool) {
-    if previous {
-        let cur = vars::vim_var_number(VimVarSlot::Count as i32);
-        with_vim_var(VimVarSlot::PrevCount, |value| {
-            ValueMut::from_value(value).set_number(cur);
-        });
-    }
-    with_vim_var(VimVarSlot::Count, |value| {
-        ValueMut::from_value(value).set_number(count);
-    });
-    with_vim_var(VimVarSlot::Count1, |value| {
-        ValueMut::from_value(value).set_number(count1);
+    vars::retired::with_vim_items(|mut items| {
+        let mut set = |slot: VimVarSlot, number| {
+            items.with(slot as i32, |item| {
+                let last = item.value.as_number().unwrap_or(0);
+                item.value.set_number(number);
+                last
+            })
+        };
+        let last = set(VimVarSlot::Count, count);
+        if previous && let Some(last) = last {
+            set(VimVarSlot::PrevCount, last);
+        }
+        set(VimVarSlot::Count1, count1);
     });
 }
 /// Whether `text` names a variable that exists, with any subscripts.

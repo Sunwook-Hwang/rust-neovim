@@ -139,11 +139,17 @@ fn call_in_view() -> Option<CallRef> {
 }
 
 #[inline]
-fn scope_in_view(scope: impl FnOnce(&Call) -> OwnedDict) -> Option<OwnedDict> {
+fn scope_in_view<R>(scope: impl FnOnce(&Call) -> R) -> Option<R> {
     if reovim_base::editor_globals::debug_backtrace_level() > 0 {
         return call_in_view().map(|call| scope(&call));
     }
     with_current_call(scope)
+}
+
+/// Runs `read`, which runs no script code and shows no message, on `l:`; `None` outside of a function.
+#[inline]
+pub fn read_locals<R>(read: impl FnOnce(&Dict) -> R) -> Option<R> {
+    scope_in_view(|call| read(&call.locals))
 }
 
 /// `l:`, none outside of a function.

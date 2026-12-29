@@ -41,6 +41,17 @@ pub enum Place {
     Free(usize),
 }
 
+/// The items of a table by their slots, while none comes or goes.
+pub struct Slots<'a, V>(&'a mut [Slot<V>]);
+
+impl<V> Slots<'_, V> {
+    /// The item in the slot at `at`.
+    #[inline(always)]
+    pub fn get_mut(&mut self, at: usize) -> Option<&mut V> {
+        self.0.get_mut(at)?.item.as_mut()
+    }
+}
+
 pub struct Table<V> {
     /// The slots while they are more than [`SMALL`]; their number is a power of two.
     large: Option<Box<[Slot<V>]>>,
@@ -74,6 +85,12 @@ impl<V> Table<V> {
             None => &self.small,
             Some(slots) => slots,
         }
+    }
+
+    /// The items by their slots, for a caller that asks for several.
+    #[inline]
+    pub fn items_mut(&mut self) -> Slots<'_, V> {
+        Slots(self.slots_mut())
     }
 
     #[inline]

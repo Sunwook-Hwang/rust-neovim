@@ -851,10 +851,16 @@ pub(super) fn register_contents(
     if as_list {
         return RegisterContents::List(Some(controller::list_of_lines(&register)));
     }
-    let lines = register.lines().iter().map(RegisterLine::as_bytes);
-    RegisterContents::Text(Some(reovim_base::heap_text::HeapText::concat(
-        &joined_register_lines(lines, register.motion == 1),
-    )))
+    let linewise = register.motion == 1;
+    let lines = register.lines();
+    let text = match lines {
+        [line] if !linewise => reovim_base::heap_text::HeapText::copy_of(line.as_bytes()),
+        _ => reovim_base::heap_text::HeapText::concat(&joined_register_lines(
+            lines.iter().map(RegisterLine::as_bytes),
+            linewise,
+        )),
+    };
+    RegisterContents::Text(Some(text))
 }
 
 pub(super) fn register_contents_raw(name: i32, flags: i32) -> *mut c_void {

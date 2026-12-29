@@ -473,7 +473,7 @@ pub extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
 /// Runs `f` on the value of the `v:` variable at `index`; `None` when the table has no such index.
 #[inline]
 pub(super) fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
-    retired::with_vim_item(index, |item| f(&item.value))
+    retired::with_vim_items(|mut items| items.with(index, |item| f(&item.value)))
 }
 /// Runs `f`, which runs no script code, on the `v:` variable at `index` to change it; `None` when
 /// the table has no such index.
@@ -482,7 +482,7 @@ pub(in crate::value::expression) fn with_vim_value_mut<R>(
     index: i32,
     f: impl FnOnce(&mut Value) -> R,
 ) -> Option<R> {
-    retired::with_vim_item(index, |item| f(&mut item.value))
+    retired::with_vim_items(|mut items| items.with(index, |item| f(&mut item.value)))
 }
 /// The number that a `v:` variable holds, 0 when it holds none.
 #[inline]
@@ -543,9 +543,20 @@ pub fn set_vim_type(index: i32, kind: i32) {
 }
 /// Stores a number in the `v:` variable at `index`.
 pub fn set_vim_number(index: i32, value: i64) {
-    with_vim_value_mut(index, |output| {
-        output.clear();
-        output.set_number(value);
+    set_vim_numbers([(index, value)]);
+}
+/// [`set_vim_number`] for several variables and their numbers.
+#[inline(always)]
+pub fn set_vim_numbers<const N: usize>(values: [(i32, i64); N]) {
+    retired::with_vim_items(|mut items| {
+        for (index, value) in values {
+            items.with(index, |item| {
+                if item.value.kind != NUMBER {
+                    item.value.clear();
+                }
+                item.value.set_number(value);
+            });
+        }
     });
 }
 /// Stores a copy of `text`, up to its first NUL, in the `v:` variable at `index`. `None` unsets it.

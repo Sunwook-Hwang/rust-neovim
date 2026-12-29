@@ -532,6 +532,8 @@ impl<'a> ListOut<'a> {
 /// `did_emsg` too, when it ends.
 pub(crate) struct KeyVal {
     vim: OwnedDict,
+    key: usize,
+    val: usize,
     saved_val: Value,
     saved_key: Value,
     saved_error: i32,
@@ -540,30 +542,44 @@ pub(crate) struct KeyVal {
 impl KeyVal {
     #[inline]
     pub(crate) fn enter() -> Self {
+        let saved_val = evaluator::prepare_vim_variable(hosts::VV_VAL);
+        let saved_key = evaluator::prepare_vim_variable(hosts::VV_KEY);
+        let vim = evaluator::eval_host::vim_scope();
         Self {
-            saved_val: evaluator::prepare_vim_variable(hosts::VV_VAL),
-            saved_key: evaluator::prepare_vim_variable(hosts::VV_KEY),
+            key: evaluator::vars::retired::vim_place(hosts::VV_KEY),
+            val: evaluator::vars::retired::vim_place(hosts::VV_VAL),
+            vim,
+            saved_val,
+            saved_key,
             saved_error: reovim_base::editor_globals::take_did_emsg(),
-            vim: evaluator::eval_host::vim_scope(),
         }
     }
 
     /// Runs `f`, which runs no script code, on `v:key`.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn with_key<R>(&mut self, f: impl FnOnce(&mut Value) -> R) -> R {
-        match self.vim.find_known_mut(b"key") {
-            Some(key) => f(key),
-            None => evaluator::vars::with_vim_value_mut(hosts::VV_KEY, f).expect("a known index"),
-        }
+        self.with(self.key, hosts::VV_KEY, f)
     }
 
     /// Runs `f`, which runs no script code, on `v:val`.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn with_val<R>(&mut self, f: impl FnOnce(&mut Value) -> R) -> R {
-        match self.vim.find_known_mut(b"val") {
-            Some(val) => f(val),
-            None => evaluator::vars::with_vim_value_mut(hosts::VV_VAL, f).expect("a known index"),
+        self.with(self.val, hosts::VV_VAL, f)
+    }
+
+    #[inline(always)]
+    fn with<R>(&mut self, at: usize, index: i32, f: impl FnOnce(&mut Value) -> R) -> R {
+        match self.vim.item_at_mut(at) {
+            Some(item) => f(&mut item.value),
+            None => Self::with_parked(index, f),
         }
+    }
+
+    /// [`Self::with`] for a variable that `v:` does not have.
+    #[cold]
+    #[inline(never)]
+    fn with_parked<R>(index: i32, f: impl FnOnce(&mut Value) -> R) -> R {
+        evaluator::vars::with_vim_value_mut(index, f).expect("a known index")
     }
 
     #[inline]

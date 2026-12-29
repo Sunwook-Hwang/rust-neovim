@@ -4,7 +4,7 @@ use crate::value::TypedPayload;
 use crate::value::expression::text;
 use reovim_features::safe_facade::DictRef;
 
-const VIM_REGISTER: i32 = 32;
+use super::vars::retired::VIM_REGISTER;
 const GREG_EXPR_SRC: i32 = 2;
 const GREG_LIST: i32 = 4;
 const MCHAR: i32 = 0;

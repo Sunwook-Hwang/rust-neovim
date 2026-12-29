@@ -95,7 +95,7 @@ pub(crate) mod host {
         }
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as cursor;
-    pub(crate) use crate::value::expression::evaluator::vars::set_vim_number as set_variable;
+    pub(crate) use crate::value::expression::evaluator::vars::set_vim_numbers as set_variables;
 }
 
 /// Takes the recorded text, without the keys that ended the recording.
@@ -1139,54 +1139,49 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
     if cursor == b'h' {
         host::busy(false);
     }
-    for variable in buffer_hf::mouse_variables() {
-        host::set_variable(variable, 0);
-    }
-    if number != 0 && (!allow_number || number < 0 || reovim_base::editor_globals::mod_mask() != 0)
-    {
+    let as_text = number != 0
+        && (!allow_number || number < 0 || reovim_base::editor_globals::mod_mask() != 0);
+    let mouse = if as_text && crate::cursor::mouse::reovim_is_mouse_key(number) {
+        clicked_place()
+    } else {
+        None
+    };
+    let [window, id, lnum, col] = buffer_hf::mouse_variables();
+    let [index, handle, line, column] = mouse.unwrap_or_default();
+    host::set_variables([(window, index), (id, handle), (lnum, line), (col, column)]);
+    if as_text {
         let (bytes, length) =
             encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
         result.set_owned_string(Some(crate::allocation::HeapText::copy_until_nul(
             &bytes[..length],
         )));
-        if crate::cursor::mouse::reovim_is_mouse_key(number) {
-            let mut row = reovim_base::editor_globals::mouse_row();
-            let mut column = reovim_base::editor_globals::mouse_col();
-            let mut grid = reovim_base::editor_globals::mouse_grid();
-            if row >= 0 && column >= 0 {
-                let Some(window) = crate::cursor::mouse::inner(&mut grid, &mut row, &mut column)
-                else {
-                    return;
-                };
-                let mut line = 0;
-                crate::cursor::mouse::reovim_mouse_comp_pos(
-                    window,
-                    &mut row,
-                    &mut column,
-                    &mut line,
-                );
-                if let Some((zero_idx, win)) = crate::value::window::host::windows_live_iter()
-                    .enumerate()
-                    .find(|(_, w)| w.raw() == window.raw())
-                {
-                    let index = (zero_idx + 1) as i64;
-                    let handle = win.handle();
-                    for (variable, value) in buffer_hf::mouse_variables().into_iter().zip([
-                        index,
-                        i64::from(handle),
-                        i64::from(line),
-                        i64::from(column + 1),
-                    ]) {
-                        host::set_variable(variable, value);
-                    }
-                }
-            }
-        }
     } else if !allow_number {
         result.set_empty_string();
     } else {
         result.set_number(number as i64);
     }
+}
+/// The numbers of `v:mouse_win`, `v:mouse_winid`, `v:mouse_lnum` and `v:mouse_col` for the last click;
+/// `None` when it was in no window.
+fn clicked_place() -> Option<[i64; 4]> {
+    let mut row = reovim_base::editor_globals::mouse_row();
+    let mut column = reovim_base::editor_globals::mouse_col();
+    let mut grid = reovim_base::editor_globals::mouse_grid();
+    if row < 0 || column < 0 {
+        return None;
+    }
+    let window = crate::cursor::mouse::inner(&mut grid, &mut row, &mut column)?;
+    let mut line = 0;
+    crate::cursor::mouse::reovim_mouse_comp_pos(window, &mut row, &mut column, &mut line);
+    let (index, win) = (1..)
+        .zip(crate::value::window::host::windows_live_iter())
+        .find(|(_, w)| w.raw() == window.raw())?;
+    Some([
+        index,
+        i64::from(win.handle()),
+        i64::from(line),
+        i64::from(column + 1),
+    ])
 }
 /// `getchar([{expr} [, {opts}]])`
 pub fn getchar(args: &mut [Value], ret: &mut Value) {

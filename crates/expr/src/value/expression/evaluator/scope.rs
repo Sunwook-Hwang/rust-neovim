@@ -256,6 +256,28 @@ pub(super) fn read_variable<R>(
     autoload: bool,
     read: impl FnOnce(&DictItem) -> R,
 ) -> Option<R> {
+    let mut read = Some(read);
+    // Nearly every read is of a local variable or of `v:val` and the like: no reference is counted for it.
+    let mut find = |key: &[u8], dict: &Dict| {
+        let item = dict.find_item(key)?;
+        read.take().map(|read| read(item))
+    };
+    let hot = match split_name(name)? {
+        VarName::Scoped(VarScope::Vim, key @ [_, ..]) => {
+            Some(eval_host::read_vim_scope(|dict| find(key, dict)))
+        }
+        VarName::Bare(key) if key != NAME_WITHOUT_SCOPE => {
+            userfunc::read_locals(|dict| find(key, dict))
+        }
+        _ => None,
+    };
+    if let Some(Some(value)) = hot {
+        return Some(value);
+    }
+    let read = read?;
+    if hot.is_some() {
+        return userfunc::find_in_closures(name, autoload)?.with(|item| read(item));
+    }
     let (scope, key) = scope_of(name)?;
     if !key.is_empty()
         && let Some(item) = scope.0.find_item(key)

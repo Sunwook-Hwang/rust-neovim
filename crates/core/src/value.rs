@@ -192,6 +192,7 @@ impl Value {
     }
 
     /// Constructs a `Value` from a safe `ScalarSnapshot` and lock level.
+    #[inline]
     pub const fn from_scalar(snapshot: ScalarSnapshot, lock: i32) -> Self {
         let payload = match snapshot {
             ScalarSnapshot::Unknown => TypedPayload::Unknown,
@@ -1658,7 +1659,7 @@ impl Counted for List {
         &self.refs
     }
 
-    #[inline]
+    #[inline(never)]
     fn dispose(last: owned::Last<Self>) {
         chain::release(last);
     }
@@ -1796,7 +1797,7 @@ impl Counted for Dict {
         &self.refs
     }
 
-    #[inline]
+    #[inline(never)]
     fn dispose(last: owned::Last<Self>) {
         chain::release(last);
     }
