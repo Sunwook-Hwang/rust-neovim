@@ -17,7 +17,7 @@ type TimeT = i64;
 
 #[cfg(windows)]
 use crate::ffi::libc_ext::_localtime64_s;
-use crate::ffi::libc_ext::{Tm, strftime};
+use crate::ffi::libc_ext::{TIME_TEXT_LEN, TimeText, Tm, strftime};
 #[cfg(unix)]
 use crate::ffi::libc_ext::{localtime_r, mktime, strptime, tzset};
 
@@ -132,18 +132,16 @@ impl LocalTime {
         Self::of(calendar_seconds())
     }
 
-    /// Writes the time as `format` says, with a NUL behind it, and answers its length: 0 when it does not fit.
+    /// Writes the time as `format` says, with a NUL behind it, and answers its length: 0 when it does not fit, or when it
+    /// is longer than what `strftime()` may give.
     pub fn format_into(&self, format: &CStr, out: &mut [u8]) -> usize {
-        // SAFETY: the format is a C string, the record is one of `localtime`, and at most the size of `out`
-        // is written.
-        unsafe {
-            strftime(
-                out.as_mut_ptr(),
-                out.len(),
-                format.as_ptr().cast(),
-                self.0.as_ptr(),
-            )
+        let mut text = [0; size_of::<TimeText>()];
+        let len = strftime(&mut text, TIME_TEXT_LEN, CStrArg::new(format), &self.0);
+        if len == 0 || len >= out.len() {
+            return 0;
         }
+        out[..=len].copy_from_slice(&text[..=len]);
+        len
     }
 }
 

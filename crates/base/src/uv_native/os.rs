@@ -1,6 +1,7 @@
 //! Pure Rust stateless OS, time, memory, environment, and system-query primitives
 //! replacing `libuv` OS functions.
 
+use crate::cstr_arg::CStrArg;
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
 use core::ptr;
 use std::ffi::CString;
@@ -58,66 +59,6 @@ pub struct UvRusage {
     pub ru_nsignals: u64,
     pub ru_nvcsw: u64,
     pub ru_nivcsw: u64,
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct Passwd {
-    pw_name: *mut c_char,
-    pw_passwd: *mut c_char,
-    pw_uid: u32,
-    pw_gid: u32,
-    pw_change: i64,
-    pw_class: *mut c_char,
-    pw_gecos: *mut c_char,
-    pw_dir: *mut c_char,
-    pw_shell: *mut c_char,
-    pw_expire: i64,
-}
-
-#[cfg(target_os = "macos")]
-impl Default for Passwd {
-    fn default() -> Self {
-        Self {
-            pw_name: ptr::null_mut(),
-            pw_passwd: ptr::null_mut(),
-            pw_uid: 0,
-            pw_gid: 0,
-            pw_change: 0,
-            pw_class: ptr::null_mut(),
-            pw_gecos: ptr::null_mut(),
-            pw_dir: ptr::null_mut(),
-            pw_shell: ptr::null_mut(),
-            pw_expire: 0,
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[repr(C)]
-struct Passwd {
-    pw_name: *mut c_char,
-    pw_passwd: *mut c_char,
-    pw_uid: u32,
-    pw_gid: u32,
-    pw_gecos: *mut c_char,
-    pw_dir: *mut c_char,
-    pw_shell: *mut c_char,
-}
-
-#[cfg(target_os = "linux")]
-impl Default for Passwd {
-    fn default() -> Self {
-        Self {
-            pw_name: ptr::null_mut(),
-            pw_passwd: ptr::null_mut(),
-            pw_uid: 0,
-            pw_gid: 0,
-            pw_gecos: ptr::null_mut(),
-            pw_dir: ptr::null_mut(),
-            pw_shell: ptr::null_mut(),
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -375,52 +316,54 @@ pub struct PasswdRecord {
     pub homedir: Option<CString>,
 }
 
-/// Query `getpwuid_r` for the current user with dynamic buffer doubling on `ERANGE`
-/// (matching libuv's `uv__getpwuid_r`).
-pub fn current_passwd() -> Result<PasswdRecord, i32> {
-    let mut pwd = Passwd::default();
-    let mut storage = Vec::new();
-    let mut cap = 4096usize;
-    loop {
-        storage.resize(cap, 0);
-        let mut res: *mut c_void = ptr::null_mut();
-        // SAFETY: `pwd`, `storage`, and `res` are valid writable pointers; if `res` is non-null
-        // on success, its `pw_*` C-string fields point into `storage` for the duration of this call.
-        unsafe {
-            let uid = libc_ext::getuid();
-            let rc = libc_ext::getpwuid_r(
-                uid,
-                (&raw mut pwd).cast(),
-                storage.as_mut_ptr().cast(),
-                storage.len(),
-                &mut res,
-            );
-            if rc == ERANGE && cap < 1024 * 1024 {
-                cap *= 2;
-                continue;
-            }
-            if rc != 0 {
-                return Err(-rc);
-            }
-            if res.is_null() {
-                return Err(-ENOENT);
-            }
-            let p = &*res.cast::<Passwd>();
-            if p.pw_name.is_null() {
-                return Err(-ENOENT);
-            }
-            let copy_opt = |src: *const c_char| -> Option<CString> {
-                (!src.is_null()).then(|| CStr::from_ptr(src).to_owned())
-            };
-            return Ok(PasswdRecord {
-                username: CStr::from_ptr(p.pw_name).to_owned(),
-                uid: p.pw_uid,
-                gid: p.pw_gid,
-                shell: copy_opt(p.pw_shell),
-                homedir: copy_opt(p.pw_dir),
-            });
+/// How an account is asked for.
+#[derive(Clone, Copy)]
+pub(crate) enum Account<'a> {
+    Number(u32),
+    Name(&'a CStr),
+}
+
+/// What `read` makes of an account in the password database. The error is negative, `ENOENT` when there is none.
+pub(crate) fn account<T>(
+    which: Account<'_>,
+    read: impl FnOnce(&libc_ext::Passwd<'_>) -> T,
+) -> Result<T, i32> {
+    use libc_ext::{PASSWD_TEXT_LEN, Passwd, PasswdText, getpwnam_r, getpwuid_r};
+    let text: Box<[u8]> = vec![0; size_of::<PasswdText>()].into();
+    let mut text: Box<PasswdText> = text.try_into().map_err(|_| -EINVAL)?;
+    let mut account = Passwd::default();
+    let mut found = None;
+    let code = match which {
+        Account::Number(uid) => {
+            getpwuid_r(uid, &mut account, &mut text, PASSWD_TEXT_LEN, &mut found)
         }
+        Account::Name(name) => getpwnam_r(
+            name.into(),
+            &mut account,
+            &mut text,
+            PASSWD_TEXT_LEN,
+            &mut found,
+        ),
+    };
+    if code != 0 {
+        return Err(-code);
     }
+    found.map(read).ok_or(-ENOENT)
+}
+
+/// The account of the user that runs the editor.
+pub fn current_passwd() -> Result<PasswdRecord, i32> {
+    account(Account::Number(libc_ext::getuid()), |account| {
+        let owned = |text: CStrArg<'_>| text.text().to_owned();
+        Some(PasswdRecord {
+            username: account.name.map(owned)?,
+            uid: account.uid,
+            gid: account.gid,
+            shell: account.shell.map(owned),
+            homedir: account.dir.map(owned),
+        })
+    })?
+    .ok_or(-ENOENT)
 }
 
 /// The name of this machine.
@@ -635,7 +578,11 @@ mod tests {
         assert!(load_average().iter().all(|load| *load >= 0.0));
         assert!(uname().unwrap().iter().all(|name| !name.is_empty()));
         assert!(!hostname().unwrap().is_empty());
-        assert!(!current_passwd().unwrap().username.is_empty());
+        let user = current_passwd().unwrap();
+        assert!(!user.username.is_empty());
+        let by_name = account(Account::Name(&user.username), |it| (it.uid, it.gid));
+        assert_eq!(by_name, Ok((user.uid, user.gid)));
+        assert!(account(Account::Name(c"nobody has this name"), |_| ()).is_err());
         assert_eq!(interface_name(u32::MAX), Err(-ENXIO));
         assert_eq!(process_title(), Err(-ENOBUFS));
         assert!(os_getpriority(0).is_ok());

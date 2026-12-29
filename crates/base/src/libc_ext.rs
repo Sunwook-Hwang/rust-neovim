@@ -42,6 +42,54 @@ impl Tm {
     }
 }
 
+/// The longest text that `strftime()` of Vimscript gives, with its NUL.
+pub type TimeText = [u8; 256];
+
+/// Exact size of a [`TimeText`].
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct TimeTextLen(usize);
+
+pub const TIME_TEXT_LEN: TimeTextLen = TimeTextLen(size_of::<TimeText>());
+
+/// `struct passwd`: an account, whose texts stay for `'a`.
+#[cfg(unix)]
+#[repr(C)]
+#[derive(Default)]
+pub struct Passwd<'a> {
+    pub name: Option<crate::cstr_arg::CStrArg<'a>>,
+    password: Option<crate::cstr_arg::CStrArg<'a>>,
+    pub uid: u32,
+    pub gid: u32,
+    #[cfg(not(target_os = "linux"))]
+    change: i64,
+    #[cfg(not(target_os = "linux"))]
+    class: Option<crate::cstr_arg::CStrArg<'a>>,
+    gecos: Option<crate::cstr_arg::CStrArg<'a>>,
+    pub dir: Option<crate::cstr_arg::CStrArg<'a>>,
+    pub shell: Option<crate::cstr_arg::CStrArg<'a>>,
+    #[cfg(not(target_os = "linux"))]
+    expire: i64,
+}
+
+#[cfg(target_os = "macos")]
+const _: () = assert!(size_of::<Passwd<'_>>() == 72);
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+const _: () = assert!(size_of::<Passwd<'_>>() == 48);
+
+/// Room for the texts of one account.
+#[cfg(unix)]
+pub type PasswdText = [u8; 1 << 16];
+
+/// Exact size of a [`PasswdText`].
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct PasswdTextLen(usize);
+
+#[cfg(unix)]
+pub const PASSWD_TEXT_LEN: PasswdTextLen = PasswdTextLen(size_of::<PasswdText>());
+
 #[cfg(unix)]
 #[repr(C)]
 pub struct Timespec {
@@ -1080,7 +1128,12 @@ unsafe extern "C" {
     pub fn strchr(s: *const u8, c: i32) -> *mut u8;
     pub fn strcmp(a: *const u8, b: *const u8) -> i32;
     pub safe fn strcoll(a: crate::cstr_arg::CStrArg<'_>, b: crate::cstr_arg::CStrArg<'_>) -> i32;
-    pub fn strftime(buf: *mut u8, size: usize, format: *const u8, tm: *const c_void) -> usize;
+    pub safe fn strftime(
+        text: &mut TimeText,
+        size: TimeTextLen,
+        format: crate::cstr_arg::CStrArg<'_>,
+        time: &Tm,
+    ) -> usize;
     #[cfg_attr(windows, link_name = "_strnicmp")]
     pub fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
@@ -1247,13 +1300,17 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn setpwent();
     #[cfg(unix)]
-    pub fn getpwent() -> *mut c_void;
+    pub safe fn getpwent() -> *const Passwd<'static>;
     #[cfg(unix)]
     pub safe fn endpwent();
     #[cfg(unix)]
-    pub fn getpwnam(name: *const u8) -> *mut c_void;
-    #[cfg(unix)]
-    pub fn getpwuid(uid: u32) -> *mut c_void;
+    pub safe fn getpwnam_r<'a>(
+        name: crate::cstr_arg::CStrArg<'_>,
+        account: &'a mut Passwd<'a>,
+        text: &'a mut PasswdText,
+        len: PasswdTextLen,
+        found: &mut Option<&'a Passwd<'a>>,
+    ) -> c_int;
     #[cfg(unix)]
     pub fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
     #[cfg(unix)]
@@ -1262,7 +1319,7 @@ unsafe extern "C" {
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
     pub safe static stdout: *mut c_void;
-    pub fn setbuf(stream: *mut c_void, buf: *mut c_char);
+    pub safe fn setbuf(stream: FileStream<'_>, buf: NullPtr);
     #[cfg(unix)]
     pub safe fn tcdrain(fd: c_int) -> c_int;
     #[cfg(target_os = "linux")]
@@ -1531,12 +1588,12 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn uname(buf: &mut Utsname) -> c_int;
     #[cfg(unix)]
-    pub fn getpwuid_r(
+    pub safe fn getpwuid_r<'a>(
         uid: u32,
-        pwd: *mut c_void,
-        buf: *mut c_char,
-        buflen: usize,
-        result: *mut *mut c_void,
+        account: &'a mut Passwd<'a>,
+        text: &'a mut PasswdText,
+        len: PasswdTextLen,
+        found: &mut Option<&'a Passwd<'a>>,
     ) -> c_int;
     #[cfg(unix)]
     pub fn realpath(path: *const c_char, resolved: *mut c_char) -> *mut c_char;

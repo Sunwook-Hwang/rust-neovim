@@ -15,10 +15,7 @@ use crate::event::lifecycle::{
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
 use crate::value::abi_types::CallbackReader;
-#[cfg(all(feature = "nvim-main", not(test)))]
-use core::ffi::c_char;
 use core::ffi::{CStr, c_int};
-use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
 pub(super) const VV_PROGNAME: c_int = 27;
@@ -84,7 +81,7 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffch
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcdrain;
-use crate::ffi::libc_ext::{setbuf, stdout};
+use crate::ffi::libc_ext::{NULL_PTR, setbuf, stdout_stream};
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
 use crate::options::option_retired::c_set_options_bin as set_options_bin;
 #[cfg(all(feature = "nvim-main", not(test)))]
@@ -357,9 +354,8 @@ pub(super) fn entry_program_path() -> std::ffi::CString {
 }
 
 pub(super) fn entry_unbuffer_stdout() {
-    // SAFETY: Disabling buffering on `stdout` before output is valid on the main thread.
-    unsafe {
-        setbuf(stdout, ptr::null_mut());
+    if let Some(stdout) = stdout_stream() {
+        setbuf(stdout, NULL_PTR);
     }
 }
 
@@ -498,13 +494,13 @@ pub(super) fn early_init(params: Option<&StartupParams>) {
 
 #[cfg(all(feature = "nvim-main", not(test)))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
+pub extern "C" fn main() -> c_int {
     reovim_base::main_stack::begin();
     crate::upcalls_features::reovim_upcall_core_install_completion_names();
     crate::upcalls_features::reovim_upcall_core_install_commands();
-    let args: std::rc::Rc<[std::ffi::CString]> = (0..argc as usize)
-        // SAFETY: the system passes `argc` NUL-terminated arguments in `argv`.
-        .map(|index| unsafe { CStr::from_ptr(*argv.add(index)) }.to_owned())
+    // The standard library has them from the system, also when C calls `main`.
+    let args: std::rc::Rc<[std::ffi::CString]> = std::env::args_os()
+        .filter_map(|argument| std::ffi::CString::new(argument.into_encoded_bytes()).ok())
         .collect();
     if let Some(name) = args.first() {
         let _ = ARGV0_STORAGE.set(name.clone());

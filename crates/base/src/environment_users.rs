@@ -9,46 +9,10 @@ use std::{
 };
 
 #[cfg(unix)]
-#[repr(C)]
-struct Passwd {
-    pw_name: *mut u8,
-    pw_passwd: *mut u8,
-    pw_uid: u32,
-    pw_gid: u32,
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-    ))]
-    pw_change: isize,
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-    ))]
-    pw_class: *mut u8,
-    pw_gecos: *mut u8,
-    pw_dir: *mut u8,
-    pw_shell: *mut u8,
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-    ))]
-    pw_expire: isize,
-}
-
-#[cfg(unix)]
-use crate::libc_ext::{endpwent, getpwent, getpwnam, getpwuid, getuid, setpwent};
+use crate::{
+    libc_ext::{endpwent, getpwent, getuid, setpwent},
+    uv_native::os::{Account, account},
+};
 
 enum UserCache {
     Uninit,
@@ -67,42 +31,16 @@ fn write_cstr_truncated(src: &[u8], out: &mut [u8]) {
     out[len] = 0;
 }
 
+/// One text of an account; none also when there is no such account.
 #[cfg(unix)]
-struct PasswdEntry {
-    name: Option<CString>,
-    dir: Option<CString>,
+fn text_of(
+    which: Account<'_>,
+    text: impl FnOnce(&crate::libc_ext::Passwd<'_>) -> Option<CString>,
+) -> Option<CString> {
+    account(which, text).ok().flatten()
 }
 
-#[cfg(unix)]
-enum PasswdQuery<'a> {
-    Next,
-    Uid(u32),
-    Name(&'a CStr),
-}
-
-#[cfg(unix)]
-fn query_passwd(query: PasswdQuery<'_>) -> Option<PasswdEntry> {
-    // SAFETY: `getpwent`/`getpwuid`/`getpwnam` are POSIX passwd queries on the main thread;
-    // any non-null `pw_name`/`pw_dir` C strings are copied into owned `CString`s immediately.
-    unsafe {
-        let raw = match query {
-            PasswdQuery::Next => getpwent(),
-            PasswdQuery::Uid(uid) => getpwuid(uid),
-            PasswdQuery::Name(name) => getpwnam(name.as_ptr().cast()),
-        }
-        .cast::<Passwd>();
-        if raw.is_null() {
-            return None;
-        }
-        let copy_cstr =
-            |ptr: *mut u8| (!ptr.is_null()).then(|| CStr::from_ptr(ptr.cast()).to_owned());
-        Some(PasswdEntry {
-            name: copy_cstr((*raw).pw_name),
-            dir: copy_cstr((*raw).pw_dir),
-        })
-    }
-}
-
+/// The names of all accounts.
 #[cfg(unix)]
 struct PasswdIter;
 
@@ -116,10 +54,13 @@ impl PasswdIter {
 
 #[cfg(unix)]
 impl Iterator for PasswdIter {
-    type Item = PasswdEntry;
+    type Item = CString;
 
     fn next(&mut self) -> Option<Self::Item> {
-        query_passwd(PasswdQuery::Next)
+        // SAFETY: C keeps the account until the next call, which only this iterator makes, on the main thread. The
+        // name is copied before that.
+        let name = unsafe { getpwent().as_ref() }?.name;
+        Some(name.map(|name| name.text().to_owned()).unwrap_or_default())
     }
 }
 
@@ -134,17 +75,13 @@ fn collect_usernames() -> Vec<CString> {
     let mut collected = Vec::new();
     #[cfg(unix)]
     {
-        for entry in PasswdIter::new() {
-            if let Some(name) = entry.name
-                && !name.is_empty()
-            {
-                collected.push(name);
-            }
-        }
+        collected.extend(PasswdIter::new().filter(|name| !name.is_empty()));
         let remote = crate::upcalls::reovim_upcall_l0_getenv(c"USER");
         if let Some(name) = remote.and_then(|name| CString::new(name).ok())
             && !collected.contains(&name)
-            && let Some(pw_name) = query_passwd(PasswdQuery::Name(&name)).and_then(|e| e.name)
+            && let Some(pw_name) = text_of(Account::Name(&name), |it| {
+                it.name.map(|name| name.text().to_owned())
+            })
             && !pw_name.is_empty()
         {
             collected.push(pw_name);
@@ -208,8 +145,9 @@ pub fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
         return 0;
     }
     #[cfg(unix)]
-    if let Some(name) = query_passwd(PasswdQuery::Uid(uid)).and_then(|e| e.name)
-        && !name.is_empty()
+    if let Some(name) = text_of(Account::Number(uid), |it| {
+        it.name.map(|name| name.text().to_owned())
+    }) && !name.is_empty()
     {
         write_cstr_truncated(name.to_bytes(), out);
         return 1;
@@ -238,7 +176,9 @@ pub fn current_username(out: &mut [u8]) -> i32 {
 pub fn userdir(name: &CStr) -> Option<CString> {
     #[cfg(unix)]
     if !name.is_empty() {
-        return query_passwd(PasswdQuery::Name(name)).and_then(|e| e.dir);
+        return text_of(Account::Name(name), |it| {
+            it.dir.map(|dir| dir.text().to_owned())
+        });
     }
     #[cfg(not(unix))]
     let _ = name;
