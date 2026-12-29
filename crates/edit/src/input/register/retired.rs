@@ -109,15 +109,14 @@ pub extern "C-unwind" fn entry_op_reg_iter(
     } else {
         iter.addr().wrapping_sub(regs.as_ptr().addr()) / size_of::<CRegister>()
     };
-    let next =
-        |from: usize| (from..Slot::OWN).find(|&index| !CRegister::read(&regs[index]).is_empty());
+    let next = |from: usize| (from..Slot::OWN).find(|&index| !CRegister::shape(&regs[index]).empty);
     let Some(slot) = next(from).and_then(Slot::at) else {
         return ptr::null();
     };
     let found = &regs[slot.index()];
     *name = slot.name();
     reg.write(CRegister::lend(found));
-    *is_unnamed = registers::previous().is_some_and(|slot| ptr::eq(registers::record(slot), found));
+    *is_unnamed = registers::slot_of(found).is_some_and(|slot| registers::previous() == Some(slot));
     next(slot.index() + 1).map_or(ptr::null(), |index| ptr::from_ref(&regs[index]).cast())
 }
 
@@ -154,7 +153,7 @@ entry!(safe "yank_register_mline",entry_yank_register_mline,(regname:i32,reg:&mu
     if (regname!=0 && !super::reovim_valid_yank_reg(regname,false)) || regname==95 {return false;}
     let slot=super::yank_register(regname,0);
     *reg=address(slot);
-    registers::get(slot).motion==1
+    registers::shape(slot).motion==1
 });
 entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
     let register=registers::get(super::yank_register(name,0));

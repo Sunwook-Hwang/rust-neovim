@@ -103,7 +103,7 @@ fn register(mut e: Entry, force: bool) {
     let Some(slot) = Slot::of_name(i32::from(r.name)) else {
         return;
     };
-    if !matches!(r.kind, 0..=2) || !(force || registers::get(slot).timestamp < e.timestamp) {
+    if !matches!(r.kind, 0..=2) || !(force || registers::shape(slot).timestamp < e.timestamp) {
         return;
     }
     let lines = r.lines.take_owned();

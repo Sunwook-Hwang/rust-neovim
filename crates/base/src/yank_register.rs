@@ -7,6 +7,7 @@
 //! deletes in the middle of a register.
 use crate::c_memory::{self, CText, ValueText};
 use crate::change_list::ExtraFields;
+use crate::registers::Shape;
 use core::ffi::CStr;
 
 /// One line of a register: its bytes and a NUL behind them, or no byte at all when there is no text.
@@ -120,6 +121,17 @@ impl YankRegister {
             [] => true,
             [line] => self.motion == 0 && line.as_bytes().is_empty(),
             _ => false,
+        }
+    }
+
+    pub fn shape(&self) -> Shape {
+        Shape {
+            set: self.is_set(),
+            empty: self.is_empty(),
+            lines: self.lines().len(),
+            motion: self.motion,
+            width: self.width,
+            timestamp: self.timestamp,
         }
     }
 

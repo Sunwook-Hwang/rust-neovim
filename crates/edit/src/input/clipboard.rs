@@ -123,7 +123,7 @@ pub(crate) fn clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> Op
 pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> {
     let slot = clipboard_adjust(&mut name, quiet, false)?;
     registers::clear(slot);
-    let motion = registers::get(slot).motion;
+    let motion = registers::shape(slot).motion;
     let (register, success) = provided_register(name as u8, motion);
     registers::set(slot, register);
     Some((slot, success))
@@ -210,17 +210,18 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
 }
 
 /// Gives the text of `register` to the clipboard provider when `name` stands for the clipboard.
-pub(crate) fn clipboard_set(mut name: i32, register: &YankRegister) {
+pub(crate) fn clipboard_set(mut name: i32, slot: Slot) {
     if clipboard_adjust(&mut name, false, true).is_none() {
         return;
     }
+    let register = registers::get(slot);
     let kind = match register.motion {
         MOTION_LINE => b"V",
         MOTION_CHAR => b"v",
         MOTION_BLOCK => b"b",
         _ => std::process::abort(),
     };
-    let mut lines = register::controller::list_of_lines(register);
+    let mut lines = register::controller::list_of_lines(&register);
     if register.motion != MOTION_CHAR {
         lines.append_owned_text(None);
     }
@@ -246,7 +247,7 @@ pub fn reovim_clipboard_end() {
     CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
     if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
         let previous = registers::previous().unwrap_or(Slot::NOTHING);
-        clipboard_set(0, &registers::get(previous));
+        clipboard_set(0, previous);
     }
 }
 pub fn reovim_clipboard_save() -> i32 {
@@ -254,7 +255,7 @@ pub fn reovim_clipboard_save() -> i32 {
     CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
     if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
         let previous = registers::previous().unwrap_or(Slot::NOTHING);
-        clipboard_set(0, &registers::get(previous));
+        clipboard_set(0, previous);
     }
     saved
 }

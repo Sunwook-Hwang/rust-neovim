@@ -4,6 +4,7 @@
 //! array of these records, as `y_regs` of nvim: the caller may keep the address, and reads and writes the
 //! register there (see [`registers`](crate::registers)).
 use crate::c_memory::{CArray, CMemory};
+use crate::registers::Shape;
 use crate::yank_register::{RegisterLine, YankRegister};
 use core::{cell::Cell, ffi::c_void, mem::offset_of, ptr};
 
@@ -44,6 +45,25 @@ impl CRegister {
         let register = YankRegister::from(&held);
         record.set(held);
         register
+    }
+
+    /// What the register in `record` is, without a copy of its text.
+    pub fn shape(record: &Cell<Self>) -> Shape {
+        let held = record.replace(Self::EMPTY);
+        let shape = Shape {
+            set: !held.lines.is_none(),
+            empty: match held.lines.as_slice() {
+                [] => true,
+                [line] => held.motion == 0 && line.is_empty(),
+                _ => false,
+            },
+            lines: held.lines.len(),
+            motion: held.motion,
+            width: held.width,
+            timestamp: held.timestamp,
+        };
+        record.set(held);
+        shape
     }
 
     /// Gives the register in `record` the content `register` and frees what it had.
@@ -153,6 +173,24 @@ mod tests {
     use super::{CRegister, YankRegister};
     use crate::yank_register::RegisterLine;
     use core::cell::Cell;
+
+    #[test]
+    fn a_record_of_c_has_the_shape_of_its_register() {
+        let record = Cell::new(CRegister::EMPTY);
+        let texts: [&[&[u8]]; 5] = [&[], &[b""], &[b"a"], &[b"", b""], &[b"a\0", b"b"]];
+        for motion in 0..3 {
+            for lines in texts {
+                let lines = lines.iter().map(|line| RegisterLine::new(line));
+                CRegister::write(&record, &YankRegister::new(motion, 3, 5, lines));
+                let shape = CRegister::shape(&record);
+                assert_eq!(shape, CRegister::read(&record).shape());
+                assert!(shape.set);
+            }
+        }
+        CRegister::write(&record, &YankRegister::EMPTY);
+        let shape = CRegister::shape(&record);
+        assert!(shape.empty && !shape.set && shape == YankRegister::EMPTY.shape());
+    }
 
     #[test]
     fn a_record_of_c_keeps_all_of_a_register() {

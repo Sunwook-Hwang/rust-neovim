@@ -231,7 +231,7 @@ fn append_yanked(target: &mut YankRegister, mut lines: Vec<RegisterLine>, motion
 
 /// Yanks the text of the operator into the register `slot`, or adds it there.
 pub fn op_yank_reg(o: &mut OperatorArguments, message: bool, slot: Slot, append: bool) {
-    let append = append && registers::get(slot).is_set();
+    let append = append && registers::shape(slot).set;
     if !append {
         // The old text goes first: both are never there together.
         registers::clear(slot);

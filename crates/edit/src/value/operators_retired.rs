@@ -18,7 +18,7 @@ use core::{
     ptr,
 };
 use reovim_base::option_text::OptionText;
-use reovim_base::registers::{self, Slot};
+use reovim_base::registers::Slot;
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
 use crate::cursor::CharSize;
@@ -50,17 +50,16 @@ use crate::input::buffer::retired::CancelRedo;
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) use crate::input::buffer::retired::stuffcharReadbuff;
 pub(crate) use crate::input::buffer::retired::stuffnumReadbuff;
-use crate::input::clipboard::clipboard_set;
 pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
 pub(crate) use crate::input::edit::retired::entry_display_dollar as display_dollar;
 use crate::input::edit::retired::entry_edit as edit;
 pub(crate) use crate::input::os::retired::line_breakcheck;
 pub(crate) use crate::input::os::retired::os_breakcheck;
-use crate::input::register::controller::{do_autocmd_textyankpost, op_yank_reg};
+use crate::input::register::controller::op_yank_reg;
 use crate::input::register::retired::entry_op_yank as op_yank;
 use crate::input::register::{
     reovim_shift_delete_registers as shift_delete_registers,
-    reovim_valid_yank_reg as valid_yank_reg, yank_register,
+    reovim_valid_yank_reg as valid_yank_reg, tell_yanked, yank_register,
 };
 use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_msgmore as msgmore;
@@ -441,9 +440,7 @@ pub(crate) fn reovim_ops_delete_yank(oap: &mut OperatorArguments) -> bool {
         let Some(slot) = written else {
             std::process::abort();
         };
-        let register = registers::get(slot);
-        clipboard_set(regname, &register);
-        do_autocmd_textyankpost(oap, &register);
+        tell_yanked(oap, slot);
     }
     true
 }

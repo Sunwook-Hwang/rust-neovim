@@ -68,6 +68,19 @@ impl Slot {
     }
 }
 
+/// What a register is, without its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    /// Something was written to it, be it no line at all.
+    pub set: bool,
+    /// It holds no text (`reg_empty`).
+    pub empty: bool,
+    pub lines: usize,
+    pub motion: i32,
+    pub width: i32,
+    pub timestamp: u64,
+}
+
 type Slots = [Rc<YankRegister>; Slot::COUNT + 1];
 
 thread_local! {
@@ -128,6 +141,14 @@ pub fn get(slot: Slot) -> Rc<YankRegister> {
         return Rc::new(records.get(slot));
     }
     SLOTS.with(|slots| Rc::clone(&slots.borrow()[slot.index()]))
+}
+
+/// What the register is now. It costs the same for a text of any size, also when C has the registers.
+pub fn shape(slot: Slot) -> Shape {
+    if let Some(records) = RECORDS.get() {
+        return CRegister::shape(&records.registers[slot.index()]);
+    }
+    SLOTS.with(|slots| slots.borrow()[slot.index()].shape())
 }
 
 /// Changes the register in place. `change` must not run anything that uses the registers.
@@ -214,7 +235,7 @@ pub fn slot_of(record: &Cell<CRegister>) -> Option<Slot> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Slot, change, clear, get, record, set, shift_deleted, slot_of};
+    use super::{Slot, change, clear, get, record, set, shape, shift_deleted, slot_of};
     use crate::c_register::CRegister;
     use crate::change_list::ExtraFields;
     use crate::yank_register::{RegisterLine, YankRegister};
@@ -231,6 +252,19 @@ mod tests {
             .lines()
             .first()
             .map_or(Vec::new(), |line| line.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn a_shape_is_the_same_before_and_after_c_asked() {
+        let slot = Slot::of_name(i32::from(b's')).unwrap();
+        assert!(shape(slot).empty && !shape(slot).set);
+        set(slot, holding(b"text"));
+        change(slot, |register| register.timestamp = 7);
+        let before = shape(slot);
+        assert!((before.set, before.empty, before.lines, before.timestamp) == (true, false, 1, 7));
+        record(slot);
+        assert_eq!(shape(slot), before);
+        assert_eq!(get(slot).shape(), before);
     }
 
     #[test]

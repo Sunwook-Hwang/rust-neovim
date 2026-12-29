@@ -438,13 +438,13 @@ pub fn reovim_get_default_register_name() -> i32 {
 pub(super) fn next_filled(index: usize) -> Option<Slot> {
     (index..Slot::OWN)
         .filter_map(Slot::at)
-        .find(|&slot| !registers::get(slot).is_empty())
+        .find(|&slot| !registers::shape(slot).empty)
 }
 
 pub(super) fn filled_count() -> usize {
     (0..Slot::OWN)
         .filter_map(Slot::at)
-        .filter(|&slot| !registers::get(slot).is_empty())
+        .filter(|&slot| !registers::shape(slot).empty)
         .count()
 }
 
@@ -575,10 +575,8 @@ fn stuff_yank(name: i32, text: &[u8]) -> bool {
     }
     let slot = yank_register(name, 1);
     let time = crate::os_time::entry_os_time();
-    let old = registers::get(slot);
-    let (width, filled) = (old.width, !old.lines().is_empty());
-    drop(old);
-    if matches!(name, 65..=90) && filled {
+    let old = registers::shape(slot);
+    if matches!(name, 65..=90) && old.lines > 0 {
         registers::change(slot, |register| {
             if let Some(last) = register.lines_mut().last_mut() {
                 last.push(text);
@@ -587,7 +585,7 @@ fn stuff_yank(name: i32, text: &[u8]) -> bool {
         });
     } else {
         let lines = [RegisterLine::new(text)];
-        registers::set(slot, YankRegister::new(0, width, time, lines));
+        registers::set(slot, YankRegister::new(0, old.width, time, lines));
     }
     true
 }
@@ -607,7 +605,7 @@ fn init_write(name: i32, append: bool) -> Option<(Slot, Option<Slot>)> {
 }
 
 fn finish_write(name: i32, slot: Slot, previous: Option<Slot>) {
-    super::clipboard::clipboard_set(name, &registers::get(slot));
+    super::clipboard::clipboard_set(name, slot);
     if name != 34 {
         registers::set_previous(previous);
     }
@@ -1189,6 +1187,15 @@ fn yanked_line(
     line
 }
 
+/// Gives the text that the operator put into `slot` to the clipboard, if its register stands for
+/// that, and to the `TextYankPost` autocommands.
+pub(crate) fn tell_yanked(operator: &OperatorArguments, slot: Slot) {
+    super::clipboard::clipboard_set(operator.register, slot);
+    if controller::has_event() {
+        controller::do_autocmd_textyankpost(operator, &registers::get(slot));
+    }
+}
+
 /// Yanks the text of the operator into its register. False, with a beep, for a register that
 /// cannot be written.
 pub fn op_yank(operator: &mut OperatorArguments, message: bool) -> bool {
@@ -1202,8 +1209,7 @@ pub fn op_yank(operator: &mut OperatorArguments, message: bool) -> bool {
     }
     let slot = yank_register(name, 1);
     controller::op_yank_reg(operator, message, slot, matches!(name, 65..=90));
-    super::clipboard::clipboard_set(operator.register, &registers::get(slot));
-    controller::do_autocmd_textyankpost(operator, &registers::get(slot));
+    tell_yanked(operator, slot);
     true
 }
 
