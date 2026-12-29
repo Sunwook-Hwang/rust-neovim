@@ -37,10 +37,16 @@ c!(reovim_upcall_l5i_nm_get_visual_text, rust () -> Option<(Vec<u8>, usize)>);
 c!(reovim_upcall_l5i_nm_may_start_select, (N));
 c!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (&mut reovim_base::Position) -> B);
 c!(reovim_upcall_l5i_nm_set_cursor_for_append, ());
-c!(reovim_upcall_l5i_nm_normal_cmd, (&mut OperatorArguments, B));
+c!(
+    reovim_upcall_l5i_nm_normal_cmd,
+    rust(&mut OperatorArguments, B)
+);
 c!(reovim_upcall_l5i_nm_clear_showcmd, ());
 c!(reovim_upcall_l5i_nm_add_to_showcmd, (N) -> B);
-c!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (Option<&mut OperatorArguments>) -> B);
+c!(
+    reovim_upcall_l5i_nm_check_text_or_curbuf_locked,
+    rust(Option<&mut OperatorArguments>) -> B
+);
 c!(reovim_upcall_l5i_nm_do_nv_ident, (N, N));
 c!(reovim_upcall_l5i_nm_cursor_line_len, () -> N);
 c!(reovim_upcall_l5i_buf_beep_flush, ());
@@ -146,7 +152,7 @@ c!(
 c!(reovim_upcall_l5i_map_langmap_adjust_mb, (N) -> N);
 c!(reovim_upcall_l5i_reg_do_execreg, (N, N, N, N) -> N);
 c!(reovim_upcall_l5i_reg_do_put, rust (N, N, N, N) -> ());
-c!(reovim_upcall_l5i_reg_op_yank, (&mut OperatorArguments, B) -> B);
+c!(reovim_upcall_l5i_reg_op_yank, rust(&mut OperatorArguments, B) -> B);
 c!(
     reovim_upcall_l5i_reg_set_expr_line,
     rust(Option<&[u8]>) -> ()

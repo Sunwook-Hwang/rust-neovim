@@ -37,15 +37,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: N, b: N, c: B) -> B;
     pub safe fn reovim_upcall_l5e_op_do_join(a: usize, b: B, c: B, d: B, e: B) -> N;
-    pub safe fn reovim_upcall_l5e_op_delete(operator: &mut OperatorArguments) -> N;
-    pub safe fn reovim_upcall_l5e_op_shift(operator: &mut OperatorArguments, b: B, c: N);
     pub safe fn reovim_upcall_l5e_op_reset_lbr() -> B;
     pub safe fn reovim_upcall_l5e_op_restore_lbr(a: B);
-    pub safe fn reovim_upcall_l5e_op_block_prep(
-        operator: &OperatorArguments,
-        lnum: N,
-        is_del: B,
-    ) -> BlockSpan;
     pub safe fn reovim_upcall_l5e_op_charwise_block_prep(
         start: Position,
         end: Position,
@@ -57,6 +50,13 @@ unsafe extern "C-unwind" {
 }
 
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l5e_op_delete(operator: &mut OperatorArguments) -> N;
+    pub safe fn reovim_upcall_l5e_op_shift(operator: &mut OperatorArguments, b: B, c: N);
+    pub safe fn reovim_upcall_l5e_op_block_prep(
+        operator: &OperatorArguments,
+        lnum: N,
+        is_del: B,
+    ) -> BlockSpan;
     pub safe fn reovim_upcall_l5e_m_adjust_buf(
         a: LiveBuffer<'_>,
         b: N,
@@ -206,17 +206,17 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_setmark(N) -> N;
         reovim_upcall_l5e_m_setmark_pos(N, &Position, N) -> N;
         reovim_upcall_l5e_m_view_restore(Option<&Mark>);
-        reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
         reovim_upcall_l5e_op_charwise_block_prep(Position, Position, N, B) -> BlockSpan;
-        reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;
         reovim_upcall_l5e_op_do_join(usize, B, B, B, B) -> N;
         reovim_upcall_l5e_op_reset_lbr() -> B;
         reovim_upcall_l5e_op_restore_lbr(B);
-        reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
         reovim_upcall_l5e_tf_comp_textwidth(B) -> N;
     }
     crate::upcall_link_test_stubs! {
         rust:
+        reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;
+        reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
+        reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
         reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
         reovim_upcall_l5e_m_adjust_buf(LiveBuffer<'_>, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_cleanup_jumplist(LiveWindow<'_>, B);

@@ -221,13 +221,14 @@ pub(super) fn nv_object(cap: &mut Command) {
         }
         _ => false,
     };
-    crate::value::window::host::curbuf_live_mut()
-        .expect("live curbuf")
+    cap.view()
+        .buffer
+        .to_mut()
         .set_text(reovim_state::typed_refs::buf::MATCHPAIRS, saved);
     if !ok {
         clearopbeep(&mut cap.operator);
     }
-    crate::cursor::reovim_adjust_cursor_col();
+    crate::cursor::adjust_cursor_col(cap.view());
     set_curswant_later(true);
 }
 

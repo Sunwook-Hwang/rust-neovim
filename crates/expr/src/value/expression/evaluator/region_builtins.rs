@@ -426,6 +426,7 @@ const fn empty_operator_args() -> OperatorArguments {
         previous_operator_count: 0,
         previous_count: 0,
         exclude_whitespace: false,
+        view: None,
     }
 }
 

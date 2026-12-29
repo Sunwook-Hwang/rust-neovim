@@ -212,27 +212,17 @@ fn normal_finish_command(s: &mut NormalState) {
     {
         showcmd::clear_showcmd();
     }
-    crate::value::marks::check_pcmark(s.ca.view().window.to_mut());
+    let mut window = s.ca.view().window;
+    crate::value::marks::check_pcmark(window.to_mut());
     s.ca.search = None;
-    crate::value::mbyte::mb_check_adjust_col(s.ca.view().window);
-    if s.toplevel
-        && s.ca
-            .view()
-            .window
-            .read(reovim_state::typed_refs::win::SCROLLBIND)
-            != 0
-    {
-        crate::cursor::viewport::validate_cursor_win(s.ca.view().window);
+    crate::value::mbyte::mb_check_adjust_col(window);
+    if s.toplevel && window.read(reovim_state::typed_refs::win::SCROLLBIND) != 0 {
+        crate::cursor::viewport::validate_cursor_win(window);
         scrollbind::do_check_scrollbind(true);
+        window = s.ca.view().window;
     }
-    if s.toplevel
-        && s.ca
-            .view()
-            .window
-            .read(reovim_state::typed_refs::win::CURSORBIND)
-            != 0
-    {
-        crate::cursor::viewport::validate_cursor_win(s.ca.view().window);
+    if s.toplevel && window.read(reovim_state::typed_refs::win::CURSORBIND) != 0 {
+        crate::cursor::viewport::validate_cursor_win(window);
         crate::cursor::viewport::scroll::reovim_do_check_cursorbind();
     }
     let resume_edit = || {

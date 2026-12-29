@@ -518,6 +518,7 @@ struct ScreenPosition {
     row: i32,
 }
 
+#[inline(never)]
 fn screen_position() -> ScreenPosition {
     let window = curwin();
     ScreenPosition {
@@ -527,6 +528,7 @@ fn screen_position() -> ScreenPosition {
 }
 
 /// Runs `show` with the cursor shown at `at`, and puts the old position back.
+#[inline(never)]
 fn with_screen_position(at: ScreenPosition, show: impl FnOnce()) {
     let set = |to: ScreenPosition| {
         win_write(curwin(), win::WCOL, to.column);
@@ -540,6 +542,7 @@ fn with_screen_position(at: ScreenPosition, show: impl FnOnce()) {
 
 /// Where the cursor goes when the <Esc> that was typed ends Insert mode: one character to the
 /// left, or to the last character that is not blank when autoindent put the blanks there.
+#[inline(never)]
 fn escape_position() -> ScreenPosition {
     let window = curwin();
     crate::cursor::viewport::validate_cursor_win(window);

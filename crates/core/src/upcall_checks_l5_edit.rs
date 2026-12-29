@@ -106,8 +106,11 @@ r!(reovim_upcall_l5e_ci_cin_is_cinword, (&[u8]) -> B);
 c!(reovim_upcall_l5e_ci_do_c_expr_indent, ());
 c!(reovim_upcall_l5e_ci_in_cinkeys, (N, N, B) -> B);
 c!(reovim_upcall_l5e_op_do_join, (usize, B, B, B, B) -> N);
-c!(reovim_upcall_l5e_op_delete, (&mut OperatorArguments) -> N);
-c!(reovim_upcall_l5e_op_shift, (&mut OperatorArguments, B, N));
+c!(reovim_upcall_l5e_op_delete, rust(&mut OperatorArguments) -> N);
+c!(
+    reovim_upcall_l5e_op_shift,
+    rust(&mut OperatorArguments, B, N)
+);
 c!(
     reovim_upcall_l5e_op_get_region_bytecount,
     rust(reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N) -> I
@@ -116,7 +119,7 @@ c!(reovim_upcall_l5e_op_reset_lbr, () -> B);
 c!(reovim_upcall_l5e_op_restore_lbr, (B));
 c!(
     reovim_upcall_l5e_op_block_prep,
-    (&OperatorArguments, N, B) -> BlockSpan
+    rust(&OperatorArguments, N, B) -> BlockSpan
 );
 c!(
     reovim_upcall_l5e_op_charwise_block_prep,

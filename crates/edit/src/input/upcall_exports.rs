@@ -74,14 +74,14 @@ e!(
     (),
     nmr::entry_set_cursor_for_append_to_line()
 );
-e!(safe reovim_upcall_l5i_nm_normal_cmd, (operator: &mut OperatorArguments, b: B), nm::state::reovim_normal_cmd(operator, b));
+e!(rust reovim_upcall_l5i_nm_normal_cmd, (operator: &mut OperatorArguments, b: B), nm::state::reovim_normal_cmd(operator, b));
 e!(
     safe reovim_upcall_l5i_nm_clear_showcmd,
     (),
     nm::showcmd::reovim_clear_showcmd()
 );
 e!(safe reovim_upcall_l5i_nm_add_to_showcmd, (a: N) -> B, nm::showcmd::reovim_add_to_showcmd(a));
-e!(safe reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: Option<&mut OperatorArguments>) -> B, nm::state::reovim_check_text_or_curbuf_locked(a));
+e!(rust reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: Option<&mut OperatorArguments>) -> B, nm::state::reovim_check_text_or_curbuf_locked(a));
 e!(safe reovim_upcall_l5i_nm_do_nv_ident, (a: N, b: N), nm::ident::reovim_do_nv_ident(a, b));
 e!(safe reovim_upcall_l5i_nm_cursor_line_len, () -> N, nmr::get_cursor_line_len());
 e!(safe reovim_upcall_l5i_buf_beep_flush, (), ibr::beep_flush());
@@ -240,7 +240,7 @@ e!(safe reovim_upcall_l5i_reg_do_execreg, (a: N, b: N, c: N, d: N) -> N, irr::en
 pub fn reovim_upcall_l5i_reg_do_put(name: N, direction: N, count: N, flags: N) {
     ir::put::do_put(name, None, direction, count, flags);
 }
-e!(safe reovim_upcall_l5i_reg_op_yank, (operator: &mut OperatorArguments, b: B) -> B, inp::register::op_yank(operator, b));
+e!(rust reovim_upcall_l5i_reg_op_yank, (operator: &mut OperatorArguments, b: B) -> B, inp::register::op_yank(operator, b));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_reg_set_expr_line(line: Option<&[u8]>) {
     ir::set_expression(line);

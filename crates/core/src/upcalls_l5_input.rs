@@ -27,12 +27,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_may_start_select(a: N);
     pub safe fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: &mut reovim_base::Position) -> B;
     pub safe fn reovim_upcall_l5i_nm_set_cursor_for_append();
-    pub safe fn reovim_upcall_l5i_nm_normal_cmd(operator: &mut OperatorArguments, b: B);
     pub safe fn reovim_upcall_l5i_nm_clear_showcmd();
     pub safe fn reovim_upcall_l5i_nm_add_to_showcmd(a: N) -> B;
-    pub safe fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(
-        a: Option<&mut OperatorArguments>,
-    ) -> B;
     pub safe fn reovim_upcall_l5i_nm_do_nv_ident(a: N, b: N);
     pub safe fn reovim_upcall_l5i_nm_cursor_line_len() -> N;
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
@@ -94,7 +90,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_map_langmap_init();
     pub safe fn reovim_upcall_l5i_map_langmap_adjust_mb(a: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
-    pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_cmdline_paste(a: N, b: B, c: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_get_expr() -> N;
@@ -117,6 +112,11 @@ unsafe extern "C-unwind" {
 }
 
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l5i_nm_normal_cmd(operator: &mut OperatorArguments, b: B);
+    pub safe fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(
+        a: Option<&mut OperatorArguments>,
+    ) -> B;
+    pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub safe fn reovim_upcall_l5i_nm_get_vtopline(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> N;
@@ -461,6 +461,12 @@ mod link_test_stubs {
     }
 
     crate::upcall_link_test_stubs! {
+        rust:
+        reovim_upcall_l5i_nm_normal_cmd(&mut OperatorArguments, B);
+        reovim_upcall_l5i_nm_check_text_or_curbuf_locked(Option<&mut OperatorArguments>) -> B;
+        reovim_upcall_l5i_reg_op_yank(&mut OperatorArguments, B) -> B;
+    }
+    crate::upcall_link_test_stubs! {
         reovim_upcall_l5i_buf_beep_flush();
         reovim_upcall_l5i_buf_char_avail() -> B;
         reovim_upcall_l5i_buf_flush_buffers(N);
@@ -505,13 +511,11 @@ mod link_test_stubs {
         reovim_upcall_l5i_map_langmap_adjust_mb(N) -> N;
         reovim_upcall_l5i_nm_add_to_showcmd(N) -> B;
         reovim_upcall_l5i_nm_check_scrollbind(N, N);
-        reovim_upcall_l5i_nm_check_text_or_curbuf_locked(Option<&mut OperatorArguments>) -> B;
         reovim_upcall_l5i_nm_clear_showcmd();
         reovim_upcall_l5i_nm_do_check_scrollbind(B);
         reovim_upcall_l5i_nm_do_nv_ident(N, N);
         reovim_upcall_l5i_nm_end_visual_mode();
         reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
-        reovim_upcall_l5i_nm_normal_cmd(&mut OperatorArguments, B);
         reovim_upcall_l5i_nm_normal_enter(B, B);
         reovim_upcall_l5i_nm_op_pending() -> B;
         reovim_upcall_l5i_nm_reset_visual();
@@ -534,7 +538,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_get_unname() -> N;
         reovim_upcall_l5i_reg_get_yank(N, N);
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;
-        reovim_upcall_l5i_reg_op_yank(&mut OperatorArguments, B) -> B;
         reovim_upcall_l5i_reg_valid_yank(N, B) -> B;
         reovim_upcall_l5i_st_get_mode(&mut [u8; 4]);
         reovim_upcall_l5i_st_get_real_state() -> N;

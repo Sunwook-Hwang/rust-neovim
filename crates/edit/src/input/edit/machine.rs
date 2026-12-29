@@ -42,7 +42,8 @@ impl InputMode for InsertState {
             reovim_base::editor_globals::INSSTART_ORIG
                 .set(reovim_base::editor_globals::INSSTART.get());
         }
-        if (self.view().buffer.read(buf::TERMINAL)).is_some()
+        let view = self.view();
+        if (view.buffer.read(buf::TERMINAL)).is_some()
             && !reovim_base::editor_globals::stop_insert_mode()
         {
             reovim_base::editor_globals::set_stop_insert_mode(true);
@@ -56,7 +57,7 @@ impl InputMode for InsertState {
             return 0;
         }
         if !reovim_base::editor_globals::arrow_used() {
-            crate::cursor::win_write(self.view().window, win::SET_CURSWANT, 1);
+            crate::cursor::win_write(view.window, win::SET_CURSWANT, 1);
         }
         if buffer::reovim_stuff_empty() {
             reovim_base::editor_globals::set_did_check_timestamps(false);
@@ -75,46 +76,45 @@ impl InputMode for InsertState {
             super::text::reovim_init_prompt(self.pending_command);
             self.pending_command = 0;
         }
-        if self.view().buffer.read(buf::MOD_SET)
-            && self.view().window.read(win::WRAP) != 0
-            && self.view().window.read(win::SMOOTHSCROLL) == 0
+        let view = self.view();
+        if view.buffer.read(buf::MOD_SET)
+            && view.window.read(win::WRAP) != 0
+            && view.window.read(win::SMOOTHSCROLL) == 0
             && !self.did_backspace
-            && self.view().window.read(win::TOPLINE) == self.old_top_line
-            && self.view().window.read(win::TOPFILL) == self.old_top_fill
+            && view.window.read(win::TOPLINE) == self.old_top_line
+            && view.window.read(win::TOPFILL) == self.old_top_fill
             && self.count <= 1
         {
             self.minimum_column =
-                crate::cursor::win_read(self.view().window, reovim_state::typed_refs::win::WCOL);
-            validate_column(self.view().window);
-            let column = super::ui::nolist_virtcol(self.view().window);
-            let buffer = self.view().buffer;
+                crate::cursor::win_read(view.window, reovim_state::typed_refs::win::WCOL);
+            validate_column(view.window);
+            let view = self.view();
+            let column = super::ui::nolist_virtcol(view.window);
+            let buffer = view.buffer;
             let tab = crate::regex::tabstop_at(
                 column,
                 buffer.read(buf::TABSTOP_VALUE),
                 &buffer.tabstops(),
                 false,
             );
-            if crate::cursor::win_read(self.view().window, reovim_state::typed_refs::win::WCOL)
+            if crate::cursor::win_read(view.window, reovim_state::typed_refs::win::WCOL)
                 < self.minimum_column - tab
                 && i64::from(crate::cursor::win_read(
-                    self.view().window,
+                    view.window,
                     reovim_state::typed_refs::win::WROW,
-                )) == i64::from(self.view().window.read(win::VIEW_HEIGHT) - 1)
-                    - self.view().window.scrolloff()
-                && (self.view().window.cursor().line != self.view().window.read(win::TOPLINE)
-                    || self.view().window.read(win::TOPFILL) > 0)
+                )) == i64::from(view.window.read(win::VIEW_HEIGHT) - 1) - view.window.scrolloff()
+                && (view.window.cursor().line != view.window.read(win::TOPLINE)
+                    || view.window.read(win::TOPFILL) > 0)
             {
-                if self.view().window.read(win::TOPFILL) > 0 {
+                if view.window.read(win::TOPFILL) > 0 {
                     crate::cursor::win_write(
-                        self.view().window,
+                        view.window,
                         win::TOPFILL,
-                        self.view().window.read(win::TOPFILL) - 1,
+                        view.window.read(win::TOPFILL) - 1,
                     );
                 } else if let Some((_, last)) = crate::fold::closed_fold(
-                    self.view().window,
-                    self.view()
-                        .window
-                        .read(reovim_state::typed_refs::win::TOPLINE),
+                    view.window,
+                    view.window.read(reovim_state::typed_refs::win::TOPLINE),
                 ) {
                     self.old_top_line = last;
                     set_top(self.view().window, self.old_top_line + 1);
@@ -135,17 +135,20 @@ impl InputMode for InsertState {
             crate::cursor::viewport::validate_cursor_win(self.view().window);
         }
         super::redraw::reovim_ins_redraw(true);
-        if self.view().window.read(win::SCROLLBIND) != 0 {
+        let mut window = self.view().window;
+        if window.read(win::SCROLLBIND) != 0 {
             scrollbind(true);
+            window = self.view().window;
         }
-        if self.view().window.read(win::CURSORBIND) != 0 {
+        if window.read(win::CURSORBIND) != 0 {
             cursorbind();
+            window = self.view().window;
         }
         if self.count <= 1 {
-            crate::cursor::viewport::update_curswant(self.view().window);
+            crate::cursor::viewport::update_curswant(window);
         }
-        self.old_top_line = self.view().window.read(win::TOPLINE);
-        self.old_top_fill = self.view().window.read(win::TOPFILL);
+        self.old_top_line = window.read(win::TOPLINE);
+        self.old_top_fill = window.read(win::TOPFILL);
         if self.character != crate::input::edit::controller::EVENT_KEY {
             self.last_character = self.character;
         }

@@ -141,7 +141,9 @@ pub extern "C" fn reovim_update_topline_cursor() {
     if live_window().read(reovim_state::typed_refs::win::WRAP) == 0 {
         super::ex_docmd_retired::validate_cursor(live_window());
     }
-    super::ex_docmd_retired::update_curswant();
+    if live_window().read(reovim_state::typed_refs::win::SET_CURSWANT) != 0 {
+        super::ex_docmd_retired::update_curswant();
+    }
 }
 /// Restores the exiting flag and clears `v:exitreason`.
 pub fn reovim_not_exiting(saved: bool) {

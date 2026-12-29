@@ -1718,7 +1718,10 @@ use reovim_nv_tilde as nv_tilde;
 pub fn reovim_nv_operator(cap: &mut Command) {
     let op = retired::get_op_type(cap.character, cap.next);
 
-    if retired::callbacks::buf_prompt()
+    if cap
+        .view()
+        .buffer
+        .has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
         && retired::callbacks::is_change(op)
         && !crate::input::edit::reovim_prompt_curpos_editable()
     {

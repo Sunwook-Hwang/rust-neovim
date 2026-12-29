@@ -204,8 +204,8 @@ fn white(c: i32) -> bool {
 fn in_set(c: i32, set: &[u8]) -> bool {
     c > 0 && c < 0x80 && set.contains(&(c as u8))
 }
-fn line_empty(lnum: i32) -> bool {
-    crate::cursor::buf_line_len(crate::cursor::curbuf(), lnum) == 0
+fn line_empty(buffer: LiveBuffer<'_>, lnum: i32) -> bool {
+    crate::cursor::buf_line_len(buffer, lnum) == 0
 }
 fn same(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col && a.extra == b.extra
@@ -263,7 +263,9 @@ fn findsent(dir: i32, mut count: i32) -> i32 {
                     break;
                 }
                 let mut tpos = pos;
-                if ml_decl(&mut tpos) == -1 || (line_empty(tpos.line) && dir == FORWARD) {
+                if ml_decl(&mut tpos) == -1
+                    || (line_empty(crate::cursor::curbuf(), tpos.line) && dir == FORWARD)
+                {
                     break;
                 }
                 if found_dot {
@@ -374,7 +376,7 @@ pub(crate) fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, bot
         let mut did_skip = false; // true after separating lines have been skipped
         let mut first = true; // true on first line
         loop {
-            if !line_empty(curr) {
+            if !line_empty(crate::cursor::curbuf(), curr) {
                 did_skip = true;
             }
 
@@ -564,7 +566,7 @@ fn fwd_word(mut view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool)
         while cls(view) == 0 {
             // We'll stop if we land on a blank line
             let cur = view.window.cursor();
-            if cur.col == 0 && line_empty(cur.line) {
+            if cur.col == 0 && line_empty(view.buffer, cur.line) {
                 break;
             }
 
@@ -615,7 +617,7 @@ fn bck_word(mut view: CurrentView<'_>, mut count: i32, bigword: bool, mut stop: 
                 // Stop on an empty line.
                 while cls(view) == 0 {
                     let cur = view.window.cursor();
-                    if cur.col == 0 && line_empty(cur.line) {
+                    if cur.col == 0 && line_empty(view.buffer, cur.line) {
                         break 'finished;
                     }
                     if dec_cursor_in(view) == -1 {
@@ -696,7 +698,7 @@ fn end_word(
                 // the previous word.  Skip white space, stop on an empty line.
                 while cls(view) == 0 {
                     let cur = view.window.cursor();
-                    if empty && cur.col == 0 && line_empty(cur.line) {
+                    if empty && cur.col == 0 && line_empty(view.buffer, cur.line) {
                         break 'finished;
                     }
                     if inc_cursor_in(view) == -1 {
@@ -754,7 +756,7 @@ fn bckend_word(view: CurrentView<'_>, mut count: i32, bigword: bool, eol: bool) 
         // Move backward to end of the previous word
         while cls(view) == 0 {
             let cur = view.window.cursor();
-            if cur.col == 0 && line_empty(cur.line) {
+            if cur.col == 0 && line_empty(view.buffer, cur.line) {
                 break;
             }
             i = dec_cursor_in(view);

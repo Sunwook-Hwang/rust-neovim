@@ -998,14 +998,16 @@ pub fn reovim_check_pos(buffer: LiveBuffer<'_>, position: &mut Position) {
     });
 }
 pub fn reovim_adjust_cursor_col() {
-    let w = curwin();
-    let b = curbuf();
-    with_cursor_mut(w, |pos| {
+    adjust_cursor_col(CurrentView::get());
+}
+/// Moves the cursor off the end of its line, where Visual mode does not allow it.
+pub(crate) fn adjust_cursor_col(view: CurrentView<'_>) {
+    with_cursor_mut(view.window, |pos| {
         if should_step_back_from_eol(
             pos.col,
             reovim_base::editor_globals::visual_active(),
             selection_first_byte(),
-            || with_buf_line(b, pos.line, |line| gchar_at_col(line, pos.col)),
+            || with_buf_line(view.buffer, pos.line, |line| gchar_at_col(line, pos.col)),
         ) {
             pos.col -= 1;
         }

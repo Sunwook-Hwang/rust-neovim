@@ -182,12 +182,12 @@ fn cluster_len_in_slice(line: &[u8], col: usize, arabic_shaping: bool) -> usize 
     })
 }
 
-fn cluster_len_at_pos(pos: Position) -> i32 {
+fn cluster_len_at_pos(buffer: LiveBuffer<'_>, pos: Position) -> i32 {
     let Ok(col) = usize::try_from(pos.col) else {
         return 0;
     };
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+    crate::cursor::with_buf_line(buffer, pos.line, |line| {
         cluster_len_in_slice(line, col, arabic) as i32
     })
 }
@@ -1403,7 +1403,7 @@ fn swapchars(case: &mut CaseOperator, pos: &mut Position, length: i32) -> bool {
         if pos.col != col {
             continue;
         }
-        let len = cluster_len_at_pos(*pos);
+        let len = cluster_len_at_pos(crate::cursor::curbuf(), *pos);
 
         // we're counting bytes, not characters
         if len > 0 {
@@ -1535,7 +1535,10 @@ pub(crate) fn restore_lbr(lbr_saved: bool) {
 }
 
 pub fn clear_oparg(oap: &mut OperatorArguments) {
-    *oap = OperatorArguments::empty();
+    *oap = OperatorArguments {
+        view: oap.view,
+        ..OperatorArguments::empty()
+    };
     crate::value::normal_mode::sync_op_pending(oap);
 }
 
@@ -3413,7 +3416,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
             let mut done = false;
             let n = crate::cursor::reovim_gchar_cursor();
             if n != 0 {
-                let old_byte_len = cluster_len_at_pos(cursor());
+                let old_byte_len = cluster_len_at_pos(crate::cursor::curbuf(), cursor());
 
                 if new_byte_len > 1 || old_byte_len > 1 {
                     // This is slow, but it handles replacing characters
@@ -4123,55 +4126,60 @@ fn apply_pending_motion_force(oap: &mut OperatorArguments) {
     }
 }
 
-fn adjust_pending_fold_and_bounds(view: CurrentView<'_>, oap: &mut OperatorArguments) {
+fn adjust_pending_fold_and_bounds(mut view: CurrentView<'_>, oap: &mut OperatorArguments) {
     let visual_active = reovim_base::editor_globals::visual_active();
-    if pos_lt(oap.start, view.again().window.cursor()) {
+    if pos_lt(oap.start, view.window.cursor()) {
         // Include folded lines completely.
         if !visual_active {
             if let Some((first, _)) = crate::fold::finish::closed_fold(oap.start.line) {
                 oap.start.line = first;
                 oap.start.col = 0;
             }
-            let cur = view.again().window.cursor();
+            // Only a question about a fold runs a script here: 'foldexpr'.
+            view = view.again();
+            let cur = view.window.cursor();
             if (cur.col > 0 || oap.inclusive || oap.motion == MT_LINE_WISE)
                 && let Some((_, last)) = crate::fold::finish::closed_fold(cur.line)
             {
-                let end_len = crate::cursor::buf_line_len(view.again().buffer, last);
-                crate::cursor::with_cursor_mut(view.again().window, |c| {
+                view = view.again();
+                let end_len = crate::cursor::buf_line_len(view.buffer, last);
+                crate::cursor::with_cursor_mut(view.window, |c| {
                     c.line = last;
                     c.col = end_len;
                 });
             }
         }
-        oap.end = view.again().window.cursor();
-        view.again().window.to_mut().set_cursor(oap.start);
+        view = view.again();
+        oap.end = view.window.cursor();
+        view.window.to_mut().set_cursor(oap.start);
 
         // w_virtcol may have been updated; if the cursor goes back to its
         // previous position w_virtcol becomes invalid and isn't updated
         // automatically.
-        crate::cursor::win_flags_and_not(view.again().window, crate::cursor::VALID_VIRTCOL);
+        crate::cursor::win_flags_and_not(view.window, crate::cursor::VALID_VIRTCOL);
     } else {
         // Include folded lines completely.
         if !visual_active && oap.motion == MT_LINE_WISE {
-            if let Some((first, _)) =
-                crate::fold::finish::closed_fold(view.again().window.cursor().line)
-            {
-                crate::cursor::with_cursor_mut(view.again().window, |c| {
+            if let Some((first, _)) = crate::fold::finish::closed_fold(view.window.cursor().line) {
+                view = view.again();
+                crate::cursor::with_cursor_mut(view.window, |c| {
                     c.line = first;
                     c.col = 0;
                 });
             }
             if let Some((_, last)) = crate::fold::finish::closed_fold(oap.start.line) {
+                view = view.again();
                 oap.start.line = last;
-                oap.start.col = crate::cursor::buf_line_len(view.again().buffer, last);
+                oap.start.col = crate::cursor::buf_line_len(view.buffer, last);
             }
         }
+        view = view.again();
         oap.end = oap.start;
-        oap.start = view.again().window.cursor();
+        oap.start = view.window.cursor();
     }
 
     // Just in case lines were deleted that make the position invalid.
-    crate::cursor::reovim_check_pos(view.again().buffer, &mut oap.end);
+    crate::cursor::reovim_check_pos(view.buffer, &mut oap.end);
     oap.line_count = oap.end.line - oap.start.line + 1;
 }
 
@@ -4384,7 +4392,7 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
     let finish_op = reovim_base::editor_globals::finish_op();
     let visual_active: bool = reovim_base::editor_globals::visual_active();
 
-    let view = cap.view();
+    let mut view = cap.view();
     let mut oap = &mut cap.operator;
 
     // If an operation is pending, handle it...
@@ -4429,8 +4437,8 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
             // Redo of an operation on a Visual area. Use the same size from
             // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
             let rv = redo_visual_get();
-            oap.start = view.again().window.cursor();
-            let line_count = view.again().buffer.line_count();
+            oap.start = view.window.cursor();
+            let line_count = view.buffer.line_count();
             update_cursor(|c| {
                 c.line += rv.rv_line_count - 1;
                 c.line = c.line.min(line_count);
@@ -4441,10 +4449,9 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
             {
                 let curswant = if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
                     if rv.rv_line_count <= 1 {
-                        let w = view.again().window;
+                        let w = view.window;
                         crate::cursor::viewport::validate_vcol(w);
-                        view.again()
-                            .window
+                        view.window
                             .read(win::VIRTUAL_COLUMN)
                             .wrapping_add(rv.rv_vcol)
                             .wrapping_sub(1)
@@ -4454,8 +4461,8 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
                 } else {
                     i32::MAX
                 };
-                view.again().window.to_mut().write(win::CURSWANT, curswant);
-                let _ = crate::cursor::reovim_coladvance(view.again().window, curswant);
+                view.window.to_mut().write(win::CURSWANT, curswant);
+                let _ = crate::cursor::reovim_coladvance(view.window, curswant);
             }
             cap.count = rv.rv_count;
             cap.count_one = if cap.count == 0 { 1 } else { cap.count };
@@ -4473,16 +4480,16 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
                 && oap.operation != OP_DELETE
             {
                 let vis: Position = reovim_base::editor_globals::VISUAL.get();
-                let cur = view.again().window.cursor();
+                let cur = view.window.cursor();
                 if pos_lt(vis, cur) {
                     let mut v = vis;
                     v.col = 0;
                     reovim_base::editor_globals::VISUAL.set(v);
-                    let clen = crate::cursor::buf_line_len(view.again().buffer, cur.line);
+                    let clen = crate::cursor::buf_line_len(view.buffer, cur.line);
                     set_cursor_col(clen);
                 } else {
                     set_cursor_col(0);
-                    let vlen = crate::cursor::buf_line_len(view.again().buffer, vis.line);
+                    let vlen = crate::cursor::buf_line_len(view.buffer, vis.line);
                     let mut v = vis;
                     v.col = vlen;
                     reovim_base::editor_globals::VISUAL.set(v);
@@ -4503,11 +4510,12 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
 
         // Set oap->start to the first position of the operated text, oap->end
         // to the end of the operated text.  w_cursor is equal to oap->start.
-        adjust_pending_fold_and_bounds(view.again(), oap);
+        adjust_pending_fold_and_bounds(view, oap);
+        view = view.again();
 
         // Set "virtual_op" before resetting VIsual_active.
         reovim_base::editor_globals::set_virtual_op(
-            crate::input::state::reovim_virtual_active(view.again().window).into(),
+            crate::input::state::reovim_virtual_active(view.window).into(),
         );
 
         if reovim_base::editor_globals::visual_active()
@@ -4521,22 +4529,23 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
                 lbr_saved,
             );
             oap = &mut cap.operator;
+            view = view.again();
         }
 
         // Include the trailing byte of a multi-byte char.
         if oap.inclusive {
-            let l = cluster_len_at_pos(oap.end);
+            let l = cluster_len_at_pos(view.buffer, oap.end);
             if l > 1 {
                 oap.end.col += l - 1;
             }
         }
-        view.again().window.to_mut().write(win::SET_CURSWANT, 1);
+        view.window.to_mut().write(win::SET_CURSWANT, 1);
 
         // oap->empty is set when start and end are the same.  The inclusive
         // flag affects this too, unless yanking and the end is on a NUL.
         oap.empty = oap.motion != MT_LINE_WISE
             && (!oap.inclusive
-                || (oap.operation == OP_YANK && gchar_at_pos(view.again().buffer, oap.end) == 0))
+                || (oap.operation == OP_YANK && gchar_at_pos(view.buffer, oap.end) == 0))
             && (oap.start.line, oap.start.col, oap.start.extra)
                 == (oap.end.line, oap.end.col, oap.end.extra)
             && !(reovim_base::editor_globals::virtual_op().is_on()
@@ -4547,9 +4556,7 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
 
         // Force a redraw when operating on an empty Visual region, when
         // 'modifiable is off or creating a fold.
-        if oap.visual
-            && (oap.empty || view.again().buffer.modifiable() == 0 || oap.operation == OP_FOLD)
-        {
+        if oap.visual && (oap.empty || view.buffer.modifiable() == 0 || oap.operation == OP_FOLD) {
             restore_lbr(lbr_saved);
             redraw_curbuf_later(20);
         }

@@ -60,6 +60,9 @@ pub struct OperatorArguments {
     pub previous_operator_count: i32,
     pub previous_count: i32,
     pub exclude_whitespace: bool,
+    /// See [`CommandArguments::view`]. It is here because the operator is what `:normal` keeps from
+    /// one command to the next.
+    pub view: Option<CurrentView<'static>>,
 }
 
 /// The operator a Normal-mode command works for, the command itself and its counts.
@@ -80,8 +83,6 @@ pub struct CommandArguments {
     pub argument: i32,
     pub result: i32,
     pub search: Option<reovim_base::allocation::HeapText>,
-    /// See [`Self::view`].
-    pub view: Option<CurrentView<'static>>,
 }
 
 impl CommandArguments {
@@ -100,7 +101,6 @@ impl CommandArguments {
             argument: 0,
             result: 0,
             search: None,
-            view: None,
         }
     }
 
@@ -108,8 +108,11 @@ impl CommandArguments {
     /// something went to other ones.
     #[inline]
     pub fn view(&mut self) -> CurrentView<'static> {
-        let view = self.view.map_or_else(CurrentView::get, CurrentView::again);
-        self.view = Some(view);
+        let view = self
+            .operator
+            .view
+            .map_or_else(CurrentView::get, CurrentView::again);
+        self.operator.view = Some(view);
         view
     }
 
@@ -118,7 +121,6 @@ impl CommandArguments {
         let operator = core::mem::replace(&mut self.operator, OperatorArguments::empty());
         *self = Self {
             operator,
-            view: self.view,
             ..Self::empty()
         };
     }
@@ -178,6 +180,7 @@ impl OperatorArguments {
             previous_operator_count: 0,
             previous_count: 0,
             exclude_whitespace: false,
+            view: None,
         }
     }
 }
