@@ -3,6 +3,7 @@
 #![allow(clippy::while_immutable_condition)]
 use crate::value::ValueView;
 use crate::value::event::EventScope;
+use crate::value::list_walk::ListWalk;
 use crate::value::mbyte::CharacterKey;
 use crate::value::shared::OwnedDict;
 use crate::{
@@ -2493,22 +2494,20 @@ fn get_insert_callback(kind: i32) -> CompleteWith {
     }
 }
 
-/// Adds the matches in the list `source`. It is read again for each match, for a message may run code.
-fn ins_compl_add_list(source: &List) {
+/// Adds the matches in the list `source`. Adding one can change the text and so run code that changes
+/// the list, which the walk follows.
+fn ins_compl_add_list(source: &OwnedList) {
     let mut direction = compl_state(|s| s.direction.get());
-    let mut at = 0;
-    loop {
-        let values = source.read();
-        let Some(value) = values.get(at) else {
-            break;
-        };
-        let rc = ins_compl_add_value(ValueRef::from_value(value), direction, true);
+    let Some(mut walk) = ListWalk::new(&source.clone().into()) else {
+        return;
+    };
+    while let Some(value) = walk.step_to_new() {
+        let rc = ins_compl_add_value(ValueRef::from_value(&value), direction, true);
         if rc == 1 {
             direction = 1;
         } else if host::ComplGlobals::read().did_error {
             break;
         }
-        at += 1;
     }
 }
 
