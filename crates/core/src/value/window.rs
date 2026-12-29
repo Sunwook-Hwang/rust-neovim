@@ -929,10 +929,7 @@ pub fn switch_win_noblock(
     if let Some(tab) = target_tab {
         s.tab = reovim_base::live_state::current_tab();
         if no_display {
-            if let Some(cur_tab) = reovim_base::live_state::current_tab() {
-                unuse_tabpage(cur_tab);
-            }
-            use_tabpage(Some(tab));
+            visit_tabpage(tab, unuse_tabpage);
         } else {
             host::goto_tabpage_live(tab, false, false);
         }
@@ -942,6 +939,18 @@ pub fn switch_win_noblock(
     };
     host::set_current_win_and_buf(live_w);
     1
+}
+
+/// Makes `tab` the current tab page; `leave` stores the layout of the one before. The layout of the
+/// current tab page is not in its record, so there is nothing to do when it is `tab` already.
+fn visit_tabpage(tab: TabpageId, leave: impl FnOnce(TabpageId)) {
+    let current = reovim_base::live_state::current_tab();
+    if current != Some(tab) {
+        if let Some(current) = current {
+            leave(current);
+        }
+        use_tabpage(Some(tab));
+    }
 }
 
 pub fn switch_win(
@@ -958,9 +967,9 @@ pub fn switch_win(
 pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
     if let Some(tab) = s.tab.and_then(TabpageId::listed_in_place) {
         if no_display {
-            let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
-            cur_tab.set_layout_after_visit(topframe(), reovim_base::live_state::window_ends());
-            use_tabpage(Some(tab));
+            visit_tabpage(tab, |visited| {
+                visited.set_layout_after_visit(topframe(), reovim_base::live_state::window_ends());
+            });
         } else {
             host::goto_tabpage_live(tab, false, false);
         }

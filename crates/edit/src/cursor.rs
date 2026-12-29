@@ -245,12 +245,16 @@ fn compute_virtualedit_extra(wcol: i32, col: i32, view_width: i32) -> i32 {
 }
 
 /// Pure Safe Rust cursor-column bounds clamp for `check_cursor_col`.
-/// Returns `(clamped_col, needs_mb_adjust)`.
-fn clamp_cursor_col_bounds(col: i32, len: i32, allow_past_eol: bool) -> (i32, bool) {
+/// Returns `(clamped_col, needs_mb_adjust)`. Few cursors are at the end: only they ask `allow_past_eol`.
+fn clamp_cursor_col_bounds(
+    col: i32,
+    len: i32,
+    allow_past_eol: impl FnOnce() -> bool,
+) -> (i32, bool) {
     if len == 0 {
         (0, false)
     } else if col >= len {
-        if allow_past_eol {
+        if allow_past_eol() {
             (len, false)
         } else {
             (len - 1, true)
@@ -815,12 +819,13 @@ pub fn check_cursor_lnum(w: LiveWindow<'_>) {
 pub fn check_cursor_col(w: LiveWindow<'_>) {
     let flags = win_ve_flags(w);
     let b = win_buffer(w);
-    let allow_past_eol = one_more(0, flags) || crate::input::state::reovim_virtual_active(w);
     with_cursor_mut(w, |p| {
         let oldcol = p.col;
         let oldadd = p.col.wrapping_add(p.extra);
         let len = buf_line_len(b, p.line);
-        let (clamped_col, needs_mb_adjust) = clamp_cursor_col_bounds(p.col, len, allow_past_eol);
+        let (clamped_col, needs_mb_adjust) = clamp_cursor_col_bounds(p.col, len, || {
+            one_more(0, flags) || crate::input::state::reovim_virtual_active(w)
+        });
         p.col = clamped_col;
         if needs_mb_adjust {
             mark_mb_adjustpos(b, p);
@@ -1090,11 +1095,11 @@ mod tests {
         assert_eq!(compute_virtualedit_extra(10, 10, 80), 0);
         assert_eq!(compute_virtualedit_extra(MAXCOL, 0, 80), 0);
 
-        assert_eq!(clamp_cursor_col_bounds(5, 0, false), (0, false));
-        assert_eq!(clamp_cursor_col_bounds(5, 5, false), (4, true));
-        assert_eq!(clamp_cursor_col_bounds(5, 5, true), (5, false));
-        assert_eq!(clamp_cursor_col_bounds(-2, 5, false), (0, false));
-        assert_eq!(clamp_cursor_col_bounds(2, 5, false), (2, false));
+        assert_eq!(clamp_cursor_col_bounds(5, 0, || false), (0, false));
+        assert_eq!(clamp_cursor_col_bounds(5, 5, || false), (4, true));
+        assert_eq!(clamp_cursor_col_bounds(5, 5, || true), (5, false));
+        assert_eq!(clamp_cursor_col_bounds(-2, 5, || false), (0, false));
+        assert_eq!(clamp_cursor_col_bounds(2, 5, || false), (2, false));
 
         assert_eq!(clamp_cursor_coladd(MAXCOL, 10, 4, 3, 4, 10, || 1), 0);
         assert_eq!(clamp_cursor_coladd(5, 8, 4, 0, 4, 10, || 2), 2);
