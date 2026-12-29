@@ -189,7 +189,10 @@ pub(crate) fn reovim_win_line<'w>(
     };
     reovim_winline_whitespace(w, buf_ref, n, foldtext, draw_text, &mut whitespace);
     preparation.extra = whitespace.extra;
-    let blanks = plain_blanks(w, &whitespace);
+    let mut blanks = plain_blanks(w, &whitespace);
+    let has_outer_blanks = whitespace.leading != 0 || whitespace.trailing != i32::MAX;
+    // Whether the last character that 'list' showed is a space beside another one.
+    let mut in_run = false;
     let mut viewport = Viewport {
         position: 0,
         multispace_position: 0,
@@ -459,6 +462,10 @@ pub(crate) fn reovim_win_line<'w>(
                 room = room
                     .min(cursor_column - line.virtual_column - line.skip_cells)
                     .max(0);
+            }
+            if in_pieces {
+                // The code that ran in this line can have changed 'list' or 'listchars'.
+                blanks = plain_blanks(w, &whitespace);
             }
             let run = crate::grid::controller::AsciiRun {
                 line: text.held(),
@@ -736,29 +743,33 @@ pub(crate) fn reovim_win_line<'w>(
                     saved_second = check.saved_attribute;
                     decoration_saved = check.saved_decoration;
                     let list = w.read(reovim_state::typed_refs::win::LIST) != 0;
-                    let is_blank = code == 32 || code == 160 || code == 0x202f;
-                    if list && !is_blank {
-                        // Any other character ends a run of spaces.
-                        viewport.multispace_position = 0;
-                    } else if list {
+                    if list {
+                        in_run = code == 32
+                            && (text.byte(position) == b' '
+                                || (previous > 0 && text.byte(previous - 1) == b' '));
+                        if !in_run {
+                            // Any other character ends a run of spaces.
+                            viewport.multispace_position = 0;
+                        }
+                    }
+                    // Code that ran in this line can have switched 'list' off. The blanks around
+                    // the text, which were found before, are shown to its end.
+                    let is_blank = code == 32 || list && (code == 160 || code == 0x202f);
+                    if is_blank && (list || has_outer_blanks) {
                         let blank = check::Blank {
                             is_nbsp: code != 32,
-                            in_run: code == 32
-                                && (text.byte(position) == b' '
-                                    || (previous > 0 && text.byte(previous - 1) == b' ')),
+                            in_run,
                             is_leading: position < whitespace.leading,
                             is_trailing: position > whitespace.trailing,
                             has_indent: whitespace.leading != 0,
                         };
-                        if !blank.in_run {
-                            viewport.multispace_position = 0;
-                        }
                         let is_single = match code {
                             32 => length == 1,
                             160 => length == 2,
                             _ => length == 3,
                         };
                         if is_single
+                            && (list || blank.is_leading || blank.is_trailing)
                             && let Some(shown) = check::list_blank(
                                 w,
                                 &blank,

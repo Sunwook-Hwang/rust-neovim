@@ -359,10 +359,9 @@ pub(super) fn plain_blanks(
     win: reovim_state::typed_refs::LiveWindow<'_>,
     whitespace: &Whitespace,
 ) -> core::ops::Range<usize> {
-    if win.read(win_fields::LIST) == 0 {
-        0..usize::MAX
-    } else if win.read(win_fields::LIST_SPACE) != 0
-        || win.read(win_fields::LIST_MULTISPACE).is_some()
+    if win.read(win_fields::LIST) != 0
+        && (win.read(win_fields::LIST_SPACE) != 0
+            || win.read(win_fields::LIST_MULTISPACE).is_some())
     {
         0..0
     } else {
