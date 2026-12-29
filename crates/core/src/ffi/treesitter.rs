@@ -8,7 +8,11 @@ use core::{
     ptr::{self, NonNull},
     slice,
 };
-use reovim_base::{SyncCell, cstr_arg::CStrArg, heap_text::HeapText};
+use reovim_base::{
+    SyncCell,
+    cstr_arg::CStrArg,
+    heap_text::{Allocation, HeapSlice, HeapText},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
@@ -375,8 +379,8 @@ unsafe extern "C-unwind" {
         old_tree: &TsTree,
         new_tree: &TsTree,
         length: &mut u32,
-    ) -> *mut Range;
-    safe fn ts_tree_included_ranges(tree: &TsTree, length: &mut u32) -> *mut Range;
+    ) -> Option<Allocation>;
+    safe fn ts_tree_included_ranges(tree: &TsTree, length: &mut u32) -> Option<Allocation>;
     safe fn ts_tree_root_node(tree: NodeTree<'_>) -> Node;
 }
 
@@ -536,19 +540,16 @@ impl<'t> LiveNode<'t> {
     }
 }
 
-/// Owned `Range` array returned by `ts_tree_included_ranges` / `ts_tree_get_changed_ranges`,
-/// freed via `reovim_xfree` on drop.
-pub struct TsRanges {
-    ptr: *mut Range,
-    len: usize,
-}
+/// The ranges that `ts_tree_included_ranges` or `ts_tree_get_changed_ranges` made, freed on drop.
+pub struct TsRanges(HeapSlice<Range>);
 
 impl TsRanges {
-    fn from_parts(ptr: *mut Range, len: u32) -> Self {
-        Self {
-            ptr,
-            len: if ptr.is_null() { 0 } else { len as usize },
-        }
+    /// What `call` returns; it is one of the two C functions and gets the place for the count.
+    fn from_call(call: impl FnOnce(&mut u32) -> Option<Allocation>) -> Self {
+        let mut count = 0;
+        let start = call(&mut count);
+        // SAFETY: both allocate with `xmalloc` and write how many ranges they put there.
+        Self(unsafe { HeapSlice::from_parts(start, count as usize) })
     }
 }
 
@@ -557,23 +558,7 @@ impl Deref for TsRanges {
 
     #[inline]
     fn deref(&self) -> &[Range] {
-        if self.ptr.is_null() || self.len == 0 {
-            &[]
-        } else {
-            // SAFETY: `ts_tree_{included,get_changed}_ranges` allocated `self.len` `Range` items.
-            unsafe { slice::from_raw_parts(self.ptr, self.len) }
-        }
-    }
-}
-
-impl Drop for TsRanges {
-    fn drop(&mut self) {
-        if !self.ptr.is_null() {
-            // SAFETY: Allocated by tree-sitter via `xmalloc`; uniquely owned by `self`.
-            unsafe { reovim_base::allocation::reovim_xfree(self.ptr.cast()) };
-            self.ptr = ptr::null_mut();
-            self.len = 0;
-        }
+        self.0.as_slice()
     }
 }
 
@@ -715,16 +700,12 @@ impl TsTree {
 
     #[inline]
     pub fn included_ranges(&self) -> TsRanges {
-        let mut len = 0u32;
-        let ptr = ts_tree_included_ranges(self, &mut len);
-        TsRanges::from_parts(ptr, len)
+        TsRanges::from_call(|count| ts_tree_included_ranges(self, count))
     }
 
     #[inline]
     pub fn changed_ranges(&self, new_tree: &TsTree) -> TsRanges {
-        let mut len = 0u32;
-        let ptr = ts_tree_get_changed_ranges(self, new_tree, &mut len);
-        TsRanges::from_parts(ptr, len)
+        TsRanges::from_call(|count| ts_tree_get_changed_ranges(self, new_tree, count))
     }
 }
 
