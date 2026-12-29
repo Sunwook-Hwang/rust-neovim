@@ -1113,6 +1113,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     pub safe fn isalnum(c: UnsignedChar) -> i32;
     pub fn isalpha(c: i32) -> i32;
+    pub safe fn islower(c: UnsignedChar) -> i32;
     pub fn isspace(c: i32) -> i32;
     pub fn isupper(c: i32) -> i32;
     #[cfg(unix)]

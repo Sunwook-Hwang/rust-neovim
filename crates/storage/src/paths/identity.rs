@@ -5,6 +5,7 @@ use super::retired::{MAXPATHL, expand_env_save_opt, os_fileid, os_scandir, path_
 use super::{BACKSLASH, UNIX, ends_with_separator, next_offset, separator};
 use core::ffi::CStr;
 use reovim_base::grapheme::cluster_len;
+use reovim_base::text::case_compare::equal_any_case;
 use std::ffi::CString;
 
 /// Which file a path leads to: equal for two names of the same file.
@@ -105,7 +106,7 @@ pub fn fix_case(name: &CStr) -> Option<CString> {
     };
     let mut fixed = None;
     os_scandir(&directory, &mut |entry| {
-        if entry.to_bytes().eq_ignore_ascii_case(&bytes[offset..]) {
+        if equal_any_case(entry.to_bytes(), &bytes[offset..]) {
             let candidate = CString::new([&bytes[..offset], entry.to_bytes()].concat())
                 .expect("C strings hold no NUL");
             if path_link_id(&candidate) == Some(id) {

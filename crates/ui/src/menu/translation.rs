@@ -4,6 +4,7 @@ use super::{
     retired,
 };
 use core::cell::RefCell;
+use reovim_base::text::case_compare::equal_any_case;
 
 struct MenuTranslation {
     from: Vec<u8>,
@@ -39,14 +40,14 @@ impl MenuTranslationTable {
     fn lookup_from(&self, name: &[u8]) -> Option<&[u8]> {
         self.entries
             .iter()
-            .find(|entry| entry.from.eq_ignore_ascii_case(name))
+            .find(|entry| equal_any_case(&entry.from, name))
             .map(|entry| entry.to.as_slice())
     }
 
     fn lookup_without_ampersand(&self, displayed: &[u8]) -> Option<&[u8]> {
         self.entries
             .iter()
-            .find(|entry| entry.without_ampersand.eq_ignore_ascii_case(displayed))
+            .find(|entry| equal_any_case(&entry.without_ampersand, displayed))
             .map(|entry| entry.to.as_slice())
     }
 }

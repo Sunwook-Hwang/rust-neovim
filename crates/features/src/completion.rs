@@ -26,6 +26,7 @@ use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::menu_items::MenuItems;
 use reovim_base::option_text::OptionText;
 use reovim_base::paths;
+use reovim_base::text::case_compare::strncasecmp_bytes;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -4688,7 +4689,7 @@ fn reovim_cmdline_paste(register: i32, literally: bool, remove_carriage_return: 
         let length = end - word;
         let word_slice = &text[word..end];
         let same = if reovim_base::option_values::IGNORECASE.get() {
-            crate::options::host::cmdline_compare_insensitive(word_slice, arg_bytes, length) == 0
+            strncasecmp_bytes(word_slice, arg_bytes, length) == 0
         } else {
             command_prefix_equal(word_slice, arg_bytes, length)
         };

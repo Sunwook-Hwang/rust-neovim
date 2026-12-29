@@ -9,6 +9,7 @@ use crate::value::list_walk::ListWalk;
 use crate::value::shared::{OwnedDict, OwnedList};
 use core::ffi::CStr;
 use reovim_base::line_source::SourceLine;
+use reovim_base::text::case_compare::is_lowercase_byte;
 use reovim_features::ex_command::ExCommand;
 pub struct VimVar {
     name: &'static CStr,
@@ -1236,7 +1237,7 @@ fn parse_heredoc_header_bytes(
             return Err(HeredocHeaderError::TrailingArg(marker_end));
         }
         let m = &header[marker_start..marker_end];
-        if !script && m.first().is_some_and(u8::is_ascii_lowercase) {
+        if !script && m.first().is_some_and(|&b| is_lowercase_byte(b)) {
             return Err(HeredocHeaderError::LowercaseMarker);
         }
         m

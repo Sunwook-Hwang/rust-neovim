@@ -8,7 +8,6 @@ use crate::{
     spell_dictionary as dictionary,
     spell_files::{self, SpellFile},
     spell_models::Slang,
-    spell_output::case_equal,
     spell_window::SpellBlock,
     upcalls::{
         reovim_autocmd_fire, reovim_upcall_l3_expand_env as expand_env,
@@ -373,7 +372,7 @@ impl Collector {
                 return is_from(slang, name);
             }
             let (name, other) = (name.to_bytes(), slang.name_bytes());
-            name == other || case_equal(name, other, usize::MAX)
+            text::case_compare::equal_any_case(name, other)
         };
         match newer {
             Some(newer) => newer.find_older(wanted),

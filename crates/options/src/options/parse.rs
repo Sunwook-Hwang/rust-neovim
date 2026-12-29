@@ -599,19 +599,6 @@ pub(super) fn copy_cstr_into(dst: &mut [u8], src: &[u8]) {
     dst[len] = 0;
 }
 
-/// Compares two byte slices ASCII case-insensitively, stopping at the first mismatch or NUL.
-#[inline]
-pub(super) fn compare_ascii_insensitive(a: &[u8], b: &[u8]) -> i32 {
-    for (&ca, &cb) in a.iter().zip(b.iter()) {
-        let la = ca.to_ascii_lowercase();
-        let lb = cb.to_ascii_lowercase();
-        if la != lb || ca == 0 {
-            return i32::from(la) - i32::from(lb);
-        }
-    }
-    0
-}
-
 /// Normalizes a locale name into a 2-byte `'helplang'` code (`"zh_TW"` -> `"tw"`, `"C..."` -> `"en"`).
 #[inline]
 pub(super) fn normalize_helplang(language: &[u8]) -> Option<[u8; 2]> {
@@ -959,10 +946,6 @@ mod tests {
         copy_cstr_into(&mut buf, b"abcdefgh");
         assert_eq!(&buf, b"abcde\0");
         copy_cstr_into(&mut [], b"x");
-
-        assert_eq!(compare_ascii_insensitive(b"AbC", b"aBc"), 0);
-        assert!(compare_ascii_insensitive(b"ab\0", b"abc") < 0);
-        assert_eq!(compare_ascii_insensitive(b"ab\0x", b"ab\0y"), 0);
 
         assert_eq!(normalize_helplang(b"en_US.UTF-8"), Some(*b"en"));
         assert_eq!(normalize_helplang(b"zh_TW"), Some(*b"tw"));

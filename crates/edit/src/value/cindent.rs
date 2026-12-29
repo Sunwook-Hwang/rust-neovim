@@ -18,6 +18,7 @@ use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ops::ControlFlow;
 use core::ptr;
+use reovim_base::text::case_compare::equal_byte_any_case;
 use reovim_base::text_unicode::starts_with_any_case;
 use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
 use reovim_state::typed_refs::{BufferTag, Element, LiveBuffer, LiveBufferMut, buf, win};
@@ -111,15 +112,6 @@ fn prev_char_offset(line: &[u8], pos: usize) -> usize {
         pos - crate::value::mbyte::utf_head_off_slice(line, pos - 1) - 1
     } else {
         0
-    }
-}
-
-#[inline]
-fn ascii_tolower_byte(c: i32) -> i32 {
-    if (0..=255).contains(&c) {
-        i32::from((c as u8).to_ascii_lowercase())
-    } else {
-        c
     }
 }
 
@@ -4349,8 +4341,8 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                             let last = i32::from(*last_byte);
                             if keytyped == last
                                 || (*icase
-                                    && (0..256).contains(&keytyped)
-                                    && ascii_tolower_byte(keytyped) == ascii_tolower_byte(last))
+                                    && u8::try_from(keytyped)
+                                        .is_ok_and(|typed| equal_byte_any_case(typed, *last_byte)))
                             {
                                 let word_start = col - len;
                                 if (word_start == 0
@@ -5095,17 +5087,5 @@ mod tests {
         let utf8 = "aé".as_bytes();
         assert_eq!(prev_char_offset(utf8, utf8.len()), 1);
         assert_eq!(prev_char_offset(utf8, 1), 0);
-    }
-
-    #[test]
-    fn ascii_tolower_byte_lowercases_ascii_only() {
-        use super::ascii_tolower_byte;
-
-        assert_eq!(ascii_tolower_byte(i32::from(b'A')), i32::from(b'a'));
-        assert_eq!(ascii_tolower_byte(i32::from(b'Z')), i32::from(b'z'));
-        assert_eq!(ascii_tolower_byte(i32::from(b'a')), i32::from(b'a'));
-        assert_eq!(ascii_tolower_byte(i32::from(b'9')), i32::from(b'9'));
-        assert_eq!(ascii_tolower_byte(0xc9), 0xc9);
-        assert_eq!(ascii_tolower_byte(300), 300);
     }
 }

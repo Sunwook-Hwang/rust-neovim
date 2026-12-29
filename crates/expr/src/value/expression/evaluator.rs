@@ -16,6 +16,7 @@ use crate::value::shared::{OwnedDict, OwnedPartial};
 use crate::value::{ValueMut, ValueRef};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
+use reovim_base::text::case_compare::is_alphanumeric_byte;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use scope::{VarScope, Variable, find_variable, variable_state, variable_value};
 use source::{Cursor, Name, NameError, command_argument};
@@ -222,7 +223,7 @@ pub fn parse_compare_op(bytes: &[u8]) -> Option<ParsedCompareOp> {
                 2
             };
             let next = bytes.get(kw_len).copied().unwrap_or(0);
-            if !next.is_ascii_alphanumeric() && next != b'_' {
+            if !is_alphanumeric_byte(next) && next != b'_' {
                 (
                     if kw_len == 2 {
                         CompareOp::Is

@@ -4,6 +4,7 @@
 use core::cmp::Ordering;
 
 use crate::grapheme::cluster_len;
+use crate::text::case_compare::equal_byte_any_case;
 use crate::text_unicode::reovim_text_charlen;
 use crate::unicode::char2bytes_slice;
 use crate::utf8::decode_with_length_slice;
@@ -39,7 +40,7 @@ pub fn compare_c_bytes(a: &[u8], b: &[u8]) -> i32 {
 }
 
 pub fn equal_single_byte(a: u8, b: u8, icase: bool) -> bool {
-    a == b || (icase && a.eq_ignore_ascii_case(&b))
+    a == b || (icase && equal_byte_any_case(a, b))
 }
 
 #[inline]

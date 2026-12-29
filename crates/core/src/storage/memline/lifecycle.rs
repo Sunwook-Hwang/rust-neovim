@@ -939,7 +939,10 @@ pub(super) fn reovim_storage_swap_unchanged(name: &CStr) -> bool {
     reovim_base::environment_identity::write_hostname(&mut hostname);
     hostname[39] = 0;
     z.hostname[39] = 0;
-    if !nul_terminated_prefix(&z.hostname).eq_ignore_ascii_case(nul_terminated_prefix(&hostname)) {
+    if !reovim_base::text::case_compare::equal_any_case(
+        nul_terminated_prefix(&z.hostname),
+        nul_terminated_prefix(&hostname),
+    ) {
         return false;
     }
     u32::from_le_bytes(z.pid) != 0 && reovim_storage_process_running(&z, Some(name)) == 0

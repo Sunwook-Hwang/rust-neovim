@@ -44,21 +44,6 @@ pub(super) mod host_fns {
     }
 
     // ── Pure Rust / static-counter helpers ──────────────────────────────────
-    pub fn cmdline_compare_insensitive(a: &[u8], b: &[u8], size: usize) -> i32 {
-        let a = &a[..a.len().min(size)];
-        let b = &b[..b.len().min(size)];
-        let cmp = parse::compare_ascii_insensitive(a, b);
-        if cmp != 0 {
-            return cmp;
-        }
-        if a.len() == b.len() {
-            0
-        } else if a.len() < b.len() {
-            -i32::from(b[a.len()].to_ascii_lowercase())
-        } else {
-            i32::from(a[b.len()].to_ascii_lowercase())
-        }
-    }
     #[inline]
     pub fn cmdline_color_error_limit() -> i32 {
         1
