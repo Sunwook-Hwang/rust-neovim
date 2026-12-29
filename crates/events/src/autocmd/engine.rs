@@ -15,7 +15,7 @@ use reovim_base::buffer_store::BufferNumber;
 use reovim_base::editor_globals::SharedCStr;
 use reovim_base::live_state::{current_buffer, current_buffer_mut};
 use reovim_base::option_text::LentText;
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf, win};
+use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, buf, win};
 const AFILE_NULL: u16 = 1;
 const NO_EXPAND: u16 = 2;
 const RESTORE_CHANGED: u16 = 4;
@@ -43,9 +43,7 @@ fn is_changed() -> bool {
 
 /// Whether 'filetype' of the current buffer is set.
 fn has_filetype() -> bool {
-    current_buffer()
-        .and_then(|buffer| buffer.read_cstr(buf::FILETYPE))
-        .is_some_and(|text| !text.is_empty())
+    current_buffer().is_some_and(|buffer| buffer.first_byte(buf::FILETYPE) != 0)
 }
 
 /// The text itself, or the name `buffer` has now.
@@ -106,16 +104,14 @@ pub(super) fn apply(
         // Nothing below runs user code before the names are copied.
         let buffer = target.get();
         let mut win_ignore = false;
+        let is_ignored = |win: LiveWindow<'_>| {
+            super::is_event_ignored(event, &win.read_cstr_bytes(win::P_EIW), false)
+        };
         if super::retired::EVENT_NUMBERS[event as usize] <= 0 {
             if target.names(reovim_base::live_state::current_buffer()) {
-                win_ignore = reovim_base::live_state::current_window()
-                    .and_then(|win| win.read_cstr(win::P_EIW))
-                    .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false));
+                win_ignore = reovim_base::live_state::current_window().is_some_and(is_ignored);
             } else if let Some(buffer) = buffer.filter(|b| b.read(buf::WINDOWS) > 0) {
-                win_ignore = !buffer.windows().any(|win| {
-                    !win.read_cstr(win::P_EIW)
-                        .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false))
-                });
+                win_ignore = buffer.windows().all(is_ignored);
             }
         }
         if win_ignore {

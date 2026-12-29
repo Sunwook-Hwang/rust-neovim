@@ -108,9 +108,10 @@ pub fn reovim_window_redraw_level(window: Option<LiveWindow<'_>>, level: i32) {
     }
 }
 pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool) -> bool {
-    live_win
-        .read_cstr(win::P_EIW)
-        .is_some_and(|ignored| event_ignored(window_resize_event_id(resize), &ignored))
+    live_win.first_byte(win::P_EIW) != 0
+        && live_win
+            .read_cstr(win::P_EIW)
+            .is_some_and(|ignored| event_ignored(window_resize_event_id(resize), &ignored))
 }
 pub use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as reovim_window_terminal_size;
 pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
