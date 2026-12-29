@@ -10,7 +10,7 @@ use crate::value::{
     list_items::{Items, ListItems},
 };
 use core::ffi::CStr;
-use reovim_base::heap_text::HeapSlice;
+use reovim_base::c_memory::CArray;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 
 #[derive(Clone, Copy)]
@@ -198,9 +198,9 @@ pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
     let OwnedPayload::Text(Some(text)) = a.take_owned() else {
         return false;
     };
-    let mut text = HeapSlice::from(text);
+    let mut text = CArray::from(text);
     text.append_text(&[tail.to_bytes()]);
-    a.set_owned_string(text.into_text());
+    a.put(text.into_text().into());
     true
 }
 

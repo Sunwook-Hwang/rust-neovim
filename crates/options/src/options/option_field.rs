@@ -240,7 +240,7 @@ pub fn store_option_value(slot: OptionSlot<'_>, value: HeldValue) -> OldSlotValu
             OldSlotValue::Number(old)
         }
         (OptionSlot::Text(option), HeldValue::Text(text)) => {
-            let old = option.replace(OptionText::from_heap(text.into_parts().0));
+            let old = option.replace(OptionText::copy_of(text.as_bytes()));
             OldSlotValue::Text(old)
         }
         _ => std::process::abort(),

@@ -1152,9 +1152,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
     if as_text {
         let (bytes, length) =
             encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
-        result.set_owned_string(Some(crate::allocation::HeapText::copy_until_nul(
-            &bytes[..length],
-        )));
+        result.set_owned_string(Some(crate::allocation::HeapText::copy_of(&bytes[..length])));
     } else if !allow_number {
         result.set_empty_string();
     } else {

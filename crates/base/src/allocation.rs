@@ -441,8 +441,8 @@ pub mod ops {
     }
 }
 
+use crate::c_memory::{self, CArray, CMemory};
 pub use crate::heap_text::HeapText;
-use crate::heap_text::{Allocation, HeapSlice};
 pub use reovim_xcalloc as xcalloc;
 pub use reovim_xfree as xfree;
 pub use reovim_xmalloc as xmalloc;
@@ -642,12 +642,12 @@ pub unsafe extern "C" fn reovim_xmemdupz(source: *const c_void, length: usize) -
         // SAFETY: Caller guarantees `source` is readable for `length` bytes.
         unsafe { core::slice::from_raw_parts(source.cast::<u8>(), length) }
     };
-    HeapText::copy_of(bytes).into_raw().cast()
+    c_memory::text(bytes).cast()
 }
 /// Duplicates NUL-terminated `text` on the editor heap (`xstrdup`).
 #[unsafe(export_name = "xstrdup")]
 pub extern "C" fn reovim_xstrdup(text: CStrArg<'_>) -> *mut u8 {
-    HeapText::copy_of(text.text().to_bytes()).into_raw()
+    c_memory::text(text.text().to_bytes())
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -659,7 +659,7 @@ pub unsafe extern "C" fn reovim_xmemdup(source: *const c_void, length: usize) ->
         // SAFETY: Caller guarantees `source` is readable for `length` bytes.
         unsafe { core::slice::from_raw_parts(source.cast::<u8>(), length) }
     };
-    let mut copy: HeapSlice<u8> = HeapSlice::NONE;
+    let mut copy: CArray<u8> = CArray::NONE;
     copy.append(length, |spare| spare.extend_from_slice(bytes));
     copy.into_raw().cast()
 }
@@ -677,7 +677,7 @@ pub fn reovim_arena_align_offset(offset: u64) -> usize {
 
 /// Takes over a block of [`reovim_alloc_block`] and frees it (`free_block`).
 #[unsafe(export_name = "free_block")]
-pub extern "C" fn reovim_free_block(block: Option<Allocation>) {
+pub extern "C" fn reovim_free_block(block: Option<CMemory>) {
     drop(block);
 }
 

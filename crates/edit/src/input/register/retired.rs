@@ -13,7 +13,7 @@ use core::{
     ptr, slice,
 };
 use reovim_base::{
-    heap_text::HeapText,
+    c_memory::CText,
     registers::{self, Slot},
     yank_register::{LentRegister, RegisterLine},
 };
@@ -76,7 +76,7 @@ entry!(safe "get_y_previous",entry_get_y_previous,()->Register,
     registers::previous().map_or(ptr::null_mut(),registers::address));
 entry!(safe "get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
 
-entry!(safe "set_expr_line",entry_set_expr_line,(new_line:Option<HeapText>)->(),
+entry!(safe "set_expr_line",entry_set_expr_line,(new_line:Option<CText>)->(),
     super::set_expression(new_line.as_deref().map(CStr::to_bytes)));
 
 entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,

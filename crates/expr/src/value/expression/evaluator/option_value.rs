@@ -57,7 +57,7 @@ impl<'n> OptionRef<'n> {
             && matches!(value.kind, FUNC | PARTIAL)
             && vars::retired::reovim_evaluator_option_func(self.index)
         {
-            let text = HeapText::copy_until_nul(&encode::string(value));
+            let text = HeapText::copy_of(&encode::string(value));
             return Ok(Some(OptionVal::Text(Some(text))));
         }
         if !self.tty && has_type(1) {
@@ -122,7 +122,7 @@ impl OptionVal {
             HeldValue::Unset => None,
             HeldValue::Boolean(boolean) => Some(Self::Boolean(boolean)),
             HeldValue::Number(number) => Some(Self::Number(number)),
-            HeldValue::Text(text) => Some(Self::Text(Some(text.into_parts().0))),
+            HeldValue::Text(text) => Some(Self::Text(Some(HeapText::copy_of(text.as_bytes())))),
         }
     }
 

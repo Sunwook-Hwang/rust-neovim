@@ -572,7 +572,7 @@ pub fn set_vim_string(index: i32, text: Option<&[u8]>) {
             output.lock = 0;
         } else {
             output.clear();
-            output.set_owned_string(text.map(HeapText::copy_of));
+            output.put(Value::string(text));
         }
     });
 }
@@ -831,8 +831,7 @@ pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
         bad_char: command.bad_char,
         mkdir: command.mkdir_p != 0,
     });
-    let text = HeapText::copy_until_nul(&text);
-    SavedCmdarg(replace_cmdarg(text.into()))
+    SavedCmdarg(replace_cmdarg(Value::string(Some(&text))))
 }
 /// Gives `v:cmdarg` its value from before `set_cmdarg` again.
 pub fn restore_cmdarg(saved: SavedCmdarg) {

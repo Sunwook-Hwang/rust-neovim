@@ -124,7 +124,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
     }
     let mut args = value::owned::Arguments::from([
         search.pattern.into(),
-        crate::allocation::HeapText::copy_until_nul(&flags_string).into(),
+        crate::allocation::HeapText::copy_of(&flags_string).into(),
         dict.into(),
         empty_value(),
     ]);

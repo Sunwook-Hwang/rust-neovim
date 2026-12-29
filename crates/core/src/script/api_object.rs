@@ -35,7 +35,7 @@ pub struct ApiObject {
 #[repr(C)]
 pub struct ApiError {
     pub kind: i32,
-    pub message: Option<reovim_base::heap_text::HeapText>,
+    pub message: Option<reovim_base::c_memory::CText>,
 }
 
 impl ApiError {

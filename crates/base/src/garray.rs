@@ -1,6 +1,6 @@
 //! C-owned growing arrays. Allocation and path comparison remain host services.
+use crate::c_memory::{CArray, CMemory, CText};
 use crate::cstr_arg::CStrArg;
-use crate::heap_text::{Allocation, HeapSlice, HeapText};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
@@ -64,7 +64,7 @@ pub struct GArray<T = u8> {
     maxlen: i32,
     itemsize: i32,
     growsize: i32,
-    data: Option<Allocation>,
+    data: Option<CMemory>,
     items: PhantomData<T>,
 }
 
@@ -133,10 +133,10 @@ const fn append_slot_offset(len: i32, item_size: usize) -> usize {
 impl GArray {
     /// Moves the memory out, as the bytes that it holds. Whoever takes it sets `maxlen` or gives it back.
     #[inline]
-    fn take_bytes(&mut self) -> HeapSlice<u8> {
+    fn take_bytes(&mut self) -> CArray<u8> {
         let count = self.maxlen as usize * self.itemsize as usize;
         // SAFETY: the array has initialized memory for `maxlen` items, none for no item.
-        unsafe { HeapSlice::from_parts(self.data.take(), count) }
+        unsafe { CArray::from_parts(self.data.take(), count) }
     }
 
     /// Makes room for `n` more items. An array that cannot count them ends the editor with E41.
@@ -159,7 +159,7 @@ impl GArray {
         }
         let mut bytes = self.take_bytes();
         bytes.append(plan.new_bytes - plan.old_bytes, |spare| spare.fill_with(0));
-        self.data = bytes.into_allocation();
+        self.data = bytes.into_memory();
         self.maxlen = plan.new_maxlen;
     }
 
@@ -171,7 +171,7 @@ impl GArray {
         self.grow(text.len());
         let mut bytes = self.take_bytes();
         bytes.as_mut_slice()[self.len as usize..][..text.len()].copy_from_slice(text);
-        self.data = bytes.into_allocation();
+        self.data = bytes.into_memory();
         self.len += text.len() as i32; // `grow` made room for them
     }
 
@@ -188,11 +188,11 @@ impl GArray {
 
 impl<T> GArray<T> {
     /// Moves the items out; the array is empty then and keeps the sizes.
-    fn take_items(&mut self) -> HeapSlice<T> {
+    fn take_items(&mut self) -> CArray<T> {
         self.maxlen = 0;
         let count = core::mem::take(&mut self.len) as usize;
         // SAFETY: the first `len` slots hold items, and an array without memory has none.
-        unsafe { HeapSlice::from_parts(self.data.take(), count) }
+        unsafe { CArray::from_parts(self.data.take(), count) }
     }
 }
 
@@ -210,7 +210,7 @@ pub extern "C" fn reovim_ga_clear(gap: &mut GArray) {
 
 /// `ga_clear_strings`: frees the texts and the memory.
 #[unsafe(export_name = "ga_clear_strings")]
-pub extern "C" fn reovim_ga_clear_strings(gap: &mut GArray<Option<HeapText>>) {
+pub extern "C" fn reovim_ga_clear_strings(gap: &mut GArray<Option<CText>>) {
     for text in gap.take_items().as_mut_slice() {
         *text = None;
     }
@@ -236,17 +236,17 @@ pub extern "C" fn reovim_ga_init(gap: &mut MaybeUninit<GArray>, itemsize: i32, g
 pub extern "C" fn reovim_ga_concat_strings(
     gap: &mut GArray<Option<CStrArg<'_>>>,
     sep: CStrArg<'_>,
-) -> HeapText {
+) -> CText {
     let (len, maxlen) = (gap.len, gap.maxlen);
     let texts = gap.take_items();
     let joined = join(texts.as_slice(), sep.text().to_bytes());
-    gap.data = texts.into_allocation();
+    gap.data = texts.into_memory();
     (gap.len, gap.maxlen) = (len, maxlen);
     joined
 }
 
 /// The `texts` with `sep` between them.
-fn join(texts: &[Option<CStrArg<'_>>], sep: &[u8]) -> HeapText {
+fn join(texts: &[Option<CStrArg<'_>>], sep: &[u8]) -> CText {
     let mut parts = Vec::with_capacity(2 * texts.len());
     for (i, &text) in texts.iter().enumerate() {
         if i > 0 {
@@ -254,7 +254,7 @@ fn join(texts: &[Option<CStrArg<'_>>], sep: &[u8]) -> HeapText {
         }
         parts.push(CStrArg::text_or_empty(text).to_bytes());
     }
-    HeapText::concat(&parts)
+    CText::concat(&parts)
 }
 
 /// # Safety
@@ -287,7 +287,7 @@ pub extern "C" fn reovim_ga_append_via_ptr(gap: &mut GArray, item_size: usize) -
         ops::ga_warn(2, item_size, gap.itemsize as usize);
     }
     gap.grow(1);
-    let slot = Allocation::address_or_null(gap.data.as_ref())
+    let slot = CMemory::address_or_null(gap.data.as_ref())
         .cast::<u8>()
         .wrapping_add(append_slot_offset(gap.len, item_size));
     gap.len += 1;
@@ -398,7 +398,7 @@ mod tests {
         assert_eq!((bytes.len, bytes.maxlen), (5, 7));
         let memory = bytes.take_bytes();
         assert_eq!(memory.as_slice(), b"text!\0\0");
-        bytes.data = memory.into_allocation();
+        bytes.data = memory.into_memory();
         reovim_ga_clear(&mut bytes);
         assert_eq!((bytes.len, bytes.maxlen, bytes.growsize), (0, 0, 3));
         assert!(bytes.data.is_none());
@@ -422,9 +422,9 @@ mod tests {
         let mut array = array::<T>(size_of::<T>());
         array.len = items.len() as i32;
         array.maxlen = array.len;
-        let mut slice: HeapSlice<T> = HeapSlice::NONE;
+        let mut slice: CArray<T> = CArray::NONE;
         slice.append(items.len(), |spare| items.for_each(|item| spare.push(item)));
-        array.data = slice.into_allocation();
+        array.data = slice.into_memory();
         array
     }
 
@@ -443,7 +443,7 @@ mod tests {
             );
             assert_eq!(array.take_items().len(), texts.len());
         }
-        let mut owned = filled([Some(HeapText::copy_of(b"a")), None]);
+        let mut owned = filled([Some(CText::copy_of(b"a")), None]);
         reovim_ga_clear_strings(&mut owned);
         assert!(owned.data.is_none() && owned.len == 0 && owned.maxlen == 0);
     }

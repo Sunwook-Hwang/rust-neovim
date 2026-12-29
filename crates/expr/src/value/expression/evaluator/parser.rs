@@ -833,10 +833,11 @@ fn slice_string_or_number_inclusive(ret: &mut Value, range: bool, n1: i64, n2: i
     let mut buf = [0u8; 65];
     let s = safe_tv::get_string_buf(ret, &mut buf).unwrap_or(c"");
     let bytes = s.to_bytes();
-    let out = resolve_byte_slice_range(bytes.len(), range, n1, n2)
-        .map(|slice_range| crate::allocation::HeapText::copy_of(&bytes[slice_range]));
+    let out =
+        resolve_byte_slice_range(bytes.len(), range, n1, n2).map(|slice_range| &bytes[slice_range]);
+    let out = Value::string(out);
     safe_tv::clear_val(ret);
-    ValueMut::from_value(ret).set_owned_string(out);
+    ret.put(out);
 }
 
 /// Replaces `ret` by its item at `first` or `key`, or by its slice from `first` to `second`.
@@ -861,8 +862,9 @@ fn eval_index_inner(
             } else {
                 char_from_string_cstr(text, n1)
             };
+            let out = Value::string(out);
             safe_tv::clear_val(ret);
-            ValueMut::from_value(ret).set_owned_string(out);
+            ret.put(out);
         }
         NUMBER | STRING => slice_string_or_number_inclusive(ret, range, n1, n2),
         BLOB => {

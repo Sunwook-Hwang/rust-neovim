@@ -1,7 +1,6 @@
 //! The references that Funcrefs and partials have to the functions which they call.
 use super::abi_types::ScriptContext;
 use super::expr_types::{Function, FunctionProfile};
-use crate::allocation::HeapText;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_e_func_ref, reovim_upcall_l4e_e_func_unref,
     reovim_upcall_l4e_x_clear_function,
@@ -10,6 +9,7 @@ use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 use core::ops::Deref;
+use reovim_base::c_memory::CText;
 use reovim_base::hash::hash_bytes;
 use reovim_base::table::{Named, Place, Table};
 use std::ffi::CString;
@@ -17,25 +17,25 @@ use std::rc::{Rc, Weak};
 
 /// The name of a function, as a Funcref has it. The name of a numbered function or a lambda counts
 /// as a reference to that function.
-pub struct FunctionName(Option<HeapText>);
+pub struct FunctionName(Option<CText>);
 
 impl FunctionName {
     #[inline]
     pub fn new(name: &CStr) -> Self {
         reovim_upcall_l4e_e_func_ref(name);
-        Self(Some(HeapText::from(name)))
+        Self(Some(CText::from(name)))
     }
 
     /// `text` as a name whose reference is counted already.
     #[inline]
-    pub const fn from_heap(text: HeapText) -> Self {
+    pub const fn from_heap(text: CText) -> Self {
         Self(Some(text))
     }
 
     /// Hands the name with its reference to the caller.
     #[inline]
     pub fn into_raw(mut self) -> *mut u8 {
-        HeapText::raw_or_null(self.0.take())
+        self.0.take().map_or(core::ptr::null_mut(), CText::into_raw)
     }
 
     #[inline]

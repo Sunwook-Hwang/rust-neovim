@@ -11,6 +11,7 @@ use core::ptr;
 pub use dict_item::DictItem;
 use dict_item::OwnedItem;
 use reovim_base::arena::TabpageId;
+use reovim_base::c_memory::{self, CText};
 use reovim_base::hash::hash_bytes;
 use reovim_base::table::Table;
 
@@ -113,7 +114,7 @@ pub enum ValueViewMut<'a> {
 /// Owned payload moved out of a [`Value`] (which is atomically cleared with `forget_payload`).
 pub enum OwnedPayload {
     None,
-    Text(Option<HeapText>),
+    Text(Option<CText>),
     /// Its drop gives the reference to the function back.
     Func(Option<FunctionName>),
     List(Option<OwnedList>),
@@ -231,6 +232,12 @@ impl Value {
     #[inline]
     pub const fn empty(kind: i32) -> Self {
         Self::new(TypedPayload::empty(kind))
+    }
+
+    /// A String with a copy of `text`: an empty one without a text.
+    #[inline]
+    pub fn string(text: Option<&[u8]>) -> Self {
+        Self::new(TypedPayload::Text(c_memory::text_or_null(text)))
     }
 
     /// The same value with a lock level.
@@ -397,9 +404,9 @@ impl Value {
         // and `forget_payload()` cleared the slot above so it cannot be released twice.
         unsafe {
             match payload {
-                TypedPayload::Text(p) => OwnedPayload::Text(HeapText::from_raw(p)),
+                TypedPayload::Text(p) => OwnedPayload::Text(CText::from_raw(p)),
                 TypedPayload::Func(p) => {
-                    OwnedPayload::Func(HeapText::from_raw(p).map(FunctionName::from_heap))
+                    OwnedPayload::Func(CText::from_raw(p).map(FunctionName::from_heap))
                 }
                 TypedPayload::List(p) => OwnedPayload::List(OwnedList::from_raw(p)),
                 TypedPayload::Dict(p) => OwnedPayload::Dict(OwnedDict::from_raw(p)),
@@ -559,7 +566,7 @@ impl Value {
     /// Sets this `Value` to a freshly allocated Vimscript `String` copied from `bytes`.
     #[inline]
     pub fn set_bytes(&mut self, bytes: &[u8]) {
-        self.put(HeapText::copy_of(bytes).into());
+        self.put(Self::string(Some(bytes)));
     }
 
     /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
@@ -701,8 +708,8 @@ impl Value {
         match self.payload() {
             TypedPayload::Text(_) => {
                 if let Some(text) = self.as_text() {
-                    let copy = HeapText::copy_of(text.to_bytes());
-                    self.put(copy.into());
+                    let copy = Self::from(text);
+                    self.put(copy);
                 }
             }
             TypedPayload::Func(_) => {
@@ -766,14 +773,24 @@ impl From<Option<HeapText>> for Value {
     /// A String, which is empty without a text.
     #[inline]
     fn from(text: Option<HeapText>) -> Self {
-        Self::new(TypedPayload::Text(HeapText::raw_or_null(text)))
+        Self::string(text.as_ref().map(HeapText::to_bytes))
     }
 }
 
 impl From<HeapText> for Value {
     #[inline]
     fn from(text: HeapText) -> Self {
-        Self::new(TypedPayload::Text(text.into_raw()))
+        Self::string(Some(text.to_bytes()))
+    }
+}
+
+impl From<Option<CText>> for Value {
+    /// A String that takes the memory over.
+    #[inline]
+    fn from(text: Option<CText>) -> Self {
+        Self::new(TypedPayload::Text(
+            text.map_or(ptr::null_mut(), CText::into_raw),
+        ))
     }
 }
 
@@ -781,7 +798,7 @@ impl From<&core::ffi::CStr> for Value {
     /// A String with a copy of `text`.
     #[inline]
     fn from(text: &core::ffi::CStr) -> Self {
-        HeapText::from(text).into()
+        Self::string(Some(text.to_bytes()))
     }
 }
 
@@ -1162,7 +1179,7 @@ impl<'a> DictMut<'a> {
     /// Adds a string entry (`key -> value`) to the dictionary, copying `value` into an owned buffer.
     #[inline(always)]
     pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> bool {
-        self.0.add_owned_text(key, Some(HeapText::copy_of(value)))
+        self.0.add_bytes(key, value)
     }
 
     /// Whether the dictionary has an item under `key`.
@@ -1376,13 +1393,13 @@ impl List {
     /// Appends a copied byte string to this list.
     #[inline]
     pub fn append_bytes(&mut self, bytes: &[u8]) {
-        self.append_owned(HeapText::copy_of(bytes).into());
+        self.append_owned(Value::string(Some(bytes)));
     }
 
     /// Appends a copy of `text`: an empty string without one.
     #[inline]
     pub fn append_text(&mut self, text: Option<&core::ffi::CStr>) {
-        self.append_owned_text(text.map(HeapText::from));
+        self.append_owned(Value::string(text.map(core::ffi::CStr::to_bytes)));
     }
 
     /// Appends a list to this one.
@@ -1579,13 +1596,13 @@ impl Dict {
     /// Adds a copy of `text` under `key`: an empty string without one.
     #[inline(always)]
     pub fn add_text(&mut self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
-        self.add_owned_text(key, text.map(HeapText::from))
+        self.insert(key, Value::string(text.map(core::ffi::CStr::to_bytes)))
     }
 
     /// Adds a copy of `bytes` up to the first NUL under `key`.
     #[inline(always)]
     pub fn add_bytes(&mut self, key: &[u8], bytes: &[u8]) -> bool {
-        self.add_owned_text(key, Some(HeapText::copy_until_nul(bytes)))
+        self.insert(key, Value::string(Some(bytes)))
     }
 
     /// Adds a copy of `value` under `key`; a list or dictionary counts one more reference.
@@ -1640,7 +1657,7 @@ pub fn name_found_by(key: &[u8]) -> &[u8] {
 
 #[inline]
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
-    reovim_base::heap_text::HeapText::copy_of(bytes).into_raw()
+    c_memory::text(bytes)
 }
 
 fn clear_scalar_ref(tv: &mut Value) -> bool {

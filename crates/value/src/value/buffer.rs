@@ -621,13 +621,6 @@ pub fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
 pub fn f_prompt_setinterrupt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     prompt_callback(args, CallbackUse::PromptInterrupt);
 }
-fn concatenate_bytes(left: &[u8], right: &[u8]) -> crate::allocation::HeapText {
-    let mut combined = Vec::with_capacity(left.len() + right.len());
-    combined.extend_from_slice(left);
-    combined.extend_from_slice(right);
-    crate::allocation::HeapText::copy_of(&combined)
-}
-
 pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     result.set_number(1);
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
@@ -662,10 +655,10 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 .unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                    concatenate_bytes(left, right)
+                    reovim_base::heap_text::HeapText::concat(&[left, right])
                 })
             } else {
-                concatenate_bytes(b"", right)
+                reovim_base::heap_text::HeapText::copy_of(right)
             };
             first.clear();
             first.set_owned_string(Some(new));
@@ -674,10 +667,10 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             let right = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
             let new = if number > 0 {
                 crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                    concatenate_bytes(left, right)
+                    reovim_base::heap_text::HeapText::concat(&[left, right])
                 })
             } else {
-                concatenate_bytes(b"", right)
+                reovim_base::heap_text::HeapText::copy_of(right)
             };
             let mut value = Value::unknown();
             value.set_owned_string(Some(new));

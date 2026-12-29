@@ -1,378 +1,168 @@
-//! Memory of the editor's allocator with one owner: texts and arrays that C knows as a `char *` or a
-//! `T *`, which somebody has to `xfree()`.
+//! The texts that our own code makes and keeps.
 //!
-//! [`Allocation`] is that pointer, and the only type here that frees. [`HeapSlice`] adds how many values
-//! are there, [`HeapText`] that the bytes end with a NUL. NULL is `None`: the `Option` of the first and
-//! the last has the layout of the C pointer, and a text that is missing is not the empty text.
+//! [`HeapText`] is the text of a value, a message or a line that somebody holds on to: counted, so a copy
+//! is one more owner, and with its length, so nobody looks for the NUL. A text that is missing is
+//! `Option::None`, which is not the empty text. [`SizedText`] is one with NULs inside, as a string option
+//! gets it through the API.
 //!
-//! Code that has moved borrows a `&CStr` (by deref) or its bytes, and hands the owner on by value.
-//! For a neighbour that still holds the raw pointer there is one way in, [`HeapText::from_raw`], and
-//! one way out, [`HeapText::into_raw`] or [`HeapText::raw_or_null`]. Text that never meets such a
-//! neighbour does not need this type: `Vec<u8>`, `CString` or `Box<CStr>` do.
+//! What a C program frees or gave to us is in [`c_memory`](crate::c_memory).
 
-use crate::allocation::{exit_out_of_memory, reovim_xmalloc, xfree, xrealloc};
-use core::{
-    ffi::{CStr, c_void},
-    fmt,
-    marker::PhantomData,
-    mem::MaybeUninit,
-    ops::Deref,
-    ptr::{self, NonNull},
-    slice,
-};
+use crate::text_scan::until_nul;
+use core::{ffi::CStr, fmt, ops::Deref};
+use std::{ffi::CString, rc::Rc};
 
-/// Memory from `xmalloc` and the like that nothing else frees or uses. What is in it is for the holder
-/// to know: values there are not dropped with it.
-#[repr(transparent)]
-pub struct Allocation(NonNull<c_void>);
+/// The longest text that lies beside its count, without memory of its own.
+const SHORT: usize = 29;
 
-impl Allocation {
-    /// `old` with `size` bytes, or new memory: what was in the bytes that it keeps is still there.
-    fn resized(old: Option<Self>, size: usize) -> Self {
-        let start = match old {
-            None => reovim_xmalloc(size),
-            // SAFETY: the memory was this owner's alone, and the owner ends here.
-            Some(old) => unsafe { xrealloc(old.into_raw(), size) },
-        };
-        Self(NonNull::new(start).unwrap_or_else(|| exit_out_of_memory()))
-    }
+/// The bytes of a text and a NUL behind them. No other NUL is in them: whoever makes a body looks for it.
+enum Body {
+    Short {
+        len: u8,
+        bytes: [u8; SHORT + 1],
+    },
+    Long(CString),
+    /// Something was added at the end: there can be room for more.
+    Growing(Vec<u8>),
+}
 
-    /// The address, for a C caller that writes there; null for no memory.
+impl Body {
+    /// `parts` one after the other. No NUL is in them.
     #[inline]
-    #[must_use]
-    pub fn address_or_null(memory: Option<&Self>) -> *mut c_void {
-        memory.map_or(ptr::null_mut(), |memory| memory.0.as_ptr())
+    fn joined(parts: &[&[u8]]) -> Self {
+        let length = parts.iter().fold(0, |sum, part| sum + part.len());
+        if length <= SHORT {
+            let mut bytes = [0; SHORT + 1];
+            let mut end = 0;
+            for part in parts {
+                bytes[end..][..part.len()].copy_from_slice(part);
+                end += part.len();
+            }
+            let len = length as u8;
+            return Self::Short { len, bytes };
+        }
+        match parts {
+            [text] => CString::new(*text),
+            parts => CString::new(parts.concat()),
+        }
+        .map_or(Self::EMPTY, Self::Long)
     }
 
-    const fn into_raw(self) -> *mut c_void {
-        let start = self.0.as_ptr();
-        core::mem::forget(self);
-        start
-    }
-}
-
-impl Drop for Allocation {
-    #[inline]
-    fn drop(&mut self) {
-        // SAFETY: the memory is this owner's alone.
-        unsafe { xfree(self.0.as_ptr()) };
-    }
-}
-
-/// `count` values on the editor's heap and `TAIL` more behind them that do not count, or no memory at
-/// all: C `struct { T *start; size_t count; }`. With a `TAIL` of 1 it is a `String` of nvim, whose NUL is
-/// not part of the size.
-///
-/// The memory goes with its owner, the values are not dropped: a holder of values that own something
-/// takes them out first.
-#[repr(C)]
-pub struct HeapSlice<T, const TAIL: usize = 0> {
-    start: Option<Allocation>,
-    count: usize,
-    values: PhantomData<T>,
-}
-
-impl<T, const TAIL: usize> HeapSlice<T, TAIL> {
-    /// No memory, C `NULL`. That is not the same as memory for no value.
-    pub const NONE: Self = Self {
-        start: None,
-        count: 0,
-        values: PhantomData,
+    const EMPTY: Self = Self::Short {
+        len: 0,
+        bytes: [0; SHORT + 1],
     };
 
-    /// The memory, for a record that knows the count.
+    /// The text with its NUL.
     #[inline]
-    #[must_use]
-    pub fn into_allocation(self) -> Option<Allocation> {
-        self.start
-    }
-
-    /// The memory as a C pointer, which somebody has to `xfree`.
-    #[inline]
-    #[must_use]
-    pub fn into_raw(self) -> *mut T {
-        self.start
-            .map_or(ptr::null_mut(), |start| start.into_raw().cast())
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn is_none(&self) -> bool {
-        self.start.is_none()
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.count
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-
-    /// The values and the tail; nothing at all without memory.
-    #[inline]
-    #[must_use]
-    pub fn with_tail(&self) -> &[T] {
-        let Some(start) = &self.start else {
-            return &[];
-        };
-        // SAFETY: that many initialized values lie in the memory, which is borrowed as `self` is.
-        unsafe { slice::from_raw_parts(start.0.as_ptr().cast(), self.count + TAIL) }
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn as_slice(&self) -> &[T] {
-        &self.with_tail()[..self.count]
-    }
-
-    #[inline]
-    pub fn as_mut_slice(&mut self) -> &mut [T] {
-        let Some(start) = &mut self.start else {
-            return &mut [];
-        };
-        // SAFETY: `count` initialized values lie in the memory, which is borrowed as `self` is.
-        unsafe { slice::from_raw_parts_mut(start.0.as_ptr().cast(), self.count) }
-    }
-
-    /// Adds at most `added` values at the end, which `fill` writes, and a new tail behind them. The memory
-    /// moves at most once, also when nothing is added, and is there afterwards.
-    #[inline]
-    pub fn append(&mut self, added: usize, fill: impl FnOnce(&mut Spare<'_, T>)) {
-        const { assert!(align_of::<T>() <= align_of::<u64>()) };
-        let room = added.saturating_add(TAIL);
-        // A size that no memory has ends the editor as out of memory.
-        let size = self
-            .count
-            .saturating_add(room)
-            .saturating_mul(size_of::<T>());
-        // Until the tail is written there is no array here.
-        let old = core::mem::replace(self, Self::NONE);
-        let count = old.count;
-        let start = Allocation::resized(old.start, size);
-        // SAFETY: the memory has room for `room` values behind the first `count`, and only this function
-        // knows its new address.
-        let slots = unsafe {
-            let first = start.0.cast::<MaybeUninit<T>>().add(count);
-            slice::from_raw_parts_mut(first.as_ptr(), room)
-        };
-        let mut spare = Spare { slots, filled: 0 };
-        fill(&mut spare);
-        let filled = spare.filled;
-        assert!(filled >= TAIL, "no tail behind the values");
-        *self = Self {
-            start: Some(start),
-            count: count + filled - TAIL,
-            values: PhantomData,
-        };
-    }
-}
-
-impl<T> HeapSlice<T> {
-    /// The array of a C record that keeps the pointer and the count in fields of its own.
-    ///
-    /// # Safety
-    /// `count` initialized values lie in `start`. Without memory there are none, whatever `count` is.
-    #[inline]
-    #[must_use]
-    pub const unsafe fn from_parts(start: Option<Allocation>, count: usize) -> Self {
-        Self {
-            count: if start.is_some() { count } else { 0 },
-            start,
-            values: PhantomData,
+    fn with_nul(&self) -> &[u8] {
+        match self {
+            Self::Short { len, bytes } => &bytes[..=usize::from(*len)],
+            Self::Long(text) => text.as_bytes_with_nul(),
+            Self::Growing(bytes) => bytes,
         }
     }
 
-    /// Leaves the values from `count` on out; the memory stays as it is.
-    pub fn truncate(&mut self, count: usize) {
-        self.count = self.count.min(count);
-    }
-}
-
-/// The room behind the values of a [`HeapSlice`]. It counts what was written.
-pub struct Spare<'a, T> {
-    slots: &'a mut [MaybeUninit<T>],
-    filled: usize,
-}
-
-impl<T> Spare<'_, T> {
-    #[inline]
-    pub fn push(&mut self, value: T) {
-        self.slots[self.filled].write(value);
-        self.filled += 1;
-    }
-}
-
-impl<T: Copy> Spare<'_, T> {
-    #[inline]
-    pub fn extend_from_slice(&mut self, values: &[T]) {
-        self.slots[self.filled..][..values.len()].write_copy_of_slice(values);
-        self.filled += values.len();
-    }
-
-    /// Writes `value` to all of the room that is left.
-    pub fn fill_with(&mut self, value: T) {
-        for slot in &mut self.slots[self.filled..] {
-            slot.write(value);
-        }
-        self.filled = self.slots.len();
-    }
-}
-
-impl HeapSlice<u8, 1> {
-    /// Adds the `parts` at the end; the text moves at most once.
-    #[inline]
-    pub fn append_text(&mut self, parts: &[&[u8]]) {
-        let length = parts
-            .iter()
-            .fold(0, |sum: usize, part| sum.saturating_add(part.len()));
-        self.append(length, |spare| {
-            for part in parts {
-                spare.extend_from_slice(part);
-            }
-            spare.push(0);
-        });
-    }
-
-    /// The text, in the same allocation. `None` when there is none.
-    #[must_use]
-    pub fn into_text(self) -> Option<HeapText> {
-        self.start.map(HeapText)
-    }
-}
-
-impl From<HeapText> for HeapSlice<u8, 1> {
-    fn from(text: HeapText) -> Self {
-        let count = text.count_bytes();
-        Self {
-            start: Some(text.0),
-            count,
-            values: PhantomData,
+    /// The memory of a longer text to add to.
+    fn growing(&mut self) -> &mut Vec<u8> {
+        let bytes = match core::mem::replace(self, Self::EMPTY) {
+            Self::Short { len, bytes } => bytes[..=usize::from(len)].to_vec(),
+            Self::Long(text) => text.into_bytes_with_nul(),
+            Self::Growing(bytes) => bytes,
+        };
+        *self = Self::Growing(bytes);
+        match self {
+            Self::Growing(bytes) => bytes,
+            _ => unreachable!("it was made one above"),
         }
     }
 }
 
-/// A NUL-terminated text from the editor's allocator, freed on drop.
-#[repr(transparent)]
-pub struct HeapText(Allocation);
+/// A counted text that does not change while somebody else has it. It ends at its first NUL, as every
+/// text does that a script or C reads.
+///
+/// `to_bytes()`, `count_bytes()` and `is_empty()` know the length. As a `&CStr` a text of up to 29 bytes
+/// is checked for its NUL each time.
+#[derive(Clone)]
+pub struct HeapText(Rc<Body>);
 
 impl HeapText {
-    /// A copy of `text`: C `xmemdupz()`. The bytes are copied as they are, but a reader sees them
-    /// only up to the first NUL.
+    /// A copy of `text` up to its first NUL: C `xstrnsave()` and `xstrdup()`.
+    #[inline]
     #[must_use]
     pub fn copy_of(text: &[u8]) -> Self {
-        Self::concat(&[text])
+        Self(Rc::new(Body::joined(&[until_nul(text)])))
     }
 
-    /// A copy of `text` up to its first NUL: C `xstrnsave()` and `xstrdup()`.
-    #[must_use]
-    pub fn copy_until_nul(text: &[u8]) -> Self {
-        Self::copy_of(crate::text_scan::until_nul(text))
-    }
-
-    /// `parts` one after the other: C `concat_str()`.
+    /// `parts` one after the other, up to the first NUL: C `concat_str()`.
     #[must_use]
     pub fn concat(parts: &[&[u8]]) -> Self {
-        let mut text = HeapSlice::<u8, 1>::NONE;
-        text.append_text(parts);
-        Self(text.start.unwrap_or_else(|| exit_out_of_memory()))
+        if parts.iter().any(|part| part.contains(&0)) {
+            return Self::copy_of(&parts.concat());
+        }
+        Self(Rc::new(Body::joined(parts)))
     }
 
-    /// Takes over the text of a raw `char *`; `None` for null.
-    ///
-    /// # Safety
-    /// `text` is null or a NUL-terminated text from the editor's allocator (`xmalloc` and the like)
-    /// that nothing else frees or writes from now on.
-    #[must_use]
-    pub const unsafe fn from_raw(text: *mut u8) -> Option<Self> {
-        match NonNull::new(text) {
-            Some(text) => Some(Self(Allocation(text.cast()))),
-            None => None,
+    /// Adds `tail` up to its first NUL. The text grows in place when nobody else has it, in all in
+    /// time that is linear in what was added; whoever has it as well keeps the old one.
+    pub fn append(&mut self, tail: &[u8]) {
+        let tail = until_nul(tail);
+        let length = self.count_bytes() + tail.len();
+        let Some(body) = Rc::get_mut(&mut self.0) else {
+            *self = Self(Rc::new(Body::joined(&[self.to_bytes(), tail])));
+            return;
+        };
+        match body {
+            Body::Short { len, bytes } if length <= SHORT => {
+                bytes[usize::from(*len)..][..tail.len()].copy_from_slice(tail);
+                *len = length as u8;
+            }
+            body => {
+                let bytes = body.growing();
+                bytes.pop();
+                bytes.reserve(tail.len() + 1);
+                bytes.extend_from_slice(tail);
+                bytes.push(0);
+            }
         }
     }
 
-    /// The allocation, for an owner that frees it with `xfree` or takes it back with
-    /// [`HeapText::from_raw`].
-    #[must_use]
-    pub fn into_raw(self) -> *mut u8 {
-        self.0.into_raw().cast()
-    }
-
-    /// [`HeapText::into_raw`] of a text that may be missing: null for `None`.
-    #[must_use]
-    pub fn raw_or_null(text: Option<Self>) -> *mut u8 {
-        text.map_or(ptr::null_mut(), Self::into_raw)
-    }
-
-    /// The text for a raw callee that writes into it. That callee keeps a NUL at its end.
-    pub fn as_mut_ptr(&mut self) -> *mut u8 {
-        self.0.0.as_ptr().cast()
-    }
-}
-
-/// A text from the editor's allocator with its length. A NUL can be in it: a reader of the text as a
-/// C string stops there, one that asks for the length does not.
-pub struct SizedText(HeapSlice<u8, 1>);
-
-impl SizedText {
-    #[must_use]
-    pub fn copy_of(text: &[u8]) -> Self {
-        let mut copy = HeapSlice::NONE;
-        copy.append_text(&[text]);
-        Self(copy)
-    }
-
-    #[must_use]
-    pub fn copy_cstr(text: &CStr) -> Self {
-        Self::copy_of(text.to_bytes())
-    }
-
-    /// The text up to its first NUL.
     #[inline]
     #[must_use]
-    pub fn as_cstr(&self) -> &CStr {
-        CStr::from_bytes_until_nul(self.0.with_tail()).unwrap_or(c"")
-    }
-
-    /// Declared byte length (may exceed `as_cstr().count_bytes()` if an embedded NUL was passed).
-    #[inline]
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.0.len()
+    pub fn to_bytes(&self) -> &[u8] {
+        let text = self.0.with_nul();
+        &text[..text.len().saturating_sub(1)]
     }
 
     #[inline]
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn to_bytes_with_nul(&self) -> &[u8] {
+        self.0.with_nul()
     }
 
-    /// The text and its length.
+    #[inline]
     #[must_use]
-    pub fn into_parts(self) -> (HeapText, usize) {
-        let size = self.0.len();
-        let text = self.0.start.unwrap_or_else(|| exit_out_of_memory());
-        (HeapText(text), size)
+    pub fn count_bytes(&self) -> usize {
+        self.to_bytes().len()
     }
 
-    pub(crate) fn into_slice(self) -> HeapSlice<u8, 1> {
-        self.0
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.count_bytes() == 0
     }
-}
 
-impl Clone for SizedText {
-    fn clone(&self) -> Self {
-        Self::copy_of(self.0.as_slice())
+    /// Whether both are owners of one text, and not only of equal ones.
+    #[inline]
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
-}
 
-impl fmt::Debug for SizedText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.as_slice().escape_ascii().fmt(f)
+    /// The number that `%p` and `id()` show: no other text has it while this one is there.
+    #[inline]
+    #[must_use]
+    pub fn address(&self) -> usize {
+        Rc::as_ptr(&self.0).addr()
     }
 }
 
@@ -381,26 +171,24 @@ impl Deref for HeapText {
 
     #[inline]
     fn deref(&self) -> &CStr {
-        // SAFETY: the text is NUL-terminated and lives as long as `self`.
-        unsafe { CStr::from_ptr(self.0.0.as_ptr().cast()) }
+        match &*self.0 {
+            Body::Long(text) => text,
+            body => CStr::from_bytes_until_nul(body.with_nul()).unwrap_or_default(),
+        }
     }
 }
 
 impl From<&CStr> for HeapText {
+    #[inline]
     fn from(text: &CStr) -> Self {
-        Self::copy_of(text.to_bytes())
-    }
-}
-
-impl Clone for HeapText {
-    fn clone(&self) -> Self {
-        Self::from(&**self)
+        Self(Rc::new(Body::joined(&[text.to_bytes()])))
     }
 }
 
 impl PartialEq for HeapText {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        **self == **other
+        self.to_bytes() == other.to_bytes()
     }
 }
 
@@ -412,84 +200,133 @@ impl fmt::Debug for HeapText {
     }
 }
 
+/// A text with its length. A NUL can be in it: a reader of the text as a C string stops there, one that
+/// asks for the length does not.
+#[derive(Clone)]
+pub struct SizedText(Vec<u8>);
+
+impl SizedText {
+    #[must_use]
+    pub fn copy_of(text: &[u8]) -> Self {
+        let mut bytes = Vec::with_capacity(text.len() + 1);
+        bytes.extend_from_slice(text);
+        bytes.push(0);
+        Self(bytes)
+    }
+
+    #[must_use]
+    pub fn copy_cstr(text: &CStr) -> Self {
+        Self(text.to_bytes_with_nul().to_vec())
+    }
+
+    /// The text up to its first NUL.
+    #[inline]
+    #[must_use]
+    pub fn as_cstr(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.0).unwrap_or_default()
+    }
+
+    /// All of the text, also what is behind a NUL.
+    #[inline]
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0[..self.0.len() - 1]
+    }
+
+    /// Declared byte length (may exceed `as_cstr().count_bytes()` if an embedded NUL was passed).
+    #[inline]
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.0.len() - 1
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl fmt::Debug for SizedText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_bytes().escape_ascii().fmt(f)
+    }
+}
+
 const _: () = {
-    assert!(size_of::<Option<Allocation>>() == size_of::<*mut c_void>());
-    assert!(size_of::<Option<HeapText>>() == size_of::<*mut u8>());
-    assert!(size_of::<HeapSlice<u8, 1>>() == 2 * size_of::<usize>());
+    assert!(size_of::<Option<HeapText>>() == size_of::<usize>());
+    assert!(size_of::<Body>() == 32);
 };
 
 #[cfg(test)]
 mod tests {
-    use super::{HeapSlice, HeapText};
+    use super::{HeapText, SHORT, SizedText};
 
     #[test]
-    fn a_missing_text_is_not_an_empty_one() {
-        assert!(HeapText::raw_or_null(None).is_null());
-        let empty = HeapText::copy_of(b"");
-        assert_eq!(empty.to_bytes(), b"");
-        assert!(Some(empty).is_some());
+    fn a_text_ends_at_its_first_nul() {
+        assert_eq!(HeapText::copy_of(b"a\0b").to_bytes(), b"a");
+        assert_eq!(HeapText::copy_of(b"\0b").to_bytes(), b"");
+        assert_eq!(HeapText::concat(&[b"one\0", b"two"]).to_bytes(), b"one");
+        let long = [&[b'x'; 50][..], b"\0", &[b'y'; 50]].concat();
+        assert_eq!(HeapText::copy_of(&long).to_bytes(), [b'x'; 50]);
+        let mut text = HeapText::copy_of(b"a");
+        text.append(b"b\0c");
+        text.append(b"d");
+        assert_eq!(text.to_bytes(), b"abd");
     }
 
     #[test]
-    fn a_nul_inside_ends_the_text() {
-        assert_eq!(HeapText::copy_of(b"a\0b").to_bytes(), b"a");
-        assert_eq!(HeapText::copy_until_nul(b"a\0b").to_bytes(), b"a");
-        let text = HeapText::concat(&[b"one", b"", b" two"]);
-        assert_eq!(text.to_bytes(), b"one two");
-        assert_eq!(text.clone(), text);
+    fn a_text_of_every_length_is_the_same_in_all_forms() {
+        for length in 0..=3 * SHORT {
+            let bytes: Vec<u8> = (0..length).map(|at| b'a' + (at % 26) as u8).collect();
+            let text = HeapText::copy_of(&bytes);
+            assert_eq!(text.to_bytes(), bytes);
+            assert_eq!(text.count_bytes(), length);
+            assert_eq!(text.is_empty(), length == 0);
+            assert_eq!((*text).to_bytes(), bytes);
+            assert_eq!(text.to_bytes_with_nul().last(), Some(&0));
+            assert_eq!(HeapText::from(&*text), text);
+            for middle in [0, length / 2, length] {
+                let (head, tail) = bytes.split_at(middle);
+                assert_eq!(HeapText::concat(&[head, b"", tail]), text);
+                let mut grown = HeapText::copy_of(head);
+                grown.append(tail);
+                assert_eq!(grown, text);
+                assert_eq!((*grown).to_bytes(), bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn adding_leaves_the_text_of_another_owner_alone() {
+        for start in [&b"short"[..], &[b'l'; 2 * SHORT]] {
+            let mut text = HeapText::copy_of(start);
+            let other = text.clone();
+            assert!(text.same(&other) && text.address() == other.address());
+            text.append(b"+");
+            assert!(!text.same(&other));
+            assert_eq!(other.to_bytes(), start);
+            assert_eq!(text.to_bytes(), [start, b"+"].concat());
+            drop(other);
+            let own = text.clone();
+            drop(text);
+            let mut own = own;
+            for _ in 0..100 {
+                own.append(b"more");
+            }
+            assert_eq!(own.count_bytes(), start.len() + 1 + 400);
+        }
     }
 
     #[test]
     fn sized_text_preserves_embedded_nul_and_size_on_clone() {
-        let text = super::SizedText::copy_of(b"ab\0cd");
+        let text = SizedText::copy_of(b"ab\0cd");
         assert_eq!(text.len(), 5);
         assert_eq!(text.as_cstr().to_bytes(), b"ab");
         let cloned = text.clone();
         assert_eq!(cloned.len(), 5);
         assert_eq!(cloned.as_cstr().to_bytes(), b"ab");
-        assert_eq!(cloned.into_slice().with_tail(), b"ab\0cd\0");
-    }
-
-    #[test]
-    fn a_slice_grows_and_keeps_its_values() {
-        let mut numbers: HeapSlice<u32> = HeapSlice::NONE;
-        assert!(numbers.is_none());
-        numbers.append(0, |_| ());
-        assert!(!numbers.is_none() && numbers.is_empty());
-        numbers.append(3, |spare| spare.fill_with(7));
-        numbers.append(4, |spare| spare.push(8));
-        assert_eq!(numbers.as_slice(), [7, 7, 7, 8]);
-        numbers.as_mut_slice()[0] = 1;
-        numbers.truncate(2);
-        assert_eq!(numbers.as_slice(), [1, 7]);
-    }
-
-    #[test]
-    fn a_tail_is_not_counted() {
-        let mut text = HeapSlice::<u8, 1>::NONE;
-        assert_eq!((text.with_tail(), text.as_slice()), (&b""[..], &b""[..]));
-        text.append_text(&[b"a\0", b"b"]);
-        assert_eq!(text.with_tail(), b"a\0b\0");
-        text.append_text(&[]);
-        assert_eq!((text.as_slice(), text.len()), (&b"a\0b"[..], 3));
-        let mut text: HeapSlice<u8, 1> = HeapText::copy_of(b"one").into();
-        text.as_mut_slice()[1] = b'w';
-        assert_eq!(text.with_tail(), b"owe\0");
-    }
-
-    #[test]
-    #[should_panic(expected = "no tail")]
-    fn a_text_needs_its_nul() {
-        let mut text = HeapSlice::<u8, 1>::NONE;
-        text.append(1, |_| ());
-    }
-
-    #[test]
-    fn a_fill_that_fails_leaves_no_array() {
-        let mut text: HeapSlice<u8, 1> = HeapText::copy_of(b"one").into();
-        let failed = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-            text.append(1, |spare| spare.extend_from_slice(b"too long"));
-        }));
-        assert!(failed.is_err() && text.is_none() && text.is_empty());
+        assert_eq!(cloned.as_bytes(), b"ab\0cd");
+        assert!(SizedText::copy_cstr(c"").is_empty());
     }
 }

@@ -16,12 +16,6 @@ pub fn eval_to_text(source: &CStr, join: bool, simple: bool) -> Option<HeapText>
     super::eval_to_owned_string(&frame, source, join, simple)
 }
 
-/// Evaluates `source` and returns its value as an owned string, NULL on failure.
-pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
-    let frame = super::EvaluatorFrame::new();
-    HeapText::raw_or_null(super::eval_to_owned_string(&frame, source, join, simple))
-}
-
 pub(crate) fn set_argv_var(args: &[std::ffi::CString]) {
     let mut list = crate::value::owned::OwnedList::with_capacity(args.len() as isize);
     list.lock = 2;

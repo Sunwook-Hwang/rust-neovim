@@ -5796,7 +5796,7 @@ fn reovim_color_cmdline(line: &CommandLine) -> bool {
             {
                 let text = line.text();
                 let len = line.length.get().max(0) as usize;
-                crate::allocation::HeapText::copy_until_nul(&text[..text.len().min(len)]).into()
+                crate::allocation::HeapText::copy_of(&text[..text.len().min(len)]).into()
             },
             crate::value::Value::unknown(),
         ]);

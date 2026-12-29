@@ -5,8 +5,8 @@ use super::*;
 
 use crate::environment::access::getenv_bytes;
 use core::ffi::CStr;
+use reovim_base::c_memory::CText;
 use reovim_base::cstr_arg::{CStrArg, CStrMut};
-use reovim_base::heap_text::HeapText;
 use std::ffi::CString;
 pub(super) const MAXPATHL: usize = 4096;
 
@@ -106,13 +106,9 @@ pub extern "C" fn entry_concat_fnames(f1: CStrArg<'_>, f2: CStrArg<'_>, sep: boo
 
 /// Takes `f1` over and gives back a text that the caller frees.
 #[unsafe(export_name = "concat_fnames_realloc")]
-pub extern "C" fn entry_concat_fnames_realloc(
-    f1: HeapText,
-    f2: CStrArg<'_>,
-    sep: bool,
-) -> HeapText {
+pub extern "C" fn entry_concat_fnames_realloc(f1: CText, f2: CStrArg<'_>, sep: bool) -> CText {
     let joined = native::concat(f1.to_bytes(), f2.text().to_bytes(), sep);
-    HeapText::copy_of(&joined)
+    CText::copy_of(&joined)
 }
 
 /// `p` is a buffer of `MAXPATHL` bytes with a NUL-terminated path, as nvim asks for.

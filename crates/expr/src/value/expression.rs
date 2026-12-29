@@ -304,7 +304,7 @@ fn char_idx2byte_cstr(s: &CStr, idx: i64) -> isize {
     }
     byte as isize
 }
-fn char_from_string_cstr(s: &CStr, idx: i64) -> Option<HeapText> {
+fn char_from_string_cstr(s: &CStr, idx: i64) -> Option<&[u8]> {
     let with_nul = s.to_bytes_with_nul();
     let len = with_nul.len() - 1;
     let mut n = idx;
@@ -329,10 +329,10 @@ fn char_from_string_cstr(s: &CStr, idx: i64) -> Option<HeapText> {
         None
     } else {
         let clen = cluster_len_cstr(&with_nul[byte..]);
-        Some(HeapText::copy_of(&with_nul[byte..byte + clen]))
+        Some(&with_nul[byte..byte + clen])
     }
 }
-fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> Option<HeapText> {
+fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> Option<&[u8]> {
     let with_nul = s.to_bytes_with_nul();
     let len = with_nul.len() - 1;
     let start = char_idx2byte_cstr(s, first).max(0) as usize;
@@ -348,7 +348,7 @@ fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> Option
     if start >= len || end <= start as isize {
         None
     } else {
-        Some(HeapText::copy_of(&with_nul[start..end as usize]))
+        Some(&with_nul[start..end as usize])
     }
 }
 use crate::unicode::CharTable;

@@ -20,7 +20,7 @@ pub fn reovim_get_lib_dir() -> Option<HeapText> {
     let mut path = vec![0; path_limit()];
     let prefix = exepath_prefix();
     path[..prefix.len()].copy_from_slice(&prefix);
-    crate::paths::native::append(&mut path, b"lib/nvim").then(|| HeapText::copy_until_nul(&path))
+    crate::paths::native::append(&mut path, b"lib/nvim").then(|| HeapText::copy_of(&path))
 }
 
 fn comma_escaped(out: &mut Vec<u8>, path: &[u8]) {
@@ -115,7 +115,5 @@ pub(crate) fn reovim_runtimepath_default(clean: bool) -> Option<Vec<u8>> {
 /// `ffi.cdef` callers in user configurations.
 #[unsafe(export_name = "runtimepath_default")]
 pub extern "C" fn c_runtimepath_default(clean: bool) -> *mut u8 {
-    reovim_runtimepath_default(clean).map_or(core::ptr::null_mut(), |path| {
-        reovim_base::heap_text::HeapText::copy_of(&path).into_raw()
-    })
+    reovim_base::c_memory::text_or_null(reovim_runtimepath_default(clean).as_deref())
 }

@@ -3,8 +3,8 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
+use crate::c_memory;
 use crate::cstr_arg::{CStrArg, CStrMut};
-use crate::heap_text::HeapText;
 use crate::upcalls::{reovim_upcall_l4e_v_variable_text as variable_text, vim_isprintc};
 use core::mem::MaybeUninit;
 
@@ -1410,7 +1410,7 @@ pub unsafe extern "C" fn entry_replace_termcodes(
     let cpo = cpo_val.text().to_bytes();
     if bufp.is_null() {
         let text = replace_termcodes(src, sid_arg, flags, did_simplify, cpo);
-        *bufp = HeapText::copy_of(&text).into_raw();
+        *bufp = c_memory::text(&text);
         return *bufp;
     }
     // SAFETY: caller guarantees non-null `*bufp` points to at least 128 writable bytes.
@@ -1434,7 +1434,7 @@ entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_
     let src = p.text().to_bytes();
     let mut out = vec![0u8; src.len() * 4 + 1];
     let len = text_unicode::escape_keys_into(src, &mut out, 128, 254, 88);
-    HeapText::copy_of(&out[..len]).into_raw()
+    c_memory::text(&out[..len])
 });
 
 /// Retains the C entry point of the retired `keycodes.c`.

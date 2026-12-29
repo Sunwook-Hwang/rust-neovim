@@ -296,9 +296,7 @@ fn buffer_size(length: i32) -> usize {
 
 /// The entered text for callers that keep a C string; null when the line was left.
 pub(super) fn entered_c_string(text: Option<EnteredText>) -> *mut u8 {
-    crate::allocation::HeapText::raw_or_null(
-        text.map(|text| crate::allocation::HeapText::copy_of(text.bytes())),
-    )
+    reovim_base::c_memory::text_or_null(text.as_ref().map(EnteredText::bytes))
 }
 
 /// The command lines of the editor.

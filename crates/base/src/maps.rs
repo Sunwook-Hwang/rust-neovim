@@ -1,7 +1,7 @@
 //! Native map layouts with probing, ownership and rehashing performed in Rust.
+use crate::c_memory::{CArray, CMemory};
 use crate::cstr_arg::CStrArg;
 use crate::decoration::ApiString;
-use crate::heap_text::{Allocation, HeapSlice};
 use core::{cell::Cell, ffi::c_void, marker::PhantomData, mem::MaybeUninit, ptr};
 const TOMBSTONE: u32 = u32::MAX;
 #[repr(C)]
@@ -12,18 +12,18 @@ pub struct MapHash {
     upper: u32,
     keys: u32,
     capacity: u32,
-    hash: Option<Allocation>,
+    hash: Option<CMemory>,
 }
 #[repr(C)]
 pub struct Set<K = u8> {
     hash: MapHash,
-    keys: Option<Allocation>,
+    keys: Option<CMemory>,
     of: PhantomData<K>,
 }
 #[repr(C)]
 pub struct Map<K = u8, V = u8> {
     set: Set<K>,
-    values: Option<Allocation>,
+    values: Option<CMemory>,
     of: PhantomData<V>,
 }
 
@@ -225,9 +225,9 @@ impl MapHash {
 
     fn realloc_buckets(&mut self, minimum: u32) {
         let count = next_bucket_count(minimum);
-        let mut buckets: HeapSlice<u32> = HeapSlice::NONE;
+        let mut buckets: CArray<u32> = CArray::NONE;
         buckets.append(count as usize, |spare| spare.fill_with(0));
-        self.hash = buckets.into_allocation();
+        self.hash = buckets.into_memory();
         self.occupied = 0;
         self.size = 0;
         self.buckets = count;
@@ -238,9 +238,9 @@ impl MapHash {
     #[inline]
     fn with_buckets<R>(&mut self, call: impl FnOnce(&mut Self, &mut [u32]) -> R) -> R {
         // SAFETY: the table has memory for `buckets` of them, all written when it was made.
-        let mut buckets = unsafe { HeapSlice::from_parts(self.hash.take(), self.buckets as usize) };
+        let mut buckets = unsafe { CArray::from_parts(self.hash.take(), self.buckets as usize) };
         let result = call(self, buckets.as_mut_slice());
-        self.hash = buckets.into_allocation();
+        self.hash = buckets.into_memory();
         result
     }
 }
@@ -594,9 +594,9 @@ impl<K> Set<K> {
 
     /// Moves the memory of the keys out. They are cells: a C caller may hand over the address of one.
     #[inline]
-    fn take_keys(&mut self) -> HeapSlice<Cell<K>> {
+    fn take_keys(&mut self) -> CArray<Cell<K>> {
         // SAFETY: `push_key` wrote all `capacity` slots when it made them.
-        unsafe { HeapSlice::from_parts(self.keys.take(), self.hash.capacity as usize) }
+        unsafe { CArray::from_parts(self.keys.take(), self.hash.capacity as usize) }
     }
 
     /// Runs `call` with the buckets and the keys, which are out of the record meanwhile.
@@ -609,7 +609,7 @@ impl<K> Set<K> {
         let result = self
             .hash
             .with_buckets(|hash, buckets| call(hash, buckets, keys.as_slice()));
-        self.keys = keys.into_allocation();
+        self.keys = keys.into_memory();
         result
     }
 
@@ -666,7 +666,7 @@ impl<K: MapKey> Set<K> {
             });
         }
         keys.as_slice()[position as usize].set(key);
-        self.keys = keys.into_allocation();
+        self.keys = keys.into_memory();
         self.hash.keys = position + 1;
         (position, grew)
     }
@@ -763,16 +763,16 @@ impl<K, V> Map<K, V> {
 
     /// Moves the memory of the values out.
     #[inline]
-    fn take_values(&mut self) -> HeapSlice<V> {
+    fn take_values(&mut self) -> CArray<V> {
         // SAFETY: there is a slot for each one of a key, and `put_ref` wrote all when it made them.
-        unsafe { HeapSlice::from_parts(self.values.take(), self.set.hash.capacity as usize) }
+        unsafe { CArray::from_parts(self.values.take(), self.set.hash.capacity as usize) }
     }
 
     /// The address of the value at `position`.
     fn value_address(&mut self, position: u32) -> *mut V {
         let mut values = self.take_values();
         let value = &raw mut values.as_mut_slice()[position as usize];
-        self.values = values.into_allocation();
+        self.values = values.into_memory();
         value
     }
 }
@@ -794,7 +794,7 @@ impl<K: MapKey, V: Copy> Map<K, V> {
             }
             values.as_mut_slice()[position as usize] = initial;
         }
-        self.values = values.into_allocation();
+        self.values = values.into_memory();
         (
             self.set.key_address(position),
             self.value_address(position),
@@ -813,7 +813,7 @@ impl<K: MapKey, V: Copy> Map<K, V> {
         }
         let mut values = self.take_values();
         let value = pop_typed_value(values.as_mut_slice(), position, self.set.hash.keys);
-        self.values = values.into_allocation();
+        self.values = values.into_memory();
         (value, Some(deleted.get()))
     }
 }
@@ -980,7 +980,7 @@ mod tests {
             let position = map.set.get(CStrArg::new(name));
             let mut values = map.take_values();
             values.as_mut_slice()[position as usize] = i;
-            map.values = values.into_allocation();
+            map.values = values.into_memory();
         }
         assert!(!map.put_ref(CStrKey(CStrArg::new(names[3])), 9).2);
         assert!(map.get_ref(CStrArg::new(c"k")).is_none());

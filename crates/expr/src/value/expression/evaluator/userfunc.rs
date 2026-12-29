@@ -3270,7 +3270,9 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
                 break 'define;
             };
             TypvalMut::from_mut(value).clear();
-            value.put(FunctionName::from_heap(HeapText::copy_until_nul(key_bytes)).into());
+            value.put(
+                FunctionName::from_heap(reovim_base::c_memory::CText::copy_of(key_bytes)).into(),
+            );
             flags |= FC_DICT;
         }
         if reovim_base::editor_globals::sandbox() != 0 {

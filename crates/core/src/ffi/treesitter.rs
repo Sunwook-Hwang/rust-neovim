@@ -9,8 +9,8 @@ use core::{
 };
 use reovim_base::{
     SyncCell,
+    c_memory::{CArray, CText},
     cstr_arg::CStrArg,
-    heap_text::{HeapSlice, HeapText},
 };
 
 #[repr(C)]
@@ -326,7 +326,7 @@ unsafe extern "C-unwind" {
     safe fn ts_node_prev_sibling(node: LiveNode<'_>) -> Node;
     safe fn ts_node_start_byte(node: LiveNode<'_>) -> u32;
     safe fn ts_node_start_point(node: LiveNode<'_>) -> Point;
-    safe fn ts_node_string(node: LiveNode<'_>) -> Option<HeapText>;
+    safe fn ts_node_string(node: LiveNode<'_>) -> Option<CText>;
     safe fn ts_node_symbol(node: LiveNode<'_>) -> u16;
     safe fn ts_node_type(node: LiveNode<'_>) -> Option<CStrArg<'static>>;
 
@@ -507,12 +507,12 @@ pub unsafe fn ts_parser_set_logger(parser: &TsParser, logger: Logger) {
 /// Arguments of one C call that say something about each other, and what C returns in two parts.
 mod paired {
     use super::{
-        CParser, CQuery, HeapSlice, Live, NodeTree, TsLanguage, ts_language_symbol_count,
+        CArray, CParser, CQuery, Live, NodeTree, TsLanguage, ts_language_symbol_count,
         ts_parser_language, ts_query_capture_count, ts_query_pattern_count, ts_query_string_count,
         ts_tree_language,
     };
     use core::{cell::Cell, marker::PhantomData, ptr, ptr::NonNull, slice};
-    use reovim_base::heap_text::Allocation;
+    use reovim_base::c_memory::CMemory;
 
     /// One of two values that belong together. The functions here give both to a closure that has to take
     /// any `'p`, so nothing with another `'p` fits beside them and none of them gets out.
@@ -623,7 +623,7 @@ mod paired {
 
     /// Values that C allocated for the caller. Only C makes one.
     #[repr(transparent)]
-    pub struct Given<T>(Allocation, PhantomData<T>);
+    pub struct Given<T>(CMemory, PhantomData<T>);
 
     /// What `call` got from C: the address that C returned and the count that it wrote for it.
     #[inline]
@@ -651,10 +651,10 @@ mod paired {
     #[inline]
     pub fn given<T>(
         call: impl for<'p> FnOnce(Paired<'p, &'p mut u32>) -> Paired<'p, Option<Given<T>>>,
-    ) -> HeapSlice<T> {
+    ) -> CArray<T> {
         let (start, count) = counted(call);
         // SAFETY: C returned this memory with this count, and allocates with `xmalloc`.
-        unsafe { HeapSlice::from_parts(start.map(|start| start.0), count) }
+        unsafe { CArray::from_parts(start.map(|start| start.0), count) }
     }
 }
 use paired::{Captures, Given, Id, Lent, Paired, Patterns, Strings};
@@ -731,7 +731,7 @@ impl<'t> LiveNode<'t> {
         CStrArg::text_or_empty(ts_node_type(self))
     }
     #[inline]
-    pub fn sexpr(self) -> Option<HeapText> {
+    pub fn sexpr(self) -> Option<CText> {
         ts_node_string(self)
     }
     #[inline]
@@ -817,7 +817,7 @@ impl<'t> LiveNode<'t> {
 }
 
 /// The ranges that `ts_tree_included_ranges` or `ts_tree_get_changed_ranges` made, freed on drop.
-pub struct TsRanges(HeapSlice<Range>);
+pub struct TsRanges(CArray<Range>);
 
 impl TsRanges {
     /// From where the first of the two begins to where the last one ends: what
@@ -833,7 +833,7 @@ impl TsRanges {
         } else {
             new
         };
-        let mut ranges = HeapSlice::NONE;
+        let mut ranges = CArray::NONE;
         if first.start_byte() < last.end_byte() {
             ranges.append(1, |spare| {
                 spare.push(Range {
@@ -1019,7 +1019,7 @@ impl TsTree {
             None => old
                 .root_node()
                 .zip(new.root_node())
-                .map_or(TsRanges(HeapSlice::NONE), |(old, new)| {
+                .map_or(TsRanges(CArray::NONE), |(old, new)| {
                     TsRanges::all_of(old, new)
                 }),
         }

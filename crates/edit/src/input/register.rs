@@ -195,7 +195,7 @@ impl Drop for YankPostGuard {
 /// Takes the text out of `value`, which has none afterwards; `EMPTY` when it had none.
 pub(super) fn taken_text(value: &mut crate::value::Value) -> RegisterLine {
     match value.take_owned() {
-        crate::value::OwnedPayload::Text(text) => text.into(),
+        crate::value::OwnedPayload::Text(Some(text)) => text.into(),
         _ => RegisterLine::EMPTY,
     }
 }
@@ -866,7 +866,7 @@ pub(super) fn register_contents(
 pub(super) fn register_contents_raw(name: i32, flags: i32) -> *mut c_void {
     match register_contents(name, flags) {
         reovim_state::upcalls_l5_input::RegisterContents::Text(text) => {
-            reovim_base::heap_text::HeapText::raw_or_null(text).cast()
+            reovim_base::c_memory::text_or_null(text.as_ref().map(|text| text.to_bytes())).cast()
         }
         reovim_state::upcalls_l5_input::RegisterContents::List(list) => {
             list.map_or(ptr::null_mut(), |list| list.into_uncounted().cast())

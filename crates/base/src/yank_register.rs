@@ -5,8 +5,9 @@
 //! that stay. `append_lines` moves the array at most once (16 bytes a line, never the text), and
 //! `RegisterLine::push` copies the pushed text and at most once the line. Nothing inserts or
 //! deletes in the middle of a register.
+use crate::c_memory::{CArray, CText};
 use crate::change_list::ExtraFields;
-use crate::heap_text::{HeapSlice, HeapText, SizedText};
+use crate::heap_text::{HeapText, SizedText};
 use core::{
     ffi::{CStr, c_void},
     mem::offset_of,
@@ -15,10 +16,10 @@ use core::{
 
 /// One line of a register: `size` bytes and a NUL, allocated with `xmalloc`; or no text at all.
 #[repr(transparent)]
-pub struct RegisterLine(HeapSlice<u8, 1>);
+pub struct RegisterLine(CArray<u8, 1>);
 
 impl RegisterLine {
-    pub const EMPTY: Self = Self(HeapSlice::NONE);
+    pub const EMPTY: Self = Self(CArray::NONE);
 
     pub fn new(text: &[u8]) -> Self {
         let mut line = Self::EMPTY;
@@ -42,7 +43,7 @@ impl RegisterLine {
 
     /// The text; `None` for a line that has none.
     pub fn into_text(self) -> Option<HeapText> {
-        self.0.into_text()
+        (!self.0.is_none()).then(|| HeapText::copy_of(self.as_bytes()))
     }
 
     /// Adds `text` at the end. The line grows in place when the allocator can do that.
@@ -68,7 +69,7 @@ impl Clone for RegisterLine {
 
 impl From<HeapText> for RegisterLine {
     fn from(text: HeapText) -> Self {
-        Self(text.into())
+        Self::new(text.to_bytes())
     }
 }
 
@@ -78,9 +79,15 @@ impl From<Option<HeapText>> for RegisterLine {
     }
 }
 
+impl From<CText> for RegisterLine {
+    fn from(text: CText) -> Self {
+        Self(text.into())
+    }
+}
+
 impl From<SizedText> for RegisterLine {
     fn from(text: SizedText) -> Self {
-        Self(text.into_slice())
+        Self::new(text.as_bytes())
     }
 }
 
@@ -88,7 +95,7 @@ impl From<SizedText> for RegisterLine {
 /// is not the same as a register with zero lines, which still has a type.
 #[repr(C)]
 pub struct YankRegister {
-    lines: HeapSlice<RegisterLine>,
+    lines: CArray<RegisterLine>,
     /// 0 characters, 1 lines, 2 a block, -1 not known yet.
     pub motion: i32,
     /// The width of a block minus one.
@@ -100,7 +107,7 @@ pub struct YankRegister {
 
 impl YankRegister {
     pub const EMPTY: Self = Self {
-        lines: HeapSlice::NONE,
+        lines: CArray::NONE,
         motion: 0,
         width: 0,
         timestamp: 0,
@@ -114,7 +121,7 @@ impl YankRegister {
         lines: impl IntoIterator<Item = RegisterLine, IntoIter: ExactSizeIterator>,
     ) -> Self {
         let mut register = Self {
-            lines: HeapSlice::NONE,
+            lines: CArray::NONE,
             motion,
             width,
             timestamp,
@@ -197,7 +204,7 @@ impl YankRegister {
         for line in self.lines_mut() {
             *line = RegisterLine::EMPTY;
         }
-        self.lines = HeapSlice::NONE;
+        self.lines = CArray::NONE;
     }
 
     pub fn extra(&self) -> Option<&ExtraFields> {
@@ -251,7 +258,7 @@ impl From<&YankRegister> for LentRegister {
 impl Clone for YankRegister {
     fn clone(&self) -> Self {
         let mut copy = Self {
-            lines: HeapSlice::NONE,
+            lines: CArray::NONE,
             extra: None,
             motion: self.motion,
             width: self.width,

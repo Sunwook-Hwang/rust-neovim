@@ -1793,7 +1793,7 @@ fn get_maparg(args: &[Value], ret: &mut Value, exact: bool) {
     let action = &mapping.action;
     let text = if let Some(callback) = &action.callback {
         let name = crate::upcalls::reovim_lua_funcref_text(callback.reference());
-        crate::allocation::HeapText::copy_until_nul(name.to_bytes())
+        crate::allocation::HeapText::copy_of(name.to_bytes())
     } else if action.text.is_empty() {
         crate::allocation::HeapText::copy_of(b"<Nop>")
     } else {

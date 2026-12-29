@@ -7,7 +7,7 @@ use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
 
 fn put_bytes(d: &mut Dict, key: &[u8], text: &[u8]) {
-    d.add_owned_text(key, Some(HeapText::copy_of(text)));
+    d.add_bytes(key, text);
 }
 fn first_mode(modes: i32) -> usize {
     (modes as u32 & 255).trailing_zeros() as usize

@@ -112,8 +112,7 @@ impl LoopItems for ForInfo {
                     return false;
                 };
                 self.byte_index += character.len();
-                let string = crate::allocation::HeapText::copy_until_nul(character);
-                *value.as_mut() = string.into();
+                *value.as_mut() = Value::string(Some(character));
             } else {
                 let index = self.blob_index as usize;
                 let Some(&byte) = self.blob.get(index) else {

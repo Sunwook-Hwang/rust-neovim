@@ -3,12 +3,12 @@
 use super::{debugger, vars};
 use crate::value::ex_command::{ExCommand, Exarg};
 use core::ffi::c_void;
+use reovim_base::c_memory::CText;
 use reovim_base::cstr_arg::CStrArg;
-use reovim_base::heap_text::HeapText;
 use reovim_base::line_source::{LineSource, SourceLine};
 
 /// nvim's `LineGetter`.
-type GetLine = extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> Option<HeapText>;
+type GetLine = extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> Option<CText>;
 
 /// nvim's `exarg_T`. Only C makes one.
 #[repr(C)]

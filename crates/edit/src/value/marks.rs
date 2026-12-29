@@ -1998,10 +1998,7 @@ use reovim_setmark as setmark;
 pub(crate) fn fm_getname(m: &Mark, lead: i32) -> Option<HeapText> {
     let cur_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     if m.number == cur_num {
-        return Some(HeapText::copy_until_nul(&mark_line_bytes(
-            &m.position,
-            lead,
-        )));
+        return Some(HeapText::copy_of(&mark_line_bytes(&m.position, lead)));
     }
     crate::value::window::buflist_nr2name(m.number, false, true)
 }

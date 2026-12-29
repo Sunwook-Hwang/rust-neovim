@@ -12,10 +12,7 @@ use crate::{
     value::Value,
 };
 use core::ffi::{CStr, c_void};
-use reovim_base::{
-    heap_text::{HeapText, SizedText},
-    options_consts::HeldValue,
-};
+use reovim_base::{c_memory::CText, heap_text::SizedText, options_consts::HeldValue};
 
 /// Something an API value owns besides its plain data.
 enum Owned {
@@ -152,11 +149,7 @@ impl From<ApiOwned<ApiString>> for OwnedObject {
 }
 impl From<SizedText> for ApiOwned<ApiString> {
     fn from(text: SizedText) -> Self {
-        let (text, size) = text.into_parts();
-        Self(ApiString {
-            data: text.into_raw(),
-            size,
-        })
+        Self::copy_of(text.as_bytes())
     }
 }
 /// C `optval_as_object()`.
@@ -272,7 +265,7 @@ pub fn take_error_message(err: &mut ApiError, fallback: &str) -> std::string::St
 pub fn set_error(err: &mut ApiError, kind: i32, message: &[u8]) {
     assert_ne!(kind, -1);
     let n = message.len().min(1024 * 1024 - 1);
-    err.message = Some(HeapText::copy_of(&message[..n]));
+    err.message = Some(CText::copy_of(&message[..n]));
     err.kind = kind;
 }
 /// An API error that is released with its owner, for calls whose error is not reported.
