@@ -512,12 +512,12 @@ fn lua_type_name(kind: i32) -> &'static str {
         -1 => "no value",
         0 => "nil",
         1 => "boolean",
-        2 => "light userdata",
         3 => "number",
         4 => "string",
         5 => "table",
         6 => "function",
-        7 => "userdata",
+        // LuaJIT has one name for both kinds.
+        2 | 7 => "userdata",
         8 => "thread",
         _ => "cdata",
     }
