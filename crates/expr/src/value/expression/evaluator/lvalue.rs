@@ -1,6 +1,6 @@
 //! What an assignment, `:unlet`, `:lockvar`, `:redir =>` or `:function` names: a variable, or a
 //! place inside its value.
-use super::scope::{Variable, find_with_scope};
+use super::scope::Variable;
 use super::*;
 use core::cell::Cell;
 use core::ffi::CStr;
@@ -63,7 +63,7 @@ pub(super) enum Target {
 }
 
 /// What has the value of a [`Target`], for one use.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Slot<'t> {
     Variable(Variable),
     Item { dict: &'t OwnedValue, at: usize },
@@ -74,9 +74,9 @@ impl Slot<'_> {
     /// Runs `f`, which runs no script code and shows no message, on the value. `None` when it is
     /// there no more.
     #[inline]
-    pub(super) fn with<R>(self, f: impl FnOnce(&mut Value) -> R) -> Option<R> {
-        match self {
-            Self::Variable(variable) => Some(variable.with(|item| f(&mut item.value))),
+    pub(super) fn with<R>(&self, f: impl FnOnce(&mut Value) -> R) -> Option<R> {
+        match *self {
+            Self::Variable(ref variable) => variable.with(|item| f(&mut item.value)),
             Self::Item { dict, at } => safe_tv::with_dict_mut(dict.as_ref(), |dict| {
                 dict.item_at_mut(at).map(|item| f(&mut item.value))
             })?,
@@ -193,7 +193,7 @@ impl<'p> Place<'p> {
             return Ok(());
         };
         self.slot = match within {
-            None => Slot::Variable(variable_place(name, false, *quiet)?.0),
+            None => Slot::Variable(variable_place(name, false, *quiet)?),
             Some((Target::Item { dict, .. }, subscript)) => {
                 let mut buffer = [0u8; 65];
                 let (text, key) = subscript.key(&mut buffer);
@@ -604,21 +604,16 @@ fn list_target(
     })
 }
 
-/// The variable `name`, and whether the name leads to `v:`.
-fn variable_place(
-    name: &Name<'_>,
-    autoload: bool,
-    quiet: bool,
-) -> Result<(Variable, bool), LvalueError> {
-    let Some((scope, variable)) = find_with_scope(name.bytes(), autoload) else {
-        return Err(invalid(quiet, || {
+/// The variable `name`.
+fn variable_place(name: &Name<'_>, autoload: bool, quiet: bool) -> Result<Variable, LvalueError> {
+    find_variable(name.bytes(), autoload).ok_or_else(|| {
+        invalid(quiet, || {
             safe_tv::emit_string_error(
                 c"E121: Undefined variable: %s",
                 CString::new(name.bytes()).unwrap_or_default(),
             );
-        }));
-    };
-    Ok((variable, scope.is_vim()))
+        })
+    })
 }
 
 /// Follows the subscripts at the cursor from the value of the variable `name`. Also tells whether
@@ -633,15 +628,15 @@ fn resolve_subscripts(
     let quiet = flags & GLV_QUIET != 0;
     // A variable to change is not looked for in autoload scripts.
     let autoload = flags & GLV_READ_ONLY != 0 && flags & GLV_NO_AUTOLOAD == 0;
-    let (variable, in_vim) = variable_place(name, autoload, quiet)?;
-    if variable.with(|item| parser::is_lua_callable(&item.value)) {
+    let variable = variable_place(name, autoload, quiet)?;
+    if variable.with(|item| parser::is_lua_callable(&item.value)) == Some(true) {
         return Ok((Target::Lua, false));
     }
     let mut found: Option<(Target, Subscript<'_>)> = None;
     let mut ran_script = false;
     while is_subscript_start(cursor.peek(), cursor.peek_at(1)) {
         let slot = match &found {
-            None => Slot::Variable(variable),
+            None => Slot::Variable(variable.clone()),
             Some((Target::ListRange { list, first, .. }, _)) => Slot::ListItem { list, at: *first },
             Some((target, _)) => match target.slot() {
                 Some(slot) => slot,
@@ -728,9 +723,9 @@ fn resolve_subscripts(
         Some((target, _)) => target,
         // Of the `v:` variables only a String keeps its type, on which the editor relies.
         None if matches!(purpose, Purpose::Assign(_))
-            && (!in_vim
+            && (!variable.scope().is_vim()
                 || flags & GLV_READ_ONLY != 0
-                || variable.with(|item| item.value.kind) == STRING) =>
+                || variable.with(|item| item.value.kind) == Some(STRING)) =>
         {
             Target::Variable
         }
@@ -971,8 +966,8 @@ fn assign_slot(
         safe_tv::emit_error(c"E996: Cannot lock a list or dict");
         return;
     }
-    let watched = match slot {
-        Slot::Item { dict, at } => {
+    let watched = match &slot {
+        &Slot::Item { dict, at } => {
             let dict = dict.as_ref();
             dict.as_dict()
                 .filter(|dict| dict.is_watched())
@@ -987,7 +982,7 @@ fn assign_slot(
             let old = watched
                 .as_ref()
                 .and_then(|_| slot.with(|value| OwnedValue::copy_of(value)));
-            modify(slot, result, op);
+            modify(&slot, result, op);
             old
         }
         None => slot.with(|value| store(value, result, copy)),
@@ -1001,7 +996,7 @@ fn assign_slot(
 }
 
 /// Applies the compound operator `op` to the value in `slot`.
-fn modify(slot: Slot<'_>, result: &Value, op: &CStr) {
+fn modify(slot: &Slot<'_>, result: &Value, op: &CStr) {
     if slot.with(|value| executor::mod_op_in_place(value, result, op)) == Some(true) {
         return;
     }
@@ -1048,17 +1043,18 @@ fn assign_variable(
         return;
     }
     let mut value = OwnedValue::empty();
-    let Some(item) = parser::variable_or_error(name.to_bytes()) else {
+    let copy = |item: &DictItem| {
+        safe_tv::copy_temporary(&item.value, value.as_mut());
+        (i32::from(item.flags), item.value.lock)
+    };
+    let Some((flags, lock)) = parser::read_or_report(name.to_bytes(), copy) else {
         return;
     };
-    item.with(|item| safe_tv::copy_temporary(&item.value, value.as_mut()));
-    let flags = item.with(|item| i32::from(item.flags));
     if let Some(message) = read_only_error(flags) {
         variable_error(message, VarErrName::CStr(name));
         return;
     }
     // The copy has the containers of the variable, but not its own lock.
-    let lock = item.with(|item| item.value.lock);
     if is_locked(lock, name.into()) || is_locked(container_lock(value.as_ref()), name.into()) {
         return;
     }
@@ -1161,8 +1157,8 @@ pub fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let locked = match &lv.target {
-        Target::Whole => find_variable(lv.name.bytes(), false).map(|variable| {
-            variable.with(|item| item.flags & DI_FLAGS_LOCK != 0 || is_value_locked(&item.value))
+        Target::Whole => read_variable(lv.name.bytes(), false, |item| {
+            item.flags & DI_FLAGS_LOCK != 0 || is_value_locked(&item.value)
         }),
         Target::Item { .. } | Target::ListItem { .. } => lv
             .slot()

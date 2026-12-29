@@ -19,6 +19,16 @@ pub fn hash_bytes(bytes: &[u8]) -> usize {
     hash
 }
 
+/// [`hash_bytes`] for the names in a table of the program.
+pub const fn hash_const(bytes: &[u8]) -> usize {
+    let (mut hash, mut at) = (0usize, 0);
+    while at < bytes.len() {
+        hash = hash.wrapping_mul(101).wrapping_add(bytes[at] as usize);
+        at += 1;
+    }
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +41,7 @@ mod tests {
                 .iter()
                 .fold(0usize, |h, &b| h.wrapping_mul(101).wrapping_add(b as usize));
             assert_eq!(hash_bytes(&data), expected, "len={len}");
+            assert_eq!(hash_const(&data), expected, "len={len}");
         }
         assert_eq!(hash_bytes(b""), 0);
         assert_eq!(hash_bytes(b"a"), 97);

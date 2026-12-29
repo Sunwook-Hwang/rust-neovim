@@ -41,7 +41,12 @@ const fn zero_value(kind: i32) -> Value {
 }
 
 const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {
-    VimVar { name, kind, flags }
+    VimVar {
+        name,
+        hash: reovim_base::hash::hash_const(name.to_bytes()),
+        kind,
+        flags,
+    }
 }
 
 fn new_editor_scope(kind: i32) -> ManuallyDrop<OwnedDict> {
@@ -88,19 +93,24 @@ pub(in crate::value::expression) fn vim_name(index: usize) -> &'static CStr {
 
 pub(in crate::value::expression) const VIMVAR_COUNT: usize = 107;
 thread_local! {
-    /// The items of the `v:` variables, which keep their addresses from the start to the end.
-    static VIM_ITEMS: [Cell<*mut DictItem>; VIMVAR_COUNT] =
-        const { [const { Cell::new(ptr::null_mut()) }; VIMVAR_COUNT] };
-    /// Those that `v:` does not have now.
+    /// The items of the `v:` variables that `v:` does not have now.
     static PARKED: [Cell<Option<OwnedItem>>; VIMVAR_COUNT] =
         const { [const { Cell::new(None) }; VIMVAR_COUNT] };
 }
 
-/// The item of the `v:` variable at `index`; `None` when the table has no such index.
-#[inline(always)]
-pub(in crate::value::expression) fn vim_item(index: i32) -> Option<*mut DictItem> {
-    let index = usize::try_from(index).ok()?;
-    VIM_ITEMS.with(|items| items.get(index).map(Cell::get))
+/// Runs `f`, which runs no script code and shows no message, on the item of the `v:` variable at
+/// `index`, also when `v:` does not have it now. `None` when the table has no such index.
+#[inline]
+pub(super) fn with_vim_item<R>(index: i32, f: impl FnOnce(&mut DictItem) -> R) -> Option<R> {
+    let variable = VIMVARS.get(usize::try_from(index).ok()?)?;
+    let mut vim = eval_host_fns::vim_scope();
+    if let Some(item) = vim.find_hashed_mut(variable.name.to_bytes(), variable.hash) {
+        return Some(f(item));
+    }
+    let mut item = unpark(index)?;
+    let result = f(&mut item);
+    park(index, item);
+    Some(result)
 }
 /// Takes the item of the variable at `index`, which `v:` does not have.
 pub(in crate::value::expression) fn unpark(index: i32) -> Option<OwnedItem> {
@@ -115,8 +125,7 @@ pub(super) fn init_vim_items(vim: &mut Dict) {
     for (index, variable) in (0..).zip(&VIMVARS) {
         let flags = super::vimvar_item_flags(variable.flags);
         let value = zero_value(variable.kind);
-        let mut item = OwnedItem::new(variable.name.to_bytes(), value, flags);
-        VIM_ITEMS.with(|items| items[index as usize].set(&raw mut *item));
+        let item = OwnedItem::new(variable.name.to_bytes(), value, flags);
         if variable.kind == UNKNOWN {
             park(index, item);
         } else {

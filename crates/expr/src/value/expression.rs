@@ -19,47 +19,10 @@ use evaluator::encode;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
-    SavedKeyValScope, clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr,
+    KeyVal, clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr,
     for_each_dict, is_null_container, list_index_err_fmt, list_insert_at, list_lock_val,
     list_values, list_values_from, values_equal, with_blob_mut,
 };
-// Reentrant expression kernels borrow `v:key` / `v:val` transiently through `with_vim_value_mut`
-// and never retain a Rust reference across callbacks.
-pub(crate) struct ExpressionFrame;
-impl ExpressionFrame {
-    #[inline]
-    pub(crate) const fn new() -> Self {
-        Self
-    }
-    #[inline]
-    fn with_var<R>(&self, which: usize, f: impl FnOnce(&mut Value) -> R) -> R {
-        let index = if which == 0 {
-            evaluator::retired::hosts::VV_KEY
-        } else {
-            evaluator::retired::hosts::VV_VAL
-        };
-        evaluator::vars::with_vim_value_mut(index, f).expect("v:key/v:val initialized")
-    }
-    #[inline]
-    fn set_var_number(&self, which: usize, number: i64) {
-        self.with_var(which, |slot| slot.set_number(number));
-    }
-    #[inline]
-    fn set_var_copy(&self, which: usize, src: &Value) {
-        self.with_var(which, |slot| src.clone_into(slot));
-    }
-    #[inline]
-    fn set_var_string_bytes(&self, which: usize, bytes: &[u8]) {
-        self.with_var(which, |slot| {
-            clear_val(slot);
-            safe_tv::set_string_bytes(slot, bytes);
-        });
-    }
-    #[inline]
-    fn clear_var(&self, which: usize) {
-        self.with_var(which, release);
-    }
-}
 /// Safe `const` unknown `Value` (replaces `MaybeUninit::<Value>::uninit()`).
 #[inline]
 pub(crate) const fn empty_value() -> Value {
@@ -805,12 +768,7 @@ pub fn reovim_f_srand(args: &mut [Value], ret: &mut Value) {
         list.push_number(i64::from(n));
     }
 }
-pub(crate) fn flatten_common(
-    _e: &ExpressionFrame,
-    args: &mut [Value],
-    ret: &mut Value,
-    make_copy: bool,
-) {
+pub(crate) fn flatten_common(args: &mut [Value], ret: &mut Value, make_copy: bool) {
     if args[0].kind != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"flatten()");
         return;
@@ -1014,7 +972,7 @@ pub fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
     }
     safe_tv::set_number(ret, n);
 }
-pub(crate) fn max_min(_e: &ExpressionFrame, tv: &Value, ret: &mut Value, maximum: bool) {
+pub(crate) fn max_min(tv: &Value, ret: &mut Value, maximum: bool) {
     safe_tv::set_number(ret, 0);
     let mut n = if maximum { i64::MIN } else { i64::MAX };
     let mut has_value = false;
@@ -1827,13 +1785,16 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
 }
 #[inline(always)]
 fn filter_map_one_str<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     cluster_bytes: &[u8],
     expr: &mut Value,
     newtv: &mut Value,
     remove: &mut bool,
 ) -> bool {
-    e.set_var_string_bytes(1, cluster_bytes);
+    e.with_val(|slot| {
+        clear_val(slot);
+        safe_tv::set_string_bytes(slot, cluster_bytes);
+    });
     filter_map_eval_body::<MODE>(e, expr, newtv, remove)
 }
 /// Releases what `value` owns. A number or the like, which most values here are, owns nothing and
@@ -1846,11 +1807,16 @@ fn release(value: &mut Value) {
 }
 /// Evaluates `expr` for `v:key` and `v:val`. Only a function gets the two as arguments.
 #[inline]
-fn eval_with_vars(e: &ExpressionFrame, expr: &mut Value, ret: &mut Value) -> bool {
+fn eval_with_vars(e: &mut KeyVal, expr: &mut Value, ret: &mut Value) -> bool {
     if matches!(expr.kind, FUNC | PARTIAL) {
         // SAFETY: a script cannot write `v:key` and `v:val`, and a nested call of `filter()` or the like
         // gives them their values back. A function leaves its arguments to its caller, here nobody.
-        let [key, value] = [0, 1].map(|which| e.with_var(which, |slot| unsafe { slot.alias() }));
+        let (key, value) = unsafe {
+            (
+                e.with_key(|key| key.alias()),
+                e.with_val(|value| value.alias()),
+            )
+        };
         let mut argv = [key, value, empty_value()];
         return eval_expr(expr, false, &mut argv, ret);
     }
@@ -1858,7 +1824,7 @@ fn eval_with_vars(e: &ExpressionFrame, expr: &mut Value, ret: &mut Value) -> boo
 }
 #[inline(always)]
 fn filter_map_eval_body<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     expr: &mut Value,
     newtv: &mut Value,
     remove: &mut bool,
@@ -1889,12 +1855,12 @@ fn filter_map_eval_body<const MODE: i32>(
             true
         }
     };
-    e.clear_var(1);
+    e.with_val(release);
     result
 }
 #[inline(always)]
 fn filter_map_list_mode<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     list_val: &Value,
     message: &CStr,
     expr: &mut Value,
@@ -1918,15 +1884,15 @@ fn filter_map_list_mode<const MODE: i32>(
         let mut walk = ListWalk::new(list_val);
         while let Some(walk) = &mut walk
             && let Some(lock) = walk.step_to_new(|value| {
-                e.set_var_copy(1, value);
+                e.with_val(|slot| value.clone_into(slot));
                 value.lock
             })
         {
             if MODE == 1 && refuse_locked(lock, message.to_bytes()) {
-                e.clear_var(1);
+                e.with_val(release);
                 break;
             }
-            e.set_var_number(0, i64::from(index));
+            e.set_key_number(i64::from(index));
             let mut newtv = empty_value();
             let mut remove = false;
             if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
@@ -1956,7 +1922,7 @@ fn filter_map_list_mode<const MODE: i32>(
 }
 #[inline]
 fn filter_map_dict_mode<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     dict_val: &Value,
     message: &CStr,
     expr: &mut Value,
@@ -1984,8 +1950,11 @@ fn filter_map_dict_mode<const MODE: i32>(
             if MODE == 1 && item.refuses_change(message) {
                 return None;
             }
-            e.set_var_string_bytes(0, item.name().to_bytes());
-            e.set_var_copy(1, &item.value);
+            e.with_key(|slot| {
+                clear_val(slot);
+                safe_tv::set_string_bytes(slot, item.name().to_bytes());
+            });
+            e.with_val(|slot| item.value.clone_into(slot));
             Some(())
         });
         match next {
@@ -2024,11 +1993,11 @@ fn filter_map_dict_mode<const MODE: i32>(
             }
         }
     }
-    e.clear_var(0);
+    e.with_key(release);
 }
 #[inline]
 fn filter_map_blob_mode<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     blob_val: &Value,
     expr: &mut Value,
     message: &CStr,
@@ -2062,8 +2031,8 @@ fn filter_map_blob_mode<const MODE: i32>(
     let (mut i, mut index) = (0i32, 0i32);
     while i < safe_tv::value_len(blob_val).unwrap_or(0) as i32 {
         let val = i64::from(blob_val.blob_bytes()[i as usize]);
-        e.set_var_number(0, i64::from(index));
-        e.set_var_number(1, val);
+        e.set_key_number(i64::from(index));
+        e.with_val(|slot| slot.set_number(val));
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_eval_body::<MODE>(e, expr, &mut newtv, &mut remove)
@@ -2103,7 +2072,7 @@ fn filter_map_blob_mode<const MODE: i32>(
 }
 #[inline]
 fn filter_map_string_mode<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     string: &CStr,
     expr: &mut Value,
     ret: &mut Value,
@@ -2115,7 +2084,7 @@ fn filter_map_string_mode<const MODE: i32>(
     while rest.first().copied().unwrap_or(0) != 0 {
         let len = cluster_len_cstr(rest);
         let cluster_bytes = &rest[..len];
-        e.set_var_number(0, i64::from(index));
+        e.set_key_number(i64::from(index));
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_one_str::<MODE>(e, cluster_bytes, expr, &mut newtv, &mut remove)
@@ -2141,7 +2110,7 @@ fn filter_map_string_mode<const MODE: i32>(
     safe_tv::set_string_bytes(ret, &out);
 }
 fn filter_map_dispatch<const MODE: i32>(
-    e: &ExpressionFrame,
+    e: &mut KeyVal,
     args: &mut [Value],
     ret: &mut Value,
     message: &CStr,
@@ -2176,17 +2145,16 @@ pub fn reovim_filter_map(args: &mut [Value], ret: &mut Value, mode: i32) {
     if args.get(1).is_none_or(|v| v.kind == UNKNOWN) {
         return;
     }
-    let frame = ExpressionFrame::new();
-    let _scope = SavedKeyValScope::enter(&frame);
+    let mut frame = KeyVal::enter();
     match mode {
-        0 => filter_map_dispatch::<0>(&frame, args, ret, message),
-        1 => filter_map_dispatch::<1>(&frame, args, ret, message),
-        2 => filter_map_dispatch::<2>(&frame, args, ret, message),
-        3 => filter_map_dispatch::<3>(&frame, args, ret, message),
+        0 => filter_map_dispatch::<0>(&mut frame, args, ret, message),
+        1 => filter_map_dispatch::<1>(&mut frame, args, ret, message),
+        2 => filter_map_dispatch::<2>(&mut frame, args, ret, message),
+        3 => filter_map_dispatch::<3>(&mut frame, args, ret, message),
         _ => unreachable!(),
     }
 }
-fn indexof_eval_expr(e: &ExpressionFrame, expr: &mut Value) -> i64 {
+fn indexof_eval_expr(e: &mut KeyVal, expr: &mut Value) -> i64 {
     let mut result = empty_value();
     if !eval_with_vars(e, expr, &mut result) {
         return 0;
@@ -2198,15 +2166,15 @@ fn indexof_eval_expr(e: &ExpressionFrame, expr: &mut Value) -> i64 {
     release(&mut result);
     if error { 0 } else { found }
 }
-fn indexof_blob(e: &ExpressionFrame, blob_val: &Value, start: i64, expr: &mut Value) -> i64 {
+fn indexof_blob(e: &mut KeyVal, blob_val: &Value, start: i64, expr: &mut Value) -> i64 {
     if is_null_container(blob_val, BLOB) {
         return -1;
     }
     let mut idx = resolve_blob_start_index(safe_tv::value_len(blob_val).unwrap_or(0) as i32, start);
     let before = reovim_base::editor_globals::called_emsg();
     while idx < safe_tv::value_len(blob_val).unwrap_or(0) {
-        e.set_var_number(0, idx);
-        e.set_var_number(1, i64::from(blob_val.blob_bytes()[idx as usize]));
+        e.set_key_number(idx);
+        e.with_val(|slot| slot.set_number(i64::from(blob_val.blob_bytes()[idx as usize])));
         if indexof_eval_expr(e, expr) != 0 {
             return idx;
         }
@@ -2217,7 +2185,7 @@ fn indexof_blob(e: &ExpressionFrame, blob_val: &Value, start: i64, expr: &mut Va
     }
     -1
 }
-fn indexof_list(e: &ExpressionFrame, list_val: &Value, start: i64, expr: &mut Value) -> i64 {
+fn indexof_list(e: &mut KeyVal, list_val: &Value, start: i64, expr: &mut Value) -> i64 {
     if is_null_container(list_val, LIST) {
         return -1;
     }
@@ -2231,10 +2199,13 @@ fn indexof_list(e: &ExpressionFrame, list_val: &Value, start: i64, expr: &mut Va
     };
     let mut idx = i64::from(start_idx);
     let before = reovim_base::editor_globals::called_emsg();
-    while walk.step_to_new(|value| e.set_var_copy(1, value)).is_some() {
-        e.set_var_number(0, idx);
+    while walk
+        .step_to_new(|value| e.with_val(|slot| value.clone_into(slot)))
+        .is_some()
+    {
+        e.set_key_number(idx);
         let found = indexof_eval_expr(e, expr) != 0;
-        e.clear_var(1);
+        e.with_val(release);
         if found {
             return idx;
         }
@@ -2263,14 +2234,13 @@ pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
     let start = args.get(2).and_then(safe_tv::dict_ref).map_or(0, |d| {
         FacadeDictRef::from_ref(d).get_number_def(b"startidx", 0)
     });
-    let frame = ExpressionFrame::new();
-    let _scope = SavedKeyValScope::enter(&frame);
+    let mut frame = KeyVal::enter();
     let (container, rest) = args.split_at_mut(1);
     let expr = &mut rest[0];
     let found = if container[0].kind == BLOB {
-        indexof_blob(&frame, &container[0], start, expr)
+        indexof_blob(&mut frame, &container[0], start, expr)
     } else {
-        indexof_list(&frame, &container[0], start, expr)
+        indexof_list(&mut frame, &container[0], start, expr)
     };
     safe_tv::set_number(ret, found);
 }

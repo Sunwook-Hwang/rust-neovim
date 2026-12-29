@@ -3,7 +3,7 @@ use super::retired::hosts;
 use super::*;
 use crate::event::multiqueue::{Queue, put_or_run};
 use crate::runtime_rs::uv::timer::{self as uv, TimerId};
-use crate::value::expression::{ExpressionFrame, safe_tv};
+use crate::value::expression::safe_tv;
 use core::cell::Cell;
 use reovim_features::safe_facade::{TypvalKind, TypvalMut, TypvalRef};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};

@@ -6,13 +6,11 @@ pub fn reovim_f_copy(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_flatten(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    flatten_common(&frame.expression, args, ret, false);
+    flatten_common(args, ret, false);
 }
 
 pub fn reovim_f_flattennew(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    flatten_common(&frame.expression, args, ret, true);
+    flatten_common(args, ret, true);
 }
 
 pub fn reovim_f_funcref(args: &mut [Value], ret: &mut Value) {
@@ -24,13 +22,11 @@ pub fn reovim_f_function(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_max(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    max_min(&frame.expression, &args[0], ret, true);
+    max_min(&args[0], ret, true);
 }
 
 pub fn reovim_f_min(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    max_min(&frame.expression, &args[0], ret, false);
+    max_min(&args[0], ret, false);
 }
 
 pub fn reovim_f_json_encode(args: &mut [Value], ret: &mut Value) {

@@ -1,14 +1,12 @@
 //! Variables by name: the scope that a name leads to, and the item that the scope has for it.
 use super::vars::retired::{
     SID_LUA, SID_STR, current_script_dict, new_context_script, reovim_evaluator_resolve_context,
-    var_runtime_host, vim_item,
+    var_runtime_host,
 };
 use super::{eval_host, safe_tv, userfunc};
 use crate::value::owned::OwnedDict;
 use crate::value::window::{host, scope_vars};
-use crate::value::{Dict, dict_item::DictItem};
-use core::ptr::NonNull;
-use reovim_base::hash::hash_bytes;
+use crate::value::{Dict, Value, dict_item::DictItem};
 
 /// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
 const NAME_WITHOUT_SCOPE: &[u8] = b"version";
@@ -61,7 +59,7 @@ impl VarScope {
     /// The variable that `g:`, `b:` and so on is itself.
     fn item(self) -> Option<Variable> {
         let scope = self.dict()?;
-        Some(scope.with_mut(|dict| Variable::of(dict.scope_item())))
+        Some(Variable { scope, at: None })
     }
 }
 
@@ -107,38 +105,46 @@ impl ScopeDict {
     /// The variable with the name `key`, which has no scope in front.
     #[inline]
     pub(super) fn find(&self, key: &[u8]) -> Option<Variable> {
-        let find = |dict: &Dict| Some(NonNull::from(&**dict.table.find(key, hash_bytes(key))?));
-        self.with(find).map(Variable)
+        let at = Some(self.0.place_of(key)?);
+        let scope = self.clone();
+        Some(Variable { scope, at })
+    }
+
+    /// Adds a variable. False, and an internal error, when there is one with this name already.
+    #[inline]
+    pub(super) fn add(&self, key: &[u8], value: Value, flags: u8) -> bool {
+        self.with_mut(|dict| match dict.add_item(key, value, flags) {
+            Ok(_) => true,
+            Err(mut value) => {
+                value.clear();
+                false
+            }
+        })
     }
 }
 
-/// A variable that was found or made. It is dropped before anything runs that can remove the
-/// variable.
-#[derive(Clone, Copy)]
-pub(super) struct Variable(NonNull<DictItem>);
+/// A variable that was found or made. It is dropped before anything runs that can add or remove a
+/// variable: from then on there may be another one, or none.
+#[derive(Clone)]
+pub(super) struct Variable {
+    scope: ScopeDict,
+    /// Its slot in the table; `None` for the variable that the scope is itself.
+    at: Option<usize>,
+}
 
 impl Variable {
-    #[inline]
-    fn new(item: *mut DictItem) -> Option<Self> {
-        NonNull::new(item).map(Self)
-    }
-
-    #[inline]
-    pub(super) fn of(item: &mut DictItem) -> Self {
-        Self(NonNull::from(item))
-    }
-
-    /// The `v:` variable at `index`; `None` when the table has no such index.
-    #[inline]
-    pub(super) fn vim(index: i32) -> Option<Self> {
-        Self::new(vim_item(index)?)
-    }
-
     /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
     #[inline]
-    pub(super) fn with<R>(mut self, f: impl FnOnce(&mut DictItem) -> R) -> R {
-        // SAFETY: the item is live, see the type, and nothing else reaches it while `f` runs.
-        f(unsafe { self.0.as_mut() })
+    pub(super) fn with<R>(&self, f: impl FnOnce(&mut DictItem) -> R) -> Option<R> {
+        self.scope.with_mut(|dict| match self.at {
+            Some(at) => dict.item_at_mut(at).map(f),
+            None => Some(f(dict.scope_item())),
+        })
+    }
+
+    /// The scope that has the variable.
+    pub(super) fn scope(&self) -> &ScopeDict {
+        &self.scope
     }
 }
 
@@ -207,15 +213,26 @@ pub(super) fn scope_of(name: &[u8]) -> Option<(ScopeDict, &[u8])> {
 #[inline]
 pub(super) fn find_in_scope(
     name: &[u8],
-    (scope, key): &(ScopeDict, &[u8]),
+    (scope, key): (ScopeDict, &[u8]),
     autoload: bool,
 ) -> Option<Variable> {
+    // A Dictionary can have an item without a name. `g:` is not that one.
+    if !key.is_empty()
+        && let Some(at) = scope.0.place_of(key)
+    {
+        let at = Some(at);
+        return Some(Variable { scope, at });
+    }
+    find_missing(name, (scope, key), autoload)
+}
+
+/// As [`find_in_scope`], for a `key` that is empty or that `scope` does not have.
+fn find_missing(name: &[u8], (scope, key): (ScopeDict, &[u8]), autoload: bool) -> Option<Variable> {
     if key.is_empty() {
         return VarScope::from_byte(*name.first()?)?.item();
     }
-    let found = scope.find(key);
-    if found.is_some() || !autoload || !scope.is_global() {
-        return found;
+    if !autoload || !scope.is_global() {
+        return None;
     }
     if !crate::runtime::retired::c_script_autoload(key, false) || safe_tv::is_aborting() {
         return None;
@@ -223,20 +240,31 @@ pub(super) fn find_in_scope(
     scope.find(key)
 }
 
-/// The variable `name` and the scope that the name leads to. The variable itself can be in the same
-/// scope of a function around the running lambda.
-#[inline]
-pub(super) fn find_with_scope(name: &[u8], autoload: bool) -> Option<(ScopeDict, Variable)> {
-    let place = scope_of(name)?;
-    let found = find_in_scope(name, &place, autoload)
-        .or_else(|| userfunc::find_in_closures(name, autoload).map(|(_, variable)| variable));
-    Some((place.0, found?))
-}
-
-/// `find_var()`: the variable `name`.
+/// `find_var()`: the variable `name`. It can be in the same scope of a function around the running
+/// lambda.
 #[inline]
 pub(super) fn find_variable(name: &[u8], autoload: bool) -> Option<Variable> {
-    find_with_scope(name, autoload).map(|(_, variable)| variable)
+    find_in_scope(name, scope_of(name)?, autoload)
+        .or_else(|| userfunc::find_in_closures(name, autoload))
+}
+
+/// Runs `read`, which runs no script code and shows no message, on the variable that [`find_variable`]
+/// gives.
+#[inline]
+pub(super) fn read_variable<R>(
+    name: &[u8],
+    autoload: bool,
+    read: impl FnOnce(&DictItem) -> R,
+) -> Option<R> {
+    let (scope, key) = scope_of(name)?;
+    if !key.is_empty()
+        && let Some(item) = scope.0.find_item(key)
+    {
+        return Some(read(item));
+    }
+    find_missing(name, (scope, key), autoload)
+        .or_else(|| userfunc::find_in_closures(name, autoload))?
+        .with(|item| read(item))
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
-use scope::{VarScope, Variable, find_variable};
+use scope::{VarScope, Variable, find_variable, read_variable};
 use source::{Cursor, Name, NameError, command_argument};
 use std::borrow::Cow;
 use std::ffi::CString;
@@ -71,15 +71,11 @@ pub mod userfunc;
 pub mod vars;
 pub mod viewport_builtins;
 pub mod wait_builtin;
-struct EvaluatorFrame {
-    expression: ExpressionFrame,
-}
+struct EvaluatorFrame;
 impl EvaluatorFrame {
     #[inline]
-    fn new() -> Self {
-        Self {
-            expression: ExpressionFrame::new(),
-        }
+    const fn new() -> Self {
+        Self
     }
 }
 #[inline]
@@ -1997,8 +1993,9 @@ fn variable_error(message: &CStr, name: VarErrName<'_>) {
 }
 
 /// Reports a variable that cannot get another value: it is read-only or locked.
-fn reports_fixed(item: Variable, name: &CStr) -> bool {
-    let (flags, lock) = item.with(|item| (i32::from(item.flags), item.value.lock));
+fn reports_fixed(variable: &Variable, name: &CStr) -> bool {
+    let of = |item: &mut DictItem| (i32::from(item.flags), item.value.lock);
+    let (flags, lock) = variable.with(of).unwrap_or_default();
     let report = |message| variable_error(message, VarErrName::CStr(name));
     if let Some(message) = read_only_error(flags) {
         report(message);
@@ -2059,11 +2056,11 @@ pub fn set_vim_var(index: i32, value: Value) {
 /// `prepare_vimvar()`: takes the value of the `v:` variable at `index`. The variable keeps its type, and
 /// is found by its name from now on.
 pub fn prepare_vim_variable(index: i32) -> Value {
-    let variable = Variable::vim(index).expect("the table has every index that nvim names");
-    let saved = variable.with(|item| {
-        let empty = Value::empty(item.value.kind).locked(item.value.lock);
-        core::mem::replace(&mut item.value, empty)
+    let saved = vars::with_vim_value_mut(index, |value| {
+        let empty = Value::empty(value.kind).locked(value.lock);
+        core::mem::replace(value, empty)
     });
+    let saved = saved.expect("the table has every index that nvim names");
     if saved.kind == UNKNOWN
         && let Some(scope) = VarScope::Vim.dict()
         && let Some(item) = vars::retired::unpark(index)
@@ -2075,9 +2072,8 @@ pub fn prepare_vim_variable(index: i32) -> Value {
 /// `restore_vimvar()`: puts `saved` back into the `v:` variable at `index`; without a type it is no
 /// longer found.
 pub fn restore_vim_variable(index: i32, saved: Value) {
-    let variable = Variable::vim(index).expect("the table has every index that nvim names");
     let kind = saved.kind;
-    variable.with(|item| item.value = saved);
+    vars::with_vim_value_mut(index, |value| *value = saved);
     if kind != UNKNOWN {
         return;
     }
@@ -3249,7 +3245,7 @@ fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
             let fixed = |item: &mut DictItem| {
                 item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST)
             };
-            if variable.with(fixed) {
+            if variable.with(fixed) == Some(true) {
                 safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                 return false;
             }

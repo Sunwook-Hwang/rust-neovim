@@ -528,30 +528,51 @@ impl<'a> ListOut<'a> {
     }
 }
 
-/// RAII scope saving `v:val`, `v:key`, and `did_emsg` around callback loops (`filter`/`map`/`indexof`).
-pub(crate) struct SavedKeyValScope<'a> {
-    frame: &'a ExpressionFrame,
+/// `v:key` and `v:val` while a `filter()` or the like sets them. They get back what they had, and
+/// `did_emsg` too, when it ends.
+pub(crate) struct KeyVal {
+    vim: OwnedDict,
     saved_val: Value,
     saved_key: Value,
     saved_error: i32,
 }
 
-impl<'a> SavedKeyValScope<'a> {
+impl KeyVal {
     #[inline]
-    pub(crate) fn enter(frame: &'a ExpressionFrame) -> Self {
-        let saved_val = evaluator::prepare_vim_variable(hosts::VV_VAL);
-        let saved_key = evaluator::prepare_vim_variable(hosts::VV_KEY);
-        let saved_error = reovim_base::editor_globals::take_did_emsg();
+    pub(crate) fn enter() -> Self {
         Self {
-            frame,
-            saved_val,
-            saved_key,
-            saved_error,
+            saved_val: evaluator::prepare_vim_variable(hosts::VV_VAL),
+            saved_key: evaluator::prepare_vim_variable(hosts::VV_KEY),
+            saved_error: reovim_base::editor_globals::take_did_emsg(),
+            vim: evaluator::eval_host::vim_scope(),
         }
+    }
+
+    /// Runs `f`, which runs no script code, on `v:key`.
+    #[inline]
+    pub(crate) fn with_key<R>(&mut self, f: impl FnOnce(&mut Value) -> R) -> R {
+        match self.vim.find_known_mut(b"key") {
+            Some(key) => f(key),
+            None => evaluator::vars::with_vim_value_mut(hosts::VV_KEY, f).expect("a known index"),
+        }
+    }
+
+    /// Runs `f`, which runs no script code, on `v:val`.
+    #[inline]
+    pub(crate) fn with_val<R>(&mut self, f: impl FnOnce(&mut Value) -> R) -> R {
+        match self.vim.find_known_mut(b"val") {
+            Some(val) => f(val),
+            None => evaluator::vars::with_vim_value_mut(hosts::VV_VAL, f).expect("a known index"),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_key_number(&mut self, number: i64) {
+        self.with_key(|slot| slot.set_number(number));
     }
 }
 
-impl Drop for SavedKeyValScope<'_> {
+impl Drop for KeyVal {
     #[inline]
     fn drop(&mut self) {
         evaluator::restore_vim_variable(hosts::VV_KEY, core::mem::take(&mut self.saved_key));

@@ -74,7 +74,16 @@ impl Dict {
 
     #[inline(always)]
     pub fn find_item_mut(&mut self, name: &[u8]) -> Option<&mut DictItem> {
-        self.item_at_mut(self.place_of(name)?)
+        self.find_hashed_mut(name, hash_bytes(name))
+    }
+
+    /// The item with this name, whose hash is `hash`.
+    #[inline(always)]
+    pub fn find_hashed_mut(&mut self, name: &[u8], hash: usize) -> Option<&mut DictItem> {
+        match self.table.place(name, hash) {
+            Place::Taken(at) => self.item_at_mut(at),
+            Place::Free(_) => None,
+        }
     }
 
     #[inline(always)]

@@ -259,13 +259,6 @@ pub fn normalize_reg_var_byte(register: i32) -> u8 {
     }
 }
 
-#[inline]
-fn fresh_frame() -> EvaluatorFrame {
-    EvaluatorFrame {
-        expression: ExpressionFrame::new(),
-    }
-}
-
 /// Pure Safe Rust scanner skipping unary `!`, `-`, `+` prefix operators and trailing
 /// horizontal ASCII whitespace (`' '` / `'\t'`) in an expression slice.
 #[inline]
@@ -374,11 +367,8 @@ fn eval_name(
         return eval_func(e, cursor, context, (text, len), ret, None);
     }
     if evaluate {
-        let Some(variable) = variable_or_error(name.bytes()) else {
-            return false;
-        };
-        variable.with(|item| safe_tv::copy_temporary(&item.value, ret));
-        return true;
+        let copy = |item: &DictItem| safe_tv::copy_temporary(&item.value, ret);
+        return read_or_report(name.bytes(), copy).is_some();
     }
     note_local_use(text, len);
     if text.to_bytes().starts_with(b"v:lua.") {
@@ -386,22 +376,20 @@ fn eval_name(
     }
     true
 }
-/// The variable `name`, or an error that there is none. The script that a name with a `#` belongs to
-/// is sourced.
-pub(super) fn variable_or_error(name: &[u8]) -> Option<Variable> {
-    let variable = find_variable(name, true);
-    if variable.is_none() {
+/// Runs `read`, which runs no script code and shows no message, on the variable `name`, or reports that
+/// there is none. The script that a name with a `#` belongs to is sourced.
+#[inline]
+pub(super) fn read_or_report<R>(name: &[u8], read: impl FnOnce(&DictItem) -> R) -> Option<R> {
+    let read = scope::read_variable(name, true, read);
+    if read.is_none() {
         crate::value::refusal::report(c"E121: Undefined variable: %.*s", name);
     }
-    variable
+    read
 }
 /// Copies the value of the variable `name` to `ret`; false when there is none.
 pub(super) fn read_variable(name: &[u8], ret: &mut Value, autoload: bool) -> bool {
-    let Some(variable) = find_variable(name, autoload) else {
-        return false;
-    };
-    variable.with(|item| safe_tv::copy_temporary(&item.value, ret));
-    true
+    let copy = |item: &DictItem| safe_tv::copy_temporary(&item.value, ret);
+    scope::read_variable(name, autoload, copy).is_some()
 }
 /// Tells the lambda being parsed, if any, that its body names this variable or function.
 fn note_local_use(text: LineText<'_>, len: usize) {
@@ -1267,7 +1255,7 @@ fn scan_interp_chunk(bytes: &[u8]) -> InterpScan<'_> {
 
 /// Replaces the `{expr}` parts of a heredoc line; `None` when one failed (which it has reported).
 pub(super) fn eval_all_expr_in_str(text: &CStr) -> Option<Vec<u8>> {
-    let frame = fresh_frame();
+    let frame = EvaluatorFrame::new();
     let mut cursor = Cursor::new(text);
     let mut out = Vec::new();
     while cursor.peek() != 0 {
@@ -1499,7 +1487,7 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
             Some((dict, at))
         };
         let (owner, at) = at(scope.clone())
-            .or_else(|| userfunc::find_in_closures(bytes, false).and_then(|(dict, _)| at(dict)))?;
+            .or_else(|| at(userfunc::find_in_closures(bytes, false)?.scope().clone()))?;
         Some((scope, key, owner, at))
     });
     let Some((scope, key, owner, at)) = found else {
@@ -1726,10 +1714,7 @@ pub(super) struct CalledName {
 
 /// `deref_func_name()`: looks for a variable `name` that has a Funcref.
 pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
-    let Some(item) = find_variable(name, !no_autoload) else {
-        return CalledName::default();
-    };
-    item.with(|item| {
+    let called = scope::read_variable(name, !no_autoload, |item| {
         let value = &item.value;
         let (name, partial) = match value.kind {
             FUNC => (Some(value.as_text().unwrap_or_default()), None),
@@ -1744,7 +1729,8 @@ pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
             partial,
             found: true,
         }
-    })
+    });
+    called.unwrap_or_default()
 }
 /// Pure Safe Rust helper copying a `LIST` value's elements into `argv` up to `limit` slots.
 /// Returns `(argc, valid)`; sets `valid = false` and emits `E699` if the list exceeds `limit`.

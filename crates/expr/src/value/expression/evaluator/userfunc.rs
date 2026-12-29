@@ -707,17 +707,17 @@ pub(super) fn make_partial(selfdict: &mut Dict, result: &mut Value) {
     *result = partial.into();
 }
 
-/// `find_var_in_scoped_ht()`: the variable `name` of a function around the running lambda, and the scope
-/// that it is in. `autoload` is as for `find_in_scope`.
-pub(super) fn find_in_closures(name: &[u8], autoload: bool) -> Option<(ScopeDict, Variable)> {
+/// `find_var_in_scoped_ht()`: the variable `name` of a function around the running lambda. `autoload` is
+/// as for `find_in_scope`.
+pub(super) fn find_in_closures(name: &[u8], autoload: bool) -> Option<Variable> {
     let mut around = with_current_call(scope_around)??;
     let _waits = InsteadOfCurrent::begin();
     loop {
         set_current_call(Some(around.clone()));
         if let Some(place) = scope_of(name).filter(|(_, key)| !key.is_empty())
-            && let Some(variable) = find_in_scope(name, &place, autoload)
+            && let Some(variable) = find_in_scope(name, place, autoload)
         {
-            return Some((place.0, variable));
+            return Some(variable);
         }
         let next = scope_around(&around)?;
         if Rc::ptr_eq(&next, &around) {
@@ -3187,9 +3187,7 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
         let mut key = key.take().unwrap_or_default();
         if dictionary.dict.is_none() {
             let name = key.to_bytes();
-            if find_variable(name, false)
-                .is_some_and(|variable| variable.with(|item| item.value.kind == FUNC))
-            {
+            if read_variable(name, false, |item| item.value.kind) == Some(FUNC) {
                 emit_funcname_error(c"E707: Function name conflicts with variable: %s", &key);
                 break 'define;
             }
