@@ -36,7 +36,7 @@ fn translation_cluster(bytes: &[u8]) -> (usize, i32) {
         return (1, i32::from(bytes[0]));
     };
     let arabic = crate::value::mbyte::arabic_shaping();
-    let len = crate::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
+    let len = crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |c1, c2, st| {
         crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
     });
     (len, first.1)
