@@ -418,12 +418,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
                     lua.push_integer(n as isize);
                 }
                 if lua.pcall(4, 1, 0) != 0 {
-                    let text = if lua.is_string(-1) {
-                        lua.bytes_at(-1)
-                    } else {
-                        &[]
-                    };
-                    cb_err = Some([b"on_hunk: ", text].concat());
+                    cb_err = Some([b"on_hunk: ", super::executor::printed(&lua, -1)].concat());
                     lua.set_top(cb_slot);
                     return -1;
                 }

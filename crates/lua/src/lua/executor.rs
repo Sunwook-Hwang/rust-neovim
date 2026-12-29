@@ -710,13 +710,18 @@ fn pcall_or_print(lua: LuaStack, nargs: i32) -> bool {
     if pcall_lua(lua, nargs, 0) == 0 {
         return true;
     }
-    let text: &[u8] = if lua.is_string(-1) {
-        truncate_at_nul(lua.bytes_at(-1))
+    let _ = std::io::stderr().write_all(&[printed(&lua, -1), b"\n"].concat());
+    false
+}
+
+/// What `%s` prints for `lua_tostring()`: the text up to a NUL, and "(null)" for a value that is
+/// none.
+pub(super) fn printed<'a>(lua: &'a LuaStack<'_>, at: i32) -> &'a [u8] {
+    if lua.is_string(at) {
+        truncate_at_nul(lua.bytes_at(at))
     } else {
         b"(null)"
-    };
-    let _ = std::io::stderr().write_all(&[text, b"\n"].concat());
-    false
+    }
 }
 /// `os.getenv()` where the one of the C library does not see the changes of the editor.
 extern "C-unwind" fn nlua_getenv(lua: LuaStack) -> i32 {
