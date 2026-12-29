@@ -707,16 +707,10 @@ fn resolve_subscripts(
     }
     let target = match found {
         Some((target, _)) => target,
-        // Of the `v:` variables only a String keeps its type, on which the editor relies.
-        None if matches!(purpose, Purpose::Assign(_))
-            && (!variable.scope().is_vim()
-                || flags & GLV_READ_ONLY != 0
-                || variable.with(|item| item.value.kind) == Some(STRING)) =>
-        {
-            Target::Variable
-        }
+        // Nobody asks here whether the variable is read-only: `v:version.='x'` changes it, and a
+        // Number becomes a String, until the editor stores the next number there.
         // `name..` leads to the value of the variable, which has to be a Funcref then.
-        None if matches!(purpose, Purpose::Find) => Target::Variable,
+        None if matches!(purpose, Purpose::Assign(_) | Purpose::Find) => Target::Variable,
         None => Target::Whole,
     };
     Ok((target, ran_script))
