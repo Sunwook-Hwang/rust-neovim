@@ -491,6 +491,36 @@ fn clusters_between(text: &[u8], from: i32, to: i32, arabic: bool) -> i32 {
     count
 }
 
+/// The places in a tree where a word can end: the length of the word and the index behind its end.
+/// Few words have more than a handful, so there is room for these without memory to clear or to get.
+#[derive(Default)]
+struct WordEnds {
+    first: [(i32, i32); 8],
+    more: Vec<(i32, i32)>,
+    count: usize,
+}
+
+impl WordEnds {
+    /// No word is longer.
+    const MAX: usize = 254;
+
+    fn push(&mut self, end: (i32, i32)) {
+        match self.first.get_mut(self.count) {
+            Some(slot) => *slot = end,
+            None => self.more.push(end),
+        }
+        self.count += 1;
+    }
+
+    /// Takes the longest word.
+    fn pop(&mut self) -> Option<(i32, i32)> {
+        self.count = self.count.checked_sub(1)?;
+        self.more
+            .pop()
+            .or_else(|| self.first.get(self.count).copied())
+    }
+}
+
 fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
     let arabic = characters::arabic_shaping();
     // The trees of words that keep their case see the text itself, the others the folded word.
@@ -507,9 +537,7 @@ fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
         return;
     }
     let mut index = 0i32;
-    let mut endings = [0i32; 254];
-    let mut ending_indices = [0i32; 254];
-    let mut ends = 0usize;
+    let mut ends = WordEnds::default();
     loop {
         if remaining <= 0 && m.byte(m.mi_fend) != 0 {
             remaining = more(m);
@@ -517,13 +545,11 @@ fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
         let mut count = i32::from(byte_at(bytes, index as usize));
         index += 1;
         if byte_at(bytes, index as usize) == 0 {
-            if ends == 254 {
+            if ends.count == WordEnds::MAX {
                 emsg_cstr(c"E759: Format error in spell file");
                 return;
             }
-            endings[ends] = length;
-            ending_indices[ends] = index;
-            ends += 1;
+            ends.push((length, index));
             index += 1;
             count -= 1;
             while count > 0 && byte_at(bytes, index as usize) == 0 {
@@ -560,10 +586,9 @@ fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
             }
         }
     }
-    while ends > 0 {
-        ends -= 1;
-        index = ending_indices[ends];
-        length = endings[ends];
+    while let Some(end) = ends.pop() {
+        (length, index) = end;
+        let found_len = length;
         if head_off(m.input(kept), length as usize) > 0 {
             continue;
         }
@@ -692,7 +717,7 @@ fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
                             let text = m.text.get(..length as usize).unwrap_or(m.text);
                             characters::casefold_window(m.mi_win, text, &mut folded);
                         } else {
-                            let len = (endings[ends] as usize).min(253);
+                            let len = (found_len as usize).min(253);
                             folded[..len].copy_from_slice(&m.mi_fword[..len]);
                         }
                     }
@@ -713,7 +738,7 @@ fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
                 if p.sl_nobreak {
                     m.mi_result = BAD;
                 }
-                m.mi_compoff = endings[ends];
+                m.mi_compoff = found_len;
                 if mode == KEEP {
                     m.mi_compoff = corresponding_offset(
                         m.word,
