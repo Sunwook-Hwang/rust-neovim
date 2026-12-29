@@ -397,7 +397,7 @@ fn channel_send(chan: i64, data: String, err: &mut Error) {
     if data.size == 0 {
         return;
     }
-    let bytes = crate::script::api_value::text_bytes(&data);
+    let bytes = helpers::string_bytes(&data);
     if let Err(message) = channel::reovim_channel_channel_send(chan as u64, bytes) {
         validation(err, message.to_bytes());
     }

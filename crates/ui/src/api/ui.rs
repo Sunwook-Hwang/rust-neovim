@@ -1540,7 +1540,7 @@ fn set_option(
     value: Object,
     e: &mut ApiError,
 ) -> UiOptionPostAction {
-    let key = helpers::string_bytes(&name);
+    let key = helpers::text_bytes(&name);
     let opt_val = UiOptionValue::from_object(value);
     let outcome = apply_ui_option(
         ui,

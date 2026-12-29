@@ -609,10 +609,14 @@ fn typeahead_length() -> i32 {
     key_input::with(|keys| keys.typeahead.len())
 }
 
-/// Adds what `inchar_slice` read to the typeahead.
+/// Adds what `inchar_slice` read to the typeahead. A NUL there comes from `nvim_input()` alone (a
+/// key has its own code): nvim drops it with all that was read after it. In the typeahead it would be
+/// a key that a look ahead takes for no key at all.
 fn append_typed(typed: &[u8], length: i32) {
     if length > 0 {
-        key_input::with(|keys| keys.typeahead.append_typed(&typed[..length as usize]));
+        let read = &typed[..length as usize];
+        let read = memchr::memchr(0, read).map_or(read, |end| &read[..end]);
+        key_input::with(|keys| keys.typeahead.append_typed(read));
     }
 }
 

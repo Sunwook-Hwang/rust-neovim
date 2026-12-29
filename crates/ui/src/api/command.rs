@@ -395,10 +395,10 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
             let Some(s) = helpers::expect_string(&o.addr, c"addr", e) else {
                 break 'validate;
             };
-            let text = helpers::text_bytes(s);
+            let text = helpers::string_bytes(s);
             let Some(kind) = attributes::parse_addr_type(text) else {
                 // The parser of C cuts the value at its first blank before this message names it.
-                let end = memchr::memchr2(b' ', b'\t', text).unwrap_or(text.len());
+                let end = memchr::memchr3(b' ', b'\t', 0, text).unwrap_or(text.len());
                 helpers::invalid_cstr(e, c"addr", Some(&text[..end]), 0, true);
                 break 'validate;
             };
@@ -416,9 +416,15 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
             context = usercmd_retired::EXPAND_USER_LUA;
             completion_callback = LuaCallback::owned(callback);
         } else if let Some(ApiValue::String(s)) = ApiValue::decode(&o.complete) {
-            let text = helpers::text_bytes(s);
+            let text = helpers::string_bytes(s);
             let Some(parsed) = attributes::parse_completion(text, text.len()) else {
-                helpers::invalid_cstr(e, c"complete", Some(text), 0, true);
+                helpers::invalid_cstr(
+                    e,
+                    c"complete",
+                    Some(helpers::truncate_at_nul(text)),
+                    0,
+                    true,
+                );
                 break 'validate;
             };
             context = parsed.kind;
