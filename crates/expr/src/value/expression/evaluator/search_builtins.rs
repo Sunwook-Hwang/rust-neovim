@@ -357,7 +357,7 @@ fn fast_search_pair_ascii(
             overlong: engine.compares_characters(reovim_base::option_values::IGNORECASE.get()),
         };
         let outcome = crate::storage::memline::with_buf_line(buf, lnum, |line_bytes| {
-            scan_line_ascii_pair(line_bytes, cfg, &mut state)
+            scan_line_ascii_pair(engine.seen(line_bytes), cfg, &mut state)
         });
         match outcome {
             LineScanOutcome::EndOfLine => {

@@ -47,6 +47,18 @@ impl Engine {
     pub fn compares_characters(self, ignore_case: bool) -> bool {
         self == Self::Automaton || ignore_case
     }
+
+    /// What it reads of `line`: the overlong form of a NUL ends the line for the one that takes each
+    /// character of it.
+    #[inline]
+    pub fn seen(self, line: &[u8]) -> &[u8] {
+        let is_nul = |at: &usize| utf8::decode_with_length_slice(&line[*at..]).1 == 0;
+        let overlong = (self == Self::Automaton)
+            .then(|| utf8::find_overlong(line))
+            .flatten();
+        let end = overlong.and_then(|first| (first..line.len()).find(is_nul));
+        &line[..end.unwrap_or(line.len())]
+    }
 }
 
 const STEP: usize = 256;
