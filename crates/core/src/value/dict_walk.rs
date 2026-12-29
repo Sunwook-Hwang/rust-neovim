@@ -172,8 +172,9 @@ pub struct DictWalk {
     left: usize,
     /// The number of the item that the walk stands on, to know the item again.
     item: u32,
-    /// The lock to give back at the end.
-    lock: i32,
+    /// The lock to give back at the end, when the walk set its own. Another walk leaves the lock to
+    /// script code, which can change it on the way.
+    lock: Option<i32>,
     /// The change counter of the table when the walk began.
     changed: i32,
 }
@@ -194,7 +195,7 @@ impl DictWalk {
             at: usize::MAX,
             left,
             item: 0,
-            lock: dict.lock.get(),
+            lock: None,
             changed,
             dict,
         })
@@ -203,8 +204,10 @@ impl DictWalk {
     /// As [`Self::new`], and script code finds the dictionary locked until the walk ends.
     #[inline]
     pub fn new_locked(dict: &Value) -> Option<Self> {
-        let walk = Self::new(dict)?;
-        walk.dict.lock.set(walk.lock.max(1));
+        let mut walk = Self::new(dict)?;
+        let lock = walk.dict.lock.get();
+        walk.lock = Some(lock);
+        walk.dict.lock.set(lock.max(1));
         Some(walk)
     }
 
@@ -304,6 +307,8 @@ impl Drop for DictWalk {
         } else {
             table.unlock();
         }
-        self.dict.lock.set(self.lock);
+        if let Some(lock) = self.lock {
+            self.dict.lock.set(lock);
+        }
     }
 }
