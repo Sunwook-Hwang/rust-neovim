@@ -62,6 +62,20 @@ fn write_cells(
         end: 0,
         clear_next: false,
     };
+    // Without the second half of a wide character each cell is on its own.
+    if !force && !next_chars.contains(&0) {
+        let differs = |at: usize| next_chars[at] != chars[at] || next_attrs[at] != attrs[at];
+        if let Some(first) = (0..cells).find(|&at| differs(at))
+            && let Some(last) = (first..cells).rfind(|&at| differs(at))
+        {
+            chars[first..=last].copy_from_slice(&next_chars[first..=last]);
+            attrs[first..=last].copy_from_slice(&next_attrs[first..=last]);
+            delta.start = (start + first) as c_int;
+            delta.end = (start + last + 1) as c_int;
+            delta.clear_next = last + 1 == cells && after.first() == Some(&0);
+        }
+        return delta;
+    }
     let mut col = 0;
     while col < cells {
         let wide = col + 1 < cells && next_chars[col + 1] == 0;
@@ -118,6 +132,40 @@ mod tests {
             }
         );
         assert_eq!(vcols, [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_row_without_wide_cells_changes_from_its_first_to_its_last_difference() {
+        let (old, old_attrs) = ([1, 2, 3, 0, 5, 6], [7; 6]);
+        for changed in 0u32..1 << 10 {
+            let mut chars = old;
+            let mut attrs = old_attrs;
+            let (mut next, mut next_attrs) = ([1, 2, 3, 4, 5], [7; 5]);
+            for at in 0..5 {
+                next[at] += 100 * (changed >> at & 1);
+                next_attrs[at] += (changed >> (5 + at) & 1) as i32;
+            }
+            // The fourth cell was the right half of a wide character.
+            let differs: Vec<usize> = (0..5)
+                .filter(|&at| next[at] != old[at] || next_attrs[at] != old_attrs[at])
+                .collect();
+            let delta = update_cells(
+                &mut chars,
+                &mut attrs,
+                &mut [0; 6],
+                &next,
+                &next_attrs,
+                &[0; 5],
+                0,
+                5,
+                false,
+            );
+            assert_eq!((&chars[..5], &attrs[..5]), (&next[..], &next_attrs[..]));
+            assert_eq!((chars[5], attrs[5]), (6, 7));
+            assert_eq!(delta.start, differs[0] as c_int);
+            assert_eq!(delta.end, *differs.last().unwrap() as c_int + 1);
+            assert!(!delta.clear_next);
+        }
     }
 
     #[test]

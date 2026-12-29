@@ -787,6 +787,14 @@ pub(crate) fn schar_write_into(sc: u32, out: &mut [u8]) -> usize {
         len
     }
 }
+/// The bytes of a screen character that is in the cell itself, and how many of them it has.
+#[inline]
+pub(crate) fn schar_inline_text(sc: u32) -> Option<([u8; 4], usize)> {
+    (!schar_high(sc)).then(|| {
+        let used = u32::BITS - sc.to_le().leading_zeros();
+        (sc.to_ne_bytes(), used.div_ceil(8) as usize)
+    })
+}
 /// Returns the UTF-8 byte length of screen character `sc`.
 pub fn schar_len(sc: u32) -> usize {
     if schar_high(sc) {

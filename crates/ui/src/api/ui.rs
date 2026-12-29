@@ -297,10 +297,16 @@ impl MpackWriter<'_> {
         };
         // The packet of a row has a cell for every place where the row changes: each is put
         // together here and goes into the buffer with one copy.
+        const SHORT: usize = 24;
         let mut packed = [0u8; 2 + MAX_SCHAR_SIZE + 9 + 9];
         packed[0] = 0x90 | size;
-        let text: &mut [u8; MAX_SCHAR_SIZE] = packed[2..].first_chunk_mut().unwrap();
-        let len = grid::schar_write_into(cell, text);
+        let len = if let Some((text, len)) = grid::schar_inline_text(cell) {
+            packed[2..6].copy_from_slice(&text);
+            len
+        } else {
+            let text: &mut [u8; MAX_SCHAR_SIZE] = packed[2..].first_chunk_mut().unwrap();
+            grid::schar_write_into(cell, text)
+        };
         packed[1] = 0xa0 | len as u8;
         let mut end = 2 + len;
         if size >= 2 {
@@ -309,7 +315,14 @@ impl MpackWriter<'_> {
         if size >= 3 {
             end += packer::encode_uint(repeat, packed[end..].first_chunk_mut().unwrap());
         }
-        self.buf.extend_from_slice(&packed[..end]);
+        if end <= SHORT {
+            // A copy of a fixed length needs no call; what is too much goes away again.
+            let at = self.buf.len();
+            self.buf.extend_from_slice(&packed[..SHORT]);
+            self.buf.truncate(at + end);
+        } else {
+            self.buf.extend_from_slice(&packed[..end]);
+        }
     }
 
     /// Writes a clear-space cell tuple `[" ", attr, repeat]`.
