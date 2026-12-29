@@ -121,6 +121,12 @@ thread_local! {
     /// Only windows that have a match. `win_free` takes its window out (`clear_matches`), and the
     /// ID of a window is never used again.
     static MATCHES: RefCell<BTreeMap<WindowId, MatchList>> = const { RefCell::new(BTreeMap::new()) };
+    /// Goes up with every match that is added to or taken from a window.
+    static LIST_CHANGES: Cell<u32> = const { Cell::new(0) };
+}
+
+fn count_list_change() {
+    LIST_CHANGES.set(LIST_CHANGES.get().wrapping_add(1));
 }
 
 /// The matches of `win`, `None` when it has none. A copy, so that nothing is borrowed while the caller
@@ -140,7 +146,8 @@ struct DrawnMatch {
     search: Search,
     /// How many of the positions the search is past.
     position: usize,
-    /// The pattern gave an error or took too long: it is not used again for this redraw.
+    /// The pattern gave an error or took too long, or the match is newer than this redraw of the window:
+    /// it is not used again for this redraw.
     stopped: bool,
 }
 
@@ -154,6 +161,17 @@ impl DrawnMatch {
         !self.stopped
             && matches!(&self.of.matched, Matched::Pattern { program, .. } if program.is_multiline())
     }
+
+    /// A match that was added while its window is drawn. nvim gives it its attribute and its pattern at the next
+    /// redraw: until then positions can hide text, but have no color.
+    fn added(of: Rc<Match>) -> Self {
+        Self {
+            of,
+            search: empty_search(),
+            position: 0,
+            stopped: true,
+        }
+    }
 }
 
 impl Drop for DrawnMatch {
@@ -166,22 +184,50 @@ impl Drop for DrawnMatch {
     }
 }
 
-/// The matches of the window that is drawn, as they were when its redraw started: a 'foldexpr' that
-/// adds or deletes one changes the list of the window, not this one.
+/// The matches of the window that is drawn. The code of the user that runs between two lines, or two rows of
+/// one, can add and delete some: every use goes through [`Self::follow`], as nvim walks over the list of the
+/// window each time.
 #[derive(Default)]
 pub(crate) struct DrawnMatches {
     list: Vec<DrawnMatch>,
     /// How many of them the search highlight covers (priority 0 and below).
     below: usize,
+    /// [`LIST_CHANGES`] when `list` was the list of the window.
+    seen: u32,
 }
 
 impl DrawnMatches {
-    /// Whether any of the patterns can match across lines.
-    pub(crate) fn any_multiline(&self) -> bool {
-        self.list.iter().any(DrawnMatch::is_multiline)
+    /// Makes these the matches that `win` has now. Those that stay keep what was found of them.
+    #[inline]
+    fn follow(&mut self, win: LiveWindow<'_>) {
+        if self.seen != LIST_CHANGES.get() {
+            self.take_changes(win);
+        }
     }
 
-    pub(crate) const fn is_empty(&self) -> bool {
+    #[cold]
+    fn take_changes(&mut self, win: LiveWindow<'_>) {
+        self.seen = LIST_CHANGES.get();
+        let now = matches_of(win).unwrap_or_default();
+        self.below = now.partition_point(|item| item.priority <= 0);
+        let mut before = core::mem::take(&mut self.list);
+        let drawn = now.into_iter().map(|of| {
+            let place = before.iter().position(|item| Rc::ptr_eq(&item.of, &of));
+            place.map_or_else(|| DrawnMatch::added(of), |i| before.swap_remove(i))
+        });
+        self.list = drawn.collect();
+    }
+
+    /// Whether any of the patterns can match across lines.
+    pub(crate) fn any_multiline(&mut self, win: LiveWindow<'_>) -> bool {
+        self.follow(win);
+        self.list.iter().any(
+            |item| matches!(&item.of.matched, Matched::Pattern { program, .. } if program.is_multiline()),
+        )
+    }
+
+    pub(crate) fn is_empty(&mut self, win: LiveWindow<'_>) -> bool {
+        self.follow(win);
         self.list.is_empty()
     }
 
@@ -463,6 +509,7 @@ fn take_match(win: LiveWindow<'_>, id: i32) -> Option<Rc<Match>> {
     MATCHES.with_borrow_mut(|lists| {
         let list = lists.get_mut(&window)?;
         let taken = list.remove(list.iter().position(|item| item.id == id)?);
+        count_list_change();
         if list.is_empty() {
             lists.remove(&window);
         }
@@ -505,6 +552,7 @@ pub(crate) fn match_delete(win: &mut LiveWindowMut<'_>, id: i32, report: bool) -
 pub(crate) fn clear_matches(win: &mut LiveWindowMut<'_>) {
     if let Some(window) = WindowId::from_ptr(win.as_ptr()) {
         drop(MATCHES.with_borrow_mut(|lists| lists.remove(&window)));
+        count_list_change();
     }
     crate::screen::redraw_later(win.as_ref(), UPD_SOME_VALID)
 }
@@ -515,11 +563,10 @@ pub(crate) fn init_search_hl(win: LiveWindow<'_>, search: &mut Search, matches: 
     search.line = 0;
     search.first = 0;
     search.attr = window_attr(win, HLF_L);
+    matches.seen = LIST_CHANGES.get();
     if let Some(of) = matches_of(win) {
-        *matches = DrawnMatches {
-            below: of.partition_point(|item| item.priority <= 0),
-            list: of.into_iter().map(draw_match).collect(),
-        };
+        matches.below = of.partition_point(|item| item.priority <= 0);
+        matches.list = of.into_iter().map(draw_match).collect();
     }
 }
 
@@ -771,7 +818,7 @@ pub(crate) fn prepare_search_hl(
     matches: &mut DrawnMatches,
     n: i32,
 ) {
-    if matches.is_empty() && global.regexp.prog.is_none() {
+    if matches.is_empty(win) && global.regexp.prog.is_none() {
         return;
     }
     let topline = win.topline();
@@ -887,6 +934,7 @@ pub(crate) fn prepare_search_hl_line(
     attr: &mut i32,
     from_match: &mut bool,
 ) -> bool {
+    matches.follow(win);
     let mut area = false;
     let mut prepare_line_target = |mut target: SearchTarget<'_>| {
         let is_global = target.is_global();
@@ -919,7 +967,13 @@ pub(crate) fn prepare_search_hl_line(
 
 /// How many columns from `col` on have no match, and no match that ended just before them:
 /// `update_search_hl` has nothing to do there.
-pub(crate) fn columns_to_next_match(global: &Search, matches: &DrawnMatches, col: i32) -> i32 {
+pub(crate) fn columns_to_next_match(
+    win: LiveWindow<'_>,
+    global: &Search,
+    matches: &mut DrawnMatches,
+    col: i32,
+) -> i32 {
+    matches.follow(win);
     let targets = core::iter::once(global).chain(matches.list.iter().map(|item| &item.search));
     let mut next = MAXCOL;
     for s in targets {
@@ -945,6 +999,7 @@ pub(crate) fn update_search_hl(
     last: &mut bool,
     from_match: &mut bool,
 ) -> i32 {
+    matches.follow(win);
     // These calculations are pure until a search step may run external services.
     // Invalidate both caches at that boundary, even for a positional search.
     let mut char_length = None;
@@ -1087,9 +1142,10 @@ fn search_has_prevcol_hl(s: &Search, previous: i32) -> bool {
 pub(crate) fn get_prevcol_hl_flag(
     win: LiveWindow<'_>,
     global: &Search,
-    matches: &DrawnMatches,
+    matches: &mut DrawnMatches,
     col: i32,
 ) -> bool {
+    matches.follow(win);
     let previous = prevcol_adjusted(win, col);
     search_has_prevcol_hl(global, previous)
         || matches
@@ -1288,6 +1344,7 @@ pub(crate) fn match_add(
         let list = lists.entry(window).or_default();
         let at = list.partition_point(|other| other.priority <= priority);
         list.insert(at, Rc::new(item));
+        count_list_change();
     });
     crate::screen::redraw_later(win.as_ref(), redraw);
     id

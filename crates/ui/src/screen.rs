@@ -1982,7 +1982,7 @@ pub(crate) fn reovim_win_update_modified_range(
         if *modified_bottom == 0 || *modified_bottom < bottom {
             *modified_bottom = bottom;
         }
-        if rows.shared.search.any_multiline() || rows.shared.matches.any_multiline() {
+        if rows.shared.search.any_multiline() || rows.shared.matches.any_multiline(win.as_ref()) {
             *top_to_modified = true;
         }
     }
@@ -2740,7 +2740,7 @@ fn win_update_rows(
                             && ((crate::fold::reovim_fold_method_syntax(win_ptr)
                                 && crate::fold::any_folding(win.as_ref()))
                                 || crate::syntax::reovim_syntax_check_changed(state.line)))
-                        || (!state.shared.matches.is_empty()
+                        || (!state.shared.matches.is_empty(win.as_ref())
                             && buffer.read(buf::MOD_SET)
                             && buffer.read(buf::MOD_XLINES) != 0)))));
         if redraw {

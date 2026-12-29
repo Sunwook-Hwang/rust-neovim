@@ -23,7 +23,7 @@ pub(super) fn reovim_winline_eol_highlight(
     eol_pending: bool,
     offset: &mut i32,
     search: &Search,
-    matches: &DrawnMatches,
+    matches: &mut DrawnMatches,
 ) {
     let previous = crate::matches::get_prevcol_hl_flag(w, search, matches, column - 1);
     if eol_pending

@@ -359,6 +359,11 @@ pub(crate) fn reovim_win_line<'w>(
                 left_width,
                 draw_columns,
             };
+            // 'statuscolumn' runs code that can change the languages and options of the spell checker.
+            let runs_code = status.draw && spell_checker.is_some();
+            if runs_code {
+                spell_checker = None;
+            }
             let action = reovim_winline_margins(
                 w,
                 &mut *line,
@@ -379,6 +384,9 @@ pub(crate) fn reovim_win_line<'w>(
                 position,
                 &mut margins,
             );
+            if runs_code {
+                spell_checker = Some(crate::spell::lookup::LineChecker::new(w));
+            }
             virtual_index = margins.virtual_index;
             virtual_flags = margins.virtual_flags;
             column_offset = margins.column_offset;
@@ -434,8 +442,9 @@ pub(crate) fn reovim_win_line<'w>(
             }
             if has_search {
                 room = room.min(crate::matches::columns_to_next_match(
+                    w,
                     &shared.search,
-                    &shared.matches,
+                    &mut shared.matches,
                     position,
                 ));
             }
@@ -856,7 +865,7 @@ pub(crate) fn reovim_win_line<'w>(
                     eol_pending,
                     &mut eol_offset,
                     &shared.search,
-                    &shared.matches,
+                    &mut shared.matches,
                 );
             }
             if cell == 0 {
