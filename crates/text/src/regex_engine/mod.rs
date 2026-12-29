@@ -4848,14 +4848,15 @@ fn vim_regexec_string(
     col: i32,
     nl: bool,
 ) -> bool {
-    let Some(compiled) = prog.as_ref().map(Program::compiled) else {
+    let Some(owner) = prog.as_ref() else {
         return false;
     };
+    let compiled = owner.compiled();
     if compiled.in_use.replace(true) {
         recursive_error();
         return false;
     }
-    let mut result = execute(Rex::in_string(compiled, m, line, nl), compiled, col).lines;
+    let mut result = execute(Rex::in_string(compiled, m, line, nl), owner, col).lines;
     compiled.in_use.set(false);
     if let Some(pattern) = pattern_to_retry(compiled, result) {
         let _submatch_buffer = SubmatchBufferGuard::enter();
@@ -4864,10 +4865,10 @@ fn vim_regexec_string(
         report_re_switch(Some(pattern));
         let retry = vim_regcomp(pattern, compiled.re_flags);
         if let Some(retry) = &retry {
-            let retry = retry.compiled();
-            retry.in_use.set(true);
-            result = execute(Rex::in_string(retry, m, line, nl), retry, col).lines;
-            retry.in_use.set(false);
+            let compiled = retry.compiled();
+            compiled.in_use.set(true);
+            result = execute(Rex::in_string(compiled, m, line, nl), retry, col).lines;
+            compiled.in_use.set(false);
         }
         *prog = retry;
         reovim_base::option_values::REGEXPENGINE.set(option);
@@ -4876,10 +4877,10 @@ fn vim_regexec_string(
 }
 /// Runs the engine of `prog` on the match that `rex` is set up for.
 #[inline]
-fn execute(mut rex: Rex<'_>, prog: &Compiled, col: i32) -> Found {
-    let lines = match &prog.code {
+fn execute(mut rex: Rex<'_>, prog: &Program, col: i32) -> Found {
+    let lines = match &prog.compiled().code {
         Code::Nfa(nfa) => nfa_regexec_both(&mut rex, nfa, col),
-        Code::Bt(bt) => bt::bt_regexec_both(&mut rex, bt, col),
+        Code::Bt(bt) => bt::bt_regexec_both(&mut rex, bt, &prog.required, col),
     };
     Found {
         lines,
@@ -4888,12 +4889,12 @@ fn execute(mut rex: Rex<'_>, prog: &Compiled, col: i32) -> Found {
 }
 #[inline]
 fn execute_multi(
-    prog: &Compiled,
+    prog: &Program,
     m: &mut MultiMatch,
     place: Place<'_>,
     deadline: Option<u64>,
 ) -> Found {
-    let mut rex = Rex::in_lines(prog, m, place);
+    let mut rex = Rex::in_lines(prog.compiled(), m, place);
     rex.deadline = deadline;
     if place.col > 0 && place.col > line_len(&rex, 0) {
         return Found::default();
@@ -4906,14 +4907,15 @@ fn vim_regexec_multi(
     place: Place<'_>,
     deadline: Option<u64>,
 ) -> Found {
-    let Some(compiled) = prog.as_ref().map(Program::compiled) else {
+    let Some(owner) = prog.as_ref() else {
         return Found::default();
     };
+    let compiled = owner.compiled();
     if compiled.in_use.replace(true) {
         recursive_error();
         return Found::default();
     }
-    let mut result = execute_multi(compiled, m, place, deadline);
+    let mut result = execute_multi(owner, m, place, deadline);
     compiled.in_use.set(false);
     if let Some(pattern) = pattern_to_retry(compiled, result.lines) {
         let _submatch_buffer = SubmatchBufferGuard::enter();
@@ -4925,7 +4927,7 @@ fn vim_regexec_multi(
         extmatch_flags_set(0);
         if let Some(retry) = retry {
             retry.compiled().in_use.set(true);
-            result = execute_multi(retry.compiled(), m, place, deadline);
+            result = execute_multi(&retry, m, place, deadline);
             retry.compiled().in_use.set(false);
             *prog = Some(retry);
         }

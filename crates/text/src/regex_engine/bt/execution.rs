@@ -70,6 +70,8 @@ enum Phase {
 /// An execution of a program.
 struct Frame<'p> {
     prog: &'p BtProgram,
+    /// See `Program::required`.
+    required: &'p Cell<i32>,
     stack: RegStack,
     /// The column that the match is tried from.
     start: i32,
@@ -88,6 +90,7 @@ struct Frame<'p> {
 pub(in crate::regex_engine) fn bt_regexec_both(
     rex: &mut Rex<'_>,
     prog: &BtProgram,
+    required: &Cell<i32>,
     col: i32,
 ) -> i32 {
     if rex.multi && rex.first < 1 {
@@ -96,6 +99,7 @@ pub(in crate::regex_engine) fn bt_regexec_both(
     }
     let mut frame = Frame {
         prog,
+        required,
         stack: super::super::take_regstack(),
         start: col,
         scan: 0,
@@ -374,8 +378,8 @@ impl Frame<'_> {
                     return false;
                 };
                 let text = text_at(line, at);
-                if let Some(length) = same_text(rex, text, must, prog.must_length.get()) {
-                    prog.must_length.set(length);
+                if let Some(length) = same_text(rex, text, must, self.required.get()) {
+                    self.required.set(length);
                     break;
                 }
                 from = at + first_cluster(text) as i32;

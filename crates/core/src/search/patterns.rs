@@ -1878,10 +1878,8 @@ fn update_search_stat(
                                 collected.clear();
                             }
                         }
-                        if verbose {
-                            // nvim compiles the pattern for every match and tells of the engine.
-                            reusable.prog = None;
-                        }
+                        // nvim compiles the pattern for every match, and tells of the engine.
+                        reusable.prog = reusable.prog.clone().filter(|_| !verbose);
                         entry.cache.stat.count += 1;
                         if order(entry.cache.last) <= order(p) {
                             entry.cache.stat.current = entry.cache.stat.count;

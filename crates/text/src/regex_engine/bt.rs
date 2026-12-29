@@ -373,7 +373,7 @@ pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Cod
         start,
         anchored,
         must: longest_off,
-        must_length: Cell::new(longest_len as i32),
+        must_length: longest_len as i32,
         zgroups: super::re_has_z_get() == 1,
     };
     Some((prog_flags, Code::Bt(program)))

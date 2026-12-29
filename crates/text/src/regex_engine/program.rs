@@ -79,38 +79,52 @@ pub(crate) struct BtProgram {
     pub anchored: bool,
     /// Where in `code` the longest literal text is that every match has.
     pub must: Option<usize>,
-    /// The length of that text. A comparison that ignores case can shorten it, as in nvim.
-    pub must_length: Cell<i32>,
+    /// The length of that text; see [`Program::required`].
+    pub must_length: i32,
     pub zgroups: bool,
 }
 
-impl BtProgram {
-    /// What an earlier run left in the program is gone, as in one that was compiled just now.
-    pub fn forget_runs(&self) {
-        if let Some(must) = self.must {
-            let text = &self.code[must..];
-            let length = memchr::memchr(0, text).unwrap_or(text.len());
-            self.must_length.set(length as i32);
-        }
+/// One owner of a compiled pattern. The cache and every user of the pattern have their own.
+///
+/// The owners share what was compiled, which no run changes in a way that shows. What a run leaves for
+/// the next one is here, in the owner: in nvim each of them has compiled the pattern for itself.
+pub struct Program {
+    compiled: Rc<Compiled>,
+    /// How much of the text that every match has is looked for. A comparison that ignores case can change
+    /// it, and it stays so for the later runs of this owner.
+    pub(super) required: Cell<i32>,
+}
+
+impl Clone for Program {
+    /// Another owner, as if it had compiled the pattern just now.
+    fn clone(&self) -> Self {
+        Self::of(Rc::clone(&self.compiled))
     }
 }
 
-/// One owner of a compiled pattern. The cache and every user of the pattern have their own.
-#[derive(Clone)]
-pub struct Program(pub(super) Rc<Compiled>);
-
 impl Program {
     pub(crate) fn new(compiled: Compiled) -> Self {
-        Self(Rc::new(compiled))
+        Self::of(Rc::new(compiled))
+    }
+
+    fn of(compiled: Rc<Compiled>) -> Self {
+        let required = match &compiled.code {
+            Code::Nfa(_) => 0,
+            Code::Bt(bt) => bt.must_length,
+        };
+        Self {
+            compiled,
+            required: Cell::new(required),
+        }
     }
 
     pub(crate) fn compiled(&self) -> &Compiled {
-        &self.0
+        &self.compiled
     }
 
     /// Whether this is the only owner.
     pub(crate) fn is_last(&self) -> bool {
-        Rc::strong_count(&self.0) == 1
+        Rc::strong_count(&self.compiled) == 1
     }
 
     /// Vim's `vim_regcomp()`: `None` when the pattern does not compile (the error message has been
@@ -122,13 +136,13 @@ impl Program {
     /// Whether the pattern can match across lines.
     #[inline]
     pub fn is_multiline(&self) -> bool {
-        self.0.flags & 4 != 0
+        self.compiled.flags & 4 != 0
     }
 
     /// The engine that runs it.
     #[inline]
     pub fn engine(&self) -> Engine {
-        match self.0.code {
+        match self.compiled.code {
             Code::Nfa(_) => Engine::Automaton,
             Code::Bt(_) => Engine::Backtracking,
         }
@@ -137,6 +151,6 @@ impl Program {
     /// Whether both own the same compiled pattern.
     #[inline]
     pub fn is(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.compiled, &other.compiled)
     }
 }

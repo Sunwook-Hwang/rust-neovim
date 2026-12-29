@@ -216,7 +216,8 @@ fn match_program(
     tail: &CStr,
     ignore_case: bool,
 ) -> bool {
-    let held = pat.regex.borrow().clone();
+    // Not a copy: what a run leaves in the program counts for the next one.
+    let held = pat.regex.take();
     let program = match pat.kind {
         PatternKind::Fast(_) => {
             held.or_else(|| super::registration::compile_late(pat.text.as_bytes(), pat.engine))
@@ -233,9 +234,7 @@ fn match_program(
     } else {
         regex.is_match(tail, ignore_case)
     };
-    // The program that execution leaves is the one kept.
-    let previous = pat.regex.replace(Some(regex));
-    drop(previous);
+    pat.regex.replace(Some(regex));
     matched
 }
 

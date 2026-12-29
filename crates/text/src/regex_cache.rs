@@ -4,7 +4,7 @@
 //! Vimscript regex builtins (`RS-156`), and `'formatlistpat'` (`RS-198`) through
 //! a single cache at the `vim_regcomp` / `reovim_regex_free_program` boundary.
 
-use crate::regex_engine::{Program, program::Code};
+use crate::regex_engine::Program;
 use reovim_base::globals_retired::RegexCompileKey;
 use std::cell::RefCell;
 
@@ -292,11 +292,7 @@ pub fn lookup(pattern: &[u8], flags: i32, options: RegexCompileKey) -> Option<(P
         flags,
         options,
     };
-    let found = PROG_CACHE.with_borrow_mut(|c| c.lookup(key))?;
-    if let Code::Bt(program) = &found.0.compiled().code {
-        program.forget_runs();
-    }
-    Some(found)
+    PROG_CACHE.with_borrow_mut(|c| c.lookup(key))
 }
 
 /// Inserts a newly compiled program into the shared cache.
@@ -326,7 +322,7 @@ pub fn drain_unreferenced() {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::regex_engine::program::{BtProgram, Compiled};
+    use crate::regex_engine::program::{BtProgram, Code, Compiled};
     use core::cell::Cell;
 
     pub(crate) fn program() -> Program {
@@ -344,7 +340,7 @@ pub(crate) mod tests {
                 start: 0,
                 anchored: false,
                 must: None,
-                must_length: Cell::new(0),
+                must_length: 0,
                 zgroups: false,
             }),
         })

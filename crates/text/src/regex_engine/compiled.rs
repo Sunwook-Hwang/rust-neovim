@@ -1,9 +1,9 @@
 //! Searches in a string, and a compiled pattern with several owners.
 use super::{
     Code, Match, Matched, Program, Replacement, SubOptions, append_replacement, arabic_enabled,
-    cluster_slice, recursive_error, vim_regexec_string,
+    cluster_slice, vim_regexec_string,
 };
-use core::{cell::RefCell, ffi::CStr};
+use core::ffi::CStr;
 use std::{ffi::CString, rc::Rc};
 
 impl Match {
@@ -153,65 +153,33 @@ impl Match {
     }
 }
 
-struct SharedProgram {
-    pattern: CString,
-    flags: i32,
-    /// `None` after an owner took the program with it.
-    regex: RefCell<Option<Match>>,
-}
-
 /// One compiled pattern used by several owners.
 ///
-/// Execution can fall back to the other engine, which releases the program and compiles a new
-/// one. Upstream gives each owner a program of its own, so the owner that fell back leaves with
-/// the new program and the others compile the pattern again when they next need it.
+/// Execution can fall back to the other engine and compile a new program. Upstream gives each owner a
+/// program of its own, so only the owner that fell back has the new one.
 #[derive(Clone)]
-pub struct SharedRegex(Rc<SharedProgram>);
+pub struct SharedRegex {
+    /// Counts the owners. The cache of the compiler has the program too.
+    owners: Rc<()>,
+    program: Option<Program>,
+}
 
 impl SharedRegex {
-    /// See [`Match::compile`].
+    /// See [`Program::compile`].
     pub fn compile(pattern: &CStr, flags: i32) -> Option<Self> {
-        let regex = Match::compile(pattern, flags)?;
-        Some(Self(Rc::new(SharedProgram {
-            pattern: pattern.to_owned(),
-            flags,
-            regex: RefCell::new(Some(regex)),
-        })))
+        Some(Self {
+            owners: Rc::new(()),
+            program: Some(Program::compile(pattern, flags)?),
+        })
     }
 
-    /// Whether another owner holds this program.
+    /// Whether there is another owner.
     pub fn is_shared(&self) -> bool {
-        Rc::strong_count(&self.0) > 1
+        Rc::strong_count(&self.owners) > 1
     }
 
     /// Whether the pattern matches in `line`, ignoring case when `ic` is set.
     pub fn is_match(&mut self, line: &CStr, ic: bool) -> bool {
-        let Ok(mut slot) = self.0.regex.try_borrow_mut() else {
-            recursive_error();
-            return false;
-        };
-        if slot.is_none() {
-            *slot = Match::compile(&self.0.pattern, self.0.flags);
-        }
-        let Some(regex) = slot.as_mut() else {
-            return false;
-        };
-        let before = regex.prog.clone();
-        regex.set_ignorecase(ic);
-        let matched = regex.is_match(line);
-        let replaced = match (&regex.prog, &before) {
-            (Some(now), Some(before)) => !now.is(before),
-            (now, before) => now.is_some() != before.is_some(),
-        };
-        if replaced {
-            let replaced = SharedProgram {
-                pattern: self.0.pattern.clone(),
-                flags: self.0.flags,
-                regex: RefCell::new(slot.take()),
-            };
-            drop(slot);
-            self.0 = Rc::new(replaced);
-        }
-        matched
+        Match::new(None, ic).is_match_with(&mut self.program, line)
     }
 }
