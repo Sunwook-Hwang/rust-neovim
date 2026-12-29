@@ -552,6 +552,7 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
 
         // Go one char past end of current word (if any)
         if sclass != 0 {
+            pass_ascii_of_class(sclass, FORWARD);
             while cls() == sclass {
                 i = inc_cursor();
                 if i == -1 || (i >= 1 && eol && count == 0) {
@@ -561,6 +562,7 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         }
 
         // go to next non-white
+        pass_ascii_of_class(0, FORWARD);
         while cls() == 0 {
             // We'll stop if we land on a blank line
             let cur = cursor();
@@ -572,6 +574,7 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
             if i == -1 || (i >= 1 && eol && count == 0) {
                 return OK;
             }
+            pass_ascii_of_class(0, FORWARD);
         }
     }
     OK
@@ -759,9 +762,45 @@ fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
 }
 export!(safe reovim_bckend_word,bckend_word,(count:i32,bigword:bool,eol:bool) -> i32);
 
+/// Moves the cursor over the ASCII characters of class `cclass` that follow it (`FORWARD`), or that
+/// are before it, within its line. The one where the class can change, where the line ends or where
+/// a character that is not ASCII comes near is left to `cls()` and the cursor motions.
+fn pass_ascii_of_class(cclass: i32, dir: i32) {
+    let buffer = curbuf_live();
+    let chartab = buffer.read(buf::CHARTAB);
+    let bigword = CLS_BIGWORD.with(core::cell::Cell::get);
+    let same_class = |byte: u8| {
+        let class = reovim_base::unicode::utf_class_with(i32::from(byte), &chartab, |_| 0);
+        byte.is_ascii() && (if bigword { class.min(1) } else { class }) == cclass
+    };
+    update_cursor(|cur| {
+        let Ok(from) = usize::try_from(cur.col) else {
+            return;
+        };
+        crate::cursor::with_buf_line(buffer, cur.line, |line| {
+            if dir == FORWARD {
+                let rest = line.get(from..).unwrap_or_default();
+                let run = rest.iter().take_while(|&&byte| same_class(byte)).count();
+                // `inc_cursor()` says when it comes to the end of the line, and a character that is
+                // not ASCII can compose with the last one.
+                let to_last = rest.get(run).is_none_or(|byte| !byte.is_ascii());
+                cur.col += run.saturating_sub(usize::from(to_last)) as i32;
+            } else if let Some(before) = line.get(..from) {
+                let run = before.iter().rev().take_while(|&&byte| same_class(byte));
+                let run = run.count() as i32;
+                if run > 0 {
+                    cur.col -= run;
+                    cur.extra = 0;
+                }
+            }
+        });
+    });
+}
+
 /// Skip a row of characters of the same class.
 /// Return true when end-of-file reached, false otherwise.
 fn skip_chars(cclass: i32, dir: i32) -> bool {
+    pass_ascii_of_class(cclass, dir);
     while cls() == cclass {
         let moved = if dir == FORWARD {
             inc_cursor()
@@ -778,6 +817,7 @@ fn skip_chars(cclass: i32, dir: i32) -> bool {
 /// Go back to the start of the word or the start of white space.
 fn back_in_line() {
     let sclass = cls(); // starting class
+    pass_ascii_of_class(sclass, BACKWARD);
     loop {
         if cursor().col == 0 {
             // stop at start of line
