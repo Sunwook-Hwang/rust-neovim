@@ -87,16 +87,30 @@ struct TsHighlightPlan {
     patterns: Vec<PatternPlan>,
 }
 
+/// Where a redraw of one tree is. nvim takes the captures of the query one after the other over all rows
+/// that it draws (a *pass*) and lays each span once and whole, also those of the first capture behind the range
+/// that is drawn: it has read that one ahead. When rows were left out (a closed fold) and that capture is before
+/// the next range, a new pass starts, and lays the spans that reach over the gap again.
+///
+/// Rows from the cache are laid in the same way without the query, and `laid` says what a later row need not
+/// lay again.
 struct TsHighlightCursor {
+    /// Whether the query was asked in this redraw, or the cache in its place.
+    has_begun: bool,
+    /// None before the first miss of the cache and after a hit: a cursor never is behind what is laid.
     cursor: Option<PooledTsCursor>,
+    /// The start of the last capture that `cursor` returned.
+    cursor_pos: Point,
+    /// The first capture that `cursor` returned in each row, from the current range on, ascending.
+    firsts: Vec<TsReadAhead>,
     tree_ranges: Vec<Range>,
     match_cache: HashMap<u32, bool>,
     scratch: Vec<u8>,
     rhs_scratch: Vec<u8>,
-    /// Rows from here on are fully described by `consumed` plus what the cursor still returns.
+    /// Rows from here on are fully described by `laid` plus what the cursor still returns.
     complete_from: Point,
-    /// Spans the cursor already returned that reach the current range or a later one, in order.
-    consumed: Vec<CachedTsSpan>,
+    /// Spans laid in this pass that reach the current range or a later one, with a cursor in its order.
+    laid: Vec<CachedTsSpan>,
     /// First and last row of every match over several rows whose predicates were evaluated and
     /// that reaches the current range or a later one.
     depends: Vec<(u32, u32)>,
@@ -104,6 +118,9 @@ struct TsHighlightCursor {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CachedTsSpan {
+    /// The row where its capture starts. A tree of several ranges can have a capture over some of them, which
+    /// has a span in each: they are laid together, before this row is drawn.
+    capture_row: i32,
     sr: i32,
     sc: i32,
     er: i32,
@@ -120,15 +137,24 @@ impl CachedTsSpan {
         self.er > row || (self.er == row && (self.ec > 0 || self.sr == row))
     }
 
-    /// What of the span is in `row`, which it reaches.
-    fn in_row(mut self, row: i32) -> Self {
-        if self.sr < row {
-            (self.sr, self.sc) = (row, 0);
-        }
-        if self.er > row {
-            (self.er, self.ec) = (row + 1, 0);
-        }
-        self
+    /// Whether nvim has laid the span when it draws `row`, and the span has text there or behind it.
+    #[inline]
+    fn is_laid_for(&self, row: i32) -> bool {
+        self.capture_row <= row && self.reaches_row(row)
+    }
+
+    fn lay(&self, ns: u32, subtree_counter: u16) {
+        reovim_ui::api::extmark::add_ephemeral_ts_highlight(
+            ns,
+            self.sr,
+            self.sc,
+            self.er,
+            self.ec,
+            self.hl_id,
+            self.priority,
+            self.spell,
+            subtree_counter,
+        );
     }
 }
 
@@ -144,32 +170,47 @@ struct TsHlCacheKey {
     base_priority: u16,
 }
 
+/// A capture and its spans, which nvim lays before the row of the capture is drawn.
+#[derive(Clone)]
+struct TsReadAhead {
+    start: Point,
+    spans: Vec<CachedTsSpan>,
+}
+
+struct CachedTsRow {
+    /// The spans that are laid for the row, whole, in the order that the query gave them: the last one of the
+    /// same priority is what shows.
+    spans: Vec<CachedTsSpan>,
+    /// The first capture behind this row, if there is one.
+    ahead: Option<TsReadAhead>,
+    /// Other rows whose text moves the start or the end of these spans, or decides about `ahead`.
+    other_rows: Vec<u32>,
+}
+
 /// What the query gives for rows of one tree. A cached row depends on three things, and each of them
 /// drops it when it changes:
 /// - The syntax of the whole tree: any node can belong to the match that colours the row, also one that
 ///   the query does not capture. The parse that finds other syntax drops the rows of its tree
 ///   (`drop_ts_hl_cache_tree`).
-/// - The text of the row, and the text that a predicate of one of its matches read (`depends`).
+/// - The text of the row, the text around the start and the end of its spans (`other_rows`), and the text that a
+///   predicate of one of its matches read (`depends`).
 /// - Which text the tree covers. An edit moves that with the text and nobody hears of it, so an edit
 ///   next to the start or the end of a range (`regions`) drops every row.
 #[derive(Default)]
 struct TsHlBufCache {
     /// The text that the tree covers, in order.
     regions: Vec<Range>,
-    /// For each row what the spans have in it, in the order that the query gave them: the last one of
-    /// the same priority is what shows. Ordered by row, so that a change drops the cached rows it covers
-    /// without a look at every row.
-    rows: BTreeMap<u32, Vec<CachedTsSpan>>,
+    /// At most `TS_HL_CACHE_MAX_ROWS`.
+    rows: BTreeMap<u32, CachedTsRow>,
     /// Rows whose text decided, through a predicate, what other rows show.
     depends: Vec<(u32, u32)>,
 }
 
 impl TsHlBufCache {
-    /// Costs what it drops: a range can be the whole buffer, and only seen rows are cached.
     fn drop_rows(&mut self, changed: RangeInclusive<u32>) {
-        while let Some((&row, _)) = self.rows.range(changed.clone()).next() {
-            self.rows.remove(&row);
-        }
+        self.rows.retain(|row, cached| {
+            !changed.contains(row) && !cached.other_rows.iter().any(|row| changed.contains(row))
+        });
     }
 
     /// Whether the change of rows `first` to `last` can move where a range of the tree starts or ends.
@@ -181,11 +222,13 @@ impl TsHlBufCache {
         })
     }
 
-    /// Stores `spans`, everything the query gives for `rows`, in the order it gave them.
+    /// Stores `spans`, everything the query gives for `rows`, in the order it gave them. `firsts`: its first
+    /// capture in each row.
     fn record(
         &mut self,
         rows: core::ops::Range<i32>,
         spans: &[CachedTsSpan],
+        firsts: &[TsReadAhead],
         depends: &[(u32, u32)],
     ) {
         if self.rows.len() + rows.len() > TS_HL_CACHE_MAX_ROWS {
@@ -200,11 +243,31 @@ impl TsHlBufCache {
             }
         }
         for row in rows {
-            let in_row = spans
+            let spans: Vec<_> = spans
                 .iter()
-                .filter(|span| span.sr <= row && span.reaches_row(row))
-                .map(|span| span.in_row(row));
-            self.rows.insert(row as u32, in_row.collect());
+                .filter(|span| span.is_laid_for(row))
+                .copied()
+                .collect();
+            let row = row as u32;
+            let ahead = firsts
+                .get(firsts.partition_point(|first| first.start.row <= row))
+                .cloned();
+            let ahead_spans = ahead.iter().flat_map(|ahead| &ahead.spans);
+            let mut other_rows: Vec<u32> = spans
+                .iter()
+                .chain(ahead_spans)
+                .flat_map(|span| [span.sr as u32, span.er as u32])
+                .chain(ahead.iter().map(|ahead| ahead.start.row))
+                .filter(|&other| other != row)
+                .collect();
+            other_rows.sort_unstable();
+            other_rows.dedup();
+            let cached = CachedTsRow {
+                spans,
+                ahead,
+                other_rows,
+            };
+            self.rows.insert(row, cached);
         }
     }
 }
@@ -315,19 +378,73 @@ pub(super) fn purge_ts_hl_cache_query(query_ptr: usize) {
 impl TsHighlightCursor {
     fn new() -> Self {
         Self {
+            has_begun: false,
             cursor: None,
+            cursor_pos: Point { row: 0, column: 0 },
+            firsts: Vec::new(),
             tree_ranges: Vec::new(),
             match_cache: HashMap::new(),
             scratch: Vec::new(),
             rhs_scratch: Vec::new(),
             complete_from: Point { row: 0, column: 0 },
-            consumed: Vec::new(),
+            laid: Vec::new(),
             depends: Vec::new(),
         }
     }
 
+    /// Moves on to a capture that starts at `start`.
+    fn reach(&mut self, start: Point) {
+        if pos_lt(self.cursor_pos, start) {
+            self.cursor_pos = start;
+        }
+    }
+
+    /// Lays the spans of `cached`, the rows from `first_row` on, and of the capture behind them, without what is
+    /// laid already.
+    fn lay_cached(
+        &mut self,
+        first_row: i32,
+        cached: &[&CachedTsRow],
+        ns: u32,
+        subtree_counter: u16,
+    ) {
+        for (row, cached) in (first_row..).zip(cached) {
+            let mut before = LaidBefore::new(
+                self.laid
+                    .iter()
+                    .filter(|span| span.is_laid_for(row))
+                    .copied()
+                    .collect(),
+            );
+            for span in &cached.spans {
+                if !before.take(span) {
+                    span.lay(ns, subtree_counter);
+                    self.laid.push(*span);
+                }
+            }
+        }
+        for span in cached
+            .last()
+            .and_then(|row| row.ahead.as_ref())
+            .iter()
+            .flat_map(|ahead| &ahead.spans)
+        {
+            span.lay(ns, subtree_counter);
+            self.laid.push(*span);
+        }
+    }
+
+    /// Forgets the cursor and what it returned, but not what is laid.
+    fn drop_cursor(&mut self) {
+        self.cursor = None;
+        self.depends.clear();
+        self.firsts.clear();
+        self.match_cache.clear();
+    }
+
     fn close(&mut self) {
         self.cursor = None;
+        self.firsts = Vec::new();
         self.tree_ranges.clear();
         self.tree_ranges.shrink_to_fit();
         self.match_cache.clear();
@@ -336,8 +453,8 @@ impl TsHighlightCursor {
         self.scratch.shrink_to_fit();
         self.rhs_scratch.clear();
         self.rhs_scratch.shrink_to_fit();
-        self.consumed.clear();
-        self.consumed.shrink_to_fit();
+        self.laid.clear();
+        self.laid.shrink_to_fit();
         self.depends.clear();
         self.depends.shrink_to_fit();
     }
@@ -346,6 +463,46 @@ impl TsHighlightCursor {
 impl Drop for TsHighlightCursor {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// The cursor returned a capture that starts at `start`. True if it is the first one of its row.
+fn meet(firsts: &mut Vec<TsReadAhead>, start: Point) -> bool {
+    let is_first = firsts.last().is_none_or(|last| last.start.row < start.row);
+    if is_first {
+        firsts.push(TsReadAhead {
+            start,
+            spans: Vec::new(),
+        });
+    }
+    is_first
+}
+
+/// Spans that are laid already, in the order of the query, and are not to be laid again.
+#[derive(Default)]
+struct LaidBefore {
+    spans: Vec<CachedTsSpan>,
+    num_taken: usize,
+}
+
+impl LaidBefore {
+    fn new(spans: Vec<CachedTsSpan>) -> Self {
+        Self {
+            spans,
+            num_taken: 0,
+        }
+    }
+
+    /// Takes one span that equals `span`. False if there is none. The query gives the spans in the same order
+    /// again, so the first one that is left is the one.
+    fn take(&mut self, span: &CachedTsSpan) -> bool {
+        let left = &mut self.spans[self.num_taken..];
+        let at = left.iter().position(|other| other == span);
+        if let Some(at) = at {
+            left.swap(0, at);
+            self.num_taken += 1;
+        }
+        at.is_some()
     }
 }
 
@@ -1230,15 +1387,16 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
     enum Outcome {
         Bail,
         RootSkipped(Point),
-        AlreadyExhausted,
-        CacheHit(u64),
-        Exhausted(u64),
-        Continue {
+        Laid {
             next_pos: Point,
             cursor_ud_idx: i32,
             region: u64,
         },
     }
+    const NO_MORE: Point = Point {
+        row: u32::MAX,
+        column: 0,
+    };
 
     let outcome = with_tree_rc_opt(lua, 3, |tree_rc, tstree| {
         with_query_rc(lua, 4, |query_rc| {
@@ -1252,11 +1410,6 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
 
                 if !range_intercepts(root_start, root_end, range_start, range_end) {
                     return Outcome::RootSkipped(root_start);
-                }
-
-                // Already exhausted on a prior call: do not re-create a cursor.
-                if next_row_f >= f64::from(u32::MAX) || next_row_f.is_infinite() {
-                    return Outcome::AlreadyExhausted;
                 }
 
                 let region = if lua.type_at(16) == LUA_TNIL {
@@ -1280,56 +1433,20 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                     && range_end.row > range_start.row
                     && (range_end.row - range_start.row) as usize <= TS_HL_CACHE_MAX_ROWS;
 
-                if row_range_cacheable {
-                    let hit = TS_HL_CACHE.with(|cache| {
-                        let map = cache.borrow();
-                        let entry = map.get(&cache_key)?;
-                        let cached =
-                            || (range_start.row..range_end.row).map(|row| entry.rows.get(&row));
-                        if cached().any(|spans| spans.is_none()) {
-                            return None;
-                        }
-                        for sp in cached().flatten().flatten() {
-                            if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                                    ns_u32,
-                                    sp.sr,
-                                    sp.sc,
-                                    sp.er,
-                                    sp.ec,
-                                    sp.hl_id,
-                                    sp.priority,
-                                    sp.spell,
-                                    subtree_counter,
-                                );
-                            }
-                        }
-                        Some(())
-                    });
-                    if hit.is_some() {
-                        if lua.type_at(6) != LUA_TNIL {
-                            let _ = lua.with_boxed_mut::<TsHighlightCursor, _>(
-                                6,
-                                CURSOR_META,
-                                TsHighlightCursor::close,
-                            );
-                        }
-                        return Outcome::CacheHit(region);
+                // What nvim has read ahead to.
+                let next_pos = if next_row_f >= f64::from(u32::MAX) {
+                    NO_MORE
+                } else {
+                    Point {
+                        row: next_row_f.max(0.0) as u32,
+                        column: next_col_f.max(0.0) as u32,
                     }
-                }
-
-                let mut next_pos = Point {
-                    row: next_row_f.max(0.0) as u32,
-                    column: next_col_f.max(0.0) as u32,
                 };
 
                 if !lua.check_stack(8) {
                     return Outcome::Bail;
                 }
-                let cursor_is_nil = lua.type_at(6) == LUA_TNIL;
-                let need_exec = cursor_is_nil || pos_lt(next_pos, range_start);
-
-                let cursor_ud_idx = if cursor_is_nil {
+                let cursor_ud_idx = if lua.type_at(6) == LUA_TNIL {
                     lua.push_boxed(TsHighlightCursor::new(), CURSOR_META);
                     lua.get_top()
                 } else {
@@ -1337,36 +1454,76 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                 };
 
                 lua.with_boxed_mut::<TsHighlightCursor, _>(cursor_ud_idx, CURSOR_META, |state| {
-                    let need_acquire = state.cursor.is_none();
-                    let pooled = state.cursor.get_or_insert_with(PooledTsCursor::acquire);
-                    if need_exec || need_acquire {
-                        let cursor = pooled.cursor_mut();
+                    let first_row = range_start.row as i32;
+                    let end_row = range_end.row as i32;
+                    let is_new_pass = !state.has_begun || pos_lt(next_pos, range_start);
+                    state.has_begun = true;
+                    if is_new_pass {
+                        state.drop_cursor();
+                        state.laid.clear();
+                    } else {
+                        state.laid.retain(|span| span.reaches_row(first_row));
+                    }
+
+                    if !is_new_pass && pos_ge(next_pos, range_end) {
+                        // With a cursor the rows can be recorded.
+                        if state.cursor.is_none() {
+                            return Outcome::Laid {
+                                next_pos,
+                                cursor_ud_idx,
+                                region,
+                            };
+                        }
+                    } else if row_range_cacheable {
+                        let hit = TS_HL_CACHE.with(|cache| {
+                            let map = cache.borrow();
+                            let rows = &map.get(&cache_key)?.rows;
+                            let cached: Vec<&CachedTsRow> = (range_start.row..range_end.row)
+                                .map(|row| rows.get(&row))
+                                .collect::<Option<_>>()?;
+                            state.drop_cursor();
+                            state.lay_cached(first_row, &cached, ns_u32, subtree_counter);
+                            let ahead = cached.last()?.ahead.as_ref();
+                            Some(ahead.map_or(NO_MORE, |ahead| ahead.start))
+                        });
+                        if let Some(next_pos) = hit {
+                            return Outcome::Laid {
+                                next_pos,
+                                cursor_ud_idx,
+                                region,
+                            };
+                        }
+                    }
+
+                    // A new cursor returns again what rows from the cache have laid.
+                    let mut laid_before = LaidBefore::default();
+                    if state.cursor.is_none() {
+                        laid_before = LaidBefore::new(core::mem::take(&mut state.laid));
+                        let cursor = state.cursor.insert(PooledTsCursor::acquire()).cursor_mut();
                         let _ = cursor.set_point_range(range_start, root_end);
                         cursor.set_match_limit(MATCH_LIMIT);
                         cursor.exec(Rc::clone(query_rc), Rc::clone(tree_rc), root_node);
-                        state.match_cache.clear();
-                        state.consumed.clear();
-                        state.depends.clear();
+                        state.cursor_pos = range_start;
                         state.complete_from = range_start;
                         // Refresh included ranges once per exec.
                         state.tree_ranges = tstree.included_ranges().to_vec();
                     }
 
-                    let first_row = range_start.row as i32;
-                    let end_row = range_end.row as i32;
                     let can_record_cache =
                         row_range_cacheable && pos_le(state.complete_from, range_start);
-                    state.consumed.retain(|sp| sp.reaches_row(first_row));
                     state.depends.retain(|&(_, last)| last >= range_start.row);
+                    state
+                        .firsts
+                        .retain(|first| first.start.row >= range_start.row);
+                    let num_laid = state.laid.len();
+                    let mut is_exhausted = false;
 
-                    let mut exhausted = false;
-
-                    while pos_lt(next_pos, range_end) {
+                    while pos_lt(state.cursor_pos, range_end) {
                         let cursor = state.cursor.as_mut().expect("live cursor").cursor_mut();
                         let Some((match_id, pattern, cap_idx_in_match, captures)) =
                             cursor.next_capture()
                         else {
-                            exhausted = true;
+                            is_exhausted = true;
                             break;
                         };
                         let Some(&capture) = captures.get(cap_idx_in_match as usize) else {
@@ -1378,6 +1535,8 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                         let Some(pat_plan) = plan.patterns.get(pattern as usize) else {
                             continue;
                         };
+                        // Also one that a predicate refuses: nvim stops at it if it is behind the range.
+                        let is_first = meet(&mut state.firsts, outer_start);
 
                         if !pat_plan.predicates.is_empty() {
                             let passed = match state.match_cache.get(&match_id) {
@@ -1407,9 +1566,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                     if !ok {
                                         cursor.remove_match(match_id);
                                         if pos_ge(outer_start, range_end) {
-                                            if pos_lt(next_pos, outer_start) {
-                                                next_pos = outer_start;
-                                            }
+                                            state.reach(outer_start);
                                             break;
                                         }
                                         continue;
@@ -1423,9 +1580,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                             }
                         }
 
-                        if pos_lt(next_pos, outer_start) {
-                            next_pos = outer_start;
-                        }
+                        state.reach(outer_start);
 
                         let Some(&cap_meta) = plan.captures.get(cap_index as usize) else {
                             continue;
@@ -1450,18 +1605,8 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                     range_intersection(tr.start, tr.end, outer_start, outer_end)
                                     && (ie.row as i32 + i32::from(ie.column > 0)) <= line_count
                                 {
-                                    reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                                        ns_u32,
-                                        is.row as i32,
-                                        is.column as i32,
-                                        ie.row as i32,
-                                        ie.column as i32,
-                                        cap_meta.hl_id,
-                                        priority,
-                                        cap_meta.spell,
-                                        subtree_counter,
-                                    );
-                                    state.consumed.push(CachedTsSpan {
+                                    let span = CachedTsSpan {
+                                        capture_row: outer_start.row as i32,
                                         sr: is.row as i32,
                                         sc: is.column as i32,
                                         er: ie.row as i32,
@@ -1469,9 +1614,22 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                         hl_id: cap_meta.hl_id,
                                         priority,
                                         spell: cap_meta.spell,
-                                    });
+                                    };
+                                    // What ends before the range was laid with the rows from the cache.
+                                    if span.reaches_row(first_row) {
+                                        state.laid.push(span);
+                                    }
+                                    if is_first && let Some(first) = state.firsts.last_mut() {
+                                        first.spans.push(span);
+                                    }
                                 }
                             }
+                        }
+                    }
+
+                    for span in &state.laid[num_laid..] {
+                        if !laid_before.take(span) {
+                            span.lay(ns_u32, subtree_counter);
                         }
                     }
 
@@ -1493,19 +1651,25 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                                 regions: state.tree_ranges.clone(),
                                 ..TsHlBufCache::default()
                             });
-                            entry.record(first_row..end_row, &state.consumed, &state.depends);
+                            entry.record(
+                                first_row..end_row,
+                                &state.laid,
+                                &state.firsts,
+                                &state.depends,
+                            );
                         });
                     }
 
-                    if exhausted {
+                    let next_pos = if is_exhausted {
                         state.close();
-                        Outcome::Exhausted(region)
+                        NO_MORE
                     } else {
-                        Outcome::Continue {
-                            next_pos,
-                            cursor_ud_idx,
-                            region,
-                        }
+                        state.cursor_pos
+                    };
+                    Outcome::Laid {
+                        next_pos,
+                        cursor_ud_idx,
+                        region,
                     }
                 })
                 .unwrap_or(Outcome::Bail)
@@ -1515,6 +1679,16 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
     })
     .unwrap_or(Outcome::Bail);
 
+    let push_pos = |pos: Point| {
+        let is_end = pos.row == u32::MAX;
+        for number in [pos.row, pos.column] {
+            lua.push_number(if is_end {
+                f64::INFINITY
+            } else {
+                f64::from(number)
+            });
+        }
+    };
     match outcome {
         Outcome::Bail => {
             lua.push_bool(false);
@@ -1522,46 +1696,18 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
         }
         Outcome::RootSkipped(root_start) => {
             lua.push_bool(true);
-            lua.push_number(f64::from(root_start.row));
-            lua.push_number(f64::from(root_start.column));
+            push_pos(root_start);
             lua.push_value(6);
             lua.push_bool(true);
             5
         }
-        Outcome::AlreadyExhausted => {
-            lua.push_bool(true);
-            lua.push_number(f64::INFINITY);
-            lua.push_number(f64::INFINITY);
-            lua.push_nil();
-            lua.push_bool(false);
-            5
-        }
-        Outcome::CacheHit(region) => {
-            lua.push_bool(true);
-            lua.push_number(f64::from(range_end.row));
-            lua.push_number(0.0);
-            lua.push_nil();
-            lua.push_bool(false);
-            lua.push_number(region as f64);
-            6
-        }
-        Outcome::Exhausted(region) => {
-            lua.push_bool(true);
-            lua.push_number(f64::INFINITY);
-            lua.push_number(f64::INFINITY);
-            lua.push_nil();
-            lua.push_bool(false);
-            lua.push_number(region as f64);
-            6
-        }
-        Outcome::Continue {
+        Outcome::Laid {
             next_pos,
             cursor_ud_idx,
             region,
         } => {
             lua.push_bool(true);
-            lua.push_number(f64::from(next_pos.row));
-            lua.push_number(f64::from(next_pos.column));
+            push_pos(next_pos);
             lua.push_value(cursor_ud_idx);
             lua.push_bool(false);
             lua.push_number(region as f64);
@@ -2373,6 +2519,7 @@ mod tests {
     #[test]
     fn cached_rows_keep_the_order_of_the_query() {
         let span = |sr, sc, er, ec, hl_id| CachedTsSpan {
+            capture_row: sr,
             sr,
             sc,
             er,
@@ -2384,13 +2531,25 @@ mod tests {
         let (block, word) = (span(1, 2, 3, 4, 7), span(1, 3, 1, 5, 8));
         let mut cache = TsHlBufCache::default();
         // The second match of the block comes after the word, and shows.
-        cache.record(1..5, &[block, word, block], &[]);
-        let first = span(1, 2, 2, 0, 7);
-        assert_eq!(cache.rows[&1], [first, word, first]);
-        assert_eq!(cache.rows[&2], [span(2, 0, 3, 0, 7); 2]);
-        assert_eq!(cache.rows[&3], [span(3, 0, 3, 4, 7); 2]);
-        assert!(cache.rows[&4].is_empty());
-        cache.drop_rows(2..=3);
-        assert_eq!(cache.rows.len(), 2);
+        let ahead = TsReadAhead {
+            start: Point { row: 6, column: 2 },
+            spans: vec![span(6, 2, 8, 1, 9)],
+        };
+        cache.record(1..5, &[block, word, block], &[ahead], &[]);
+        assert_eq!(cache.rows[&1].spans, [block, word, block]);
+        assert_eq!(cache.rows[&3].spans, [block; 2]);
+        assert!(cache.rows[&4].spans.is_empty());
+        let ahead = cache.rows[&4]
+            .ahead
+            .as_ref()
+            .expect("a capture behind row 4");
+        assert_eq!(ahead.spans, [span(6, 2, 8, 1, 9)]);
+        // Row 2 is only inside of the block, row 3 moves its end, and row 8 that of what is read ahead.
+        cache.drop_rows(2..=2);
+        assert!(cache.rows.keys().eq(&[1, 3, 4]));
+        cache.drop_rows(3..=3);
+        assert!(cache.rows.keys().eq(&[4]));
+        cache.drop_rows(8..=8);
+        assert!(cache.rows.is_empty());
     }
 }
