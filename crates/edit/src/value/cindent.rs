@@ -1812,6 +1812,34 @@ fn find_last_paren(l: &[u8], start: u8, end: u8) -> bool {
     found.is_some()
 }
 
+/// The matches in the line that the walk back through a block is on, by their column.
+///
+/// `find_last_paren()` compares bytes and the search for the match characters, so for one of them a
+/// bracket in an overlong form counts and for the other it does not. The match can then be in the
+/// same line, and the walk would go there from it without an end, as it does in nvim.
+#[derive(Default)]
+struct BlockStarts {
+    line: i32,
+    columns: Vec<i32>,
+}
+
+impl BlockStarts {
+    /// Whether the walk was not yet at `start` from the line of the cursor.
+    fn is_new(&mut self, start: Position) -> bool {
+        let line = cursor().line;
+        if self.line != line {
+            self.line = line;
+            self.columns.clear();
+        }
+        if start.line != line {
+            return true;
+        }
+        let new = !self.columns.contains(&start.col);
+        self.columns.push(start.col);
+        new
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CinoOption {
     Level,
@@ -2663,6 +2691,7 @@ fn indent_inside_braces(
     // the usual amount relative to the conditional
     // that opens the block.
     set_cursor(cur_curpos);
+    let mut starts = BlockStarts::default();
     'main: loop {
         let cur_l = cursor().line - 1;
         set_cursor(Position {
@@ -2758,7 +2787,7 @@ fn indent_inside_braces(
                         trypos = find_start_brace();
                     }
 
-                    if let Some(p) = trypos {
+                    if let Some(p) = trypos.filter(|&p| starts.is_new(p)) {
                         set_cursor(Position {
                             line: p.line + 1,
                             col: 0,
@@ -2950,7 +2979,7 @@ fn indent_inside_braces(
         // ignore other lines, skip {}-blocks.
         if lookfor == LOOKFOR_CASE || lookfor == LOOKFOR_SCOPEDECL {
             if find_last_paren(&l, b'{', b'}')
-                && let Some(p) = find_start_brace()
+                && let Some(p) = find_start_brace().filter(|&p| starts.is_new(p))
             {
                 set_cursor(Position {
                     line: p.line + 1,
@@ -3086,7 +3115,7 @@ fn indent_inside_braces(
                 trypos = find_start_brace();
             }
 
-            if let Some(p) = trypos {
+            if let Some(p) = trypos.filter(|&p| starts.is_new(p)) {
                 // Check if we are on a case label now. This is handled above.
                 //     case xx:  if ( asdf &&
                 //              asdf)
@@ -3397,7 +3426,8 @@ fn indent_inside_braces(
                     // XXX
                     let mut l = cursor_line_bytes();
                     if find_last_paren(&l, b'(', b')')
-                        && let Some(p) = find_match_paren(cfg.maxparen)
+                        && let Some(p) =
+                            find_match_paren(cfg.maxparen).filter(|&p| starts.is_new(p))
                     {
                         // Check if we are on a case label now.
                         // This is handled above.
@@ -3461,7 +3491,7 @@ fn indent_inside_braces(
                     let end_line = cursor_line_bytes();
                     if find_last_paren(&end_line, b'{', b'}') {
                         // XXX
-                        if let Some(p) = find_start_brace() {
+                        if let Some(p) = find_start_brace().filter(|&p| starts.is_new(p)) {
                             set_cursor(p);
                             // if not "else {" check for terminated
                             // again, but skip block for "} else {"

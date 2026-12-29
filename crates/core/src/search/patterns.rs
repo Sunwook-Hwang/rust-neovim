@@ -3261,7 +3261,8 @@ fn char_literal_skip(line: &[u8], col: usize, backward: bool) -> Option<i32> {
 
 /// The bytes a search for a bracket has to look at: the bracket, its partner and quotes. It passes
 /// over everything else, so a search that goes on to the end of the buffer reads a line without them
-/// once and does not step through its characters.
+/// once and does not step through its characters. These have an overlong form too (C0 A8 is a "("):
+/// a line with such a form is walked by its characters.
 #[derive(Clone, Copy)]
 struct BracketBytes {
     init: u8,
@@ -3287,8 +3288,18 @@ impl BracketBytes {
     }
 
     #[inline]
+    fn bytes(self) -> [u8; 4] {
+        [self.init, self.find, b'"', b'\'']
+    }
+
+    #[inline]
     fn stop_at(self, byte: u8) -> bool {
-        byte == self.init || byte == self.find || byte == b'"' || byte == b'\''
+        self.bytes().contains(&byte)
+    }
+
+    /// Whether the bytes tell where the characters are.
+    fn hold_in(self, line: &[u8]) -> bool {
+        reovim_base::utf8::find_overlong(line).is_none()
     }
 
     /// The last byte in `line` to look at, or its start.
@@ -3305,9 +3316,11 @@ impl BracketBytes {
 
     /// Whether the search passes over `line`. With `block_stop` a brace in column 0 ends the search.
     fn passes_over(self, line: &[u8], lisp: bool, block_stop: bool) -> Option<PassedLine> {
-        if line.iter().any(|&b| self.stop_at(b))
-            || (block_stop && matches!(line.first(), Some(b'{' | b'}')))
-        {
+        let looked_at = match reovim_base::utf8::glance(line, self.bytes()) {
+            Some(told) => told.wanted || told.overlong && !self.hold_in(line),
+            None => line.iter().any(|&b| self.stop_at(b)) || !self.hold_in(line),
+        };
+        if looked_at || (block_stop && matches!(line.first(), Some(b'{' | b'}'))) {
             return None;
         }
         // The end of the line ends a string, but a search in lisp code does not get there when the
@@ -3583,6 +3596,8 @@ fn findmatchlimit_pos(
         let brackets = (comment_dir == 0 && !lisp_comment)
             .then(|| BracketBytes::new(init, find))
             .flatten();
+        let in_line = |line: &[u8]| brackets.filter(|brackets| brackets.hold_in(line));
+        let mut line_brackets = in_line(line_buf.bytes());
         let passes_over = |line: i32| {
             brackets.and_then(|brackets| {
                 crate::storage::memline::with_buf_line(curbuf, line, |bytes| {
@@ -3617,6 +3632,7 @@ fn findmatchlimit_pos(
                             continue;
                         }
                         line_buf.load(curbuf, pos.line);
+                        line_brackets = in_line(line_buf.bytes());
                         pos.col = line_buf.bytes().len() as i32;
                         quotes = -1;
                         line_breakcheck();
@@ -3633,7 +3649,7 @@ fn findmatchlimit_pos(
                         if lisp && comment_col != i32::MAX {
                             pos.col = comment_col;
                         }
-                    } else if let Some(brackets) = brackets
+                    } else if let Some(brackets) = line_brackets
                         && quotes != -1
                     {
                         pos.col = brackets.last(&line_buf.bytes()[..pos.col as usize]) as i32;
@@ -3670,6 +3686,7 @@ fn findmatchlimit_pos(
                         continue;
                     }
                     line_buf.load(curbuf, pos.line);
+                    line_brackets = in_line(line_buf.bytes());
                     pos.col = 0;
                     quotes = -1;
                     line_breakcheck();
@@ -3680,7 +3697,7 @@ fn findmatchlimit_pos(
                     let col = (pos.col.max(0) as usize).min(line_buf.bytes().len());
                     pos.col += cluster_len(&line_buf.bytes()[col..]) as i32;
                     // The quotes are counted at the first character of a line.
-                    if let Some(brackets) = brackets
+                    if let Some(brackets) = line_brackets
                         && quotes != -1
                     {
                         let line = line_buf.bytes();
