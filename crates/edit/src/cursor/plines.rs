@@ -1041,6 +1041,34 @@ fn compute_wrapped_line_count(col: i64, width: i32, width2: i32) -> i32 {
     }
 }
 
+/// The column behind the tabs and the printable ASCII that `line`, a line with its NUL, starts with, and
+/// their bytes. The walk ends when it is at column `enough`, and before a character that something can
+/// compose with.
+fn plain_start(ctx: &Context<'_>, line: &[u8], enough: usize) -> (i32, usize) {
+    let buffer = win_buffer(ctx.window);
+    let (mut column, mut at) = (0, 0);
+    loop {
+        let room = enough.saturating_sub(column as usize);
+        let rest = &line[at..];
+        let run =
+            crate::render::scan_printable_ascii_bytes::<false>(rest, room.min(rest.len() - 1));
+        at += run;
+        let mut next = crate::render::add_cells_clamped(column, run as i32);
+        let is_tab = ctx.tabstop && matches!(rest[run..], [b'\t', 0..0x80, ..]) && run < room;
+        if let Some(from) = next.filter(|_| is_tab) {
+            at += 1;
+            next = crate::render::add_cells_clamped(from, buffer.tab_cells(from));
+        }
+        let Some(next) = next else {
+            return (i32::MAX, line.len() - 1);
+        };
+        column = next;
+        if !is_tab {
+            return (column, at);
+        }
+    }
+}
+
 #[inline(never)]
 pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i32>) -> i32 {
     let mut ctx = crate::input::empty_character_size_context(win);
@@ -1057,20 +1085,17 @@ pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i3
         if !fast_type {
             return Ok(i64::from(linesize(&mut ctx, false, line, 0, i32::MAX)));
         }
-        let line_len = line.len() - 1;
-        let max_col_opt = compute_wrap_col_threshold(width, width2, limit_lines);
-        let max_scan = max_col_opt.map_or(line_len, |m| line_len.min(m));
-        let skipped = crate::render::scan_printable_ascii_bytes::<false>(line, max_scan);
-        if let Some(threshold) = max_col_opt
-            && skipped >= threshold
+        let full = compute_wrap_col_threshold(width, width2, limit_lines);
+        let (column, at) = plain_start(&ctx, line, full.unwrap_or(usize::MAX));
+        if let Some(limit) =
+            limit_lines.filter(|_| full.is_some_and(|full| column as usize >= full))
         {
-            return Err(limit_lines.unwrap());
+            return Err(limit);
         }
-        if skipped == line_len {
-            return Ok(skipped as i64);
+        if line[at] == 0 {
+            return Ok(i64::from(column));
         }
-        let rest = &line[skipped..];
-        let total = linesize(&mut ctx, true, rest, skipped as i32, i32::MAX);
+        let total = linesize(&mut ctx, true, &line[at..], column, i32::MAX);
         Ok(i64::from(total))
     });
     let mut col = match measured {
