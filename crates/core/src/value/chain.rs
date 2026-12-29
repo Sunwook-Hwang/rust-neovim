@@ -6,13 +6,20 @@ use super::{Dict, List};
 use crate::value::typval_retired::clear_lua;
 use core::cell::RefCell;
 use core::marker::PhantomData;
+use core::mem::ManuallyDrop;
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::thread::LocalKey;
 
+/// The containers of a thread. Only the thread of the editor has any, and it ends with the process, so
+/// the table is not dropped: a thread-local value with a drop asks at each use whether it still is there.
+pub(super) type Registry<T> = ManuallyDrop<RefCell<SlotChain<T>>>;
+
 thread_local! {
-    pub(super) static DICTS: RefCell<SlotChain<Dict>> = const { RefCell::new(SlotChain::new()) };
-    pub(super) static LISTS: RefCell<SlotChain<List>> = const { RefCell::new(SlotChain::new()) };
+    pub(super) static DICTS: Registry<Dict> =
+        const { ManuallyDrop::new(RefCell::new(SlotChain::new())) };
+    pub(super) static LISTS: Registry<List> =
+        const { ManuallyDrop::new(RefCell::new(SlotChain::new())) };
 }
 /// The collector is at work: it frees the containers itself, whoever gives up a reference to them.
 static COLLECTING: AtomicBool = AtomicBool::new(false);
@@ -43,7 +50,7 @@ pub trait Chained: Container {
     /// The Lua table that stands for this container.
     fn lua_ref(&mut self) -> &mut i32;
     fn links(&mut self) -> &mut Links<Self>;
-    fn chain() -> &'static LocalKey<RefCell<SlotChain<Self>>>;
+    fn chain() -> &'static LocalKey<Registry<Self>>;
 }
 
 /// Dense slot table tracking live containers of type `T` on the current thread.
@@ -107,10 +114,7 @@ pub(super) fn add<T: Chained>(container: T) -> &'static mut T {
 /// Visits every live container currently registered in `chain` from the last slot down, dropping
 /// the `RefCell` borrow before invoking `f`. Iterating downward means `swap_remove(idx)` inside
 /// `f` only swaps in an already-visited tail element, so every live container is visited once.
-fn for_each<T: Chained>(
-    chain: &'static LocalKey<RefCell<SlotChain<T>>>,
-    mut f: impl FnMut(&'static mut T),
-) {
+fn for_each<T: Chained>(chain: &'static LocalKey<Registry<T>>, mut f: impl FnMut(&'static mut T)) {
     let mut idx = chain.try_with(|c| c.borrow().slots.len()).unwrap_or(0);
     while idx > 0 {
         idx -= 1;

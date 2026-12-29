@@ -28,6 +28,7 @@ use core::{
     ptr,
 };
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::cmdmod;
 use reovim_features::completion::{
     attributes, metadata,
     registry::{Callback, Command, Definition, NativeCallback, Table, add_command, user_command},
@@ -500,19 +501,14 @@ pub use reovim_state::script::keyset::KeyDict_cmd as CommandOptions;
 const fn empty_parse_info() -> ParseInfo {
     ParseInfo {
         modifiers: dispatch::NativeModifiers {
-            flags: 0,
-            split: 0,
-            tab: 0,
-            filter_pattern: None,
-            filter_match: None,
-            filter_force: false,
-            verbose: 0,
-            saved_eventignore: None,
-            sandbox: 0,
-            saved_verbose: 0,
-            saved_silent: 0,
-            saved_scroll: 0,
-            error_silent: 0,
+            shown: cmdmod::Modifiers {
+                flags: 0,
+                split: 0,
+                tab: 0,
+                verbose: 0,
+                filter_force: false,
+            },
+            extra: None,
         },
         file: false,
         bar: false,
@@ -584,7 +580,7 @@ fn split_mod_name(split: i32, m_splits: &[i32]) -> &'static CStr {
 }
 
 fn build_parse_mods_pairs(
-    modifiers: &dispatch::NativeModifiers,
+    modifiers: &cmdmod::Modifiers,
     filter: Dict,
 ) -> Vec<(&'static CStr, Object)> {
     const NAMES: [&CStr; 14] = [
@@ -748,16 +744,20 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
     let filter_pattern = helpers::arena_bytes(
         a.as_deref_mut(),
         info.modifiers
-            .filter_pattern
-            .as_deref()
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.filter_pattern.as_deref())
             .map_or(b"", CStr::to_bytes),
     );
     let filter = [
         helpers::pair(c"pattern", helpers::string(filter_pattern)),
-        helpers::pair(c"force", helpers::boolean(info.modifiers.filter_force)),
+        helpers::pair(
+            c"force",
+            helpers::boolean(info.modifiers.shown.filter_force),
+        ),
     ];
     let filter = helpers::arena_dict_of(a.as_deref_mut(), 2, &filter);
-    let mods: Vec<_> = build_parse_mods_pairs(&info.modifiers, filter)
+    let mods: Vec<_> = build_parse_mods_pairs(&info.modifiers.shown, filter)
         .into_iter()
         .map(|(k, v)| helpers::pair(k, v))
         .collect();
@@ -800,7 +800,7 @@ struct CommandLineSpec<'a> {
     line2: i32,
     forceit: i32,
     regname: i32,
-    cm: &'a dispatch::NativeModifiers,
+    cm: &'a cmdmod::Modifiers,
     arg_slices: &'a [&'a [u8]],
 }
 
@@ -920,7 +920,7 @@ fn build(e: &mut Exarg, info: &ParseInfo, args: Array) {
             line2: e.line2,
             forceit: e.forceit,
             regname: e.regname,
-            cm: &info.modifiers,
+            cm: &info.modifiers.shown,
             arg_slices: &arg_slices,
         },
         &mut e.addr_count,
@@ -996,7 +996,7 @@ fn apply_mod_options(
     mods: &ModOptions,
     split_bytes: Option<&[u8]>,
     argt: u32,
-    modifiers: &mut dispatch::NativeModifiers,
+    modifiers: &mut cmdmod::Modifiers,
 ) -> Result<(), ModOptionError> {
     if mods.present & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
         modifiers.tab = (mods.tab as i32).wrapping_add(1);
@@ -1338,7 +1338,7 @@ fn execute(
                     break 'command;
                 }
                 if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
-                    info.modifiers.filter_force = filter.force;
+                    info.modifiers.shown.filter_force = filter.force;
                     let pat_first = helpers::string_bytes(&filter.pattern)
                         .first()
                         .copied()
@@ -1347,15 +1347,18 @@ fn execute(
                         let pat_bytes =
                             helpers::truncate_at_nul(helpers::string_bytes(&filter.pattern));
                         let pattern = crate::allocation::HeapText::copy_of(pat_bytes);
-                        info.modifiers.filter_match =
+                        let extra = info.modifiers.extra();
+                        extra.filter_match =
                             Some(Box::new(Match::new(Program::compile(&pattern, 1), false)));
-                        info.modifiers.filter_pattern = Some(pattern);
+                        extra.filter_pattern = Some(pattern);
                     }
                 }
             }
             let split_bytes = (mods.present & MOD_BITS[19] != 0)
                 .then(|| helpers::truncate_at_nul(helpers::string_bytes(&mods.split)));
-            if let Err(err) = apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers) {
+            if let Err(err) =
+                apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers.shown)
+            {
                 match err {
                     ModOptionError::InvalidSplit => {
                         helpers::invalid_cstr(e, c"mods.split", Some(b""), 0, true);
@@ -1565,7 +1568,7 @@ mod tests {
         assert!(!ea.has_words());
         let info = super::empty_parse_info();
         assert!(!info.file && !info.bar);
-        assert!(info.modifiers.filter_pattern.is_none());
+        assert!(info.modifiers.extra.is_none());
 
         let magic = super::MagicOptions::default();
         assert_eq!(magic.present, 0);
@@ -1678,8 +1681,8 @@ mod tests {
     #[test]
     fn format_command_line_without_unsafe() {
         let mut info = super::empty_parse_info();
-        info.modifiers.tab = 3;
-        info.modifiers.verbose = 2;
+        info.modifiers.shown.tab = 3;
+        info.modifiers.shown.verbose = 2;
         let mut addr_count = 2;
         let built = super::format_command_line(
             super::CommandLineSpec {
@@ -1689,7 +1692,7 @@ mod tests {
                 line2: 10,
                 forceit: 1,
                 regname: b'a' as i32,
-                cm: &info.modifiers,
+                cm: &info.modifiers.shown,
                 arg_slices: &[b"first", b"second"],
             },
             &mut addr_count,
@@ -1775,11 +1778,12 @@ mod tests {
     #[test]
     fn parse_mods_and_execute_helpers_without_unsafe() {
         let mut info = super::empty_parse_info();
-        info.modifiers.tab = 2;
-        info.modifiers.verbose = 1;
-        info.modifiers.flags = super::usercmd_retired::MODIFIER_FLAGS[12];
-        info.modifiers.split = super::usercmd_retired::MODIFIER_SPLITS[4];
-        let pairs = super::build_parse_mods_pairs(&info.modifiers, super::helpers::empty_dict());
+        info.modifiers.shown.tab = 2;
+        info.modifiers.shown.verbose = 1;
+        info.modifiers.shown.flags = super::usercmd_retired::MODIFIER_FLAGS[12];
+        info.modifiers.shown.split = super::usercmd_retired::MODIFIER_SPLITS[4];
+        let pairs =
+            super::build_parse_mods_pairs(&info.modifiers.shown, super::helpers::empty_dict());
         assert_eq!(pairs.len(), 20);
         let keys: Vec<&core::ffi::CStr> = pairs.iter().map(|(k, _)| *k).collect();
         assert_eq!(
@@ -1829,7 +1833,7 @@ mod tests {
             sandbox: true,
             ..Default::default()
         };
-        let mut out_mods = super::empty_parse_info().modifiers;
+        let mut out_mods = super::empty_parse_info().modifiers.shown;
         assert_eq!(
             super::apply_mod_options(&mods, Some(b"bad"), 0, &mut out_mods),
             Err(super::ModOptionError::InvalidSplit)

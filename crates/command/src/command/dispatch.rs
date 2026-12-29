@@ -13,66 +13,47 @@ use crate::value::window::frame::buflist_findpat;
 use crate::{
     allocation::HeapText, ex_eval::conditionals::ConditionalStack, garray::string_len, regex::Match,
 };
+use core::cell::Cell;
 use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+pub(super) use reovim_base::cmdmod::Modifiers as Shown;
 use reovim_base::text::skip_escaped_offset;
 use reovim_features::ex_command::ExCommand;
 use std::borrow::Cow;
+/// The modifiers of one Ex command.
 #[derive(Default)]
 pub struct NativeModifiers {
-    pub flags: i32,
-    pub split: i32,
-    pub tab: i32,
+    /// What others look at while the command runs.
+    pub shown: Shown,
+    /// Only a command with `:filter`, `:silent`, `:verbose`, `:sandbox` or `:noautocmd` has this.
+    pub extra: Option<Box<ExtraModifiers>>,
+}
+
+/// What `:filter` asked for, and what the modifiers of a command changed until it ends.
+#[derive(Default)]
+pub struct ExtraModifiers {
     pub filter_pattern: Option<HeapText>,
-    /// The match of `:filter`.
+    /// The match of `:filter`. While the command runs, the messages have it.
     pub filter_match: Option<Box<Match>>,
-    pub filter_force: bool,
-    pub verbose: i32,
-    pub saved_eventignore: Option<HeapText>,
-    pub sandbox: i32,
-    pub saved_verbose: i64,
-    pub saved_silent: i32,
-    pub saved_scroll: i32,
-    pub error_silent: i32,
+    saved_eventignore: Option<HeapText>,
+    sandbox: bool,
+    saved_verbose: i64,
+    saved_silent: i32,
+    saved_scroll: i32,
+    error_silent: i32,
 }
 
 impl NativeModifiers {
-    fn into_parts(self) -> (reovim_base::cmdmod::CmdMod, Option<Box<Match>>) {
-        (
-            reovim_base::cmdmod::CmdMod {
-                flags: self.flags,
-                split: self.split,
-                tab: self.tab,
-                filter_pattern: self.filter_pattern,
-                filter_force: self.filter_force,
-                verbose: self.verbose,
-                saved_eventignore: self.saved_eventignore,
-                sandbox: self.sandbox,
-                saved_verbose: self.saved_verbose,
-                saved_silent: self.saved_silent,
-                saved_scroll: self.saved_scroll,
-                error_silent: self.error_silent,
-            },
-            self.filter_match,
-        )
+    /// The part for `:filter` and for what is to be undone, made when it is needed.
+    pub fn extra(&mut self) -> &mut ExtraModifiers {
+        self.extra.get_or_insert_default()
     }
+}
 
-    fn from_parts(core: reovim_base::cmdmod::CmdMod, filter_match: Option<Box<Match>>) -> Self {
-        Self {
-            flags: core.flags,
-            split: core.split,
-            tab: core.tab,
-            filter_pattern: core.filter_pattern,
-            filter_match,
-            filter_force: core.filter_force,
-            verbose: core.verbose,
-            saved_eventignore: core.saved_eventignore,
-            sandbox: core.sandbox,
-            saved_verbose: core.saved_verbose,
-            saved_silent: core.saved_silent,
-            saved_scroll: core.saved_scroll,
-            error_silent: core.error_silent,
-        }
-    }
+/// Whether the running command has an [`EXTRA`]. Most have none, and then nobody looks there.
+static HAS_EXTRA: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static EXTRA: Cell<Option<Box<ExtraModifiers>>> = const { Cell::new(None) };
 }
 fn dispatch_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
@@ -87,18 +68,40 @@ fn id(i: usize) -> i32 {
 }
 /// Sets the modifiers of the running command and gives the ones that ran before.
 pub(super) fn replace_modifiers(modifiers: NativeModifiers) -> NativeModifiers {
-    let (core, filter_match) = modifiers.into_parts();
-    let old_core = reovim_base::cmdmod::replace(core);
-    let old_match = crate::message::retired::host_fns::replace_filter(filter_match);
-    NativeModifiers::from_parts(old_core, old_match)
+    let shown = reovim_base::cmdmod::replace(modifiers.shown);
+    let extra = if modifiers.extra.is_some() || HAS_EXTRA.load(Relaxed) {
+        replace_extra(modifiers.extra)
+    } else {
+        None
+    };
+    NativeModifiers { shown, extra }
 }
-/// Puts `saved` in the place of the running modifiers, and gives those when something they did is to
-/// be undone. Most commands have no modifiers, and then nothing is copied out.
-pub(super) fn restore_modifiers(saved: NativeModifiers) -> Option<NativeModifiers> {
-    let (saved_core, saved_match) = saved.into_parts();
-    let old_match = crate::message::retired::host_fns::replace_filter(saved_match);
-    reovim_base::cmdmod::restore(saved_core)
-        .map(|old_core| NativeModifiers::from_parts(old_core, old_match))
+
+#[inline(never)]
+fn replace_extra(mut new: Option<Box<ExtraModifiers>>) -> Option<Box<ExtraModifiers>> {
+    HAS_EXTRA.store(new.is_some(), Relaxed);
+    let new_match = new.as_mut().and_then(|new| new.filter_match.take());
+    let old_match = crate::message::retired::host_fns::replace_filter(new_match);
+    let mut old = EXTRA.try_with(|extra| extra.replace(new)).ok().flatten();
+    if let Some(old) = &mut old {
+        old.filter_match = old_match;
+    }
+    old
+}
+
+/// The count of `:silent!` that the running command added, which it does not have to undo any more.
+fn take_error_silent() -> i32 {
+    if !HAS_EXTRA.load(Relaxed) {
+        return 0;
+    }
+    EXTRA.with(|slot| {
+        let mut extra = slot.take();
+        let count = extra
+            .as_mut()
+            .map_or(0, |extra| core::mem::take(&mut extra.error_silent));
+        slot.set(extra);
+        count
+    })
 }
 /// Runs `f` with a fresh `NativeModifiers` carrying `flags` applied, undoing and restoring the
 /// previous command modifiers afterwards (even on unwind).
@@ -106,84 +109,87 @@ pub fn with_modifiers<R>(flags: i32, f: impl FnOnce() -> R) -> R {
     struct Guard(Option<NativeModifiers>);
     impl Drop for Guard {
         fn drop(&mut self) {
-            if let Some(saved) = self.0.take()
-                && let Some(mut active) = restore_modifiers(saved)
-            {
-                reovim_undo_cmdmod(&mut active);
+            if let Some(saved) = self.0.take() {
+                reovim_undo_cmdmod(&mut replace_modifiers(saved));
             }
         }
     }
-    let mut mods = NativeModifiers {
-        flags,
-        ..NativeModifiers::default()
-    };
+    let mut mods = NativeModifiers::default();
+    mods.shown.flags = flags;
     reovim_apply_cmdmod(&mut mods);
     let _guard = Guard(Some(replace_modifiers(mods)));
     f()
 }
 /// Makes what `mods` asks for true until [`reovim_undo_cmdmod`].
 pub fn reovim_apply_cmdmod(mods: &mut NativeModifiers) {
-    if mods.flags & id(0) != 0 && mods.sandbox == 0 {
+    let Shown { flags, verbose, .. } = mods.shown;
+    if flags & (id(0) | id(1) | id(2) | id(3) | id(4)) == 0 && verbose <= 0 {
+        return;
+    }
+    let extra = mods.extra();
+    if flags & id(0) != 0 && !extra.sandbox {
         reovim_base::editor_globals::adjust_sandbox(1);
-        mods.sandbox = 1;
+        extra.sandbox = true;
     }
-    if mods.verbose > 0 {
-        if mods.saved_verbose == 0 {
-            mods.saved_verbose = reovim_base::option_values::VERBOSE.get() + 1;
+    if verbose > 0 {
+        if extra.saved_verbose == 0 {
+            extra.saved_verbose = reovim_base::option_values::VERBOSE.get() + 1;
         }
-        reovim_base::option_values::VERBOSE.set(i64::from(mods.verbose) - 1);
+        reovim_base::option_values::VERBOSE.set(i64::from(verbose) - 1);
     }
-    if mods.flags & (id(1) | id(2)) != 0 && mods.saved_silent == 0 {
-        mods.saved_silent = reovim_base::editor_globals::msg_silent() + 1;
-        mods.saved_scroll = reovim_base::editor_globals::msg_scroll();
+    if flags & (id(1) | id(2)) != 0 && extra.saved_silent == 0 {
+        extra.saved_silent = reovim_base::editor_globals::msg_silent() + 1;
+        extra.saved_scroll = reovim_base::editor_globals::msg_scroll();
     }
-    if mods.flags & id(1) != 0 {
+    if flags & id(1) != 0 {
         reovim_base::editor_globals::add_msg_silent(1);
     }
-    if mods.flags & id(2) != 0 {
+    if flags & id(2) != 0 {
         reovim_base::editor_globals::set_msg_silent(0);
     }
-    if mods.flags & id(3) != 0 {
+    if flags & id(3) != 0 {
         reovim_base::editor_globals::adjust_emsg_silent(1);
-        mods.error_silent += 1;
+        extra.error_silent += 1;
     }
-    if mods.flags & id(4) != 0 && mods.saved_eventignore.is_none() {
-        mods.saved_eventignore = Some(HeapText::copy_of(
+    if flags & id(4) != 0 && extra.saved_eventignore.is_none() {
+        extra.saved_eventignore = Some(HeapText::copy_of(
             reovim_base::option_values::EVENTIGNORE.read().to_bytes(),
         ));
         super::ex_docmd_retired::reovim_dispatch_eventignore(Some(c"all"));
     }
 }
 /// Undoes what [`reovim_apply_cmdmod`] did and frees what the modifiers own.
+#[inline]
 pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
-    if mods.saved_verbose > 0 {
-        reovim_base::option_values::VERBOSE.set(mods.saved_verbose - 1);
-        mods.saved_verbose = 0;
+    if let Some(extra) = mods.extra.take() {
+        undo_extra(*extra);
     }
-    if mods.sandbox != 0 {
+}
+
+#[inline(never)]
+fn undo_extra(extra: ExtraModifiers) {
+    if extra.saved_verbose > 0 {
+        reovim_base::option_values::VERBOSE.set(extra.saved_verbose - 1);
+    }
+    if extra.sandbox {
         reovim_base::editor_globals::adjust_sandbox(-1);
-        mods.sandbox = 0;
     }
-    if let Some(saved) = mods.saved_eventignore.take() {
-        super::ex_docmd_retired::reovim_dispatch_eventignore(Some(&saved));
+    if let Some(saved) = &extra.saved_eventignore {
+        super::ex_docmd_retired::reovim_dispatch_eventignore(Some(saved));
     }
-    mods.filter_pattern = None;
-    mods.filter_match = None;
-    if mods.saved_silent > 0 {
+    if extra.saved_silent > 0 {
         if reovim_base::editor_globals::did_emsg() == 0
-            || reovim_base::editor_globals::msg_silent() > mods.saved_silent - 1
+            || reovim_base::editor_globals::msg_silent() > extra.saved_silent - 1
         {
-            reovim_base::editor_globals::set_msg_silent(mods.saved_silent - 1);
+            reovim_base::editor_globals::set_msg_silent(extra.saved_silent - 1);
         }
         reovim_base::editor_globals::set_emsg_silent(
-            (reovim_base::editor_globals::emsg_silent() - mods.error_silent).max(0),
+            (reovim_base::editor_globals::emsg_silent() - extra.error_silent).max(0),
         );
-        reovim_base::editor_globals::set_msg_scroll(mods.saved_scroll);
+        reovim_base::editor_globals::set_msg_scroll(extra.saved_scroll);
         if super::ex_docmd_retired::redirecting() != 0 {
             reovim_base::editor_globals::set_msg_col(0);
         }
-        mods.saved_silent = 0;
-        mods.error_silent = 0;
     }
 }
 pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> Option<&'static CStr> {
@@ -259,7 +265,7 @@ pub(crate) fn reovim_execute_cmd_body(
         }
     }
     if e.cmdidx == id(14) {
-        let error_silent = reovim_base::cmdmod::take_error_silent();
+        let error_silent = take_error_silent();
         if error_silent > 0 {
             let silent = reovim_base::editor_globals::emsg_silent() - error_silent;
             reovim_base::editor_globals::set_emsg_silent(silent.max(0));

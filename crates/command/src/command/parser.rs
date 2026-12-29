@@ -5,7 +5,7 @@ use super::{
         checkforcmd_match, reovim_cmd_has_expr_args, reovim_cmd_parse_register, should_parse_bang,
         skipwhite_offset,
     },
-    dispatch::{NativeModifiers, reovim_undo_cmdmod},
+    dispatch::{NativeModifiers, Shown, reovim_undo_cmdmod},
     filename::{append_command_into, reovim_separate_nextcmd},
     lookup::reovim_cmd_after_range,
     ranges::{
@@ -68,11 +68,7 @@ pub fn reovim_skip_command(e: &Exarg) -> bool {
 /// The modifiers in front of a command.
 #[derive(Default)]
 pub(super) struct Modifiers {
-    flags: i32,
-    split: i32,
-    tab: i32,
-    verbose: i32,
-    filter_force: bool,
+    shown: Shown,
     /// The allocated pattern of `:filter` and its program, which is absent for a wrong pattern.
     filter: Option<(crate::allocation::HeapText, Option<Program>)>,
 }
@@ -80,14 +76,11 @@ pub(super) struct Modifiers {
 impl Modifiers {
     /// Puts them into `running`, which has none yet.
     pub(super) fn store(self, running: &mut NativeModifiers) {
-        running.flags = self.flags;
-        running.split = self.split;
-        running.tab = self.tab;
-        running.verbose = self.verbose;
-        running.filter_force = self.filter_force;
+        running.shown = self.shown;
         if let Some((pattern, prog)) = self.filter {
-            running.filter_pattern = Some(pattern);
-            running.filter_match = Some(Box::new(Match::new(prog, false)));
+            let extra = running.extra();
+            extra.filter_pattern = Some(pattern);
+            extra.filter_match = Some(Box::new(Match::new(prog, false)));
         }
     }
 }
@@ -242,9 +235,9 @@ fn scan_modifiers(
         for (name, min, split, index) in modifiers_starting_with(byte(name_at)) {
             if let Some(next) = after(*at, name, *min) {
                 if *split {
-                    mods.split |= id(*index);
+                    mods.shown.split |= id(*index);
                 } else {
-                    mods.flags |= id(*index);
+                    mods.shown.flags |= id(*index);
                 }
                 *at = next;
                 continue 'modifier;
@@ -256,7 +249,7 @@ fn scan_modifiers(
                     return AfterModifiers::Command;
                 };
                 if byte(from) == b'!' {
-                    mods.filter_force = true;
+                    mods.shown.filter_force = true;
                     from += 1;
                     from += skipwhite_offset(&bytes[from..]);
                 }
@@ -288,7 +281,7 @@ fn scan_modifiers(
             b'h' => match after(name_at, b"hide", 3) {
                 Some(next) if name_at == *at && !ends_command(byte(next)) => {
                     *at = next;
-                    mods.flags |= id(10);
+                    mods.shown.flags |= id(10);
                 }
                 _ => return AfterModifiers::Command,
             },
@@ -297,10 +290,10 @@ fn scan_modifiers(
                     return AfterModifiers::Command;
                 };
                 *at = next;
-                mods.flags |= id(15);
+                mods.shown.flags |= id(15);
                 if byte(next) == b'!' && !matches!(bytes[next - 1], b' ' | b'\t') {
                     *at = next + 1 + skipwhite_offset(&bytes[next + 1..]);
-                    mods.flags |= id(16);
+                    mods.shown.flags |= id(16);
                 }
             }
             b't' => {
@@ -324,7 +317,7 @@ fn scan_modifiers(
                         *at += len;
                         return AfterModifiers::BadTab(Some(E_INVRANGE));
                     };
-                    mods.tab = tab;
+                    mods.shown.tab = tab;
                 }
                 *at = next;
             }
@@ -332,7 +325,7 @@ fn scan_modifiers(
                 let Some(next) = after(name_at, b"verbose", 4) else {
                     return AfterModifiers::Command;
                 };
-                mods.verbose = if byte(*at).is_ascii_digit() {
+                mods.shown.verbose = if byte(*at).is_ascii_digit() {
                     reovim_base::text::atoi(&bytes[*at..]).wrapping_add(1)
                 } else {
                     2

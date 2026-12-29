@@ -17,7 +17,6 @@ pub(super) use crate::upcalls_l6_api::{
 use crate::value::TypedPayload;
 pub(super) use crate::{
     command::{
-        dispatch::NativeModifiers,
         lookup::{Definition, Modifier},
         ranges::Exarg,
     },
@@ -185,25 +184,6 @@ fn set_filetype_indent(value: i32) {
 #[inline]
 pub(super) const fn empty_value() -> Value {
     Value::new(TypedPayload::Unknown)
-}
-
-#[inline]
-pub(super) const fn empty_native_modifiers() -> NativeModifiers {
-    NativeModifiers {
-        flags: 0,
-        split: 0,
-        tab: 0,
-        filter_pattern: None,
-        filter_match: None,
-        filter_force: false,
-        verbose: 0,
-        saved_eventignore: None,
-        sandbox: 0,
-        saved_verbose: 0,
-        saved_silent: 0,
-        saved_scroll: 0,
-        error_silent: 0,
-    }
 }
 
 pub(super) static cmdmods: [Modifier; 24] = [
@@ -1100,9 +1080,9 @@ mod tests {
         assert_eq!(ex.cmdidx, 0);
         assert!(!ex.has_words());
 
-        let mods = empty_native_modifiers();
-        assert_eq!(mods.flags, 0);
-        assert!(!mods.filter_force);
+        let mods = crate::command::dispatch::NativeModifiers::default();
+        assert_eq!(mods.shown.flags, 0);
+        assert!(!mods.shown.filter_force && mods.extra.is_none());
 
         assert_eq!(reovim_parser_skip_flags[3], 1);
         assert_eq!(reovim_parser_skip_flags[555], 1);

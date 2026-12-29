@@ -72,7 +72,7 @@ pub(super) fn reovim_do_one_cmd(
     record.line2 = 1;
     let inactive = stack.top().is_some_and(|level| !level.is(flag::ACTIVE));
     let mut e = ExCommand::new(&mut record, source, Some(stack));
-    let saved_mods = replace_modifiers(super::ex_docmd_retired::empty_native_modifiers());
+    let saved_mods = replace_modifiers(NativeModifiers::default());
     count_down_quit_more(source);
     let error = match run_command(&mut e, flags, source, inactive) {
         Ok(error) | Err(error) => error,
@@ -99,9 +99,7 @@ pub(super) fn reovim_do_one_cmd(
         let name = known.map(|at| super::lookup::commands()[at].name);
         reovim_do_errthrow(Some(e.conditionals()), name);
     }
-    if let Some(mut mods) = restore_modifiers(saved_mods) {
-        reovim_undo_cmdmod(&mut mods);
-    }
+    reovim_undo_cmdmod(&mut replace_modifiers(saved_mods));
     if e.at_end_of_line() {
         e.set_next_in_cmd(None);
     }
@@ -132,7 +130,7 @@ fn run_command(
     let mut mods = None;
     let parsed = reovim_parse_modifiers(e, &mut mods, false);
     if let Some(mods) = mods {
-        let mut running = super::ex_docmd_retired::empty_native_modifiers();
+        let mut running = NativeModifiers::default();
         mods.store(&mut running);
         if parsed == Ok(true) {
             reovim_apply_cmdmod(&mut running);

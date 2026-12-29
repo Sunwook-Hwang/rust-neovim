@@ -266,7 +266,7 @@ impl Value {
     }
 
     /// The payload that the kind of this value selects.
-    #[inline]
+    #[inline(always)]
     pub const fn payload(&self) -> TypedPayload {
         // SAFETY: the kind tells which member of the union is set.
         unsafe {
@@ -320,7 +320,9 @@ impl Value {
     }
 
     /// Borrowed, lifetime-tied view of the value's payload.
-    #[inline]
+    ///
+    /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
+    #[inline(always)]
     pub fn view(&self) -> ValueView<'_> {
         // SAFETY: `payload()` selects the active union field; any non-null pointer in a live
         // `Value` refers to a NUL-terminated string or container that lives at least as long as `self`.
@@ -346,7 +348,9 @@ impl Value {
     }
 
     /// Exclusively borrowed container view of the value's payload.
-    #[inline]
+    ///
+    /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
+    #[inline(always)]
     pub fn view_mut(&mut self) -> ValueViewMut<'_> {
         // SAFETY: any non-null container pointer in a live `Value` lives as long as `self`,
         // and no container reference is held while script code runs.
@@ -1687,7 +1691,7 @@ impl Chained for List {
     }
 
     #[inline]
-    fn chain() -> &'static std::thread::LocalKey<core::cell::RefCell<chain::SlotChain<Self>>> {
+    fn chain() -> &'static std::thread::LocalKey<chain::Registry<Self>> {
         &chain::LISTS
     }
 }
@@ -1818,7 +1822,7 @@ impl Chained for Dict {
     }
 
     #[inline]
-    fn chain() -> &'static std::thread::LocalKey<core::cell::RefCell<chain::SlotChain<Self>>> {
+    fn chain() -> &'static std::thread::LocalKey<chain::Registry<Self>> {
         &chain::DICTS
     }
 }
