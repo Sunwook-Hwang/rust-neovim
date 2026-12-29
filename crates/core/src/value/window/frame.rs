@@ -2658,10 +2658,9 @@ pub fn check_colorcolumn(
     let Ok(used) = parse_colorcolumns(input, textwidth, &mut columns) else {
         return Some(reovim_base::errors::E_INVARG);
     };
-    let Some(window) = window else {
-        return None;
-    };
-    drop(window.replace(win::COLORCOLUMNS, Columns::new(&columns[..used])));
+    if let Some(window) = window {
+        drop(window.replace(win::COLORCOLUMNS, Columns::new(&columns[..used])));
+    }
     None
 }
 

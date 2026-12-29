@@ -128,8 +128,6 @@ unsafe extern "C-unwind" {
 // The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
-    /// Reads 'keymap' of the current buffer; the text of an error.
-    pub safe fn reovim_upcall_l5i_dig_keymap_init() -> Option<&'static core::ffi::CStr>;
     pub safe fn reovim_upcall_l5i_dig_get_for_char(character: N) -> Option<[u8; 2]>;
     pub safe fn reovim_upcall_l5i_reg_do_put(name: N, direction: N, count: N, flags: N);
     pub safe fn reovim_upcall_l5i_reg_set_expr_line(line: Option<&[u8]>);
@@ -302,6 +300,8 @@ unsafe extern "Rust" {
         in_mapping: B,
         separator: u8,
     );
+    /// Reads 'keymap' of the current buffer; the text of an error.
+    pub safe fn reovim_upcall_l5i_dig_keymap_init() -> Option<&'static core::ffi::CStr>;
     /// The next index of a history, where the line starts with a text when one is given.
     pub safe fn reovim_upcall_l5i_h_step(
         kind: N,

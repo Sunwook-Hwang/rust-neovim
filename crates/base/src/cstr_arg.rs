@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn a_text_is_changed_in_place() {
         use super::CStrMut;
-        assert!(CStrMut::new(&mut [b'a']).is_none());
+        assert!(CStrMut::new(&mut { *b"a" }).is_none());
         let mut buffer = *b"text\0more\0";
         let mut text = CStrMut::new(&mut buffer).expect("the buffer has a NUL");
         assert_eq!(text.bytes(), b"text");

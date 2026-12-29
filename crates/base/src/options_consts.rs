@@ -593,19 +593,20 @@ mod tests {
     use super::*;
 
     fn message(size: usize, format: &CStr, argument: &[u8]) -> Vec<u8> {
-        let error = vec![Cell::new(b'#'); size];
-        ErrorRoom::new(&error).write(format, argument);
-        error.iter().map(Cell::get).collect()
+        ErrorRoom::new(size)
+            .write(format, argument)
+            .to_bytes()
+            .to_vec()
     }
 
     #[test]
     fn an_option_error_is_cut_to_its_buffer() {
-        assert_eq!(message(8, c"a<%s>", b"xy"), b"a<xy>\0##");
-        assert_eq!(message(6, c"a<%s>", b"xy"), b"a<xy>\0");
-        assert_eq!(message(4, c"a<%s>", b"xy"), b"a<x\0");
-        assert_eq!(message(1, c"a<%c>", b"x"), b"\0");
+        assert_eq!(message(8, c"a<%s>", b"xy"), b"a<xy>");
+        assert_eq!(message(6, c"a<%s>", b"xy"), b"a<xy>");
+        assert_eq!(message(4, c"a<%s>", b"xy"), b"a<x");
+        assert_eq!(message(1, c"a<%c>", b"x"), b"");
         assert_eq!(message(0, c"a<%c>", b"x"), b"");
-        assert_eq!(message(4, c"ab", b"x"), b"ab\0#");
+        assert_eq!(message(4, c"ab", b"x"), b"ab");
     }
 
     #[test]

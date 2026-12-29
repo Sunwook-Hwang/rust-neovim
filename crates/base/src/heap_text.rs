@@ -474,7 +474,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "no tail")]
     fn a_text_needs_its_nul() {
-        HeapSlice::<u8, 1>::NONE.append(1, |_| ());
+        let mut text = HeapSlice::<u8, 1>::NONE;
+        text.append(1, |_| ());
     }
 
     #[test]
