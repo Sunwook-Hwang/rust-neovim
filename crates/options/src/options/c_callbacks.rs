@@ -2,17 +2,22 @@
 //! `optset_T`, the Rust functions take an [`OptionSet`].
 use super::option_retired::table_callbacks as rust;
 use super::*;
+use crate::option_callbacks::{self, CallbackUse};
 use core::ffi::c_void;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::cstr_arg::CStrArg;
 use reovim_base::options_consts::{ErrorRoom, OldValue};
 
 /// nvim's `optset_T` (`spec/option_defs.h`). Only C makes one.
 #[repr(C)]
-pub struct CallbackArguments {
+pub struct CallbackArguments<'a> {
     variable: *mut c_void,
     index: i32,
     flags: i32,
     old: [u64; 2],
-    new: [u64; 2],
+    /// The new value: the options of these callbacks have a text.
+    new: Option<CStrArg<'a>>,
+    new_size: usize,
     value_checked: bool,
     value_changed: bool,
     restore_chartab: bool,
@@ -23,16 +28,35 @@ pub struct CallbackArguments {
 }
 
 const _: () = {
-    assert!(size_of::<CallbackArguments>() == 88);
-    assert!(core::mem::offset_of!(CallbackArguments, value_checked) == 48);
-    assert!(core::mem::offset_of!(CallbackArguments, error) == 56);
-    assert!(core::mem::offset_of!(CallbackArguments, buffer) == 80);
+    assert!(size_of::<CallbackArguments<'_>>() == 88);
+    assert!(core::mem::offset_of!(CallbackArguments<'_>, value_checked) == 48);
+    assert!(core::mem::offset_of!(CallbackArguments<'_>, error) == 56);
+    assert!(core::mem::offset_of!(CallbackArguments<'_>, buffer) == 80);
 };
+
+/// The callback of an option that every buffer has a function of. It takes the new value from
+/// `arguments`, where there may be none, and not from the option.
+fn set_function(arguments: Option<&CallbackArguments<'_>>, which: CallbackUse) -> *const u8 {
+    let Some(given) = arguments else {
+        return ptr::null();
+    };
+    let Some(buffer) =
+        LiveBuffer::find(given.buffer).or_else(reovim_base::live_state::current_buffer)
+    else {
+        return ptr::null();
+    };
+    let (buffer, text) = (BufferNumber::of(buffer), CStrArg::text_or_empty(given.new));
+    if option_callbacks::set_for_buffer_option(buffer, which, text, given.flags) {
+        ptr::null()
+    } else {
+        INVALID_ARGUMENT.as_ptr().cast()
+    }
+}
 
 /// Calls the callback of the option `index` for the buffer and the window in `arguments`, or for the
 /// current ones. The address of the message that it returns, null for a value that is good.
 fn call(
-    arguments: Option<&CallbackArguments>,
+    arguments: Option<&CallbackArguments<'_>>,
     index: i32,
     callback: reovim_base::option_table::DidSetOption,
 ) -> *const u8 {
@@ -78,31 +102,31 @@ fn call(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_completefunc(arguments: Option<&CallbackArguments>) -> *const u8 {
-    call(
-        arguments,
-        ids::K_OPT_COMPLETEFUNC,
-        rust::did_set_completefunc,
-    )
+pub extern "C-unwind" fn did_set_completefunc(
+    arguments: Option<&CallbackArguments<'_>>,
+) -> *const u8 {
+    set_function(arguments, CallbackUse::Complete)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_findfunc(arguments: Option<&CallbackArguments>) -> *const u8 {
+pub extern "C-unwind" fn did_set_findfunc(arguments: Option<&CallbackArguments<'_>>) -> *const u8 {
     call(arguments, ids::K_OPT_FINDFUNC, rust::did_set_findfunc)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_langmap(arguments: Option<&CallbackArguments>) -> *const u8 {
+pub extern "C-unwind" fn did_set_langmap(arguments: Option<&CallbackArguments<'_>>) -> *const u8 {
     call(arguments, ids::K_OPT_LANGMAP, rust::did_set_langmap)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_omnifunc(arguments: Option<&CallbackArguments>) -> *const u8 {
-    call(arguments, ids::K_OPT_OMNIFUNC, rust::did_set_omnifunc)
+pub extern "C-unwind" fn did_set_omnifunc(arguments: Option<&CallbackArguments<'_>>) -> *const u8 {
+    set_function(arguments, CallbackUse::Omni)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_operatorfunc(arguments: Option<&CallbackArguments>) -> *const u8 {
+pub extern "C-unwind" fn did_set_operatorfunc(
+    arguments: Option<&CallbackArguments<'_>>,
+) -> *const u8 {
     call(
         arguments,
         ids::K_OPT_OPERATORFUNC,
@@ -112,7 +136,7 @@ pub extern "C-unwind" fn did_set_operatorfunc(arguments: Option<&CallbackArgumen
 
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn did_set_quickfixtextfunc(
-    arguments: Option<&CallbackArguments>,
+    arguments: Option<&CallbackArguments<'_>>,
 ) -> *const u8 {
     call(
         arguments,
@@ -123,7 +147,7 @@ pub extern "C-unwind" fn did_set_quickfixtextfunc(
 
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn did_set_runtimepackpath(
-    arguments: Option<&CallbackArguments>,
+    arguments: Option<&CallbackArguments<'_>>,
 ) -> *const u8 {
     call(
         arguments,
@@ -133,12 +157,14 @@ pub extern "C-unwind" fn did_set_runtimepackpath(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_tagfunc(arguments: Option<&CallbackArguments>) -> *const u8 {
-    call(arguments, ids::K_OPT_TAGFUNC, rust::did_set_tagfunc)
+pub extern "C-unwind" fn did_set_tagfunc(arguments: Option<&CallbackArguments<'_>>) -> *const u8 {
+    set_function(arguments, CallbackUse::Tag)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_thesaurusfunc(arguments: Option<&CallbackArguments>) -> *const u8 {
+pub extern "C-unwind" fn did_set_thesaurusfunc(
+    arguments: Option<&CallbackArguments<'_>>,
+) -> *const u8 {
     call(
         arguments,
         ids::K_OPT_THESAURUSFUNC,

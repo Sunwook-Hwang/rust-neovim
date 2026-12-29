@@ -2344,19 +2344,9 @@ fn set_option_callback(
     which: CallbackUse,
 ) -> Option<crate::options::OptionError> {
     let buffer = BufferNumber::of(args.buffer.as_ref());
-    let local = args.flags & 2 != 0;
-    let owner = if local {
-        CallbackOwner::Buffer(buffer)
-    } else {
-        CallbackOwner::Global
-    };
-    if !option_callbacks::set_named(owner, which, &args.text().read()) {
-        return Some(reovim_base::errors::E_INVARG.into());
-    }
-    if !local && args.flags & 1 == 0 {
-        option_callbacks::use_global(buffer, which);
-    }
-    None
+    let text = args.text().read();
+    let set = option_callbacks::set_for_buffer_option(buffer, which, &text, args.flags);
+    (!set).then(|| reovim_base::errors::E_INVARG.into())
 }
 
 pub fn reovim_did_set_completefunc(

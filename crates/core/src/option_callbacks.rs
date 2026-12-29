@@ -218,6 +218,25 @@ pub fn set_named(owner: CallbackOwner, which: CallbackUse, text: &CStr) -> bool 
     true
 }
 
+/// Sets the callback of an option that every buffer has a value of, whose new value is `text`: the global
+/// one, that of `buffer` for the flag `OPT_LOCAL` (2), or both without `OPT_GLOBAL` (1) either. Gives
+/// `false` as [`set_named`] does.
+pub fn set_for_buffer_option(
+    buffer: BufferNumber,
+    which: CallbackUse,
+    text: &CStr,
+    flags: i32,
+) -> bool {
+    if flags & 2 != 0 {
+        return set_named(CallbackOwner::Buffer(buffer), which, text);
+    }
+    let set = set_named(CallbackOwner::Global, which, text);
+    if set && flags & 1 == 0 {
+        use_global(buffer, which);
+    }
+    set
+}
+
 /// Gives `buffer` the global callback.
 pub fn use_global(buffer: BufferNumber, which: CallbackUse) {
     set(
