@@ -3145,7 +3145,12 @@ fn apply_infercase(
     }
 }
 
-fn infercase_into_scratch(text: &[u8], char_count: usize, orig_count: usize) {
+/// The first `len` bytes of `text` with its case inferred. nvim converts all of `text` and takes `len`
+/// bytes of that, so a word that gets shorter is followed by what follows it in its line. No more
+/// characters are converted here than those bytes and the rules can need.
+fn infercase_into_scratch(text: &[u8], len: usize) {
+    let orig_count = count_clusters(&compl_original(), advance_cluster) as usize;
+    let char_count = (count_clusters(text, advance_cluster) as usize).min(orig_count.max(len));
     let mut wide = Vec::with_capacity(char_count);
     let mut pos = 0usize;
     for _ in 0..char_count {
@@ -3178,25 +3183,27 @@ fn infercase_into_scratch(text: &[u8], char_count: usize, orig_count: usize) {
             let n = crate::unicode::char2bytes_slice(ch, &mut buf);
             out.extend_from_slice(&buf[..n]);
         }
+        out.truncate(len);
     });
 }
 
+fn infers_case() -> bool {
+    host::ComplGlobals::read().ignore_case && host::live_curbuf().read(host::buf_infer_case()) != 0
+}
+
+/// Adds the first `len` bytes of `text`, which goes on to the end of its line.
 pub(crate) fn ins_compl_add_infercase_bytes(
     text: &[u8],
+    len: usize,
     ignore_case: bool,
     filename: Option<&[u8]>,
     direction: i32,
     continuation: bool,
     score: i32,
 ) -> i32 {
-    let g = host::ComplGlobals::read();
-    let infer =
-        g.ignore_case && host::live_curbuf().read(host::buf_infer_case()) != 0 && !text.is_empty();
     let flags = infercase_add_flags(continuation, ignore_case);
-    if infer {
-        let count = count_clusters(text, advance_cluster) as usize;
-        let original_count = count_clusters(&compl_original(), advance_cluster) as usize;
-        infercase_into_scratch(text, count, original_count);
+    if len > 0 && infers_case() {
+        infercase_into_scratch(text, len);
         return INFERCASE_SCRATCH.with_borrow(|buf| {
             ins_compl_add(ComplAdd {
                 filename,
@@ -3210,7 +3217,7 @@ pub(crate) fn ins_compl_add_infercase_bytes(
         filename,
         direction,
         score,
-        ..ComplAdd::new(text, flags)
+        ..ComplAdd::new(&text[..len], flags)
     })
 }
 
@@ -4864,7 +4871,8 @@ fn thesaurus_add_words_in_line(
         *pos = start + word_len;
         if start != skip_offset {
             status = ins_compl_add_infercase_bytes(
-                &line[start..start + word_len],
+                &line[start..],
+                word_len,
                 ic,
                 filename,
                 direction,
@@ -4934,7 +4942,8 @@ fn ins_compl_files(
                         word_len
                     };
                     let added = ins_compl_add_infercase_bytes(
-                        &tail[..len],
+                        tail,
+                        len,
                         ic,
                         Some(filename),
                         *direction,
@@ -4965,7 +4974,8 @@ fn ins_compl_files(
                     };
                     offset = start_off + match_len;
                     let mut added = ins_compl_add_infercase_bytes(
-                        &tail[..match_len],
+                        tail,
+                        match_len,
                         ic,
                         Some(filename),
                         *direction,
@@ -6652,8 +6662,15 @@ fn get_register_completion() {
                     continue;
                 }
                 if matches_orig(bytes)
-                    && ins_compl_add_infercase_bytes(bytes, ic, None, direction, false, i32::MIN)
-                        == 1
+                    && ins_compl_add_infercase_bytes(
+                        bytes,
+                        bytes.len(),
+                        ic,
+                        None,
+                        direction,
+                        false,
+                        i32::MIN,
+                    ) == 1
                 {
                     direction = 1;
                 }
@@ -6672,8 +6689,15 @@ fn get_register_completion() {
                     let word = &bytes[pos..pos + wlen];
                     if !word.is_empty()
                         && matches_orig(word)
-                        && ins_compl_add_infercase_bytes(word, ic, None, direction, false, i32::MIN)
-                            == 1
+                        && ins_compl_add_infercase_bytes(
+                            &bytes[pos..],
+                            wlen,
+                            ic,
+                            None,
+                            direction,
+                            false,
+                            i32::MIN,
+                        ) == 1
                     {
                         direction = 1;
                     }
@@ -7133,8 +7157,16 @@ fn get_next_default_completion(
         let filename_opt = filename.as_deref().map(CStr::to_bytes);
         let ic_now = host::ComplGlobals::read().ignore_case;
         let preinsert_now = reovim_ins_compl_has_preinsert();
-        let add_candidate = |bytes: &[u8], score_val: i32, is_continued: bool| -> i32 {
-            ins_compl_add_infercase_bytes(bytes, ic_now, filename_opt, 0, is_continued, score_val)
+        let add_candidate = |line: &[u8], len: usize, score_val: i32, is_continued: bool| -> i32 {
+            ins_compl_add_infercase_bytes(
+                line,
+                len,
+                ic_now,
+                filename_opt,
+                0,
+                is_continued,
+                score_val,
+            )
         };
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
             && !fuzzy()
@@ -7149,7 +7181,7 @@ fn get_next_default_completion(
                 if preinsert_now && leader_text().text() == Some(next.to_line_end) {
                     return 2;
                 }
-                add_candidate(next.text, score, next.continued)
+                add_candidate(next.to_line_end, next.text.len(), score, next.continued)
             }) else {
                 continue;
             };
@@ -7158,8 +7190,15 @@ fn get_next_default_completion(
             NEXT_WORD_SCRATCH.with_borrow(|scratch| {
                 if scratch.is_empty() {
                     2
+                } else if infers_case() {
+                    // The position is behind the word.
+                    host::with_buf_line(buf_ref, cur_pos.line, |line| {
+                        let from = (cur_pos.col.max(0) as usize).saturating_sub(scratch.len());
+                        let tail = line.get(from..).filter(|tail| tail.starts_with(scratch));
+                        add_candidate(tail.unwrap_or(scratch), scratch.len(), score, false)
+                    })
                 } else {
-                    add_candidate(scratch, score, false)
+                    add_candidate(scratch, scratch.len(), score, false)
                 }
             })
         };

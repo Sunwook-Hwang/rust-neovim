@@ -72,9 +72,11 @@ unsafe extern "Rust" {
     /// The spell file `name` is read until [`reovim_upcall_l3_spell_source_end`].
     pub safe fn reovim_upcall_l3_spell_source_begin(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l3_spell_source_end();
-    /// Adds a match that is found in `filename`, none for the current buffer.
+    /// Adds the first `len` bytes of `text`, a match that is found in `filename`, none for the current
+    /// buffer.
     pub safe fn reovim_upcall_l5i_compl_add_infercase(
         text: &[u8],
+        len: usize,
         ignore_case: bool,
         filename: Option<&[u8]>,
         direction: i32,

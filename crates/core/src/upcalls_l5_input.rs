@@ -171,6 +171,7 @@ unsafe extern "Rust" {
     /// Adds a match that is found in `filename`, none for the current buffer.
     pub safe fn reovim_upcall_l5i_compl_add_infercase(
         text: &[u8],
+        len: usize,
         ignore_case: bool,
         filename: Option<&[u8]>,
         direction: i32,
@@ -374,6 +375,7 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_compl_add_infercase(
         _: &[u8],
+        _: usize,
         _: bool,
         _: Option<&[u8]>,
         _: i32,

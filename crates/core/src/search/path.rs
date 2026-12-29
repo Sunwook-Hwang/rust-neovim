@@ -408,10 +408,12 @@ pub fn find_pattern_in_path(
                         );
                         let mut continuation = false;
                         let mut joined: Vec<u8> = Vec::new();
-                        let mut text = &line[start..p];
-                        if adding && text.len() == compl_len {
+                        // The match is the first `len` bytes of `text`.
+                        let mut len = p - start;
+                        let mut text = rest(&line, start).to_bytes();
+                        if adding && len == compl_len {
                             // Both words are shorter than LSIZE, together less than C's IOSIZE.
-                            joined.extend_from_slice(text);
+                            joined.extend_from_slice(&text[..len]);
                             if let Some(file) = active.last_mut() {
                                 if file
                                     .file
@@ -441,12 +443,14 @@ pub fn find_pattern_in_path(
                                 continuation = true;
                             }
                             text = &joined;
-                            if text.len() == compl_len {
+                            len = joined.len();
+                            if len == compl_len {
                                 break 'completion;
                             }
                         }
                         let result = upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
                             text,
+                            len,
                             reovim_base::option_values::IGNORECASE.get(),
                             active.last().map(|file| file.name.to_bytes()),
                             direction,

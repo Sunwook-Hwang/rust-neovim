@@ -363,11 +363,20 @@ pub fn reovim_upcall_l5i_compl_find_word_end(text: &[u8]) -> usize {
 #[unsafe(export_name = "reovim_upcall_l5i_compl_add_infercase")]
 pub fn reovim_upcall_l5i_compl_add_infercase(
     text: &[u8],
+    len: usize,
     ignore_case: bool,
     filename: Option<&[u8]>,
     direction: i32,
     continuation: bool,
     score: i32,
 ) -> i32 {
-    ic::ins_compl_add_infercase_bytes(text, ignore_case, filename, direction, continuation, score)
+    ic::ins_compl_add_infercase_bytes(
+        text,
+        len,
+        ignore_case,
+        filename,
+        direction,
+        continuation,
+        score,
+    )
 }

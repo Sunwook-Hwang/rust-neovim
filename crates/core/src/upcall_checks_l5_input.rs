@@ -107,7 +107,7 @@ c!(reovim_upcall_l5i_compl_interrupted, () -> B);
 c!(reovim_upcall_l5i_compl_ctrl_x_not_default, () -> B);
 c!(
     reovim_upcall_l5i_compl_add_infercase,
-    rust(&[u8], B, Option<&[u8]>, N, B, N) -> N
+    rust(&[u8], usize, B, Option<&[u8]>, N, B, N) -> N
 );
 c!(reovim_upcall_l5i_compl_check_keys, (N, B));
 c!(reovim_upcall_l5i_dig_get_for_char, rust (N) -> Option<[u8; 2]>);

@@ -60,7 +60,7 @@ fn append_line(n: i32, line_z: &CStr) {
 
 fn add_completion_infercase(word: &[u8], dir: i32) -> i32 {
     let ignore_case = reovim_base::live_state::ignorecase();
-    compl_add_infercase(word, ignore_case, None, dir, false, 0)
+    compl_add_infercase(word, word.len(), ignore_case, None, dir, false, 0)
 }
 
 fn is_compl_interrupted() -> bool {
