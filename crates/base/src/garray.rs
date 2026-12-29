@@ -55,8 +55,6 @@ pub(crate) fn same_file_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
     a == b || ops::ga_compare(a, b) == 0
 }
 
-pub use crate::text::length as string_len;
-
 /// `garray_T`: `len` items of `itemsize` bytes in memory with room for `maxlen` of them. All of that
 /// memory is initialized, what holds no item yet with zeros. `T` is the type of the items where the
 /// name of a C function says it.

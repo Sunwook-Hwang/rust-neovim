@@ -6,7 +6,6 @@ use crate::{
     autocmd::dispatch,
     ex_command::ExCommand,
     filesystem::descriptors,
-    garray::string_len,
     options::{self, PATH_CAPACITY},
     paths::native::is_after_pathsep_slice,
     regex::{self, Match},

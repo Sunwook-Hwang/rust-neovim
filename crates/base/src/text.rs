@@ -30,12 +30,6 @@ pub fn stored_text(line: &[u8]) -> &[u8] {
     &line[..::memchr::memchr(0, line).unwrap_or(line.len())]
 }
 
-#[inline]
-pub unsafe fn length(p: *const u8) -> usize {
-    // SAFETY: the host guarantees a terminated byte string; CStr accepts invalid UTF-8.
-    unsafe { std::ffi::CStr::from_ptr(p.cast()).count_bytes() }
-}
-
 /// Copies the value of `:set opt=value` up to the first unescaped blank, dropping
 /// the backslash of each escaped character. Returns the copy and the bytes consumed.
 ///
@@ -126,7 +120,7 @@ pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let len = if end.is_null() {
-            length(p)
+            core::ffi::CStr::from_ptr(p.cast()).count_bytes()
         } else {
             end.offset_from(p) as usize
         };
@@ -614,7 +608,7 @@ pub unsafe extern "C" fn reovim_text_str2nr(
             *len = 0;
         }
         let bound = if max == 0 {
-            length(p)
+            core::ffi::CStr::from_ptr(p.cast()).count_bytes()
         } else if max > 0 {
             strnlen(p.cast(), max as usize)
         } else {

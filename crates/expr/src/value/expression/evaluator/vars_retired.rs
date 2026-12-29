@@ -505,7 +505,7 @@ pub unsafe extern "C-unwind" fn set_vim_var_string(index: i32, string: *const u8
         // SAFETY: the caller's contract.
         unsafe {
             let length = if len == -1 {
-                crate::value::garray::string_len(string)
+                core::ffi::CStr::from_ptr(string.cast()).count_bytes()
             } else {
                 crate::ffi::libc_ext::strnlen(string.cast(), len as usize)
             };

@@ -16,10 +16,7 @@ use super::{
 };
 use crate::command::ex_docmd_retired::{editing_native, normal_native};
 use crate::paths::file_search::{PLATFORM_FLAGS, PathSearch};
-use crate::{
-    garray::string_len,
-    value::window::{control::only_one_window, frame, host},
-};
+use crate::value::window::{control::only_one_window, frame, host};
 use core::{
     ffi::{CStr, c_void},
     mem, ptr,

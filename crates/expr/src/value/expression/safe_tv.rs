@@ -6,10 +6,11 @@
 use super::*;
 use crate::value::expression::evaluator::{self, retired::hosts};
 use crate::value::{
-    List, ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef,
+    List, ListMut, OwnedPayload, ScalarSnapshot, TypedPayload, ValueMut, ValueRef,
     list_items::{Items, ListItems},
 };
 use core::ffi::CStr;
+use reovim_base::heap_text::HeapSlice;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 
 #[derive(Clone, Copy)]
@@ -194,19 +195,12 @@ pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
     if a.kind != STRING {
         return false;
     }
-    let tail = tail.to_bytes_with_nul();
-    // SAFETY: a STRING value owns its NUL-terminated `xmalloc` string or holds null; `tail` cannot
-    // lie in it, which `a` borrows exclusively.
-    unsafe {
-        let text = a.text_ptr();
-        if text.is_null() {
-            return false;
-        }
-        let len = garray::string_len(text);
-        let grown = evaluator::retired::hosts::xrealloc(text.cast(), len + tail.len()).cast::<u8>();
-        ptr::copy_nonoverlapping(tail.as_ptr(), grown.add(len), tail.len());
-        a.set_payload(TypedPayload::Text(grown));
-    }
+    let OwnedPayload::Text(Some(text)) = a.take_owned() else {
+        return false;
+    };
+    let mut text = HeapSlice::from(text);
+    text.append_text(&[tail.to_bytes()]);
+    a.set_payload(TypedPayload::Text(text.into_raw()));
     true
 }
 

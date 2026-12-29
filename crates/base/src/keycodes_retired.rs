@@ -10,6 +10,8 @@ use core::mem::MaybeUninit;
 
 /// Bytes that nvim asks for in front of the key that `trans_special()` writes.
 const SPECIAL_ROOM: usize = 19;
+/// `MB_MAXBYTES + 1`, the same for `add_char2buf()`.
+const CHAR_ROOM: usize = 22;
 
 static MOD_MASK_TABLE: [Modifier; 10] = [
     Modifier {
@@ -1419,18 +1421,14 @@ pub unsafe extern "C" fn entry_replace_termcodes(
     }
 }
 
-/// # Safety
-/// Retains the C entry point of the retired `keycodes.c`; `s` must have room for the escaped
-/// UTF-8 encoding of `c` (up to 18 bytes).
+/// Retains the C entry point of the retired `keycodes.c`: the end of the escaped UTF-8 encoding of
+/// `c` at `s`, which has the room that nvim asks for.
 #[unsafe(export_name = "add_char2buf")]
-pub unsafe extern "C" fn entry_add_char2buf(c: i32, s: *mut u8) -> *mut u8 {
+pub extern "C" fn entry_add_char2buf(c: i32, s: &mut [MaybeUninit<u8>; CHAR_ROOM]) -> *mut u8 {
     let mut buf = [0u8; 18];
     let n = text_unicode::add_keychar_into(c, &mut buf, 128, 254, 88);
-    // SAFETY: caller guarantees `s` has room for at least `n` writable bytes.
-    unsafe {
-        core::slice::from_raw_parts_mut(s, n).copy_from_slice(&buf[..n]);
-        s.add(n)
-    }
+    s[..n].write_copy_of_slice(&buf[..n]);
+    s.as_mut_ptr().wrapping_add(n).cast()
 }
 entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_>) -> *mut u8, {
     let src = p.text().to_bytes();

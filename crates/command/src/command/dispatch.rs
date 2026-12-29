@@ -10,9 +10,7 @@ use super::{
     services::{reovim_do_cmdline_end, reovim_do_cmdline_start},
 };
 use crate::value::window::frame::buflist_findpat;
-use crate::{
-    allocation::HeapText, ex_eval::conditionals::ConditionalStack, garray::string_len, regex::Match,
-};
+use crate::{allocation::HeapText, ex_eval::conditionals::ConditionalStack, regex::Match};
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
