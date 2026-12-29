@@ -3155,10 +3155,10 @@ pub fn reovim_get_expr_name(
     if index == 0 {
         VARIABLE_INDEX.set(-1);
     }
-    if VARIABLE_INDEX.get() < 0 {
-        if vars::retired::reovim_evaluator_function_completion(expand, index, take) {
-            return true;
-        }
+    if VARIABLE_INDEX.get() < 0
+        && vars::retired::reovim_evaluator_function_completion(expand, index, take)
+    {
+        return true;
     }
     let next = VARIABLE_INDEX.get().wrapping_add(1);
     VARIABLE_INDEX.set(next);

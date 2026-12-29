@@ -332,8 +332,8 @@ struct NativeInterface<'a> {
 /// The address in such a union.
 fn socket_address(words: &[u32; 7]) -> Option<SocketAddr> {
     let mut bytes = [0; 28];
-    for (part, word) in bytes.chunks_exact_mut(4).zip(words) {
-        part.copy_from_slice(&word.to_ne_bytes());
+    for (part, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *part = word.to_ne_bytes();
     }
     decode_sockaddr_bytes(&bytes)
 }
