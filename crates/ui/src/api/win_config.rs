@@ -269,7 +269,7 @@ fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
         dst[..ch.len()].copy_from_slice(ch);
     }
     border.hl_ids = [0; 8];
-    if text == b"shadow" {
+    if name == b"shadow" {
         let mut hl_err = Error::NONE;
         let blend = helpers::hl_id(
             &string_object(cstr_api_string(c"FloatShadow")),
