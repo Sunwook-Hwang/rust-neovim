@@ -7108,6 +7108,7 @@ fn get_next_default_completion(
             } else {
                 !ignore_case || index_pattern.is_ascii()
             };
+            let backward = compl_state(|s| s.direction.get()) != 1;
             eligible.then_some(super::word_index::ScanQuery {
                 pattern: index_pattern,
                 min_word_len: if fuzzy_collect || index_pattern.len() <= 1 {
@@ -7122,7 +7123,10 @@ fn get_next_default_completion(
                 },
                 ignore_case,
                 fuzzy: fuzzy_collect,
-                backward: compl_state(|s| s.direction.get()) != 1,
+                backward,
+                unique_words: !infers_case()
+                    && !reovim_ins_compl_has_preinsert()
+                    && !(fuzzy_collect && backward),
             })
         })
         .flatten();
