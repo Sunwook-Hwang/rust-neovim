@@ -154,9 +154,12 @@ fn expand_state(
         }
         let node = state.node();
         let c = node.c;
-        let hidden = matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
-            || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
-            || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
+        // Behind the groups are the characters, the classes and the positions. They stay in the list.
+        let is_atom = c > NFA_ZCLOSE9;
+        let hidden = !is_atom
+            && (matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
+                || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
+                || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c));
         if !hidden {
             if matches!(c, NFA_BOL | NFA_BOF)
                 && rex.col > 0
@@ -194,6 +197,9 @@ fn expand_state(
             }
             mark.set(l.id);
             add_thread(rex, l, state.id(), subs, pim, rex.zgroups != 0);
+            if is_atom {
+                return true;
+            }
         }
         match c {
             NFA_SPLIT => {

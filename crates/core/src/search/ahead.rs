@@ -468,10 +468,11 @@ impl Ahead {
         }
     }
 
-    /// Whether anything can be found ahead.
+    /// Whether something is known already, or it is time to look ahead: the command is at the start of
+    /// `line` now. All that a command does for each line while it is alone.
     #[inline]
-    pub fn is_on(&self) -> bool {
-        self.is_on
+    pub fn is_ready(&mut self, line: i32) -> bool {
+        self.is_on && (!self.batches.is_empty() || self.is_time(line))
     }
 
     /// The last line has another number now.
@@ -488,9 +489,12 @@ impl Ahead {
         place: Place<'_>,
         deadline: Option<u64>,
     ) -> Found {
-        if self.is_on
-            && let Some(lines) = self.find_ahead(matched, &place, deadline)
-        {
+        let is_ready = if place.col == 0 {
+            self.is_ready(place.line)
+        } else {
+            !self.batches.is_empty()
+        };
+        if is_ready && let Some(lines) = self.find_ahead(matched, &place, deadline) {
             return Found {
                 lines,
                 timed_out: false,
@@ -500,7 +504,7 @@ impl Ahead {
     }
 
     /// The first line from `place` on, up to the last one, that is not known to have no match: `last`
-    /// and a step when none is left. A search goes there at once.
+    /// and a step when none is left. A search goes there at once, when [`Self::is_ready`].
     pub fn first_candidate(
         &mut self,
         matched: &MultiMatch,
@@ -578,7 +582,7 @@ impl Ahead {
         Some(step.lines)
     }
 
-    /// What is known of the line of `place`, where the command has come to. Finds more when it is time.
+    /// What is known of the line of `place`, where the command has come to. Finds more when nothing is.
     fn answer(
         &mut self,
         matched: &MultiMatch,
@@ -586,9 +590,7 @@ impl Ahead {
         keep_going: &mut dyn FnMut() -> bool,
     ) -> Result<Answer, Stopped> {
         if self.batches.is_empty() {
-            if self.is_time(place.line) {
-                self.find_more(matched, place, usize::MAX, keep_going)?;
-            }
+            self.find_more(matched, place, usize::MAX, keep_going)?;
             return Ok(self.look_up(matched, place));
         }
         let gone = (place.line - self.alone.line) * self.step;

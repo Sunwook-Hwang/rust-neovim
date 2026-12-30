@@ -2464,7 +2464,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         }
                     }
                 }
-                if !first_line && ahead.is_on() {
+                if !first_line && ahead.is_ready(line_number) {
                     let last = match (dir, stop) {
                         (1, 0) => lines(),
                         (1, _) => stop.min(lines()),
