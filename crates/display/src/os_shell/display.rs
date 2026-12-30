@@ -242,14 +242,11 @@ fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
 /// Shows `data` or keeps it for the end, and returns how much of it is done with: the rest is the
 /// start of a character that is not complete yet.
 pub(super) fn reovim_out_data_cb(fd: i32, data: &[u8], eof: bool) -> usize {
-    let mut done = 0;
-    while done < data.len() {
-        let end = data.len().min(done + PIECE);
-        let taken = show_or_keep(fd, &data[done..end], eof && end == data.len());
-        if taken == 0 {
-            break;
-        }
-        done += taken;
+    let (mut done, mut end) = (0, 0);
+    // What the last piece leaves is no piece: it waits for the next read.
+    while end < data.len() {
+        end = data.len().min(done + PIECE);
+        done += show_or_keep(fd, &data[done..end], eof && end == data.len());
     }
     done
 }
