@@ -513,6 +513,8 @@ pub extern "C" fn main() -> c_int {
 
 pub(super) fn exit_process(r: c_int) -> ! {
     crate::key_trace::flush();
+    // A job that looks at its token ends at once. The exit waits for no other one.
+    reovim_base::worker_pool::shut_down(std::time::Duration::from_millis(50));
     let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
     reovim_base::output_files::flush_all();
     std::process::exit(code)

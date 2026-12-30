@@ -145,6 +145,7 @@ pub mod vterm;
 pub mod win32;
 pub mod window_cursor;
 pub mod window_store;
+pub mod worker_pool;
 pub mod yank_register;
 
 /// Single-source-of-truth count of Ex commands (matches `reovim_state::EX_COMMAND_COUNT`).
