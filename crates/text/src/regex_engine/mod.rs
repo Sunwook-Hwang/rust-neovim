@@ -412,6 +412,7 @@ impl<'a> Rex<'a> {
             first: LastFirstLine::get(),
             text: line.to_bytes(),
             ..Self::new(
+                reovim_base::live_state::current_buffer(),
                 program.flags,
                 program.re_flags,
                 m.ic,
@@ -427,12 +428,12 @@ impl<'a> Rex<'a> {
         LastFirstLine::matched_from(place.line);
         Self {
             multi: true,
-            buf: Some(place.buf),
             win: place.win,
             first: place.line,
             maxline: place.buf.line_count().wrapping_sub(place.line),
             maxcol: m.maxcol,
             ..Self::new(
+                Some(place.buf),
                 program.flags,
                 program.re_flags,
                 m.ic != 0,
@@ -445,6 +446,7 @@ impl<'a> Rex<'a> {
 
     /// The start of an execution. `ic` holds unless the pattern itself says otherwise.
     fn new(
+        buf: Option<LiveBuffer<'a>>,
         flags: u32,
         re_flags: i32,
         ic: bool,
@@ -458,7 +460,7 @@ impl<'a> Rex<'a> {
             match_col,
             multi: false,
             win: None,
-            buf: reovim_base::live_state::current_buffer(),
+            buf,
             first: 0,
             maxline: 0,
             linebreak: false,
@@ -6248,7 +6250,7 @@ mod posix_char_class_tests {
         let subs = super::Subs::default();
         let (mut start, mut end) = ([super::Pos::UNSET; 10], [super::Pos::UNSET; 10]);
         let mut col = 0;
-        let mut rex = super::Rex::new(0, 0, false, &mut start, &mut end, &mut col);
+        let mut rex = super::Rex::new(None, 0, 0, false, &mut start, &mut end, &mut col);
         assert!(super::state_in_list(&rex, &sl, st, &subs));
 
         rex.clear_z = 1;

@@ -8,7 +8,37 @@ use crate::utf8::{decode_bounded_slice, decode_with_length_slice};
 /// between `first` and `second`.
 #[inline(always)]
 pub fn stateful_break(first: i32, second: i32, state: &mut i32) -> bool {
+    if is_plain_letter(second) {
+        if first < 0x80 || is_plain_letter(first) {
+            // The next rule looks at the class of `second` itself then, which is all that is left.
+            *state = 0;
+            return true;
+        }
+    } else if matches!(second, 0x300..=0x36f)
+        && (matches!(first, 0x20..=0x7e) || is_plain_letter(first))
+    {
+        *state = i32::from(crate::utf8proc::BOUNDCLASS_EXTEND);
+        return false;
+    }
     crate::utf8proc::grapheme_break_stateful(first, second, Some(state))
+}
+
+/// Whether `character` is of the long runs of Latin, Greek, Cyrillic, kana, Han and Hangul (whole
+/// syllables) that never compose with a plain letter or ASCII before them.
+#[inline(always)]
+fn is_plain_letter(character: i32) -> bool {
+    is_hangul_syllable(character)
+        || if character < 0x370 {
+            matches!(character, 0xaf..=0x2ff)
+        } else {
+            matches!(character, 0x370..=0x482 | 0x303e..=0x3098 | 0x309b..=0x3296 | 0x329a..=0xa66e)
+        }
+}
+
+/// Whether `character` is a whole syllable of Korean text, which takes two cells.
+#[inline(always)]
+pub(crate) fn is_hangul_syllable(character: i32) -> bool {
+    matches!(character, 0xac00..=0xd7a3)
 }
 
 /// Pure-Rust `utf8proc_grapheme_break` (2.11.3) for callback slots taking a pair predicate.
@@ -95,8 +125,9 @@ pub fn continue_cluster(text: &[u8], first: (usize, i32), arabic: bool) -> usize
     continue_cluster_slice::<false>(text, first, arabic, stateful_break)
 }
 
+/// [`continue_cluster`] and, `BOUNDED`, the same for [`cluster_len_within`].
 #[inline(always)]
-fn continue_cluster_slice<const BOUNDED: bool>(
+pub(crate) fn continue_cluster_slice<const BOUNDED: bool>(
     bytes: &[u8],
     first: (usize, i32),
     arabic: bool,
@@ -224,6 +255,53 @@ pub fn utf_iscomposing_first(c: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_short_answer_for_plain_letters_is_that_of_the_tables() {
+        use crate::utf8proc::{get_property, grapheme_break_stateful};
+        // The rule sees nothing of a character but these: any one of each kind stands for all.
+        let kind = |character| {
+            let property = get_property(character);
+            (property.boundclass(), property.indic_conjunct_break())
+        };
+        let kinds = [0xe9, 0xac00, 0xac01];
+        for letter in (0x80..0x11_0000).filter(|&c| is_plain_letter(c)) {
+            assert!(kinds.map(kind).contains(&kind(letter)), "{letter:x}");
+        }
+        for syllable in (0..0x11_0000).filter(|&c| is_hangul_syllable(c)) {
+            assert_eq!(crate::utf8proc::unicode_property_bits(syllable), 2);
+        }
+        let befores = [0, 0x1100, 0x600, 0x1f468, 0x200d, 0x1f1f0, 0x915, 0x94d];
+        let nexts = [0xe9, 0xac00, 0x1161, 0x11a8, 0x301, 0x200d, 0x1f468, 0x915];
+        for first in (0..0x80).chain(kinds) {
+            for (second, before) in kinds
+                .into_iter()
+                .flat_map(|second| befores.map(|before| (second, before)))
+            {
+                let mut state = 0;
+                if before != 0 {
+                    grapheme_break_stateful(before, first, Some(&mut state));
+                }
+                let mut short = state;
+                assert!(stateful_break(first, second, &mut short));
+                assert!(grapheme_break_stateful(first, second, Some(&mut state)));
+                for next in nexts {
+                    let (mut a, mut b) = (short, state);
+                    assert_eq!(
+                        grapheme_break_stateful(second, next, Some(&mut a)),
+                        grapheme_break_stateful(second, next, Some(&mut b)),
+                        "{before:x} {first:x} {second:x} {next:x}"
+                    );
+                    assert_eq!(a, b);
+                }
+                for mark in 0x300..=0x36f {
+                    let (mut a, mut b) = (short, state);
+                    assert!(!stateful_break(second, mark, &mut a));
+                    assert!(!grapheme_break_stateful(second, mark, Some(&mut b)));
+                    assert_eq!(a, b);
+                }
+            }
+        }
+    }
     #[test]
     fn keeps_invalid_and_truncated_bytes_and_legacy_lengths() {
         let never_break = |_: i32, _: i32, _: &mut i32| false;

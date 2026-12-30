@@ -301,7 +301,11 @@ pub fn cells_info_with<const SELECTOR: bool>(
             },
         );
     }
-    let prop = property(c);
+    let prop = if crate::grapheme::is_hangul_syllable(c) {
+        2
+    } else {
+        property(c)
+    };
     let width = if prop & 3 == 2
         || table.ambiguous && prop & 4 != 0
         || table.emoji && c >= 0x1f000 && prop & 4 == 0 && prop & 8 != 0
@@ -590,10 +594,14 @@ pub fn string_cells_slice<const BOUNDED: bool>(
             }
         };
         total = total.wrapping_add(cells as usize);
-        offset += if BOUNDED {
-            crate::grapheme::cluster_len_within(tail, arabic)
-        } else {
-            crate::grapheme::cluster_len(tail, arabic)
+        offset += match first {
+            Some(first) => crate::grapheme::continue_cluster_slice::<BOUNDED>(
+                tail,
+                first,
+                arabic,
+                crate::grapheme::stateful_break,
+            ),
+            None => 1,
         };
     }
     total

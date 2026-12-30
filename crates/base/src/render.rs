@@ -378,6 +378,8 @@ pub fn linesize_slice(
     let limit = (limit as usize).min(bytes.len());
     let mut pos = 0usize;
     let mut col = start;
+    // The look for composing characters behind a character gives the next one.
+    let mut known = None;
     while pos < limit && bytes[pos] != 0 {
         while pos < limit
             && bytes[pos] > 0
@@ -399,7 +401,9 @@ pub fn linesize_slice(
         if pos >= limit || bytes[pos] == 0 {
             break;
         }
-        let character = LineChar::decode(bytes, pos);
+        let character = known
+            .filter(|next: &LineChar| next.at == pos)
+            .unwrap_or_else(|| LineChar::decode(bytes, pos));
         let (chr_len, c) = (character.len, character.value);
         let cells = if c == 9 && config.use_tabstop {
             tabstop_padding(col, config.tabstop, config.vartabs)
@@ -435,7 +439,9 @@ pub fn linesize_slice(
         pos += chr_len;
         // Nothing composes with a character in front of ASCII.
         if bytes.get(pos).is_some_and(|&byte| byte >= 0x80) {
-            pos = character.following(bytes, arabic).at;
+            let next = character.following(bytes, arabic);
+            pos = next.at;
+            known = Some(next);
         }
     }
     col
