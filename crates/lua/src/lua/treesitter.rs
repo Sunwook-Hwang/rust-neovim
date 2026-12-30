@@ -9,6 +9,7 @@ pub use crate::ffi::treesitter::{Capture, Logger, Node, Point, QueryMatch, Range
 use crate::ffi::treesitter::{ts_parser_parse, ts_parser_parse_with_options, ts_parser_set_logger};
 use crate::lua::stack::LuaStack;
 use core::{
+    cell::Cell,
     ffi::CStr,
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
@@ -116,6 +117,15 @@ impl LuaTsParser {
             lua.unref_registry(-10000, old.reference);
         }
     }
+}
+
+/// Gives the logger of the parser at `index` the state to run in, and says which one it had.
+fn set_logger_state(lua: LuaStack, index: i32, state: *mut State) -> *mut State {
+    lua.with_boxed_ref::<LuaTsParser, _>(index, TsMeta::Parser.name(), |p| {
+        p.logger.as_ref().map(|logger| logger.state.replace(state))
+    })
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 /// Borrows the `TsParser` at `index` (raising Lua arg error if deleted or wrong type).
@@ -785,7 +795,9 @@ pub extern "C-unwind" fn reovim_ts_parser_set_ranges(lua: LuaStack) -> i32 {
 #[repr(C)]
 struct LoggerOptions {
     reference: i32,
-    state: *mut State,
+    /// The state that parses now, null between two parses. Not the one that set the logger: that can
+    /// be a coroutine, which the garbage collector frees while the parser lives on.
+    state: Cell<*mut State>,
     lex: bool,
     parse: bool,
 }
@@ -800,7 +812,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_logger_callback(
     // SAFETY: `payload` is a live `LoggerOptions` owned by `LuaTsParser` and `text` is a NUL-terminated C string.
     let (lua, reference, msg_bytes) = unsafe {
         let options = &*payload.cast::<LoggerOptions>();
-        if (!options.lex && kind == 1) || (!options.parse && kind == 0) {
+        let state = options.state.get();
+        if state.is_null() || (!options.lex && kind == 1) || (!options.parse && kind == 0) {
             return;
         }
         let msg = if text.is_null() {
@@ -808,7 +821,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_logger_callback(
         } else {
             CStr::from_ptr(text.cast()).to_bytes()
         };
-        (LuaStack::from_raw(options.state), options.reference, msg)
+        (LuaStack::from_raw(state), options.reference, msg)
     };
     lua.raw_geti(-10000, reference);
     lua.push_cstr(if kind == 0 { c"parse" } else { c"lex" });
@@ -844,7 +857,7 @@ pub extern "C-unwind" fn reovim_ts_parser_set_logger(lua: LuaStack) -> i32 {
         p.clear_logger(lua);
         let options = Box::new(LoggerOptions {
             reference,
-            state: lua.as_ptr(),
+            state: Cell::new(ptr::null_mut()),
             lex,
             parse,
         });
@@ -1122,6 +1135,7 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
         }
     };
 
+    let outer_state = set_logger_state(lua, 1, lua.as_ptr());
     let (owned_tree, changed, old_is_none, unset_lang) = with_parser(lua, 1, |p| {
         let finish = |old_tree: Option<&TsTree>| {
             let owned_tree = run_parse(p, old_tree);
@@ -1148,6 +1162,7 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
             finish(None)
         }
     });
+    set_logger_state(lua, 1, outer_state);
 
     if owned_tree.is_null() {
         if unset_lang {
