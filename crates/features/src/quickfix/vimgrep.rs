@@ -8,7 +8,10 @@ use crate::{
     ex_command::ExCommand,
     fold,
     regex::{self, MultiMatch},
-    search::patterns::state,
+    search::{
+        ahead::{Ahead, Follow},
+        patterns::state,
+    },
     storage::memline,
     value::{abi_types::AutoCommandSave, window},
 };
@@ -280,6 +283,7 @@ fn match_line_regex(
     name: &CStr,
     b: LiveBuffer<'_>,
     m: &mut MultiMatch,
+    ahead: &mut Ahead,
     line: i32,
     maximum: &mut i32,
     duplicate: bool,
@@ -289,19 +293,16 @@ fn match_line_regex(
     let win = window::host::curwin_live();
     let buf_nr = if duplicate { 0 } else { b.number() };
     let mut col = 0i32;
-    while m
-        .find(
-            regex::Place {
-                win,
-                buf: b,
-                line,
-                col,
-            },
-            None,
-        )
-        .lines
-        > 0
-    {
+    let mut find = |m: &mut MultiMatch, col| {
+        let place = regex::Place {
+            win,
+            buf: b,
+            line,
+            col,
+        };
+        ahead.find(m, place, None).lines
+    };
+    while find(m, col) > 0 {
         let text = line_text(b, m.start[0].line.wrapping_add(line));
         let start = m.start[0];
         let end = m.end[0];
@@ -370,6 +371,7 @@ fn matches(
                             name,
                             b.as_ref(),
                             m,
+                            &mut Ahead::off(),
                             hit.lnum,
                             maximum,
                             duplicate,
@@ -385,6 +387,12 @@ fn matches(
                 crate::storage::parallel_search::ScanOutcome::Fallback => {}
             }
         }
+        let follow = if flags & VGR_GLOBAL == 0 {
+            Follow::First
+        } else {
+            Follow::Vimgrep
+        };
+        let mut ahead = Ahead::new(total_lines, 1, follow);
         let mut line = 1i32;
         while line <= total_lines && *maximum > 0 {
             if flags & VGR_FUZZY == 0 {
@@ -393,6 +401,7 @@ fn matches(
                     name,
                     b.as_ref(),
                     m,
+                    &mut ahead,
                     line,
                     maximum,
                     duplicate,

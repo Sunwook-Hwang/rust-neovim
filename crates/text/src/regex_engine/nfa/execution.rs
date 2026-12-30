@@ -371,10 +371,10 @@ pub(super) fn nfa_regmatch(
     m: &mut Subs,
 ) -> i32 {
     reg_breakcheck(rex);
-    if reovim_base::editor_globals::got_int() || did_time_out(rex) {
+    if reovim_base::editor_globals::got_int() || did_time_out(rex) || rex.is_given_up() {
         return 0;
     }
-    matched_set(0);
+    rex.matched = 0;
     let mut frame = Frame::new(rex, prog, start);
     loop {
         let need = with_line(rex, |rex, line| {
@@ -382,7 +382,7 @@ pub(super) fn nfa_regmatch(
         });
         match need {
             Need::Nothing => break,
-            Need::Poll => poll_breakcheck(),
+            Need::Poll => poll(rex),
             Need::NextLine => to_next_line(rex),
             Need::Around { state, from } => {
                 frame.answer =
@@ -402,9 +402,12 @@ pub(super) fn nfa_regmatch(
                 frame.answer = i32::from(in_visual_block(rex, col, &block));
             }
         }
+        if rex.is_given_up() {
+            break;
+        }
     }
     frame.keep();
-    matched_get()
+    rex.matched
 }
 
 /// Whether the input is at, before or behind the mark, as the state wants it. Can read lines.
@@ -543,7 +546,7 @@ fn run(
                         start
                     };
                     if !addstate(rex, this, states.at(first), m, None, 0) {
-                        matched_set(-1);
+                        rex.matched = -1;
                         return Need::Nothing;
                     }
                 }
@@ -551,8 +554,8 @@ fn run(
                 next.has_pim = 0;
                 next.left_out = false;
                 rex.listid += 1;
-                if prog.automatic && rex.listid - prog.used_lists.get() >= 100000 {
-                    matched_set(-1);
+                if prog.automatic && rex.listid - rex.room.used_lists.get() >= 100000 {
+                    rex.matched = -1;
                     return Need::Nothing;
                 }
                 this.id = rex.listid;
@@ -638,7 +641,7 @@ fn run(
                         idx += 1;
                         continue;
                     }
-                    matched_set(1);
+                    rex.matched = 1;
                     let subs = &this.threads[idx as usize].subs;
                     copy_sub(&mut submatch.normal, &subs.normal);
                     if rex.zgroups != 0 {
@@ -651,7 +654,7 @@ fn run(
                     break;
                 }
                 NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
-                    if end_position_get().is_some_and(|end| rex.place() != end) {
+                    if rex.end_position.is_some_and(|end| rex.place() != end) {
                         idx += 1;
                         continue;
                     }
@@ -662,7 +665,7 @@ fn run(
                             copy_sub(&mut m.syntax, &subs.syntax);
                         }
                     }
-                    matched_set(1);
+                    rex.matched = 1;
                     if next.threads.is_empty() {
                         clen = 0;
                     }
@@ -686,7 +689,7 @@ fn run(
                             ask!(Seen::Answered { used }, Need::Around { state, from: None });
                         };
                         if answer == -1 {
-                            matched_set(-1);
+                            rex.matched = -1;
                             return Need::Nothing;
                         }
                         if answer != i32::from(negative(node)) {
@@ -712,7 +715,7 @@ fn run(
                             Some(&copy.pim),
                             &mut idx,
                         ) {
-                            matched_set(-1);
+                            rex.matched = -1;
                             return Need::Nothing;
                         }
                     }
@@ -736,7 +739,7 @@ fn run(
                         );
                     }
                     if answer == -1 {
-                        matched_set(-1);
+                        rex.matched = -1;
                         return Need::Nothing;
                     }
                     if answer != 0 {
@@ -917,12 +920,12 @@ fn run(
                     }
                 }
                 NFA_CURSOR => {
-                    if let Some(win) = rex.win {
-                        let cursor = win.read(reovim_base::typed_refs::win::CURSOR);
-                        if rex.line_number + rex.first == cursor.line && rex.col == cursor.col {
-                            *here = true;
-                            *add = node.out;
-                        }
+                    if let Some(cursor) = rex.cursor()
+                        && rex.line_number + rex.first == cursor.line
+                        && rex.col == cursor.col
+                    {
+                        *here = true;
+                        *add = node.out;
                     }
                 }
                 NFA_VISUAL => {
@@ -1015,7 +1018,7 @@ fn run(
                     ok
                 };
                 if !ok {
-                    matched_set(-1);
+                    rex.matched = -1;
                     return Need::Nothing;
                 }
             }
@@ -1023,10 +1026,10 @@ fn run(
         }
         if !finished {
             let col = rex.col;
-            let before_end = end_position_get().is_some_and(|end| {
+            let before_end = rex.end_position.is_some_and(|end| {
                 rex.line_number < end.line || (rex.line_number == end.line && col < end.col)
             });
-            if matched_get() == 0
+            if rex.matched == 0
                 && ((top
                     && rex.line_number == 0
                     && clen != 0
@@ -1089,12 +1092,12 @@ fn run(
                         m.normal.positions[0].start.col = start_col;
                         m.normal.original_col = start_col;
                         if !addstate(rex, next, states.at(states[start].out), m, None, clen) {
-                            matched_set(-1);
+                            rex.matched = -1;
                             return Need::Nothing;
                         }
                     }
                 } else if !addstate(rex, next, states.at(start), m, None, clen) {
-                    matched_set(-1);
+                    rex.matched = -1;
                     return Need::Nothing;
                 }
             }
@@ -1102,7 +1105,11 @@ fn run(
         phase = Phase::Between { polled: false };
         if clen != 0 {
             rex.col += clen;
-        } else if *next_line || end_position_get().is_some_and(|end| rex.line_number < end.line) {
+        } else if *next_line
+            || rex
+                .end_position
+                .is_some_and(|end| rex.line_number < end.line)
+        {
             *frame_phase = phase;
             return Need::NextLine;
         } else {

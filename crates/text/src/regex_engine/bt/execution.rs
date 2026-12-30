@@ -1,7 +1,7 @@
 //! The backtracking engine walks the program by position and a lent line by column.
-use super::super::RegStack;
+use super::super::{Brace, RegStack};
 use super::*;
-use reovim_base::{editor_globals::got_int, typed_refs::win};
+use reovim_base::editor_globals::got_int;
 
 // What became of a node or of what a node on the stack waited for.
 const FAIL: i32 = 1;
@@ -84,6 +84,8 @@ struct Frame<'p> {
     /// How many nodes and tries there were since the last look at the deadline.
     nodes: i32,
     tries: i32,
+    /// The least and the most that the `\{}` of one item takes that is matched next.
+    simple_limits: (i64, i64),
 }
 
 /// Executes `prog` from column `col` on: the number of lines of the match, 0 for none.
@@ -108,6 +110,7 @@ pub(in crate::regex_engine) fn bt_regexec_both(
         answer: None,
         nodes: 0,
         tries: 0,
+        simple_limits: (0, 0),
     };
     loop {
         match with_line(rex, |rex, line| frame.run(rex, line)) {
@@ -121,7 +124,7 @@ pub(in crate::regex_engine) fn bt_regexec_both(
             Need::CharacterBefore => with_line(rex, |rex, line| {
                 rex.col = reovim_base::mbyte::previous_start(line, rex.col as usize) as i32;
             }),
-            Need::Poll => super::super::poll_breakcheck(),
+            Need::Poll => super::super::poll(rex),
             Need::Repeat(count) => {
                 to_next_line(rex);
                 frame.answer = Some(count);
@@ -148,10 +151,14 @@ pub(in crate::regex_engine) fn bt_regexec_both(
                     VisualPlace::Block(block) => in_visual_block(rex, col, &block),
                 }));
             }
+            Need::Damaged(_) | Need::TooMuchMemory if !rex.may_ask_editor() => {}
             Need::Damaged(message) => super::super::internal_message(message),
             Need::TooMuchMemory => {
                 super::super::emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
             }
+        }
+        if rex.is_given_up() {
+            break;
         }
     }
     let (col, matched) = (
@@ -223,7 +230,15 @@ fn limit(code: &[u8], at: usize) -> i64 {
 /// The node behind the one at `scan`, 0 for none.
 #[inline]
 fn next_node(code: &[u8], scan: usize) -> usize {
-    super::super::bt_code_next(code, scan).unwrap_or(0)
+    super::super::bt_code_link(code, scan).unwrap_or(0)
+}
+
+/// Where an execution that leaves the line for `need` goes on, if not with a new try.
+fn phase_after(need: &Need, phase: Phase) -> Phase {
+    match need {
+        Need::Damaged(_) | Need::TooMuchMemory => Phase::Tried { matched: false },
+        _ => phase,
+    }
 }
 
 impl Frame<'_> {
@@ -231,16 +246,25 @@ impl Frame<'_> {
     /// over. The match may go to another line, but nothing looks at the text of that before it is
     /// lent.
     fn run(&mut self, rex: &mut Rex<'_>, line: &[u8]) -> Need {
+        let mut phase = self.phase;
+        let need = self.run_from(&mut phase, rex, line);
+        self.phase = phase;
+        need
+    }
+
+    /// [`Self::run`] with the phase in a place of its own, so that most of the steps from one to the next
+    /// are jumps.
+    #[inline(always)]
+    fn run_from(&mut self, phase: &mut Phase, rex: &mut Rex<'_>, line: &[u8]) -> Need {
         let code = &*self.prog.code;
         let lent = rex.line_number;
         loop {
-            match self.phase {
+            match *phase {
                 Phase::Begin => {
                     if !self.may_match(rex, line) {
                         return Need::Nothing;
                     }
-                    super::super::reg_toolong_set(0);
-                    self.phase = Phase::Try;
+                    *phase = Phase::Try;
                 }
                 Phase::Try => {
                     if !self.go_to_start(rex, line) {
@@ -252,7 +276,7 @@ impl Frame<'_> {
                     self.stack.reset();
                     self.scan = 1;
                     self.nodes = 0;
-                    self.phase = Phase::Look;
+                    *phase = Phase::Look;
                 }
                 Phase::Tried { matched } => {
                     if matched || self.prog.anchored {
@@ -276,17 +300,17 @@ impl Frame<'_> {
                             }
                         }
                     }
-                    self.phase = Phase::Try;
+                    *phase = Phase::Try;
                 }
                 Phase::Look => {
-                    self.phase = Phase::Node;
+                    *phase = Phase::Node;
                     if poll_due(rex) {
                         return Need::Poll;
                     }
                 }
                 _ if rex.line_number != lent => return Need::Line,
                 Phase::Node | Phase::Answered => {
-                    let mut answered = matches!(self.phase, Phase::Answered);
+                    let mut answered = matches!(*phase, Phase::Answered);
                     self.status = loop {
                         if got_int() || self.scan == 0 {
                             break FAIL;
@@ -306,15 +330,18 @@ impl Frame<'_> {
                             Ok(CONT) => self.scan = next,
                             Ok(NEXT_LINE) => {
                                 self.scan = next;
-                                self.phase = Phase::Node;
+                                *phase = Phase::Node;
                                 return Need::NextLine;
                             }
                             Ok(status) => break status,
-                            Err(need) => return self.leave(need, Phase::Answered),
+                            Err(need) => {
+                                *phase = phase_after(&need, Phase::Answered);
+                                return need;
+                            }
                         }
                     };
                     self.answer = None;
-                    self.phase = Phase::Unwind;
+                    *phase = Phase::Unwind;
                 }
                 Phase::Unwind | Phase::Star { .. } | Phase::Behind => {
                     let item = if self.status == FAIL {
@@ -324,43 +351,35 @@ impl Frame<'_> {
                     };
                     let Some(mut item) = item else {
                         let matched = self.status == MATCHED;
-                        self.phase = Phase::Tried { matched };
+                        *phase = Phase::Tried { matched };
                         if self.scan == 0 {
                             return Need::Damaged(c"E44: Corrupted regexp program");
                         }
                         continue;
                     };
+                    self.phase = *phase;
                     match self.unwind(rex, line, &mut item) {
                         // The item stays for what is matched next.
                         Ok(true) => {
                             self.stack.set_top(item);
-                            self.phase = Phase::Look;
+                            *phase = Phase::Look;
                         }
                         Ok(false) => {
                             self.stack.pop();
-                            self.phase = if self.status == CONT {
+                            *phase = if self.status == CONT {
                                 Phase::Look
                             } else {
                                 Phase::Unwind
                             };
                         }
                         Err(need) => {
-                            let phase = self.phase;
-                            return self.leave(need, phase);
+                            *phase = phase_after(&need, self.phase);
+                            return need;
                         }
                     }
                 }
             }
         }
-    }
-
-    /// Leaves the line for what is needed, to go on with `phase`.
-    fn leave(&mut self, need: Need, phase: Phase) -> Need {
-        self.phase = match need {
-            Need::Damaged(_) | Need::TooMuchMemory => Phase::Tried { matched: false },
-            _ => phase,
-        };
-        need
     }
 
     /// Whether the line can have a match as far as a look at the program tells.
@@ -460,8 +479,7 @@ impl Frame<'_> {
             202 => return continue_if(rex.line_number == rex.maxline && current() == 0),
             203 => {
                 let here = (rex.line_number + rex.first, rex.col);
-                let cursor = rex.win.map(|window| window.read(win::CURSOR));
-                return continue_if(cursor.is_some_and(|p| (p.line, p.col) == here));
+                return continue_if(rex.cursor().is_some_and(|p| (p.line, p.col) == here));
             }
             207 => {
                 let Some(there) = self.answer.take() else {
@@ -656,6 +674,9 @@ impl Frame<'_> {
                 rex.col += length;
             }
             131..=139 => {
+                if !rex.may_ask_editor() {
+                    return Ok(NO);
+                }
                 cleanup_zsubexpr(rex);
                 let groups = super::super::ext_in();
                 let group = groups.as_deref().and_then(|g| g.group((op - 130) as usize));
@@ -678,17 +699,19 @@ impl Frame<'_> {
                 let (min, max) = (limit(code, operand), limit(code, operand + 4));
                 let n = i32::from(code[*next]);
                 if n == BRACE_SIMPLE {
-                    super::super::brace_simple_min_set(min);
-                    super::super::brace_simple_max_set(max);
+                    self.simple_limits = (min, max);
                 } else if (140..150).contains(&n) {
-                    super::super::COMPLEX_BRACES.init((n - 140) as usize, min, max);
+                    self.stack
+                        .start_brace((n - 140) as usize, Brace { min, max, count: 0 });
                 } else {
                     return Err(Need::Damaged(c"BRACE_LIMITS"));
                 }
             }
             140..=149 => {
                 let i = (op - 140) as usize;
-                let (count, min, max) = super::super::COMPLEX_BRACES.inc_and_bounds(i);
+                let brace = &mut self.stack.braces[i];
+                brace.count += 1;
+                let Brace { min, max, count } = *brace;
                 let state = if count <= min.min(max) {
                     6
                 } else if min <= max && count <= max {
@@ -725,10 +748,7 @@ impl Frame<'_> {
                     first
                 };
                 let (min, max) = match op {
-                    BRACE_SIMPLE => (
-                        super::super::brace_simple_min_get(),
-                        super::super::brace_simple_max_get(),
-                    ),
+                    BRACE_SIMPLE => self.simple_limits,
                     STAR => (0, 32767i64 << 16),
                     _ => (1, 32767i64 << 16),
                 };
@@ -827,7 +847,7 @@ impl Frame<'_> {
                 self.scan = item.scan;
                 if status == NO {
                     reg_restore(rex, &mut self.stack.backs, &item.saved);
-                    super::super::COMPLEX_BRACES.dec(item.no as usize);
+                    self.stack.braces[item.no as usize].count -= 1;
                     if item.state == 7 {
                         self.status = CONT;
                     }

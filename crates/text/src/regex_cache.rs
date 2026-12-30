@@ -163,7 +163,7 @@ impl ProgCache {
         let entry = &self.entries[usize::from(at)];
         // Never hand out a program currently executing on the call stack (e.g.
         // recursive `substitute()` invoking another regex on the same pattern).
-        if entry.prog.compiled().in_use.get() {
+        if entry.prog.room().in_use.get() {
             return None;
         }
         let found = (entry.prog.clone(), entry.had_eol);
@@ -223,7 +223,7 @@ impl ProgCache {
     fn insert(&mut self, key: Key<'_>, prog: Program, had_eol: i32) {
         self.compiles = self.compiles.wrapping_add(1);
         let hash = key.hash();
-        let bytes = prog.compiled().bytes();
+        let bytes = prog.bytes();
         if bytes > MAX_BYTES || self.find(key, hash).is_some() {
             // An entry for this key already exists (e.g. it was `in_use` during a
             // recursive compile); this fresh program stays uncached.
@@ -322,8 +322,7 @@ pub fn drain_unreferenced() {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::regex_engine::program::{BtProgram, Code, Compiled};
-    use core::cell::Cell;
+    use crate::regex_engine::program::{Asks, BtProgram, Code, Compiled};
 
     pub(crate) fn program() -> Program {
         program_of(0)
@@ -334,7 +333,7 @@ pub(crate) mod tests {
             flags: 0,
             engine_number: 0,
             re_flags: 0,
-            in_use: Cell::new(false),
+            asks: Asks::default(),
             code: Code::Bt(BtProgram {
                 code: vec![0; bytes].into(),
                 start: 0,
@@ -417,10 +416,10 @@ pub(crate) mod tests {
         let mut cache = ProgCache::new();
         let p1 = program();
         cache.insert(key(0, "foo"), p1.clone(), 0);
-        p1.compiled().in_use.set(true);
+        p1.room().in_use.set(true);
         // Reentrant lookup on active program must miss so caller compiles an uncached copy.
         assert!(cache.lookup(key(0, "foo")).is_none());
-        p1.compiled().in_use.set(false);
+        p1.room().in_use.set(false);
         assert!(
             cache
                 .lookup(key(0, "foo"))

@@ -310,7 +310,7 @@ fn reg(paren: i32, flagp: &mut i32) -> Option<usize> {
     }
     Some(ret)
 }
-pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Code)> {
+pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Asks, Code)> {
     regcomp_start_bytes(expr.to_bytes(), flags);
     regc(0o234);
     let mut compiled = 0;
@@ -376,7 +376,7 @@ pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Cod
         must_length: longest_len as i32,
         zgroups: super::re_has_z_get() == 1,
     };
-    Some((prog_flags, Code::Bt(program)))
+    Some((prog_flags, super::PATTERN_ASKS.get(), Code::Bt(program)))
 }
 
 /// Whether the end of the line can be taken for a line break here.

@@ -24,8 +24,6 @@ pub struct State {
     pub c: i32,
     pub out: StateId,
     pub out1: StateId,
-    /// The list each of the two levels of an execution added this state to last.
-    pub last: [Cell<i32>; 2],
     pub val: i32,
 }
 
@@ -35,9 +33,39 @@ impl State {
             c,
             out,
             out1,
-            last: [const { Cell::new(0) }; 2],
             val: 0,
         }
+    }
+}
+
+/// The list that each of the two levels of an execution added a state to last, for all states of a
+/// program. They are apart from the states, which threads share.
+pub struct Marks(Box<[[Cell<i32>; 2]]>);
+
+impl Marks {
+    pub fn of(states: &States) -> Self {
+        Self(states.0.iter().map(|_| Default::default()).collect())
+    }
+
+    /// Those of a program without states.
+    pub fn none() -> Self {
+        Self(Box::default())
+    }
+
+    pub fn bytes(&self) -> usize {
+        size_of_val(&*self.0)
+    }
+
+    pub fn iter(&self) -> core::slice::Iter<'_, [Cell<i32>; 2]> {
+        self.0.iter()
+    }
+}
+
+impl Index<StateId> for Marks {
+    type Output = [Cell<i32>; 2];
+    #[inline(always)]
+    fn index(&self, id: StateId) -> &Self::Output {
+        &self.0[id.0 as usize]
     }
 }
 

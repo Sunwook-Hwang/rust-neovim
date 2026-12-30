@@ -24,6 +24,10 @@ use std::{
 /// More threads than this do not make a search faster (`parallel_search` had the same limit).
 const MAX_THREADS: usize = 8;
 
+/// As much as the main thread has: the work of `map` can recurse as deep as in place. Only what is used of it
+/// takes memory.
+const MAP_STACK_BYTES: usize = 8 << 20;
+
 /// How long `map` works in place before it starts threads: several times what their start costs.
 const THREADS_PAY_AFTER: Duration = Duration::from_micros(200);
 
@@ -93,7 +97,16 @@ static POOL: OnceLock<WorkerPool> = OnceLock::new();
 
 /// The pool of the editor. Its threads start with the jobs that need them.
 pub fn pool() -> &'static WorkerPool {
-    POOL.get_or_init(|| WorkerPool::new(thread::available_parallelism().map_or(1, NonZero::get)))
+    POOL.get_or_init(|| WorkerPool::new(threads_wanted()))
+}
+
+/// As many as there are CPUs. Tests and measurements set less, or more, as for `parallel_search`.
+fn threads_wanted() -> usize {
+    std::env::var("RVIM_SEARCH_THREADS")
+        .ok()
+        .and_then(|number| number.parse().ok())
+        .filter(|&number| number > 0)
+        .unwrap_or_else(|| thread::available_parallelism().map_or(1, NonZero::get))
 }
 
 /// Before the process exits: cancels all jobs, and waits up to `limit` for those that run, so that none is inside a
@@ -207,6 +220,7 @@ impl WorkerPool {
                     .map_while(|_| {
                         thread::Builder::new()
                             .name("rvim-map".into())
+                            .stack_size(MAP_STACK_BYTES)
                             .spawn_scoped(scope, || work_off(&mut || true, None))
                             .ok()
                     })
@@ -228,6 +242,11 @@ impl WorkerPool {
         }
         results.sort_unstable_by_key(|&(index, _)| index);
         Ok(results.into_iter().map(|(_, result)| result).collect())
+    }
+
+    /// How many threads `map` uses at most, with the one that calls it.
+    pub fn map_threads(&self) -> usize {
+        self.cpus
     }
 
     fn shut_down(&self, limit: Duration) -> bool {
