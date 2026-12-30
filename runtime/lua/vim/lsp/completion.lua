@@ -1334,6 +1334,10 @@ do
     result, items, prefix, client_id, server_start_boundary, line, lnum, encoding, handles
   )
     if type(prefix) ~= 'string' then return nil end
+    -- What nvim's way calls for each item has to be the runtime's own; the functions of one option only are asked for below.
+    if not (is_orig_fn('vim.startswith', vim.startswith) and is_orig_fn('vim.list_contains', vim.list_contains)
+      and is_orig_fn('vim.tbl_get', vim.tbl_get) and is_orig_fn('vim.o', vim.o) and is_orig_fn('vim.opt', vim.opt)
+      and is_orig_fn('vim.api.nvim_get_option_value', api.nvim_get_option_value)) then return nil end
     local handle = handles[api.nvim_get_current_buf()]
     if handle and (handle.convert or handle.cmp) then return nil end
 

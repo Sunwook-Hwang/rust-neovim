@@ -1730,7 +1730,7 @@ fn common_vim_init(lua: LuaStack, thread: bool, standalone: bool) {
 /// The functions of `vim` that a quick way does the work of. It asks for `vim.rvim.original[name]` whether
 /// `name` is still the function that the runtime made, before any code of the user ran. What is made in
 /// Lua adds itself where it is made.
-const ORIGINAL_API: [(&CStr, &CStr); 6] = [
+const ORIGINAL_API: [(&CStr, &CStr); 7] = [
     (
         c"nvim_buf_clear_namespace",
         c"vim.api.nvim_buf_clear_namespace",
@@ -1740,6 +1740,7 @@ const ORIGINAL_API: [(&CStr, &CStr); 6] = [
     (c"nvim_buf_set_extmark", c"vim.api.nvim_buf_set_extmark"),
     (c"nvim_exec_autocmds", c"vim.api.nvim_exec_autocmds"),
     (c"nvim_get_autocmds", c"vim.api.nvim_get_autocmds"),
+    (c"nvim_get_option_value", c"vim.api.nvim_get_option_value"),
 ];
 /// Makes `vim.rvim.original`; `vim.rvim` is on top of the stack, and `vim` below it.
 fn keep_original_functions(lua: LuaStack) {

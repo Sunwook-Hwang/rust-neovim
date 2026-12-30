@@ -1313,7 +1313,7 @@ vim.loop = vim.uv
 vim.highlight = vim._defer_deprecated_module('vim.highlight', 'vim.hl')
 
 if vim.rvim and vim.rvim.original then -- rvim: a quick way asks whether these are still the runtime's own
-  for _, name in ipairs({ 'fn', 'call', '_with', '_resolve_bufnr', 'str_byteindex', 'tbl_map' }) do
+  for _, name in ipairs({ 'fn', 'call', 'o', 'opt', '_with', '_resolve_bufnr', 'list_contains', 'startswith', 'str_byteindex', 'tbl_get', 'tbl_map' }) do
     vim.rvim.original['vim.' .. name] = vim[name]
   end
 end
