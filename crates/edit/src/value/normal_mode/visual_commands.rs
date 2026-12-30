@@ -233,8 +233,8 @@ pub(super) fn nv_object(cap: &mut Command) {
 }
 
 thread_local! {
-    /// Whether the last interactive plain put took its text from the outside clipboard, so `.`
-    /// repeats the same put even after Visual `p` wrote the replaced selection to `""`.
+    /// Whether the last interactive plain put took its text from the outside clipboard, so `.` repeats
+    /// the same put.
     static LAST_PUT_OUTSIDE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
