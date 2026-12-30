@@ -50,6 +50,16 @@ local function skip(path, opts)
   return false
 end
 
+-- rvim: modified (Apache-2.0 4(b)) to use async uv.fs_stat in M.watch()
+--- @param err string?
+--- @param errname string?
+--- @return boolean
+local function is_enoent(err, errname)
+  return errname == 'ENOENT'
+    or err == 'ENOENT'
+    or (type(err) == 'string' and vim.startswith(err, 'ENOENT:'))
+end
+
 --- Initializes and starts a |uv_fs_event_t|
 ---
 --- @param path string The path to watch
@@ -70,8 +80,77 @@ function M.watch(path, opts, callback)
   local handle = assert(uv.new_fs_event())
 
   local watching_dir = (uv.fs_stat(path) or {}).type == 'directory'
+  local cancelled = false
+  local in_flight = {} --- @type table<string, boolean>
+  local again = {} --- @type table<string, boolean>
+  local changed = {} --- @type table<string, boolean>
+
+  --- @param fullpath string
+  local function start_stat(fullpath)
+    in_flight[fullpath] = true
+    local function on_stat(staterr, _, staterrname)
+      local need_again = again[fullpath]
+      local need_change = changed[fullpath]
+      in_flight[fullpath] = nil
+      again[fullpath] = nil
+      changed[fullpath] = nil
+
+      if cancelled then
+        return
+      end
+
+      --- @type vim._watch.FileChangeType
+      local change_type
+      if staterr then
+        if is_enoent(staterr, staterrname) then
+          change_type = M.FileChangeType.Deleted
+        else
+          assert(not staterr, staterr)
+        end
+      else
+        change_type = M.FileChangeType.Created
+      end
+
+      callback(fullpath, change_type)
+      if cancelled then
+        return
+      end
+
+      if need_again then
+        if not in_flight[fullpath] then
+          if need_change then
+            changed[fullpath] = true
+          end
+          start_stat(fullpath)
+        else
+          again[fullpath] = true
+          if need_change then
+            changed[fullpath] = true
+          end
+        end
+      elseif need_change then
+        if change_type == M.FileChangeType.Created then
+          if in_flight[fullpath] then
+            changed[fullpath] = true
+          else
+            callback(fullpath, M.FileChangeType.Changed)
+          end
+        elseif not in_flight[fullpath] then
+          start_stat(fullpath)
+        end
+      end
+    end
+
+    local req, req_err, req_errname = uv.fs_stat(fullpath, on_stat)
+    if not req and req_err then
+      on_stat(req_err, nil, req_errname)
+    end
+  end
 
   local _, start_err, start_errname = handle:start(path, uvflags, function(err, filename, events)
+    if cancelled then
+      return
+    end
     assert(not err, err)
     local fullpath = path
     if filename and watching_dir then
@@ -82,20 +161,23 @@ function M.watch(path, opts, callback)
       return
     end
 
-    --- @type vim._watch.FileChangeType
-    local change_type
-    if events.rename then
-      local _, staterr, staterrname = uv.fs_stat(fullpath)
-      if staterrname == 'ENOENT' then
-        change_type = M.FileChangeType.Deleted
-      else
-        assert(not staterr, staterr)
-        change_type = M.FileChangeType.Created
+    if in_flight[fullpath] then
+      if events.rename then
+        again[fullpath] = true
+        changed[fullpath] = nil
+      elseif events.change then
+        changed[fullpath] = true
       end
-    elseif events.change then
-      change_type = M.FileChangeType.Changed
+      return
     end
-    callback(fullpath, change_type)
+
+    if events.rename then
+      start_stat(fullpath)
+    elseif events.change then
+      callback(fullpath, M.FileChangeType.Changed)
+    else
+      callback(fullpath, nil)
+    end
   end)
 
   if start_err then
@@ -110,6 +192,13 @@ function M.watch(path, opts, callback)
   end
 
   return function()
+    if cancelled then
+      return
+    end
+    cancelled = true
+    in_flight = {}
+    again = {}
+    changed = {}
     local _, stop_err = handle:stop()
     assert(not stop_err, stop_err)
     local is_closing, close_err = handle:is_closing()
