@@ -4,6 +4,7 @@
 use crate::{
     highlight_group::{self, boundary},
     regex::{self, MultiMatch},
+    search::patterns::{self, ProgramSource},
     storage::memline,
     value,
 };
@@ -33,6 +34,9 @@ const UPD_VALID: i32 = 10;
 #[repr(C)]
 pub struct Search {
     pub regexp: MultiMatch,
+    /// What the program of the last search pattern was compiled from. The whole redraw shows that
+    /// program, whatever the last pattern and the options are by then. `None` for a match.
+    pub source: Option<ProgramSource>,
     pub line: i32,
     pub attr: i32,
     pub current: i32,
@@ -306,6 +310,7 @@ impl MatchError {
 const fn empty_search() -> Search {
     Search {
         regexp: MultiMatch::new(None, 0),
+        source: None,
         line: 0,
         attr: 0,
         current: 0,
@@ -330,13 +335,14 @@ pub(crate) fn start_screen_search() {
         search.regexp.prog = None;
         core::mem::replace(&mut search.regexp, MultiMatch::new(None, 0))
     });
-    crate::search::patterns::last_pat_prog(&mut regexp);
+    let source = patterns::last_pat_prog(&mut regexp);
     let deadline = reovim_features::profile::reovim_profile_setlimit(
         reovim_base::option_values::REDRAWTIME.get(),
         clock(),
     );
     SCREEN_SEARCH.with_borrow_mut(|search| {
         search.regexp = regexp;
+        search.source = source;
         search.deadline = deadline;
     });
 }
@@ -763,14 +769,11 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
             s.regexp.end[0].col
         };
         s.line = n;
-        let matched = if is_global
-            && s.regexp.prog.is_some()
-            && let Some(hit) = crate::search::patterns::lookup_hl_match(
-                win.read(win::BUFFER).as_ptr(),
-                n,
-                col,
-                s.regexp.ic,
-            ) {
+        let matched = if s.regexp.prog.is_some()
+            && let Some(source) = &s.source
+            && let Some(hit) =
+                patterns::lookup_hl_match(win.buffer().expect("live window buffer"), n, col, source)
+        {
             match hit {
                 Some((sc, ec)) => {
                     s.regexp.start[0] = regex::Pos { line: 0, col: sc };

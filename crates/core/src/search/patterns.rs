@@ -626,18 +626,24 @@ pub fn compile_line_pattern(
 pub fn displayed_pattern() -> Vec<u8> {
     retired::compiled().map_or_else(Vec::new, |text| text.as_cstr().to_bytes().to_vec())
 }
-/// Compiles the pattern of the last search or substitution into `matched`.
-pub fn last_pat_prog(matched: &mut crate::regex::MultiMatch) {
+/// Compiles the pattern of the last search or substitution into `matched`. Returns what the program
+/// was compiled from, `None` when there is no program.
+pub fn last_pat_prog(matched: &mut crate::regex::MultiMatch) -> Option<ProgramSource> {
     let last_idx = retired::last_index().load(core::sync::atomic::Ordering::Relaxed);
-    if retired::read_slot(retired::PatternSlot::from_index(last_idx), |pat| {
-        pat.text.is_none()
-    }) {
+    let (has_text, magic) = retired::read_slot(retired::PatternSlot::from_index(last_idx), |pat| {
+        (pat.text.is_some(), pat.magic)
+    });
+    if !has_text {
         matched.prog = None;
-        return;
+        return None;
     }
     reovim_base::editor_globals::add_emsg_off(1);
-    search_regcomp(PatternText::whole(&[]), 0, last_idx, 0x400, matched);
+    let text = search_regcomp(PatternText::whole(&[]), 0, last_idx, 0x400, matched);
     reovim_base::editor_globals::add_emsg_off(-1);
+    text.map(|text| ProgramSource {
+        text,
+        compile: CompileKey::now(matched.ic, magic),
+    })
 }
 fn find_linecomment_offset(line: &[u8], lisp: bool, is_in_string: impl Fn(i32) -> bool) -> i32 {
     let mut in_string = false;
@@ -1453,19 +1459,43 @@ pub fn f_searchcount(
 
 use std::cell::RefCell;
 
-/// Everything besides the pattern bytes that decides where a pattern matches: the buffer
-/// text and the inputs `search_regcomp` hands to the regex compiler (effective ignore-case
-/// after 'smartcase', effective magic).
+/// What `search_regcomp` hands to the regex compiler besides the pattern bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CompileKey {
+    /// Effective ignore-case after 'smartcase'.
+    ic: i32,
+    magic: bool,
+    /// The options every compile reads; `is_indexable_pattern` excludes other editor state.
+    options: reovim_base::globals_retired::RegexCompileKey,
+}
+
+impl CompileKey {
+    /// For a program that is compiled at this moment.
+    fn now(ic: i32, magic: bool) -> Self {
+        Self {
+            ic,
+            magic,
+            options: crate::regex::compile_options_key(),
+        }
+    }
+}
+
+/// What a program was compiled from. Whoever keeps a program keeps this with it: the last pattern and
+/// the options can be others by the time that it asks for matches.
+pub struct ProgramSource {
+    text: SharedText,
+    compile: CompileKey,
+}
+
+/// Everything besides the pattern bytes that decides where a pattern matches: how it was compiled,
+/// and what a program reads while it runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct IndexKey {
+    compile: CompileKey,
     text: BufferText,
     /// The text can be another one before changedtick moves: on_bytes listeners run then (#116), and
     /// `:s` with the `c` flag draws the line as it will be (#814).
     text_generation: u64,
-    ic: i32,
-    magic: bool,
-    /// The options every compile reads; `is_indexable_pattern` excludes other editor state.
-    compile_options: reovim_base::globals_retired::RegexCompileKey,
     /// Without case, a character is compared with both of its cases while the pattern runs.
     casemap: u32,
     /// A warm index must not hide a reduced regex execution limit.
@@ -1487,13 +1517,11 @@ impl MatchIndex {
     }
 }
 
-fn index_key(text: BufferText, ic: i32, magic: bool) -> IndexKey {
+fn index_key(text: BufferText, compile: CompileKey) -> IndexKey {
     IndexKey {
+        compile,
         text,
         text_generation: reovim_base::line_cache::text_generation(),
-        ic,
-        magic,
-        compile_options: crate::regex::compile_options_key(),
         casemap: crate::value::mbyte::cmp_flags(),
         maxmem: retired::maxmempattern_val(),
         cpo_c: retired::cpo_contains(b'c'),
@@ -1682,49 +1710,37 @@ fn is_indexable_pattern(pat: &[u8]) -> bool {
     true
 }
 
-/// Look up the next hlsearch match on 1-based line `lnum` starting at or after
-/// `min_col` in the shared `MatchIndex`.
+/// Looks up the next match of the program that was compiled from `source`, on 1-based line `lnum` of
+/// the current buffer at or after `min_col`, in the shared `MatchIndex`.
 ///
 /// Returns:
-/// - `None` if no valid complete index exists for the active search pattern/buffer.
+/// - `None` if there is no complete index of that program and this text.
 /// - `Some(Some((start_col, end_col)))` if a match exists on `lnum` at/after `min_col`.
 /// - `Some(None)` if `lnum` has no matches at/after `min_col`.
-///
-/// # Safety
-/// Must be called on the editor main thread with a valid buffer pointer.
 pub fn lookup_hl_match(
-    buf: *mut c_void,
+    buf: reovim_base::typed_refs::LiveBuffer<'_>,
     lnum: i32,
     min_col: i32,
-    ic: i32,
+    source: &ProgramSource,
 ) -> Option<Option<(i32, i32)>> {
-    if crate::value::window::host::curbuf_live().is_none_or(|b| b.as_ptr() != buf) {
+    if crate::value::window::host::curbuf_live().is_none_or(|b| b.as_ptr() != buf.as_ptr()) {
         return None;
     }
-    let pat_slot_kind = retired::PatternSlot::from_index(
-        retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
-    );
-    retired::with_pattern_view(pat_slot_kind, |pat_bytes, _, pat_slot| {
-        if pat_bytes.is_empty() {
+    MATCH_INDEX.with_borrow(|slot| {
+        let idx = slot.as_ref()?;
+        let key = index_key(BufferText::current(), source.compile);
+        if !idx.matches_key(key, source.text.bytes()) {
             return None;
         }
-        let magic = pat_slot.magic;
-        MATCH_INDEX.with_borrow(|slot| {
-            let idx = slot.as_ref()?;
-            let key = index_key(BufferText::current(), ic, magic);
-            if !idx.matches_key(key, pat_bytes) {
-                return None;
-            }
-            let pos = idx
-                .positions
-                .partition_point(|&(s, _)| (s.line, s.col) < (lnum, min_col));
-            if let Some(&(s, e)) = idx.positions.get(pos)
-                && s.line == lnum
-            {
-                return Some(Some((s.col, e.col)));
-            }
-            Some(None)
-        })
+        let pos = idx
+            .positions
+            .partition_point(|&(s, _)| (s.line, s.col) < (lnum, min_col));
+        if let Some(&(s, e)) = idx.positions.get(pos)
+            && s.line == lnum
+        {
+            return Some(Some((s.col, e.col)));
+        }
+        Some(None)
     })
 }
 
@@ -1758,12 +1774,14 @@ fn update_search_stat(
         retired::with_pattern_view(pat_slot_kind, |pat_bytes, pat_cstr, pattern| {
             let cur_key = index_key(
                 cur_text,
-                if pat_bytes.is_empty() {
-                    0
-                } else {
-                    last_pattern_ic(pat_cstr, pattern.no_scs)
-                },
-                pattern.magic,
+                CompileKey::now(
+                    if pat_bytes.is_empty() {
+                        0
+                    } else {
+                        last_pattern_ic(pat_cstr, pattern.no_scs)
+                    },
+                    pattern.magic,
+                ),
             );
 
             let cache_pat_matches = entry.pattern_matches(pat_bytes);
@@ -1827,10 +1845,11 @@ fn update_search_stat(
                     0
                 };
                 let mut reusable = crate::regex::MultiMatch::new(None, 0);
-                let verbose = cur_key.compile_options.verbose;
+                let verbose = cur_key.compile.options.verbose;
                 let mut indexable = !verbose
                     && is_indexable_pattern(pat_bytes)
-                    && (cur_key.ic == 0 || crate::value::mbyte::CharacterKey::now().is_some())
+                    && (cur_key.compile.ic == 0
+                        || crate::value::mbyte::CharacterKey::now().is_some())
                     && order(entry.cache.last) == (0, 0, 0);
                 let mut collected: Vec<(Position, Position)> = Vec::new();
                 let cur_win = crate::value::window::host::curwin_live();
@@ -1901,7 +1920,10 @@ fn update_search_stat(
                     // Key on the ignore-case value the count loop actually compiled with.
                     // Reading all lines has stored an edited one, which moves the generation.
                     let key = IndexKey {
-                        ic: reusable.ic,
+                        compile: CompileKey {
+                            ic: reusable.ic,
+                            ..cur_key.compile
+                        },
                         text_generation: reovim_base::line_cache::text_generation(),
                         ..cur_key
                     };
@@ -2205,7 +2227,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         // forwards and behind it for one backwards. Without, it is the other way round.
         let before_match = ((options & 0x100) != 0) == (dir == 1);
         let skipped = |pos| if before_match { 0 } else { char_len_at(pos) };
-        let key = index_key(BufferText::current(), matched.ic, magic);
+        let key = index_key(BufferText::current(), CompileKey::now(matched.ic, magic));
 
         match lookup_match_index(key, pat_bytes, *pos, dir, count, wrap, skipped) {
             IndexLookup::Miss => {}
