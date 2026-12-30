@@ -437,6 +437,7 @@ pub(crate) fn reovim_ops_delete_yank(oap: &mut OperatorArguments) -> bool {
             written = Some(slot);
         }
         if let Some(slot) = written {
+            reovim_base::clipboard_screens::unnamed_written();
             tell_yanked(oap, slot);
         }
     }

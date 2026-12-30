@@ -381,9 +381,11 @@ name = "reovim-clipboard"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "clipboard-win",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "x11rb",
 ]
 
 [[package]]

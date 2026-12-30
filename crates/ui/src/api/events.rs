@@ -22,9 +22,10 @@ pub extern "C" fn nvim_error_event(channel: u64, kind: i64, message: String) {
 }
 
 /// `nvim_ui_term_event("clipboard", [request, text, reason])`: what a screen with the option `rvim_clipboard` answers
-/// to the event `clipboard_get`. Without a text it could not tell, for the reason, if it gives one. With the request 0
-/// it says why the text of `clipboard_set` is not in its clipboard. This runs also while the editor waits for it.
-fn clipboard_answer(value: &Object) {
+/// to the event `clipboard_get`. Without a text it could not tell, for the reason, if it gives one. With the request 0:
+/// `[0, nil, "changed"]` says the clipboard on that screen changed outside of rvim; any other reason is a warning for
+/// the user. This runs also while the editor waits for an answer.
+fn clipboard_answer(channel: u64, value: &Object) {
     let Some(ApiValue::Array(items)) = ApiValue::decode(value) else {
         return;
     };
@@ -37,8 +38,12 @@ fn clipboard_answer(value: &Object) {
     };
     match ApiValue::decode(request) {
         Some(ApiValue::Integer(0)) => {
-            let reason =
-                std::ffi::CString::new(bytes(reason).unwrap_or_default()).unwrap_or_default();
+            let reason_bytes = bytes(reason).unwrap_or_default();
+            if bytes(text).is_none() && reason_bytes == b"changed" {
+                clipboard_screens::mark_outside_changed(channel);
+                return;
+            }
+            let reason = std::ffi::CString::new(reason_bytes).unwrap_or_default();
             crate::event::loop_state::queue(move || {
                 crate::message::give_warning_cstr(&reason, true, true);
             });
@@ -56,13 +61,13 @@ fn clipboard_answer(value: &Object) {
 
 /// `nvim_ui_term_event()`.
 pub extern "C-unwind" fn nvim_ui_term_event(
-    _channel: u64,
+    channel: u64,
     event: String,
     value: Object,
     error: &mut Error,
 ) {
     if helpers::text_bytes(&event) == b"clipboard" {
-        clipboard_answer(&value);
+        clipboard_answer(channel, &value);
         return;
     }
     if helpers::text_bytes(&event) != b"termresponse" {

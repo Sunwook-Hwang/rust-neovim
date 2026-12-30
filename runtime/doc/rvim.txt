@@ -211,9 +211,14 @@ Clipboard                                                     *rvim-clipboard*
 
 Every yank without a register, and every selection made by dragging the mouse,
 goes to the clipboard of the screen where a key was pressed last.  Other
-registers, |d|, |x| and |c| leave the clipboard alone.  |p| puts what was yanked
-or deleted last in rvim, and "+p what is in the clipboard now.  No external
-program and no option is needed; 'clipboard' has no effect.
+registers, |d|, |x| and |c| leave the clipboard alone.  |p|, |P|, |gp|, |gP|
+and |]p| put what was copied last, inside rvim or outside: the own register
+unless something was copied outside after the last yank, delete, change or
+|setreg()| to the unnamed register (with no answer in 200 ms or an empty
+clipboard, the own register is used).  Scripts, |""|p, |:put|, |i_CTRL-R|,
+|getreg()| and |:normal| stay as in Neovim; mappings ending in |p| count as
+typed and |.| repeats the same put.  "+p always reads the clipboard.  No
+external program and no option is needed; 'clipboard' has no effect.
 
 With SSH, or in a pane of herdr, the terminal gets the text (OSC 52).  In tmux
 that needs "set -g set-clipboard on".  When a text is too large for the
@@ -234,6 +239,8 @@ A |ui| with the option "rvim_clipboard" gets these events:
 The answer to "clipboard_get" is >
 	nvim_ui_term_event("clipboard", [id, text, nil])
 	nvim_ui_term_event("clipboard", [id, nil, reason])
-With the id 0 the reason is a message for the user.
+With the id 0, `[0, nil, "changed"]` notifies the editor that this screen's
+clipboard changed outside rvim (send before the next key); any other reason is
+a message for the user.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

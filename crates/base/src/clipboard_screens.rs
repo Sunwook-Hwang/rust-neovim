@@ -65,10 +65,15 @@ pub type TerminalReply = fn(&[u8]) -> bool;
 /// Sends an event to the screen of a channel.
 pub type Sender = fn(u64, &Event<'_>);
 
+/// Callback invoked by the terminal input stream before sending keys or on focus gain.
+pub type Hook = fn();
+
 struct Screen {
     channel: u64,
     /// How to tell it something, when it wants to be told.
     sender: Option<Sender>,
+    /// Whether this screen reported a clipboard change newer than the editor's last unnamed write.
+    outside_newer: bool,
 }
 
 #[derive(Default)]
@@ -100,6 +105,8 @@ thread_local! {
     static ALLOWED: Cell<bool> = const { Cell::new(false) };
     static ANSWER: RefCell<Option<Answer>> = const { RefCell::new(None) };
     static TERMINAL_REPLY: Cell<Option<TerminalReply>> = const { Cell::new(None) };
+    static BEFORE_KEY: Cell<Option<Hook>> = const { Cell::new(None) };
+    static FOCUS_GAINED: Cell<Option<Hook>> = const { Cell::new(None) };
     static COPIED_TO: Cell<Option<u64>> = const { Cell::new(None) };
     static WRITTEN: [Cell<u32>; 2] = const { [Cell::new(0), Cell::new(0)] };
 }
@@ -116,6 +123,7 @@ pub fn attached(channel: u64) {
             screens.attached.push(Screen {
                 channel,
                 sender: None,
+                outside_newer: false,
             });
         }
     });
@@ -135,8 +143,52 @@ pub fn takes_part(channel: u64, sender: Option<Sender>) {
     SCREENS.with_borrow_mut(|screens| {
         if let Some(screen) = screens.find(channel) {
             screen.sender = sender;
+            if sender.is_none() {
+                screen.outside_newer = false;
+            }
         }
     });
+}
+
+/// The screen of `channel` noticed that its clipboard changed outside of rvim.
+pub fn mark_outside_changed(channel: u64) {
+    SCREENS.with_borrow_mut(|screens| {
+        if let Some(screen) = screens.find(channel)
+            && screen.sender.is_some()
+        {
+            screen.outside_newer = true;
+        }
+    });
+}
+
+/// Clears `outside_newer` for `channel` (after a plain put timed out or got an empty clipboard).
+pub fn clear_outside_changed(channel: u64) {
+    SCREENS.with_borrow_mut(|screens| {
+        if let Some(screen) = screens.find(channel) {
+            screen.outside_newer = false;
+        }
+    });
+}
+
+/// The editor wrote to the unnamed register: it is now newer than every screen's clipboard.
+pub fn unnamed_written() {
+    SCREENS.with_borrow_mut(|screens| {
+        for screen in &mut screens.attached {
+            screen.outside_newer = false;
+        }
+    });
+}
+
+/// Whether the current participating screen has a clipboard change newer than the unnamed register.
+pub fn outside_is_newer() -> bool {
+    if !ALLOWED.get() {
+        return false;
+    }
+    SCREENS.with_borrow(|screens| {
+        screens
+            .current()
+            .is_some_and(|screen| screen.sender.is_some() && screen.outside_newer)
+    })
 }
 
 /// A key or a mouse event came from `channel`, which can be a script and no screen.
@@ -193,6 +245,30 @@ pub fn on_terminal_reply(reply: TerminalReply) {
 /// The terminal sent an OSC. Whether [`on_terminal_reply`] took it.
 pub fn terminal_replied(text: &[u8]) -> bool {
     TERMINAL_REPLY.get().is_some_and(|reply| reply(text))
+}
+
+/// In the process of a terminal screen: `hook` runs right before keys are sent to the server.
+pub fn on_before_key(hook: Hook) {
+    BEFORE_KEY.set(Some(hook));
+}
+
+/// Called right before the terminal screen sends keys to the server.
+pub fn before_key_send() {
+    if let Some(hook) = BEFORE_KEY.get() {
+        hook();
+    }
+}
+
+/// In the process of a terminal screen: `hook` runs when the terminal gains focus.
+pub fn on_focus_gained(hook: Hook) {
+    FOCUS_GAINED.set(Some(hook));
+}
+
+/// Called when the terminal screen gains focus.
+pub fn focus_gained() {
+    if let Some(hook) = FOCUS_GAINED.get() {
+        hook();
+    }
 }
 
 /// Looks at what a script sends to the terminal: whether it writes to the clipboard there by itself (OSC 52).
@@ -293,5 +369,40 @@ mod tests {
         assert_eq!(added(), [1, 1]);
         script_sent(b"\x1b]52;;eA==\x07\x1b]52;pc;eA==\x07");
         assert_eq!(added(), [3, 2]);
+    }
+
+    #[test]
+    fn outside_newer_is_per_screen_and_cleared_by_unnamed_write() {
+        SCREENS.with_borrow_mut(|screens| *screens = Screens::default());
+        ALLOWED.set(false);
+        takes_part(10, Some(ignore));
+        takes_part(20, Some(ignore));
+        attached(30);
+        mark_outside_changed(10);
+        mark_outside_changed(30);
+        assert!(!outside_is_newer(), "not allowed yet");
+        allow();
+        assert!(outside_is_newer(), "oldest screen 10 reported change");
+        typed_at(20);
+        assert!(!outside_is_newer(), "screen 20 has no outside change");
+        typed_at(30);
+        assert!(!outside_is_newer(), "non-participating screen 30 ignored");
+        typed_at(10);
+        assert!(outside_is_newer(), "back on screen 10");
+        unnamed_written();
+        assert!(!outside_is_newer(), "unnamed write clears all screens");
+        mark_outside_changed(20);
+        assert!(!outside_is_newer(), "still on screen 10");
+        typed_at(20);
+        assert!(outside_is_newer(), "screen 20 reported change");
+        clear_outside_changed(20);
+        assert!(
+            !outside_is_newer(),
+            "timeout or empty clipboard clears screen 20 until next notice"
+        );
+        mark_outside_changed(20);
+        assert!(outside_is_newer(), "next notice sets screen 20 again");
+        detached(20);
+        assert!(!outside_is_newer(), "detached screen's flag is gone");
     }
 }

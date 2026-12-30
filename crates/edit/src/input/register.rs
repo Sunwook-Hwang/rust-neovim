@@ -478,6 +478,7 @@ pub(super) fn set_previous_by_name(name: i8) -> bool {
     let slot = Slot::of_name(i32::from(name));
     if slot.is_some() {
         registers::set_previous(slot);
+        reovim_base::clipboard_screens::unnamed_written();
     }
     slot.is_some()
 }
@@ -632,6 +633,9 @@ fn init_write(name: i32, append: bool) -> Option<(Slot, Option<Slot>)> {
 
 fn finish_write(name: i32, slot: Slot, previous: Option<Slot>) {
     super::clipboard::clipboard_set(name, slot);
+    if name == 34 || previous == Some(slot) {
+        reovim_base::clipboard_screens::unnamed_written();
+    }
     if name != 34 {
         registers::set_previous(previous);
     }
@@ -1256,6 +1260,7 @@ pub fn op_yank(operator: &mut OperatorArguments, message: bool) -> bool {
     }
     let slot = yank_register(name, 1);
     controller::op_yank_reg(operator, message, slot, matches!(name, 65..=90));
+    reovim_base::clipboard_screens::unnamed_written();
     if name == 0 {
         super::clipboard::yanked(slot);
     }

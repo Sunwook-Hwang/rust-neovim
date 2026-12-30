@@ -155,11 +155,47 @@ fn register_of(selection: Selection, text: &[u8]) -> YankRegister {
 }
 
 const NO_ANSWER: &[u8] = b"clipboard: the terminal does not answer";
+const PLAIN_PUT_WAIT: Duration = Duration::from_millis(200);
 
 /// Says why the clipboard is not known. Its register is then the last yank, as for a provider that fails.
 fn warn(why: &[u8]) {
     let text = [why, b": the last yank is used"].concat();
     give_warning_cstr(&CString::new(text).unwrap_or_default(), true, true);
+}
+
+/// Asks the current screen for its clipboard for a plain `p` when outside is newer.
+/// Waits at most 200 ms silently; returns `None` on timeout, error, or empty clipboard so the caller
+/// puts the editor's own register.
+pub(crate) fn paste_outside() -> Option<YankRegister> {
+    let channel = clipboard_screens::current()?;
+    send_copied();
+    let late = clipboard_screens::take_answer().is_some_and(|answer| answer.text.is_some());
+    if late {
+        SILENT.set(None);
+    }
+    if SILENT.get() == Some(channel) {
+        return None;
+    }
+    let request = REQUEST.get() + 1;
+    REQUEST.set(request);
+    if !clipboard_screens::tell(
+        channel,
+        &Event::Get {
+            selection: Selection::Clipboard,
+            request,
+        },
+    ) {
+        return None;
+    }
+    match wait_until(PLAIN_PUT_WAIT, request, channel) {
+        Waited::Answer(Answer {
+            text: Some(text), ..
+        }) if !text.is_empty() => Some(register_of(Selection::Clipboard, &text)),
+        _ => {
+            clipboard_screens::clear_outside_changed(channel);
+            None
+        }
+    }
 }
 
 /// Asks the current screen for its clipboard. `None` when it does not tell; a message says so unless `quiet`.

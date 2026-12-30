@@ -6,12 +6,17 @@ use super::{Tui, state::with_active};
 use crate::{
     event::{loop_state, packer::Item},
     input::tui::stream::send,
+    runtime_rs::uv::timer::{self as uv_timer, TimerId},
 };
 use reovim_base::codec::{
     base64_decode_into, base64_decoded_len, base64_encode_into, base64_encoded_len,
 };
-use reovim_clipboard::{Route, Selection, UNKNOWN_IS_SURE_OF, Worker};
-use std::time::Duration;
+use reovim_clipboard::{Route, Selection, Terminal, UNKNOWN_IS_SURE_OF, Worker};
+use std::time::{Duration, Instant};
+
+const CHECK_INTERVAL: Duration = Duration::from_millis(100);
+const TERMINAL_QUIET_MS: u64 = 1000;
+const TERMINAL_QUIET: Duration = Duration::from_millis(TERMINAL_QUIET_MS);
 
 #[derive(Default)]
 pub(super) struct Clipboard {
@@ -19,6 +24,13 @@ pub(super) struct Clipboard {
     worker: Worker,
     /// The request that the terminal was asked for last.
     asked: Option<i64>,
+    /// When we last checked this machine's clipboard for an external copy.
+    last_check: Option<Instant>,
+    /// While `now < quiet_until` after an OSC 52 copy on a `maybe_here` terminal, every change to
+    /// this machine's clipboard is treated as our terminal's delayed write-back.
+    quiet_until: Option<Instant>,
+    /// Fires at the end of the 1 s quiet window to take the new clipboard count as the baseline.
+    rebase_timer: Option<TimerId>,
 }
 
 fn selection(name: &[u8]) -> Selection {
@@ -45,6 +57,56 @@ fn answer(request: i64, text: Option<&[u8]>, reason: Option<&str>) {
 /// Shows the user `why`: a text is not where they expect it.
 fn notice(why: &str) {
     answer(0, None, Some(why));
+}
+
+/// Tells the editor that the clipboard on this screen changed outside of rvim.
+fn notify_changed() {
+    answer(0, None, Some("changed"));
+}
+
+/// Whether this route reads the clipboard of the local machine (and therefore checks for external copies).
+fn reads_here(route: Route) -> bool {
+    matches!(
+        route,
+        Route::System
+            | Route::Terminal(Terminal {
+                maybe_here: true,
+                ..
+            })
+    )
+}
+
+/// What a key or focus-gain look should do given the throttle and terminal quiet window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookAction {
+    /// Inside the 1 s quiet window or within 100 ms of the last key look.
+    Skip,
+    /// The 1 s quiet window just expired before its timer fired: rebase count without notifying.
+    Rebase,
+    /// Perform the metadata-only change check now.
+    Check,
+}
+
+fn plan_look(
+    now: Instant,
+    last_check: Option<Instant>,
+    quiet_until: Option<Instant>,
+    bypass_throttle: bool,
+) -> LookAction {
+    if let Some(until) = quiet_until {
+        return if now < until {
+            LookAction::Skip
+        } else {
+            LookAction::Rebase
+        };
+    }
+    if bypass_throttle
+        || last_check.is_none_or(|last| now.saturating_duration_since(last) >= CHECK_INTERVAL)
+    {
+        LookAction::Check
+    } else {
+        LookAction::Skip
+    }
 }
 
 fn size(bytes: usize) -> String {
@@ -92,12 +154,82 @@ fn terminal_replied(reply: &[u8]) -> bool {
     true
 }
 
+fn on_before_key() {
+    with_active(|tui| tui.clipboard.check_change(false));
+}
+
+fn on_focus_gained() {
+    with_active(|tui| tui.clipboard.check_change(true));
+}
+
+fn on_rebase_timer() {
+    with_active(|tui| tui.clipboard.finish_terminal_quiet());
+}
+
 impl Clipboard {
+    /// Registers input-stream hooks for external clipboard checks (no OS clipboard call yet).
+    pub(super) fn install_hooks(&mut self) {
+        reovim_base::clipboard_screens::on_before_key(on_before_key);
+        reovim_base::clipboard_screens::on_focus_gained(on_focus_gained);
+    }
+
     fn route(&mut self) -> Route {
         *self.route.get_or_insert_with(|| {
             reovim_base::clipboard_screens::on_terminal_reply(terminal_replied);
             reovim_clipboard::route(|name| std::env::var(name).ok())
         })
+    }
+
+    /// Runs once after startup settles: asks the worker thread whether the clipboard advertises text.
+    pub(super) fn on_startup(&mut self) {
+        if !reovim_base::editor_globals::ui_client_attached() || !reads_here(self.route()) {
+            return;
+        }
+        self.last_check = Some(Instant::now());
+        self.worker.check_startup(|| {
+            loop_state::schedule_fast(notify_changed);
+        });
+    }
+
+    /// Starts (or restarts) the 1 s quiet window after sending OSC 52 on a `maybe_here` terminal.
+    fn begin_terminal_quiet(&mut self) {
+        self.quiet_until = Some(Instant::now() + TERMINAL_QUIET);
+        let timer = match self.rebase_timer {
+            Some(timer) => Some(timer),
+            None => uv_timer::timer_new().ok().inspect(|&t| {
+                self.rebase_timer = Some(t);
+            }),
+        };
+        if let Some(timer) = timer {
+            let _ = uv_timer::timer_start(timer, TERMINAL_QUIET_MS, 0, on_rebase_timer);
+        }
+    }
+
+    fn finish_terminal_quiet(&mut self) {
+        self.quiet_until = None;
+        self.last_check = Some(Instant::now());
+        if reads_here(self.route()) {
+            self.worker.rebase();
+        }
+    }
+
+    fn check_change(&mut self, bypass_throttle: bool) {
+        if !reovim_base::editor_globals::ui_client_attached() || !reads_here(self.route()) {
+            return;
+        }
+        let now = Instant::now();
+        match plan_look(now, self.last_check, self.quiet_until, bypass_throttle) {
+            LookAction::Skip => {}
+            LookAction::Rebase => self.finish_terminal_quiet(),
+            LookAction::Check => {
+                self.last_check = Some(now);
+                if self.worker.check_changed(|| {
+                    loop_state::schedule_fast(notify_changed);
+                }) {
+                    notify_changed();
+                }
+            }
+        }
     }
 
     fn write_here(&mut self, selection: Selection, text: &[u8]) {
@@ -118,6 +250,10 @@ impl Clipboard {
 
     /// Before the process ends. The clipboard of a machine takes a moment, and one that does not answer has no more.
     pub(super) fn finish(&mut self) {
+        if let Some(timer) = self.rebase_timer.take() {
+            let _ = uv_timer::timer_stop(timer);
+            uv_timer::timer_close(timer);
+        }
         self.worker.finish(Duration::from_secs(1));
     }
 }
@@ -155,6 +291,7 @@ impl Tui {
             Route::System => return self.clipboard.write_here(selection, text),
             Route::Terminal(terminal) => terminal,
         };
+        let osc_target = target(selection, terminal.silent);
         let length = size(text.len());
         match fits(text.len(), terminal.limit) {
             Fits::Yes => {}
@@ -174,11 +311,12 @@ impl Tui {
                 ));
             }
         }
+        if terminal.maybe_here && osc_target == b'c' {
+            self.clipboard.begin_terminal_quiet();
+        }
         self.flush_buf();
-        self.tty.write_long(
-            &osc52(target(selection, terminal.silent), text),
-            c"clipboard_set",
-        );
+        self.tty
+            .write_long(&osc52(osc_target, text), c"clipboard_set");
     }
 
     pub(crate) fn clipboard_get(&mut self, name: &[u8], request: i64) {
@@ -236,5 +374,51 @@ mod tests {
     fn a_terminal_that_never_answers_has_one_selection() {
         assert_eq!(target(Selection::Primary, false), b'p');
         assert_eq!(target(Selection::Primary, true), b'c');
+    }
+
+    #[test]
+    fn route_throttle_and_quiet_window_plan_external_looks() {
+        assert!(reads_here(Route::System));
+        assert!(reads_here(Route::Terminal(Terminal {
+            limit: Some(192 * 1024),
+            silent: true,
+            maybe_here: true,
+        })));
+        assert!(!reads_here(Route::Terminal(Terminal {
+            limit: Some(192 * 1024),
+            silent: true,
+            maybe_here: false,
+        })));
+        assert!(!reads_here(Route::Terminal(Terminal {
+            limit: None,
+            silent: false,
+            maybe_here: false,
+        })));
+
+        let t0 = Instant::now();
+        assert_eq!(plan_look(t0, None, None, false), LookAction::Check);
+        assert_eq!(
+            plan_look(t0 + Duration::from_millis(99), Some(t0), None, false),
+            LookAction::Skip
+        );
+        assert_eq!(
+            plan_look(t0 + Duration::from_millis(100), Some(t0), None, false),
+            LookAction::Check
+        );
+        assert_eq!(
+            plan_look(t0 + Duration::from_millis(10), Some(t0), None, true),
+            LookAction::Check
+        );
+        // Inside 1 s terminal quiet window: even focus gain skips the look.
+        let quiet = Some(t0 + TERMINAL_QUIET);
+        assert_eq!(
+            plan_look(t0 + Duration::from_millis(500), None, quiet, true),
+            LookAction::Skip
+        );
+        // Once the 1 s quiet window expires, rebase instead of notifying.
+        assert_eq!(
+            plan_look(t0 + TERMINAL_QUIET, None, quiet, false),
+            LookAction::Rebase
+        );
     }
 }
