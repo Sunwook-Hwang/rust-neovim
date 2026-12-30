@@ -432,9 +432,7 @@ pub(super) fn reovim_qf_add_entry(list: &ListHandle, new: NewEntry<'_>) {
             BufferNumber::from(window::host::curwin_live()?.read(win::ALT_FNUM)).get()
         };
         let known = buffer.as_ref()?.read_cstr(buf::FULL_NAME)?;
-        let full = crate::paths::native::fix_name_text(name);
-        (!crate::paths::native::same_name(&full, &known))
-            .then(|| super::try_shorten_fname(&full).to_owned())
+        retired::resolve_entry_filename(name, &known)
     });
     let given = |text: Option<&CStr>| text.filter(|text| !text.is_empty()).map(CStr::to_owned);
     let entry = Entry {

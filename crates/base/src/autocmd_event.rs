@@ -2,6 +2,23 @@
 use crate::buffer_store::BufferNumber;
 use crate::live_state::current_buffer;
 use core::ffi::CStr;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+static AUTOCMD_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic counter bumped whenever any autocommand handler runs (Vimscript, Lua, or native).
+#[inline]
+pub fn generation() -> u64 {
+    AUTOCMD_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Advances [`generation`] to invalidate caches scoped to an autocommand-free stretch.
+#[inline]
+pub fn bump_generation() -> u64 {
+    AUTOCMD_GENERATION
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
+}
 
 /// A text that goes with an event.
 #[derive(Clone, Copy, Debug, Default)]

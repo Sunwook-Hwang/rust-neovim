@@ -81,7 +81,9 @@ pub fn total_memory() -> u64 {
 pub use ffi::{uv_os_setenv as setenv, uv_os_unsetenv as unsetenv};
 
 pub fn chdir(path: &CStr) -> UvResult<()> {
-    std::env::set_current_dir(super::cstr_to_path(path)?).map_err(super::io_to_uv_error)
+    std::env::set_current_dir(super::cstr_to_path(path)?).map_err(super::io_to_uv_error)?;
+    reovim_base::paths::bump_cwd_generation();
+    Ok(())
 }
 
 /// The current directory, written to `buf`.

@@ -12,6 +12,7 @@ pub mod intake;
 pub mod jump;
 pub mod lifecycle;
 pub mod make;
+mod name_cache;
 pub mod navigation;
 pub mod open;
 pub mod parser;

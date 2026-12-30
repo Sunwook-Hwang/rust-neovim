@@ -282,7 +282,16 @@ pub(super) fn apply(
             }
             let errors = reovim_base::editor_globals::did_emsg();
             let pressed = super::retired::get_pressedreturn();
+            struct AutocmdGenGuard;
+            impl Drop for AutocmdGenGuard {
+                fn drop(&mut self) {
+                    reovim_base::autocmd_event::bump_generation();
+                }
+            }
+            reovim_base::autocmd_event::bump_generation();
+            let _gen_guard = AutocmdGenGuard;
             super::retired::run_lines(None, Some(&apc), CMD_FLAGS);
+            drop(_gen_guard);
             reovim_base::editor_globals::adjust_did_emsg(errors);
             super::retired::set_pressedreturn(pressed);
             if super::retired::nesting() == 1 {

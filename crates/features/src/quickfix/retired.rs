@@ -2,7 +2,11 @@
 //! and static C callback shims.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{Stack, command, parser::Format};
+use super::{
+    Stack, command,
+    name_cache::{CacheStamp, NameCache},
+    parser::Format,
+};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::message::internal_error;
 use crate::storage::undo::extmark::Extent;
@@ -95,6 +99,7 @@ struct QuickfixRuntimeState {
     /// Not dropped when the thread ends: the values in it need parts of the editor that can be gone.
     fmt_start_idx: Cell<Option<usize>>,
     qf_last_buffer: RefCell<Option<LastBuffer>>,
+    qf_name_cache: RefCell<NameCache>,
     qf_format_cache: RefCell<Option<(Vec<u8>, Vec<Format>)>>,
     buffer_error_seen: Cell<bool>,
     qf_render_buf: RefCell<Vec<u8>>,
@@ -112,6 +117,7 @@ impl QuickfixRuntimeState {
         Self {
             fmt_start_idx: Cell::new(None),
             qf_last_buffer: RefCell::new(None),
+            qf_name_cache: RefCell::new(NameCache::new()),
             qf_format_cache: RefCell::new(None),
             buffer_error_seen: Cell::new(false),
             qf_render_buf: RefCell::new(Vec::new()),
@@ -174,6 +180,53 @@ pub(super) fn last_buffer(name: &[u8]) -> Option<BufferNumber> {
             last.buffer.is_live()
         };
         stands.then_some(last.buffer)
+    })
+}
+
+pub(super) fn enter_name_cache() {
+    QF_STATE.with(|s| s.qf_name_cache.borrow_mut().enter());
+}
+
+pub(super) fn leave_name_cache() {
+    QF_STATE.with(|s| s.qf_name_cache.borrow_mut().leave());
+}
+
+/// Unwind-safe batch guard for [`NameCache`].
+pub(super) struct NameCacheGuard;
+
+impl NameCacheGuard {
+    pub(super) fn enter() -> Self {
+        enter_name_cache();
+        Self
+    }
+}
+
+impl Drop for NameCacheGuard {
+    fn drop(&mut self) {
+        leave_name_cache();
+    }
+}
+
+/// Resolves the optional `Entry::filename` for `(name, known)` using the batch-scoped,
+/// generation-invalidated [`NameCache`].
+pub(super) fn resolve_entry_filename(
+    name: &core::ffi::CStr,
+    known: &core::ffi::CStr,
+) -> Option<std::ffi::CString> {
+    let stamp = CacheStamp {
+        autocmd_gen: reovim_base::autocmd_event::generation(),
+        cwd_gen: reovim_base::paths::cwd_generation(),
+        file_ignore_case: reovim_base::option_values::FILEIGNORECASE.get(),
+    };
+    QF_STATE.with(|s| {
+        s.qf_name_cache.borrow_mut().resolve_entry_filename(
+            stamp,
+            name,
+            known,
+            crate::paths::native::fix_name_text,
+            crate::paths::native::same_name,
+            |full| super::try_shorten_fname(full).to_owned(),
+        )
     })
 }
 
