@@ -428,10 +428,13 @@ fn touch(number: BufferNumber) {
     let work = move |_: &CancelToken| Look::at(&request);
     pool().submit(Lane::Interactive, &token, work, move |look| {
         loop_state::defer(move || {
-            let look = look.unwrap_or(Look {
-                found: Found::Unreadable,
-                file: None,
-                changes: None,
+            let look = look.unwrap_or_else(|_| {
+                note(number, "the look at the file panicked");
+                Look {
+                    found: Found::Unreadable,
+                    file: None,
+                    changes: None,
+                }
             });
             looked(number, ticket, tick, look);
         });
@@ -551,7 +554,7 @@ fn stamp_of(found: Found) -> Option<Option<Stamp>> {
         | Found::OtherFormat(stamp)
         | Found::Whole(stamp) => Some(Some(stamp)),
         Found::Missing => Some(None),
-        Found::Unstable | Found::Unreadable => None,
+        Found::Unstable | Found::Unreadable | Found::Failed => None,
     }
 }
 
@@ -794,15 +797,18 @@ fn check_text(number: BufferNumber, tick: i64, stamp: Stamp, file: Arc<Text>) {
     let Some(text) = number.get().and_then(|buffer| text_of(buffer, ends)) else {
         return;
     };
-    let work = move |_: &CancelToken| text.is_same(&file);
-    pool().submit(Lane::Interactive, &CancelToken::new(), work, move |same| {
-        if !matches!(same, Ok(true)) {
-            loop_state::defer(move || repair(number, tick, stamp));
-        }
+    let work = move |_: &CancelToken| text.difference(&file);
+    pool().submit(Lane::Interactive, &CancelToken::new(), work, move |found| {
+        let what = match found {
+            Ok(None) => return,
+            Ok(Some(difference)) => difference,
+            Err(_) => "the comparison panicked".into(),
+        };
+        loop_state::defer(move || repair(number, tick, stamp, &what));
     });
 }
 
-fn repair(number: BufferNumber, tick: i64, stamp: Stamp) {
+fn repair(number: BufferNumber, tick: i64, stamp: Stamp, what: &str) {
     let Some((buffer, _)) = current(number) else {
         return;
     };
@@ -811,8 +817,9 @@ fn repair(number: BufferNumber, tick: i64, stamp: Stamp) {
         return;
     }
     if !is_quiet(buffer) {
+        let again = what.to_owned();
         if timer_once(25, move || {
-            loop_state::queue(move || repair(number, tick, stamp))
+            loop_state::queue(move || repair(number, tick, stamp, &again))
         })
         .is_err()
         {
@@ -825,7 +832,7 @@ fn repair(number: BufferNumber, tick: i64, stamp: Stamp) {
     }
     note(
         number,
-        "the lines were not those of the file after a change, it is read again",
+        &format!("not the text of the file after a change, it is read again: {what}"),
     );
     with_live(number, |live| live.counts.repaired += 1);
     reload(number, stamp, false);
@@ -1016,7 +1023,7 @@ fn write_undo_files(only: Option<BufferNumber>) {
 }
 
 fn note(number: BufferNumber, what: &str) {
-    const WARN: i32 = 2;
+    const WARN: i32 = 3;
     let text = format!("buffer {}: {what}", i32::from(number));
     crate::logging::log_bytes(WARN, c"live_files", 0, text.as_bytes());
 }
@@ -1027,6 +1034,7 @@ pub struct Status {
     /// Nothing is under way: no look, no version that may be half written, no change that waits.
     pub is_settled: bool,
     pub has_base: bool,
+    pub version: Option<String>,
 }
 
 pub fn status(number: BufferNumber) -> Option<Status> {
@@ -1035,5 +1043,6 @@ pub fn status(number: BufferNumber) -> Option<Status> {
         counts: live.counts,
         is_settled: !(live.state.is_looking() || live.state.is_in_doubt() || live.found.is_some()),
         has_base: live.base.is_some(),
+        version: watch::describe(number.into()),
     })
 }

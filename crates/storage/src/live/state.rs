@@ -87,6 +87,8 @@ const DOUBT_AFTER: Millis = 100;
 const LOOK_EVERY: Millis = 50;
 /// A file that was being written is read again after this.
 const SOON: Millis = 20;
+/// No event comes when the system can read files again.
+const LATER: Millis = 500;
 const MAX_MISSED: u32 = 5;
 
 impl FileState {
@@ -146,6 +148,7 @@ impl FileState {
         match found {
             Found::Unreadable => Step::Nothing,
             Found::Unstable => Step::LookIn(SOON),
+            Found::Failed => Step::LookIn(LATER),
             Found::Missing => self.missing(now),
             Found::Cut(stamp) => match self.wait(Some(stamp), DOUBT, now) {
                 Some(step) => step,

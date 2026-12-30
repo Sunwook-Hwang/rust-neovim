@@ -71,6 +71,26 @@ impl Text {
             && self.lines().eq(other.lines())
     }
 
+    /// Where the texts part, for the log. The text itself is not told: it can be a secret.
+    pub fn difference(&self, other: &Self) -> Option<String> {
+        if self.facts() != other.facts() {
+            return Some(format!("{:?} and {:?}", self.facts(), other.facts()));
+        }
+        let at = (0..self.count().max(other.count())).find(|&at| {
+            at >= self.count() || at >= other.count() || self.line(at) != other.line(at)
+        })?;
+        let (own, others) = (self.line(at), other.line(at));
+        let column = own.iter().zip(others).take_while(|(a, b)| a == b).count();
+        Some(format!(
+            "line {} of {} and {}, from byte {column} on, {} and {} bytes long",
+            at + 1,
+            self.count(),
+            other.count(),
+            own.len(),
+            others.len(),
+        ))
+    }
+
     fn is_utf8(&self) -> bool {
         self.lines().all(|line| std::str::from_utf8(line).is_ok())
     }

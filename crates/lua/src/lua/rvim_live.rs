@@ -31,7 +31,7 @@ extern "C-unwind" fn status(lua: LuaStack) -> i32 {
         lua.push_nil();
         return 1;
     };
-    lua.create_table(0, 8);
+    lua.create_table(0, 9);
     if let Some(shown) = live_files::shown_name(status.shown) {
         lua.push_bytes(shown.as_bytes());
         lua.set_field(-2, c"shown");
@@ -40,6 +40,10 @@ extern "C-unwind" fn status(lua: LuaStack) -> i32 {
     lua.set_field(-2, c"settled");
     lua.push_bool(status.has_base);
     lua.set_field(-2, c"can_merge");
+    if let Some(version) = status.version {
+        lua.push_bytes(version.as_bytes());
+        lua.set_field(-2, c"version");
+    }
     let counts = status.counts;
     for (name, value) in [
         (c"applied", u64::from(counts.applied)),

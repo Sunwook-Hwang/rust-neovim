@@ -109,7 +109,7 @@ fn read(number: BufferNumber) -> Result<Read, &'static str> {
         (Found::OtherFormat(stamp) | Found::Whole(stamp) | Found::Cut(stamp), _) => {
             Ok(Read::NoLines(stamp))
         }
-        (Found::Unstable | Found::Unreadable | Found::Text(..), _) => Err(BUSY),
+        (Found::Unstable | Found::Unreadable | Found::Failed | Found::Text(..), _) => Err(BUSY),
     }
 }
 

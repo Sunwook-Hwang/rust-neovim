@@ -51,19 +51,35 @@ struct Followed {
     /// The file, and the one that it links to.
     places: Vec<PathBuf>,
     /// Its times are compared, because nothing or not enough is told about it.
-    compared: Option<Compared>,
-    /// The version whose file is watched.
-    inode: Option<u64>,
-}
-
-#[derive(Clone, Copy)]
-struct Compared {
+    is_compared: bool,
     is_far: bool,
+    /// The version that a look saw last, and whose file is watched.
     last: Option<Stamp>,
+    /// The version that a comparison told of last.
+    told: Option<Stamp>,
 }
 
 thread_local! {
     static WATCHES: RefCell<Watches> = RefCell::default();
+}
+
+/// The version that was seen last, and how the next one becomes known. For whoever looks for a fault.
+pub(super) fn describe(number: Number) -> Option<String> {
+    WATCHES.with_borrow(|watches| {
+        let followed = watches.followed.get(&number)?;
+        let is_watched = (followed.places.iter())
+            .all(|place| target(place).is_some_and(|it| watches.running.contains_key(it)));
+        let last = followed.last.map_or("none".into(), |it| {
+            format!("{}.{:09} {} {}", it.seconds, it.nanos, it.size, it.inode)
+        });
+        let watched = if is_watched { ", watched" } else { "" };
+        let compared = if followed.is_compared {
+            ", compared"
+        } else {
+            ""
+        };
+        Some(format!("{last}{watched}{compared}"))
+    })
 }
 
 fn text_of_path(path: &Path) -> Option<CString> {
@@ -95,22 +111,48 @@ pub(super) fn follow(number: Number, path: &Arc<Path>, stamp: Option<Stamp>) {
         is_told &= target(place).is_some_and(start);
     }
     // A watch of the file does not tell when the link goes to another one.
-    let needs_comparing = !is_told || is_far || WATCHES_FILES && is_link;
-    let compared = needs_comparing.then_some(Compared {
-        is_far,
-        last: stamp,
-    });
+    let is_compared = !is_told || is_far || WATCHES_FILES && is_link;
     WATCHES.with_borrow_mut(|watches| {
         let followed = Followed {
             path: path.clone(),
             places,
-            compared,
-            inode: stamp.map(|stamp| stamp.inode),
+            is_compared,
+            is_far,
+            last: stamp,
+            told: stamp,
         };
         watches.followed.insert(number, followed);
     });
-    if needs_comparing {
+    if is_compared {
         compare_later();
+    }
+    if WATCHES_FILES && !is_far {
+        compare_once_watched(number);
+    }
+}
+
+/// libuv gives the watch of a file to the system when it waits for events the next time, not before. Nobody tells of
+/// what is written until then, so the times are compared once more after that.
+fn compare_once_watched(number: Number) {
+    let compare = move || {
+        loop_state::queue(move || {
+            let is_other = WATCHES.with_borrow(|watches| {
+                let followed = watches.followed.get(&number)?;
+                Some(look::stamp(&followed.path).ok() != followed.last)
+            });
+            if is_other == Some(true) {
+                super::told(number, std::time::Instant::now());
+            }
+        });
+    };
+    // A timer can end in the round of the loop that it began in, without a wait. One that begins in a timer can not.
+    let after_wait = move || {
+        if timer_once(0, compare).is_err() {
+            compare();
+        }
+    };
+    if timer_once(0, after_wait).is_err() {
+        after_wait();
     }
 }
 
@@ -119,12 +161,10 @@ pub(super) fn follow(number: Number, path: &Arc<Path>, stamp: Option<Stamp>) {
 pub(super) fn seen(number: Number, stamp: Option<Stamp>) -> bool {
     let is_other = WATCHES.with_borrow_mut(|watches| {
         let followed = watches.followed.get_mut(&number)?;
-        if let Some(compared) = &mut followed.compared {
-            compared.last = stamp;
-        }
-        let inode = stamp.map(|stamp| stamp.inode);
-        let is_other = followed.inode != inode && (WATCHES_FILES || followed.inode.is_none());
-        followed.inode = inode;
+        let inode = |stamp: Option<Stamp>| stamp.map(|stamp| stamp.inode);
+        followed.told = stamp;
+        let was = inode(core::mem::replace(&mut followed.last, stamp));
+        let is_other = was != inode(stamp) && (WATCHES_FILES || was.is_none());
         is_other.then(|| followed.path.clone())
     });
     let Some(path) = is_other else {
@@ -255,10 +295,10 @@ fn is_about(place: &Path, target: &Path, name: Option<&CStr>) -> bool {
 
 fn compare_later() {
     let wait = WATCHES.with_borrow_mut(|watches| {
-        let compared = watches.followed.values().filter_map(|it| it.compared);
+        let compared = watches.followed.values().filter(|it| it.is_compared);
         let wait = compared
-            .map(|compared| {
-                if compared.is_far {
+            .map(|it| {
+                if it.is_far {
                     COMPARE_FAR_EVERY
                 } else {
                     COMPARE_EVERY
@@ -280,7 +320,8 @@ fn compare_later() {
 fn compare() {
     let files: Vec<_> = WATCHES.with_borrow(|watches| {
         (watches.followed.iter())
-            .filter_map(|(&number, it)| Some((number, it.path.clone(), it.compared?.last)))
+            .filter(|(_, it)| it.is_compared)
+            .map(|(&number, it)| (number, it.path.clone(), it.told))
             .collect()
     });
     let work = move |_: &CancelToken| -> Vec<(Number, Option<Stamp>)> {
@@ -297,9 +338,8 @@ fn compare() {
             WATCHES.with_borrow_mut(|watches| {
                 watches.is_comparing = false;
                 for (number, stamp) in &changed {
-                    let followed = watches.followed.get_mut(number);
-                    if let Some(compared) = followed.and_then(|it| it.compared.as_mut()) {
-                        compared.last = *stamp;
+                    if let Some(followed) = watches.followed.get_mut(number) {
+                        followed.told = *stamp;
                     }
                 }
             });

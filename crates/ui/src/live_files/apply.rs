@@ -25,7 +25,9 @@ pub(super) fn put(
     changes: &[Change],
     join: bool,
 ) -> Result<(), Failed> {
-    if changes.is_empty() {
+    // No line and one empty line look the same, and are other files.
+    let is_empty = number.get().ok_or(Failed)?.has_no_lines();
+    if changes.is_empty() && is_empty == new.facts().is_empty {
         return Ok(());
     }
     outside::begin(&mut number.get_mut().ok_or(Failed)?, join);
@@ -37,7 +39,10 @@ pub(super) fn put(
 fn put_all(number: BufferNumber, new: &Text, changes: &[Change]) -> Option<()> {
     // Without a line the buffer would get an empty one, which no change knows of.
     let count = usize::try_from(number.get()?.line_count()).ok()?;
-    if new.facts().is_empty || changes.iter().any(|change| change.old.len() == count) {
+    if new.facts().is_empty
+        || changes.is_empty()
+        || changes.iter().any(|change| change.old.len() == count)
+    {
         return put_everything(number, new, count);
     }
     for change in changes.iter().rev() {

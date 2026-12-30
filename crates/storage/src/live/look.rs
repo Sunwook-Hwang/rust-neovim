@@ -50,6 +50,8 @@ pub enum Found {
     Unstable,
     /// Not a file that can be read, or too long.
     Unreadable,
+    /// The system could not do it now, for example because too many files are open.
+    Failed,
     /// It ends inside a character.
     Cut(Stamp),
     Text(Stamp, Relation),
@@ -158,7 +160,8 @@ fn stamp_of(meta: &Metadata) -> Stamp {
 fn read(path: &Path) -> Result<(Stamp, Vec<u8>), Found> {
     let failed = |error: io::Error| match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Found::Missing,
-        _ => Found::Unreadable,
+        io::ErrorKind::PermissionDenied => Found::Unreadable,
+        _ => Found::Failed,
     };
     // Not opened when it is something else: a FIFO would wait for its writer.
     let is_readable = |meta: &Metadata| meta.is_file() && meta.len() <= MAX_BYTES;

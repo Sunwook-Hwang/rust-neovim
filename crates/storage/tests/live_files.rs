@@ -577,3 +577,34 @@ fn a_file_that_gets_shorter_all_the_time_is_shown_once_a_second() {
     }
     assert!((4..=6).contains(&world.applied));
 }
+
+#[test]
+fn a_file_that_the_system_cannot_read_now_is_looked_at_again() {
+    let mut state = FileState::new(Some(10));
+    let buffer = BufferNow {
+        is_modified: false,
+        is_as_compared: true,
+    };
+    let mut look = |found| {
+        let ticket = state.begin();
+        state.end();
+        state.looked(ticket, found, buffer, 0)
+    };
+    assert_eq!(look(Found::Failed), Step::LookIn(500));
+    assert_eq!(look(Found::Unreadable), Step::Nothing);
+}
+
+#[test]
+fn the_log_says_where_texts_part_and_not_what_they_say() {
+    let one = text(&["same", "secret=1"]);
+    assert_eq!(one.difference(&text(&["same", "secret=1"])), None);
+    let told = one.difference(&text(&["same", "secret=22"])).unwrap();
+    assert_eq!(
+        told,
+        "line 2 of 2 and 2, from byte 7 on, 8 and 9 bytes long"
+    );
+    let told = one.difference(&text(&["same"])).unwrap();
+    assert!(told.starts_with("line 2 of 2 and 1, from byte 0 on"));
+    let empty = decoded(b"", FileFormat::Unix).unwrap();
+    assert!(empty.difference(&text(&[""])).unwrap().contains("is_empty"));
+}
