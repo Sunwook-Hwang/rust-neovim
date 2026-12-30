@@ -8,7 +8,11 @@ use crate::script::{
 };
 use crate::script::{Call, Keep, api_value::array_items};
 pub use crate::value::abi_types::UpdateCallbacks as Callbacks;
-use core::{cell::RefCell, ffi::c_void, ptr};
+use core::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    ptr,
+};
 pub use reovim_base::Vector;
 use reovim_base::{
     buffer_store::BufferNumber,
@@ -36,6 +40,7 @@ struct BufferUpdates {
 std::thread_local! {
     /// By the address of the buffer. Each change of a line looks here, and few buffers have listeners.
     static BUFFER_UPDATES: RefCell<BTreeMap<usize, BufferUpdates>> = const { RefCell::new(BTreeMap::new()) };
+    static TOLD_NOW: Cell<Option<ToldChange>> = const { Cell::new(None) };
 }
 
 /// Removes all occurrences of `target` from `channels` in place and returns the count removed.
@@ -552,19 +557,58 @@ pub extern "C-unwind" fn reovim_update_changes(
     }
 }
 
-fn splice_live(buf: &mut LiveBufferMut<'_>, coords: [i64; 9]) {
+/// The change that `on_bytes` tells now. The text can have it already or get it later.
+#[derive(Clone, Copy)]
+pub struct ToldChange {
+    buffer: i32,
+    /// The text has as many lines and bytes as before.
+    pub keeps_size: bool,
+    pub old_bytes: OldBytes,
+}
+
+/// Where the number of old bytes of a change comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OldBytes {
+    Known,
+    /// Lines were deleted, and the store counted their bytes: an edited line that did not fit into its
+    /// block any more counts twice, as in nvim.
+    Counted,
+}
+
+/// The change that the listeners of `buf` are told while this is called by one of them.
+pub fn change_told_now(buf: LiveBuffer<'_>) -> Option<ToldChange> {
+    TOLD_NOW.get().filter(|told| told.buffer == buf.number())
+}
+
+/// Puts back the change that was told before: a listener can change the text itself.
+struct Telling(Option<ToldChange>);
+
+impl Drop for Telling {
+    fn drop(&mut self) {
+        TOLD_NOW.set(self.0);
+    }
+}
+
+fn splice_live(buf: &mut LiveBufferMut<'_>, coords: [i64; 9], old_bytes: OldBytes) {
     // Empty splices do not inspect callbacks or channel state.
     if (coords[5] == 0 && coords[8] == 0) || !buf.as_ref().updates_active() {
         return;
     }
     let t0 = crate::key_trace::enter_stage();
+    let told = ToldChange {
+        buffer: buf.as_ref().number(),
+        keeps_size: coords[3] == coords[6] && coords[5] == coords[8],
+        old_bytes,
+    };
+    let telling = Telling(TOLD_NOW.replace(Some(told)));
     notify(buf, NotifyMode::Bytes, &coords, true);
+    drop(telling);
     crate::key_trace::record_on_bytes(t0);
 }
 
 /// Tells the listeners of `buf` about a change of its text. A listener is user code: it can change the
 /// marks and the text of the buffer.
-pub fn send_splice(buf: &mut LiveBufferMut<'_>, splice: &Splice) {
+pub fn send_splice(buf: &mut LiveBufferMut<'_>, splice: &Splice, old_bytes: OldBytes) {
     splice_live(
         buf,
         [
@@ -578,6 +622,7 @@ pub fn send_splice(buf: &mut LiveBufferMut<'_>, splice: &Splice) {
             i64::from(splice.new_col),
             splice.new_byte as i64,
         ],
+        old_bytes,
     );
 }
 

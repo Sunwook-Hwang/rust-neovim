@@ -206,6 +206,7 @@ local TSCallbackNames = {
 ---@field private _rvim_tree_gen integer Changes whenever a tree or a region changes.
 ---@field private _rvim_halted integer? Region whose unfinished parse `_parser` holds.
 ---@field private _rvim_bg_jobs table<integer, vim.treesitter.BackgroundParse>? By region.
+---@field private _rvim_inside_tick integer? The changedtick of the last parse of the root, if one was inside of a change that may go on.
 ---@field private _logger? fun(logtype: string, msg: string)
 ---@field private _logfile? file*
 local LanguageTree = {}
@@ -367,6 +368,7 @@ function LanguageTree:invalidate(reload)
 
   -- buffer was reloaded, reparse all trees
   if reload then
+    self._rvim_inside_tick = nil
     for _, t in pairs(self._trees) do
       self:_do_callback('changedtree', t:included_ranges(true), t)
     end
@@ -687,6 +689,48 @@ function LanguageTree:_parse_region(i, ranges, thread_state)
   end
 end
 
+--- Callbacks can ask for a parse while a command changes the text: `on_bytes` was called for text that
+--- is not there yet, or the other way round.
+---
+--- @private
+--- @param old_tree TSTree? What the tree of the root was before its parse.
+function LanguageTree:_note_parse_inside_change(old_tree)
+  local source = self._source
+  if self._parent or type(source) ~= 'number' or not rvim then
+    return
+  end
+  ---@cast source integer
+  local tick = vim.api.nvim_buf_get_changedtick(source)
+  if self._rvim_inside_tick then
+    self._rvim_inside_tick = tick
+  elseif not rvim.ts_tree_describes(old_tree, source) then
+    self._rvim_inside_tick = tick
+    vim.schedule(function()
+      self:_settle_text()
+    end)
+  end
+end
+
+--- The command that asked for a parse inside of its change is done.
+---
+--- @private
+function LanguageTree:_settle_text()
+  local tick = self._rvim_inside_tick
+  if not tick then
+    return
+  end
+  local source = self._source --[[@as integer]]
+  if
+    vim.api.nvim_buf_is_loaded(source)
+    and tick == vim.api.nvim_buf_get_changedtick(source)
+    and rvim.ts_tree_describes(self._trees[1], source)
+  then
+    self._rvim_inside_tick = nil
+  else
+    self:invalidate(true)
+  end
+end
+
 --- @private
 --- @param range boolean|Range|Range[]?
 --- @param thread_state ParserThreadState
@@ -726,6 +770,7 @@ function LanguageTree:_parse_regions(range, thread_state)
         end
 
         self:_do_callback('changedtree', tree_changes, tree)
+        self:_note_parse_inside_change(self._trees[i])
         self._trees[i] = tree
         self._rvim_tree_gen = self._rvim_tree_gen + 1
         -- Need to run injections when we parsed something
@@ -955,6 +1000,13 @@ end
 --- @return table<integer, TSTree> trees
 --- @return boolean finished
 function LanguageTree:_parse(range, thread_state)
+  -- The rest of that change came without another `on_bytes`.
+  local inside_tick = self._rvim_inside_tick
+  if inside_tick and inside_tick ~= vim.api.nvim_buf_get_changedtick(self._source) then
+    self:invalidate(true)
+    self._rvim_inside_tick = inside_tick -- this can be inside of the change too
+  end
+
   if self:is_valid(nil, type(range) == 'table' and range or nil) then
     self:_log('valid')
     return self._trees, true
@@ -1677,11 +1729,22 @@ function LanguageTree:_on_bytes(
     self._rvim_large_edit = true
   end
   cancel_rvim_bg_jobs(self)
+  local inside_tick = self._rvim_inside_tick
+  if inside_tick then
+    self:invalidate(true) -- the text of the tree can have this change already
+    self._rvim_inside_tick = inside_tick -- and the next one too
+  end
+
+  local deleted_byte = old_byte
+  local tree = self._trees[1]
+  if rvim and tree and old_row > 0 and start_col + old_col + new_col == 0 then
+    deleted_byte = rvim.ts_deleted_bytes(tree, buf, old_row, new_row, old_byte, new_byte)
+  end
 
   -- Edit trees together BEFORE emitting a bytes callback.
   self:_edit(
     start_byte,
-    start_byte + old_byte,
+    start_byte + deleted_byte,
     start_byte + new_byte,
     start_row,
     start_col,

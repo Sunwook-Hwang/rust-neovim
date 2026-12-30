@@ -945,9 +945,110 @@ impl TsLanguageRef {
     }
 }
 
+/// Which text of a buffer a tree describes: the text at one moment, or what the edits of the tree made
+/// of it since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedText {
+    buffer: i32,
+    /// `changedtick`, `None` after an edit.
+    tick: Option<i64>,
+    lines: i64,
+    /// `None` when the buffer does not count its bytes.
+    bytes: Option<i64>,
+    /// The text and what was told of it do not fit together yet: a part of the change that led to this
+    /// text was not told, or one that was told may not be in it, and its size does not show that.
+    is_inside_change: bool,
+}
+
+impl ParsedText {
+    pub fn now(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> Self {
+        use crate::storage::memline;
+        memline::ml_flush_live(&mut buffer.to_mut(), false);
+        let last = buffer.line_count();
+        let start = memline::find_line_or_offset(buffer, last, None, true);
+        let length = memline::with_stored_line(buffer, last, <[u8]>::len);
+        Self {
+            buffer: buffer.number(),
+            tick: Some(buffer.changedtick()),
+            lines: i64::from(last),
+            bytes: (start >= 0).then(|| {
+                let end = usize::from(buffer_line_has_eol(buffer, last));
+                i64::from(start) + (length + end) as i64
+            }),
+            is_inside_change: crate::storage::updates::change_told_now(buffer)
+                .is_some_and(|told| told.keeps_size),
+        }
+    }
+
+    /// Whether the text can be another one soon without a word: it was parsed in the middle of a change.
+    pub const fn is_inside_change(self) -> bool {
+        self.is_inside_change
+    }
+
+    /// The same text, when it is parsed in place of what `old` describes.
+    pub fn in_place_of(self, old: Option<&TsTree>) -> Self {
+        let told = old.and_then(|old| old.text.get());
+        Self {
+            is_inside_change: self.is_inside_change || told.is_some_and(|told| !told.is_now(self)),
+            ..self
+        }
+    }
+
+    /// The text after `edit`. `None` when nobody knows it: the edit is no change of a text of this size,
+    /// or the text can have it already.
+    fn after(self, edit: &Edit) -> Option<Self> {
+        let place = |point: Point| (point.row, point.column);
+        let (start, old_end, new_end) = (edit.start, edit.old_end, edit.new_end);
+        let is_forward = edit.start_byte <= edit.old_end_byte.min(edit.new_end_byte)
+            && place(start) <= place(old_end).min(place(new_end));
+        let bytes = self.bytes?;
+        let is_in_text =
+            i64::from(edit.old_end_byte) <= bytes && i64::from(old_end.row) <= self.lines;
+        (is_forward && is_in_text && !self.is_inside_change).then(|| Self {
+            tick: None,
+            lines: self.lines + i64::from(new_end.row) - i64::from(old_end.row),
+            bytes: Some(bytes + i64::from(edit.new_end_byte) - i64::from(edit.old_end_byte)),
+            ..self
+        })
+    }
+
+    /// How many bytes the `lines` lines had that made room for `new_lines` and left the text `now`.
+    /// `told` is what `on_bytes` says, `told_new` its number of new bytes. It can say more, see
+    /// [`OldBytes::Counted`](crate::storage::updates::OldBytes).
+    pub fn deleted_bytes(
+        self,
+        now: Self,
+        [lines, new_lines]: [i64; 2],
+        [told, told_new]: [i64; 2],
+    ) -> i64 {
+        let (Some(before), Some(after)) = (self.bytes, now.bytes) else {
+            return told;
+        };
+        let bytes = before + told_new - after;
+        let is_in_text = self.buffer == now.buffer && self.lines - lines + new_lines == now.lines;
+        if is_in_text && (lines..told).contains(&bytes) {
+            bytes
+        } else {
+            told
+        }
+    }
+
+    /// Whether this can be the text `now`.
+    fn is_now(self, now: Self) -> bool {
+        let told = Self {
+            tick: self.tick.or(now.tick),
+            is_inside_change: now.is_inside_change,
+            ..self
+        };
+        self.bytes.is_some() && told == now
+    }
+}
+
 /// A tree with its owner.
 pub struct TsTree {
     handle: OwnedHandle<CTree>,
+    /// `None` for a tree of a string, and when its edits do not say what the text is.
+    text: Cell<Option<ParsedText>>,
     /// Somebody got a node of this tree and may have it still.
     has_nodes: Cell<bool>,
 }
@@ -956,6 +1057,7 @@ impl TsTree {
     const fn new(raw: RawHandle<CTree>) -> Self {
         Self {
             handle: OwnedHandle::owning(raw),
+            text: Cell::new(None),
             has_nodes: Cell::new(false),
         }
     }
@@ -972,7 +1074,25 @@ impl TsTree {
 
     #[inline]
     pub fn copy(&self) -> OwnedTsTree {
-        OwnedTsTree::from_option(ts_tree_copy(self.address()))
+        OwnedTsTree::from_option(ts_tree_copy(self.address())).describing(self.text.get())
+    }
+
+    #[inline]
+    pub fn text(&self) -> Option<ParsedText> {
+        self.text.get()
+    }
+
+    /// Whether a parse of the text `now` may go on from the tree.
+    ///
+    /// The parser takes over all parts of the old tree that no edit touched, with the state that the
+    /// scanner of the grammar had there. So it has to be told each change of the text. That is not so
+    /// while a command is at work: a callback can ask for a parse when a part of the change is made and
+    /// `on_bytes` did not tell it yet, or the other way round. And for some commands `on_bytes` tells
+    /// another change than the one that was made, in nvim too (`cw` on a closed fold, `:s` that joins
+    /// lines). The scanner of markdown ends the editor then (#833). Such a text is parsed from its start.
+    #[inline]
+    pub fn describes(&self, now: ParsedText) -> bool {
+        self.text.get().is_some_and(|text| text.is_now(now))
     }
 
     #[inline]
@@ -998,6 +1118,8 @@ impl TsTree {
             .without_nodes()
             .expect("a tree is copied before an edit when its nodes are in use");
         ts_tree_edit(tree, edit);
+        self.text
+            .set(self.text.get().and_then(|text| text.after(edit)));
     }
 
     #[inline]
@@ -1039,6 +1161,15 @@ impl OwnedTsTree {
 
     pub const fn empty() -> Self {
         Self(None)
+    }
+
+    /// The same tree, with a note of the text that it was made from.
+    #[inline]
+    pub fn describing(self, text: Option<ParsedText>) -> Self {
+        if let Some(tree) = &self.0 {
+            tree.text.set(text);
+        }
+        self
     }
 
     #[inline]
@@ -1576,6 +1707,20 @@ pub fn line_has_eol(
     number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0)
 }
 
+/// Whether a parse of `buffer` reads a line end behind line `number`.
+#[inline]
+fn buffer_line_has_eol(buffer: reovim_base::typed_refs::LiveBuffer<'_>, number: i32) -> bool {
+    use reovim_base::typed_refs::buf;
+    line_has_eol(
+        number,
+        buffer.read(buf::LINES),
+        buffer.read(buf::BINARY),
+        buffer.read(buf::FIXEOL),
+        buffer.read(buf::EOL),
+        buffer.read(buf::NOEOL_LINE),
+    )
+}
+
 /// Copies `line` from `column` on into `output`, a `\n` in it as NUL, with the line end when it fits.
 /// Else the next read, further on in the same line, gets the rest.
 fn line_chunk(line: &[u8], column: usize, has_eol: bool, output: &mut [u8]) -> usize {
@@ -1617,13 +1762,8 @@ pub fn reovim_ts_input_chunk(
     if position.row as i32 >= count {
         return 0;
     }
-    let binary = live_buf.read(buf::BINARY);
-    let fixed = live_buf.read(buf::FIXEOL);
-    let eol = live_buf.read(buf::EOL);
-    let no_eol = live_buf.read(buf::NOEOL_LINE);
-
     let number = position.row as i32 + 1;
-    let has_eol = line_has_eol(number, count, binary, fixed, eol, no_eol);
+    let has_eol = buffer_line_has_eol(live_buf, number);
     crate::storage::memline::with_stored_line(live_buf, number, |line| {
         line_chunk(line, position.column as usize, has_eol, output)
     })

@@ -15,10 +15,12 @@ use super::{
     reovim_ts_push_tree, with_parser, with_tree_opt,
 };
 use crate::ffi::treesitter::{
-    Input, ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_parse_with_options,
+    Input, ParseOptions, ParseState, ParsedText, Point, Range, line_has_eol,
+    ts_parser_parse_with_options,
 };
 use crate::lua::luv::LuvAsyncWaker;
 use crate::lua::stack::LuaStack;
+use crate::storage::updates::OldBytes;
 use core::ffi::c_void;
 use core::ptr;
 use std::cell::RefCell;
@@ -46,6 +48,7 @@ struct TsAsyncJob {
     ranges: Vec<Range>,
     old_tree: OwnedTsTree,
     text: TsTextSource,
+    parsed: ParsedText,
     bytes: bool,
     budget: Duration,
     cancel: Arc<AtomicBool>,
@@ -224,7 +227,8 @@ fn run_parse(parse: RunningParse) -> Option<RunningParse> {
     // and self-contained `text` slice alive across `ts_parser_parse_with_options`.
     let new_tree = OwnedTsTree::from_option(unsafe {
         ts_parser_parse_with_options(parser, job.old_tree.as_tree(), input, options)
-    });
+    })
+    .describing(Some(job.parsed));
     let elapsed = limit.started.elapsed();
 
     if job.cancel.load(Ordering::Acquire) {
@@ -350,17 +354,22 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
         lua.push_nil();
         return 1;
     };
-    let old_tree = if lua.type_at(2) == LUA_TNIL {
-        OwnedTsTree::empty()
-    } else {
-        with_tree_opt(lua, 2, |t| t.copy()).unwrap_or_else(OwnedTsTree::empty)
-    };
     let Some(live_buf) =
         reovim_base::typed_refs::LiveBuffer::from_raw(crate::api::helpers::find_buffer(bufnr))
     else {
         lua.push_nil();
         return 1;
     };
+    let now = ParsedText::now(live_buf);
+    let (parsed, old_tree) = if lua.type_at(2) == LUA_TNIL {
+        None
+    } else {
+        with_tree_opt(lua, 2, |old| {
+            let copy = old.describes(now).then(|| old.copy());
+            (now.in_place_of(Some(old)), copy)
+        })
+    }
+    .unwrap_or((now, None));
     let buffer = live_buf.as_ptr();
     let text = if crate::storage::large_file::is_active(live_buf) {
         use reovim_base::typed_refs::buf;
@@ -396,8 +405,9 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
         bufnr,
         lang,
         ranges,
-        old_tree,
+        old_tree: old_tree.unwrap_or_else(OwnedTsTree::empty),
         text,
+        parsed,
         bytes,
         budget: budget_at(lua, 6),
         cancel,
@@ -412,6 +422,41 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
     }
 
     lua.push_integer(job_id as isize);
+    1
+}
+
+/// `vim.rvim.ts_tree_describes(old_tree?, bufnr) -> boolean`: whether the edits of the tree told each change
+/// of the text since its parse. Without a tree: whether no change is told now.
+extern "C-unwind" fn ts_tree_describes(lua: LuaStack) -> i32 {
+    let buffer = crate::api::helpers::find_buffer(lua.to_integer(2) as i32);
+    let is_told = reovim_base::typed_refs::LiveBuffer::from_raw(buffer).is_some_and(|buffer| {
+        if lua.type_at(1) == LUA_TNIL {
+            return crate::storage::updates::change_told_now(buffer).is_none();
+        }
+        let now = ParsedText::now(buffer);
+        !now.is_inside_change()
+            && with_tree_opt(lua, 1, |tree| tree.describes(now)).unwrap_or(false)
+    });
+    lua.push_bool(is_told);
+    1
+}
+
+/// `vim.rvim.ts_deleted_bytes(tree, bufnr, old_row, new_row, old_byte, new_byte) -> integer`: the right
+/// `old_byte` for the change that `on_bytes` tells now.
+extern "C-unwind" fn ts_deleted_bytes(lua: LuaStack) -> i32 {
+    let [lines, new_lines, told, told_new] = [3, 4, 5, 6].map(|at| lua.to_integer(at) as i64);
+    let buffer = crate::api::helpers::find_buffer(lua.to_integer(2) as i32);
+    let bytes = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+        .filter(|&buffer| {
+            crate::storage::updates::change_told_now(buffer)
+                .is_some_and(|told| told.old_bytes == OldBytes::Counted)
+        })
+        .zip(with_tree_opt(lua, 1, |tree| tree.text()).flatten())
+        .map_or(told, |(buffer, text)| {
+            let now = ParsedText::now(buffer);
+            text.deleted_bytes(now, [lines, new_lines], [told, told_new])
+        });
+    lua.push_integer(bytes as isize);
     1
 }
 
@@ -542,6 +587,8 @@ pub(crate) fn register_lua(lua: LuaStack) {
         (c"ts_parse_async_cancel", ts_parse_async_cancel),
         (c"ts_parse_async_take", ts_parse_async_take),
         (c"ts_parse_async_is_ready", ts_parse_async_is_ready),
+        (c"ts_tree_describes", ts_tree_describes),
+        (c"ts_deleted_bytes", ts_deleted_bytes),
         (
             c"ts_parse_async_pending_count",
             ts_parse_async_pending_count,

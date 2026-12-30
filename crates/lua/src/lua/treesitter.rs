@@ -2,7 +2,7 @@
 use super::*;
 pub(crate) use crate::ffi::treesitter::{
     BoundQueryMatch, BoundTsCursor, Edit, Input, LiveCapture, LiveNode, OwnedTsCursor,
-    OwnedTsParser, OwnedTsQuery, OwnedTsTree, ParseOptions, ParseState, PredicateStep,
+    OwnedTsParser, OwnedTsQuery, OwnedTsTree, ParseOptions, ParseState, ParsedText, PredicateStep,
     TsLanguageRef, TsParser, TsQuery, TsQueryCursor, TsTree,
 };
 pub use crate::ffi::treesitter::{Capture, Logger, Node, Point, QueryMatch, Range};
@@ -101,6 +101,8 @@ pub(super) fn push_ts_boxed<T>(lua: LuaStack, value: T, meta: TsMeta) {
 pub(super) struct LuaTsParser {
     parser: OwnedTsParser,
     logger: Option<Box<LoggerOptions>>,
+    /// The text of a parse that stopped in the middle because its time was used up.
+    halted: Cell<Option<ParsedText>>,
 }
 
 impl LuaTsParser {
@@ -108,6 +110,18 @@ impl LuaTsParser {
         Self {
             parser,
             logger: None,
+            halted: Cell::new(None),
+        }
+    }
+
+    /// The next parse goes on where this one stopped, which is right for the same text only.
+    fn give_up_parse_of_other_text(&self, text: Option<ParsedText>) {
+        if self
+            .halted
+            .take()
+            .is_some_and(|halted| text != Some(halted))
+        {
+            self.parser.reset();
         }
     }
 
@@ -130,7 +144,11 @@ fn set_logger_state(lua: LuaStack, index: i32, state: *mut State) -> *mut State 
 
 /// Borrows the `TsParser` at `index` (raising Lua arg error if deleted or wrong type).
 pub(super) fn with_parser<R>(lua: LuaStack, index: i32, f: impl FnOnce(&TsParser) -> R) -> R {
-    match lua.with_boxed_ref::<LuaTsParser, _>(index, TsMeta::Parser.name(), |p| f(&p.parser)) {
+    with_parser_box(lua, index, |p| f(&p.parser))
+}
+
+fn with_parser_box<R>(lua: LuaStack, index: i32, f: impl FnOnce(&LuaTsParser) -> R) -> R {
+    match lua.with_boxed_ref::<LuaTsParser, _>(index, TsMeta::Parser.name(), f) {
         Some(res) => res,
         None => {
             lua.arg_error(index, c"Parser has been deleted");
@@ -1102,6 +1120,9 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
         }
         _ => return lua.arg_error(3, c"expected either string or buffer handle"),
     };
+    let text = buffer
+        .and_then(|(_, buf)| reovim_base::typed_refs::LiveBuffer::from_raw(buf))
+        .map(ParsedText::now);
     let bytes = lua.get_top() >= 4 && lua.to_bool(4);
     let timeout = (lua.type_at(5) != NIL).then(|| lua.to_integer(5) as u64);
 
@@ -1137,11 +1158,16 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
     };
 
     let outer_state = set_logger_state(lua, 1, lua.as_ptr());
-    let (owned_tree, changed, old_is_none, unset_lang) = with_parser(lua, 1, |p| {
+    let (owned_tree, changed, old_is_none, unset_lang) = with_parser_box(lua, 1, |parser| {
+        let p: &TsParser = &parser.parser;
+        parser.give_up_parse_of_other_text(text);
         let finish = |old_tree: Option<&TsTree>| {
-            let owned_tree = run_parse(p, old_tree);
+            let new_text = text.map(|text| text.in_place_of(old_tree));
+            let old_tree = old_tree.filter(|old| text.is_none_or(|text| old.describes(text)));
+            let owned_tree = run_parse(p, old_tree).describing(new_text);
             let Some(new_ref) = owned_tree.as_tree() else {
                 let unset = p.language().is_none();
+                parser.halted.set(text);
                 return (owned_tree, None, old_tree.is_none(), unset);
             };
             let changed = match old_tree {

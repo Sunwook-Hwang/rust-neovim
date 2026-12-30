@@ -7,7 +7,11 @@ use crate::{
         self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, invalid_key, iterator::*,
         mutation::*,
     },
-    storage::{large_file::Replacements, memline, undo, updates::send_splice},
+    storage::{
+        large_file::Replacements,
+        memline, undo,
+        updates::{OldBytes, send_splice},
+    },
 };
 use core::{mem, ops::RangeInclusive};
 use reovim_base::buffer_store::Extmarks;
@@ -717,7 +721,7 @@ pub fn extmark_apply_undo(info: &UndoObject, undoing: bool) {
             old_byte,
             new_byte,
         };
-        extmark_splice_impl(buf, splice, 2);
+        extmark_splice_impl(buf, splice, OldBytes::Known, 2);
     };
     match *info {
         UndoObject::Splice(s) => apply_splice(buf, s),
@@ -806,7 +810,12 @@ pub fn extmark_adjust(
         old_byte: old_byte as isize,
         new_byte,
     };
-    extmark_splice_impl(buf, splice, op);
+    let old_bytes = if rows.uses_deleted_bytes {
+        OldBytes::Counted
+    } else {
+        OldBytes::Known
+    };
+    extmark_splice_impl(buf, splice, old_bytes, op);
     if op == 1 && !uncounted.is_empty() {
         undo::note_extmarks(buf, |records| {
             if let Some(splice) = records.last_mut() {
@@ -836,7 +845,7 @@ pub fn extmark_splice(
         old_byte: old.bytes,
         new_byte: new.bytes,
     };
-    extmark_splice_impl(buf, splice, op);
+    extmark_splice_impl(buf, splice, OldBytes::Known, op);
 }
 fn try_merge_single_line_splice(
     s: &mut Splice,
@@ -870,7 +879,7 @@ fn try_merge_single_line_splice(
     }
 }
 
-fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
+fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, old_bytes: OldBytes, op: i32) {
     let Splice {
         start_row: row,
         start_col: col,
@@ -885,7 +894,7 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
     buf.update(buf_fields::DELETED, |deleted| {
         deleted.restart(DeletedText::Extmarks)
     });
-    send_splice(buf, &splice);
+    send_splice(buf, &splice, old_bytes);
     let deletes = old_row > 0 || old_col > 0;
     // Deleted text takes an undo header, and with it an undo number, marks or not (#600).
     if deletes {
@@ -971,7 +980,7 @@ pub fn extmark_replace_bytes(row: i32, col: i32, count: i32) {
         new_byte: 1,
     });
     if buf.as_ref().updates_active() || buf.as_ref().has_extmarks() {
-        splices.for_each(|splice| extmark_splice_impl(&mut buf, splice, 1));
+        splices.for_each(|splice| extmark_splice_impl(&mut buf, splice, OldBytes::Known, 1));
         return;
     }
     buf.update(buf_fields::DELETED, |deleted| {
@@ -1009,7 +1018,7 @@ pub fn extmark_move_region(buf: &mut LiveBufferMut<'_>, moved: Move, op: i32) {
         old_byte: extent_byte,
         new_byte: 0,
     };
-    send_splice(buf, &taken);
+    send_splice(buf, &taken, OldBytes::Known);
     let row1 = row.min(new_row);
     let row2 = row.max(new_row) + extent_row;
     move_signs(buf, row1..=row2, row1..=row2, |tree| {
@@ -1026,7 +1035,7 @@ pub fn extmark_move_region(buf: &mut LiveBufferMut<'_>, moved: Move, op: i32) {
         old_byte: 0,
         new_byte: extent_byte,
     };
-    send_splice(buf, &put);
+    send_splice(buf, &put, OldBytes::Known);
     if op == 1 {
         undo::note_extmarks(buf, |records| records.push(UndoObject::Move(moved)));
     }
