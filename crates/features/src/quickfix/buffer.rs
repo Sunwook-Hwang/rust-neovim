@@ -179,6 +179,14 @@ pub(super) fn reovim_qf_buffer_fill(
     }
     reovim_base::editor_globals::set_key_typed(key);
 }
+/// Byte count of `(start, 0)..(end, end_col)` in `buffer`, via memline's chunk index (O(log n))
+/// with exact fallback to `get_region_bytecount`.
+fn region_bytecount(buffer: LiveBuffer<'_>, start: i32, end: i32, end_col: i32) -> isize {
+    crate::storage::memline::region_line_bytes(buffer, start, end, end_col).map_or_else(
+        || retired::get_region_bytecount(buffer, start, end, 0, end_col),
+        |bytes| bytes as isize,
+    )
+}
 /// Writes the current list of `s` into the buffer that shows it, if there is one.
 /// Only what comes after `old` is added, when that entry is still there.
 pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
@@ -188,7 +196,6 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
     let number = BufferNumber::of(buffer);
     let old_count = buffer.line_count();
     let old_end = crate::storage::memline::buf_line_len(buffer, old_count);
-    let old_bytes = retired::get_region_bytecount(buffer, 1, old_count, 0, old_end);
     let mut winid = 0;
     if s.kind == StackKind::Location {
         let w = crate::value::window::host::curwin_live()
@@ -202,6 +209,11 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
     }
     stacks::enter();
     let old = old.filter(EntryKey::is_there);
+    let old_bytes = if old.is_none() {
+        region_bytecount(buffer, 1, old_count, old_end)
+    } else {
+        0
+    };
     let mut save = AutoCommandSave::default();
     if old.is_none() {
         crate::autocmd::context::aucmd_prepbuf(&mut save, buffer);
@@ -221,7 +233,7 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
     let new_end = crate::storage::memline::buf_line_len(buffer, new_count);
     let delta = new_count - old_count;
     if old.is_none() {
-        let new_bytes = retired::get_region_bytecount(buffer, 1, new_count, 0, new_end);
+        let new_bytes = region_bytecount(buffer, 1, new_count, new_end);
         let old_text = Extent {
             rows: old_count - 1,
             cols: 0,
@@ -237,7 +249,7 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
         tell_changed(number, 1, end, delta);
     } else if delta > 0 {
         let first = old_count + 1;
-        let new_bytes = retired::get_region_bytecount(buffer, first, new_count, 0, new_end);
+        let new_bytes = region_bytecount(buffer, first, new_count, new_end);
         let new_text = Extent {
             rows: delta,
             cols: new_end,
