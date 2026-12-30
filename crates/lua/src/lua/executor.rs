@@ -833,6 +833,18 @@ extern "C-unwind" fn nlua_wait(lua: LuaStack) -> i32 {
     let fast_only = top >= 4 && lua.to_bool(4);
     let mut wake = Wake::every(interval as u64);
     let mut condition = Condition::Unmet;
+    if reovim_base::redraw_coalesce::has_deferred()
+        && !reovim_base::editor_globals::updating_screen()
+        && !reovim_base::live_state::command_preview()
+        && reovim_base::live_state::textlock() == 0
+        && reovim_base::editor_globals::redrawing_disabled() == 0
+        && (reovim_base::live_state::mode_state() & 0x08) == 0
+    {
+        if reovim_base::editor_globals::must_redraw() != 0 {
+            let _ = crate::screen::reovim_update_screen();
+        }
+        crate::screen::reovim_setcursor();
+    }
     retired::ui_flush();
     let mut remaining = timeout;
     let mut before = if remaining > 0 {

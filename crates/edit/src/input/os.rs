@@ -61,6 +61,7 @@ impl OsInputBuffer {
         self.read = 0;
         let n = data.len().min(self.space());
         self.bytes.extend_from_slice(&data[..n]);
+        reovim_base::terminal_throttle::set_os_input_waiting(self.available() > 0);
     }
 
     fn read_into(&mut self, dst: &mut [u8]) -> usize {
@@ -68,6 +69,7 @@ impl OsInputBuffer {
         let count = dst.len().min(unread.len());
         dst[..count].copy_from_slice(&unread[..count]);
         self.read += count;
+        reovim_base::terminal_throttle::set_os_input_waiting(self.available() > 0);
         count
     }
 
@@ -90,6 +92,7 @@ impl OsInputBuffer {
                 if idx > 0 {
                     self.read += idx;
                 }
+                reovim_base::terminal_throttle::set_os_input_waiting(self.available() > 0);
                 return true;
             }
         }

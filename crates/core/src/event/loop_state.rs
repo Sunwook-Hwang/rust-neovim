@@ -38,6 +38,8 @@ struct Timers {
     poll: TimerId,
     children_kill: TimerId,
     exit_delay: TimerId,
+    /// One-shot frame boundary timer for 16 ms coalesced non-key redraws.
+    redraw: TimerId,
     /// Tells that a child process of a pseudo terminal changed.
     children: SignalId,
 }
@@ -212,8 +214,10 @@ fn init_live() {
         poll: timer_new().expect(handle),
         children_kill: timer_new().expect(handle),
         exit_delay: timer_new().expect(handle),
+        redraw: timer_new().expect(handle),
         children: signal_new().expect(handle),
     };
+    reovim_base::redraw_coalesce::reset();
     let events = Queue::root(Some(on_put));
     reovim_base::editor_globals::set_running_polls(0);
     LOOP.with(|state| {
@@ -319,6 +323,7 @@ fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
     if ms != 0 {
         give_memory_back();
     }
+    reovim_base::terminal_throttle::begin_loop_turn();
     main_loop::run(poll_run_mode(ms));
     if ms != 0 {
         LOOP.with(|state| state.woke.set(Some(Instant::now())));
@@ -466,6 +471,39 @@ fn schedule(turn: Turn, call: Box<dyn FnOnce() + Send>) {
     }
 }
 
+/// Arms the shared 16 ms frame-coalescing wake timer if the main loop is open.
+pub fn arm_redraw_timer(delay_ms: u64) {
+    if let Some(lp) = main_loop() {
+        lp.start(|timers| timers.redraw, delay_ms, handle_redraw_timer);
+    }
+}
+
+/// Stops the shared 16 ms frame-coalescing wake timer (e.g. on user key or explicit redraw).
+pub fn stop_redraw_timer() {
+    if let Some(timers) = LOOP.with(|state| state.timers.get()) {
+        let _ = timer_stop(timers.redraw);
+    }
+}
+
+/// Marks a non-key redraw as deferred for the current 16 ms frame and arms the wake timer once.
+pub fn schedule_deferred_redraw() {
+    if let Some(delay_ms) = reovim_base::redraw_coalesce::mark_deferred() {
+        arm_redraw_timer(delay_ms);
+    }
+}
+
+/// Cancels any pending non-key redraw deferral so a real user key answers immediately.
+pub fn notify_user_key_for_redraw() {
+    if reovim_base::redraw_coalesce::on_user_key() {
+        stop_redraw_timer();
+    }
+}
+
+fn handle_redraw_timer() {
+    reovim_base::redraw_coalesce::on_timer_fired();
+    queue(|| {});
+}
+
 /// Runs `call` from the events of the main loop.
 pub fn queue(call: impl FnOnce() + 'static) {
     if let Some(events) = main_events() {
@@ -543,6 +581,7 @@ fn close_live(wait: bool) -> bool {
     });
     queues.into_iter().flatten().for_each(Queue::free);
     drop(DEFERRED.take());
+    reovim_base::redraw_coalesce::reset();
     result
 }
 

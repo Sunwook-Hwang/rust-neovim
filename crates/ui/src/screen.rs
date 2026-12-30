@@ -1546,6 +1546,7 @@ pub fn reovim_update_screen() -> i32 {
     if !crate::ui::reovim_ui_has(0) {
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
     }
+    reovim_base::redraw_coalesce::note_screen_drawn();
     1
 }
 

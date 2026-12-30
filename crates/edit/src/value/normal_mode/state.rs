@@ -524,6 +524,10 @@ fn may_clear_sb_text() {
 
 fn normal_redraw() {
     update_normal_cursor();
+    if reovim_base::redraw_coalesce::is_deferred_turn() {
+        crate::event::loop_state::schedule_deferred_redraw();
+        return;
+    }
     screen_show_cursor_info_later(false);
     if reovim_base::editor_globals::must_redraw() != 0 {
         screen_update();

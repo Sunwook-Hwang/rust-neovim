@@ -321,8 +321,12 @@ impl Process {
     }
 
     /// Reads what a process that ended has left in `stream`.
-    fn flush(&self, stream: Option<StreamId>) {
-        let Some(stream) = stream.and_then(StreamId::get) else {
+    fn flush(&self, stream_id: Option<StreamId>) {
+        let Some(id) = stream_id else {
+            return;
+        };
+        id.begin_exit_flush();
+        let Some(stream) = id.get() else {
             return;
         };
         if stream.closed.get() {

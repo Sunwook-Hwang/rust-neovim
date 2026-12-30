@@ -301,6 +301,10 @@ fn check(s: &mut Mode) -> bool {
         return false;
     }
     check_current_cursor();
+    if reovim_base::redraw_coalesce::is_deferred_turn() {
+        crate::event::loop_state::schedule_deferred_redraw();
+        return true;
+    }
     show_cursor_info_later(false);
     if reovim_base::editor_globals::must_redraw() != 0 {
         update_screen();
