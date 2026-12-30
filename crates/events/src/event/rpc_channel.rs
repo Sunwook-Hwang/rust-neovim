@@ -4,7 +4,7 @@
 use super::{
     channel, loop_state, multiqueue,
     packer::{self, Sink},
-    proc,
+    proc, stream,
     unpacker::{self, NoMessage, Unpacker},
 };
 use crate::runtime_rs::uv::error::UvError;
@@ -423,11 +423,14 @@ pub(crate) fn send_call(
 }
 /// Takes what the stream of the channel read, and says how much of it is used up.
 fn receive(ch: &Rc<Channel>, bytes: &[u8], eof: bool) -> usize {
+    if ch.rpc.closed.get() {
+        return bytes.len();
+    }
     ch.incref();
     let mut unread = bytes;
     let valid = bytes.is_empty() || parse(ch, &mut unread);
     let consumed = if valid { bytes.len() - unread.len() } else { 0 };
-    if eof {
+    if eof && !ch.rpc.closed.get() {
         let mut msg = Message::new();
         let _ = write!(msg, "ch {} was closed by the peer", ch.id());
         close_error(ch, Some(msg.as_cstr()), 2);
@@ -438,6 +441,9 @@ fn receive(ch: &Rc<Channel>, bytes: &[u8], eof: bool) -> usize {
 /// Handles the messages in `input`, which moves over them. False says that the bytes are no messages.
 fn parse(ch: &Rc<Channel>, input: &mut &[u8]) -> bool {
     loop {
+        if ch.rpc.closed.get() {
+            return true;
+        }
         // Handling a message may run the event loop, and with it this function: the unpacker is back by then.
         let mut unpacker = ch.rpc.unpacker.take().unwrap_or_default();
         let message = unpacker.next_message(input);
@@ -603,6 +609,7 @@ fn channel_write(ch: &Rc<Channel>, bytes: Rc<Vec<u8>>) -> bool {
     }
     let err = ch
         .instream()
+        .filter(|&s| !stream::is_closed(Some(s)))
         .map_or(UV_UNKNOWN, |stream| stream.write_now(bytes));
     if err != 0 {
         let mut msg = Message::new();
@@ -807,14 +814,16 @@ pub(crate) fn client_text(channel_id: u64, key: &[u8]) -> Option<HeapText> {
     let text = |info: &Dict| info_text(info, key).map(HeapText::copy_of);
     ch.rpc.with_info(text)
 }
-pub(crate) fn set_info(channel_id: u64, info: ApiOwned<Dict>) {
-    let ch = channel::find_open_rpc(channel_id);
+pub(crate) fn set_info(channel_id: u64, info: ApiOwned<Dict>) -> Result<(), &'static CStr> {
+    let Some(ch) = channel::find_open_rpc(channel_id) else {
+        return Err(reovim_base::errors::E_INVCHAN);
+    };
     let kind = info_text(info.get(), b"type").map_or(0, client_type_from_bytes);
-    let ch = ch.unwrap_or_else(|| std::process::abort());
     let old = ch.rpc.info.replace(info);
     drop(old);
     ch.rpc.client.set(kind);
     channel::info_changed(&ch, false);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1013,5 +1022,19 @@ mod tests {
             size: bytes.len(),
         };
         OwnedObject::copy_of(&obj_string(borrowed))
+    }
+
+    #[test]
+    fn set_info_returns_invalid_channel_error_when_missing() {
+        let info = ApiOwned::<Dict>::pair(b"type", text(b"ui"));
+        assert_eq!(set_info(999_991, info), Err(reovim_base::errors::E_INVCHAN));
+    }
+
+    #[test]
+    fn receive_drains_bytes_once_channel_is_closed() {
+        let ch = channel::test_socket_channel(999_992);
+        ch.rpc.closed.set(true);
+        let payload = [0xc1u8, 0x94, 0x00];
+        assert_eq!(receive(&ch, &payload, true), payload.len());
     }
 }

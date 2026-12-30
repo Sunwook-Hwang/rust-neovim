@@ -174,7 +174,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_ev_rpc_set_client_info(
         id: u64,
         info: crate::script::api_own::ApiOwned<ApiDict>,
-    );
+    ) -> Result<(), &'static core::ffi::CStr>;
     /// The text that the client of the channel gave for `key`.
     pub safe fn reovim_upcall_ev_rpc_get_client_info(
         id: u64,
@@ -344,7 +344,8 @@ mod test_stubs {
     pub fn reovim_upcall_ev_rpc_set_client_info(
         _: u64,
         _: crate::script::api_own::ApiOwned<ApiDict>,
-    ) {
+    ) -> Result<(), &'static core::ffi::CStr> {
+        Ok(())
     }
 
     #[unsafe(no_mangle)]

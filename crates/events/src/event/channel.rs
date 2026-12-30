@@ -439,26 +439,30 @@ fn free_event(ch: &Channel) {
         events.free();
     }
 }
-/// Gives a channel up that nobody knows yet, and its id with it.
+/// Recycles `next_id` back to `destroyed_id` only when no later channel took an id.
+#[inline]
+fn recycle_channel_id(next_id: u64, destroyed_id: u64) -> u64 {
+    let prev = next_id.wrapping_sub(1);
+    if destroyed_id != 0 && destroyed_id == prev {
+        prev
+    } else {
+        next_id
+    }
+}
+/// Gives a channel up that nobody knows yet, recycling its id when no newer channel took one.
 fn destroy_early(ch: &Rc<Channel>) {
-    let prev = next_id().wrapping_sub(1);
-    retired::set_next_chan_id(prev);
     let id = ch.id.replace(0);
-    if id != prev {
-        std::process::abort()
+    if id == 0 {
+        return;
     }
-    ch.refs.set(ch.refs.get().wrapping_sub(1));
-    if ch.refs.get() != 0 {
-        std::process::abort()
-    }
+    retired::set_next_chan_id(recycle_channel_id(next_id(), id));
     remove(id);
     // The garbage collector does not see them any more.
     ch.data.free();
     ch.err.free();
     let on_exit = ch.on_exit.take();
     drop(on_exit);
-    let ch = Rc::clone(ch);
-    loop_state::queue(move || free_event(&ch));
+    decref(ch);
 }
 pub(crate) fn close(id: u64, part: i32) -> Result<(), &'static CStr> {
     let Some(ch) = find(id) else {
@@ -1147,6 +1151,17 @@ pub(crate) fn from_stdio(rpc_mode: bool, out: CallbackReader) -> Result<u64, &'s
     Ok(ch.id())
 }
 #[cfg(test)]
+pub(super) fn test_socket_channel(id: u64) -> Rc<Channel> {
+    Rc::new(Channel::new(
+        id,
+        ChannelKind::Socket,
+        None,
+        Default::default(),
+        HeldCallback::NONE,
+    ))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1195,6 +1210,31 @@ mod tests {
         assert_eq!(alloc_channel_id(ChannelKind::Stderr, 3), (2, 3));
         assert_eq!(alloc_channel_id(ChannelKind::Job, 3), (3, 4));
         assert_eq!(alloc_channel_id(ChannelKind::Socket, 10), (10, 11));
+    }
+
+    #[test]
+    fn recycle_channel_id_only_reclaims_latest_id() {
+        assert_eq!(recycle_channel_id(11, 10), 10);
+        assert_eq!(recycle_channel_id(12, 10), 12);
+        assert_eq!(recycle_channel_id(1, 0), 1);
+    }
+
+    #[test]
+    fn destroy_early_handles_concurrent_alloc_and_extra_refs_without_abort() {
+        let saved_next = next_id();
+        retired::set_next_chan_id(9102);
+        let ch = channel(9100, ChannelKind::Socket);
+        ch.incref();
+        put(Rc::clone(&ch));
+        destroy_early(&ch);
+        assert_eq!(ch.id(), 0);
+        assert!(find(9100).is_none());
+        assert_eq!(next_id(), 9102);
+        assert_eq!(ch.refs.get(), 1);
+        // Second call after id cleared is a safe no-op.
+        destroy_early(&ch);
+        assert_eq!(ch.refs.get(), 1);
+        retired::set_next_chan_id(saved_next);
     }
 
     fn channel(id: u64, kind: ChannelKind) -> Rc<Channel> {

@@ -143,7 +143,7 @@ r!(reovim_upcall_ev_rpc_send_call, (u64, Option<&core::ffi::CStr>, &mut [ApiObje
 r!(reovim_upcall_ev_rpc_write_raw, (u64, std::rc::Rc<Vec<u8>>) -> bool);
 r!(
     reovim_upcall_ev_rpc_set_client_info,
-    (u64, reovim_state::script::api_own::ApiOwned<ApiDict>)
+    (u64, reovim_state::script::api_own::ApiOwned<ApiDict>) -> Result<(), &'static core::ffi::CStr>
 );
 r!(reovim_upcall_ev_rpc_get_client_info, (u64, &[u8]) -> Option<reovim_state::allocation::HeapText>);
 

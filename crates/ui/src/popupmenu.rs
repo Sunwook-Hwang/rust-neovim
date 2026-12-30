@@ -1312,16 +1312,38 @@ fn preview_window_bounds(mut below: i32) -> (i32, i32) {
     (above, below)
 }
 
+#[inline]
+const fn pum_wants_external(ext_popupmenu: bool, ext_wildmenu: bool, in_cmdline: bool) -> bool {
+    ext_popupmenu || (in_cmdline && ext_wildmenu)
+}
+
+#[inline]
+const fn pum_should_resend_external(changed: bool, invalidated: bool) -> bool {
+    changed || invalidated
+}
+
 /// Shows `items`, or another line of them when they did not change.
 pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, start: i32) {
     let size = items.items.len() as i32;
     pum_state(|state| {
+        let in_cmdline = reovim_base::live_state::mode_state() & COMMAND_MODE != 0;
+        let wants_external = pum_wants_external(
+            crate::ui::reovim_ui_has(1),
+            crate::ui::reovim_ui_has(3),
+            in_cmdline,
+        );
         if !state.visible.get() {
-            state.external.set(
-                crate::ui::reovim_ui_has(1)
-                    || (reovim_base::live_state::mode_state() & COMMAND_MODE != 0
-                        && crate::ui::reovim_ui_has(3)),
-            );
+            state.external.set(wants_external);
+        } else if state.invalid.get() && state.external.get() != wants_external {
+            if !state.external.get() {
+                crate::compositor::reovim_ui_comp_remove_grid(popup_grid());
+                if crate::ui::reovim_ui_has(6) {
+                    crate::ui::retired::ui_call_win_close(popup_grid().handle.get() as i64);
+                    crate::ui::retired::ui_call_grid_destroy(popup_grid().handle.get() as i64);
+                }
+                popup_grid().free_cells();
+            }
+            state.external.set(wants_external);
         }
         state.rightleft.set(
             reovim_base::live_state::mode_state() & COMMAND_MODE == 0
@@ -1404,7 +1426,7 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 }
             }
             if state.external.get() {
-                if changed {
+                if pum_should_resend_external(changed, state.invalid.replace(false)) {
                     // A UI callback can add matches to the text: it is shown from a copy.
                     let text = items.text.read().to_vec();
                     let views = items.items.iter().map(|item| PumItemView::new(item, &text));
@@ -2466,6 +2488,13 @@ fn redraw() {
             );
         } else if invalid {
             crate::grid::controller::grid_invalidate(popup_grid());
+            if reovim_base::editor_globals::resizing_screen() && crate::ui::reovim_ui_has(6) {
+                crate::ui::retired::ui_call_grid_resize(
+                    popup_grid().handle.get() as i64,
+                    popup_grid().cols() as i64,
+                    popup_grid().rows() as i64,
+                );
+            }
         }
         if crate::ui::reovim_ui_has(6) {
             pum_float_position(s, popup_grid());
@@ -3146,6 +3175,12 @@ mod tests {
     fn stage2_safe_pum_apis_and_printable_ascii_bounds() {
         assert!(!reovim_pum_visible());
         assert!(!reovim_pum_drawn());
+        assert!(pum_wants_external(true, false, false));
+        assert!(!pum_wants_external(false, true, false));
+        assert!(pum_wants_external(false, true, true));
+        assert!(!pum_should_resend_external(false, false));
+        assert!(pum_should_resend_external(true, false));
+        assert!(pum_should_resend_external(false, true));
         reovim_pum_clear();
         reovim_pum_invalidate();
         // Bounds/null-safe item accessor when no array is active.

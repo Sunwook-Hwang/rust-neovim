@@ -221,8 +221,20 @@ impl UiRuntimeState {
         self.ui_ext.get(index).copied().unwrap_or(false)
     }
 
-    fn attach_ui(&mut self, ui: AttachedUi) -> usize {
-        self.attached_uis.attach(ui)
+    fn attach_ui(&mut self, ui: AttachedUi) -> Result<usize, ()> {
+        if self.attached_uis.len() >= MAX_UI_COUNT {
+            return Err(());
+        }
+        Ok(self.attached_uis.attach(ui))
+    }
+
+    fn is_busy_for_new_ui(&self) -> bool {
+        self.busy > 0 || self.flush_was_busy
+    }
+
+    fn prepare_refresh_state(&mut self) {
+        self.pending_mode_update = true;
+        self.pending_has_mouse = None;
     }
 
     fn detach_ui_by_channel(
@@ -241,6 +253,9 @@ impl UiRuntimeState {
             .cloned()?;
         let extensions = attached.borrow().extensions;
         let count = self.attached_uis.detach(attached.clone())?;
+        if count == 0 {
+            self.flush_was_busy = false;
+        }
         Some((attached, count, extensions))
     }
 
@@ -737,13 +752,18 @@ pub fn reovim_ui_gui_attached() -> bool {
 /// Reports whether any attached UI overrides terminal capabilities.
 pub use override_ui as reovim_ui_override;
 pub fn refresh() {
+    refresh_impl(None);
+}
+
+fn refresh_impl(attaching: Option<&AttachedUi>) {
     let (width, height, extensions) = with_ui_clients(negotiate_ui_dimensions_and_ext);
     with_ui_state(UiRuntimeState::reset_cursor_for_refresh);
     let cb_ext = with_ui_event_cbs(|reg| reg.cb_ext);
     let merged_ext = merge_ui_extensions(extensions, cb_ext);
     let had_messages = with_ui_state(|s| s.set_extensions(merged_ext));
+    // A UI client process (`--remote-ui` / builtin TUI) hosts no server UIs.
     if reovim_base::editor_globals::ui_client_channel_id() != 0 {
-        std::process::abort();
+        return;
     }
     retired::set_ui_ext(merged_ext);
     for (&name, &active) in UI_EXT_NAMES[..GLOBAL_COUNT]
@@ -769,19 +789,24 @@ pub fn refresh() {
     if with_ui_state(|s| s.attached_count()) == 0 {
         return;
     }
+    if let Some(ui) = attaching
+        && with_ui_state(UiRuntimeState::is_busy_for_new_ui)
+    {
+        crate::api::ui::push_event(&mut ui.borrow_mut(), c"busy_start", &mut []);
+        reovim_ui_log_cstr(c"busy_start");
+    }
     if reovim_base::editor_globals::updating_screen() {
         reovim_ui_schedule_refresh();
         return;
     }
     default_colors();
+    reovim_ui_mode_info_set();
+    with_ui_state(UiRuntimeState::prepare_refresh_state);
+    reovim_ui_cursor_shape();
     let saved = reovim_base::option_values::LAZYREDRAW.get();
     reovim_base::option_values::LAZYREDRAW.set(false);
     crate::screen::reovim_screen_resize(width, height);
     reovim_base::option_values::LAZYREDRAW.set(saved);
-    reovim_ui_mode_info_set();
-    with_ui_state(|s| s.pending_mode_update = true);
-    reovim_ui_cursor_shape();
-    with_ui_state(|s| s.pending_has_mouse = None);
 }
 /// Refreshes UI dimensions, extensions, and screen state.
 pub use refresh as reovim_ui_refresh;
@@ -900,17 +925,26 @@ pub fn reovim_ui_cursor_is_behind_floatwin() -> bool {
     !core::ptr::eq(grid, win.grid()) && !core::ptr::eq(grid, default_grid())
 }
 /// Attaches `ui` on `channel`, notifies the compositor, and replays options/highlights.
-pub fn reovim_ui_attach_impl(ui: Rc<RefCell<FullRemoteUi>>, channel: u64) {
+pub fn reovim_ui_attach_impl(
+    ui: Rc<RefCell<FullRemoteUi>>,
+    channel: u64,
+) -> Result<(), &'static [u8]> {
+    if reovim_base::editor_globals::ui_client_channel_id() != 0 {
+        return Err(b"UI client cannot host UIs");
+    }
     if with_ui_state(|s| s.attached_count()) >= MAX_UI_COUNT {
-        std::process::abort();
+        return Err(b"Maximum UI count reached");
     }
     let cwd = os::cwd().ok();
     let attached = AttachedUi::new(ui);
     let ui_ext = attached.borrow().extensions;
+    let Ok(count) = with_ui_state(|s| s.attach_ui(attached.clone())) else {
+        return Err(b"Maximum UI count reached");
+    };
     if !ui_ext[6] && !ui_ext[9] && reovim_base::editor_globals::ui_client_channel_id() == 0 {
         crate::compositor::attach_composed(&mut attached.borrow_mut().composed);
     }
-    retired::set_ui_count(with_ui_state(|s| s.attach_ui(attached.clone())));
+    retired::set_ui_count(count);
     crate::options::reovim_ui_refresh_options();
     crate::storage::buffer::reovim_buffer_reset_title();
     if let Some(mut cwd) = cwd {
@@ -941,17 +975,16 @@ pub fn reovim_ui_attach_impl(ui: Rc<RefCell<FullRemoteUi>>, channel: u64) {
     if !sent {
         crate::api::ui::send_all_highlights(&mut attached.borrow_mut());
     }
-    refresh();
+    refresh_impl(Some(&attached));
     retired::do_autocmd_uienter(channel, true);
+    Ok(())
 }
 /// Detaches the attached UI for `channel` from UI state and the compositor.
-pub fn reovim_ui_detach_impl(channel: u64) {
-    if with_ui_state(|s| s.attached_count()) > MAX_UI_COUNT {
-        std::process::abort();
-    }
+pub fn reovim_ui_detach_impl(channel: u64) -> Result<(), ()> {
+    // `UiRuntimeState::attach_ui` keeps `attached_count() <= MAX_UI_COUNT` on every insert.
     let Some((attached, new_count, ui_ext)) = with_ui_state(|s| s.detach_ui_by_channel(channel))
     else {
-        std::process::abort();
+        return Err(());
     };
     retired::set_ui_count(new_count);
     if new_count != 0 && !reovim_base::editor_globals::exiting() {
@@ -962,6 +995,7 @@ pub fn reovim_ui_detach_impl(channel: u64) {
     }
     drop(attached);
     retired::do_autocmd_uienter(channel, false);
+    Ok(())
 }
 
 pub fn update_callback_extensions() {
@@ -1611,7 +1645,10 @@ mod tests {
         let mut s = UiRuntimeState::new();
         assert!(s.begin_iterating_mut().is_none());
         assert!(!s.iterating_mut);
-        s.attach_ui(AttachedUi::new(Rc::new(RefCell::new(ui))));
+        assert_eq!(
+            s.attach_ui(AttachedUi::new(Rc::new(RefCell::new(ui)))),
+            Ok(1)
+        );
         assert_eq!(s.begin_iterating_mut().map(|(_, count)| count), Some(1));
         assert!(refused(&mut || {
             let _ = s.begin_iterating_mut();
@@ -1836,5 +1873,54 @@ mod tests {
         let snapshot_debug = UiInfoSnapshot::from_ui(&test_ui(100, 40, false, exts_with_debug));
         assert_eq!(snapshot_debug.term_name, None);
         assert_eq!(ui_info_pairs(&snapshot_debug, EMPTY_API_STRING).len(), 20);
+    }
+
+    #[test]
+    fn attach_ui_enforces_max_ui_count_and_prepare_refresh_resets_cached_flush_state() {
+        let mut s = UiRuntimeState::new();
+        for ch in 1..=MAX_UI_COUNT as u64 {
+            let mut ui = test_ui(80, 24, false, [false; EXT_COUNT]);
+            ui.channel = ch;
+            assert_eq!(
+                s.attach_ui(AttachedUi::new(Rc::new(RefCell::new(ui)))),
+                Ok(ch as usize)
+            );
+        }
+        let mut extra = test_ui(80, 24, false, [false; EXT_COUNT]);
+        extra.channel = (MAX_UI_COUNT + 1) as u64;
+        let extra = AttachedUi::new(Rc::new(RefCell::new(extra)));
+        assert_eq!(s.attach_ui(extra.clone()), Err(()));
+        assert_eq!(s.attached_count(), MAX_UI_COUNT);
+        assert!(s.detach_ui_by_channel(999).is_none());
+        assert!(s.detach_ui_by_channel(1).is_some());
+        assert_eq!(s.attach_ui(extra), Ok(MAX_UI_COUNT));
+
+        s.has_mouse = true;
+        assert_eq!(s.sync_mouse_event(), Some(true));
+        assert_eq!(s.sync_mouse_event(), None);
+        assert!(!s.is_busy_for_new_ui());
+        assert_eq!(s.sync_flush_busy(true), Some(true));
+        assert_eq!(s.sync_flush_busy(true), None);
+        assert!(s.is_busy_for_new_ui());
+        assert_eq!(s.take_flush_mode_change(false, false), None);
+
+        // Regular refresh (resize/option change) must NOT re-arm flush_was_busy.
+        s.prepare_refresh_state();
+        assert_eq!(s.sync_mouse_event(), Some(true));
+        assert_eq!(s.sync_flush_busy(true), None);
+        assert_eq!(s.take_flush_mode_change(false, false), Some(SHAPE_IDX_N));
+
+        // Explicit busy counter makes a newly attaching UI busy even after last UI detaches.
+        assert!(s.busy_start());
+        for ch in 2..=(MAX_UI_COUNT as u64 + 1) {
+            assert!(s.detach_ui_by_channel(ch).is_some());
+        }
+        assert_eq!(s.attached_count(), 0);
+        // Last UI detach resets flush_was_busy so a later flush starts clean,
+        // while busy > 0 still reports busy for a newly attaching UI.
+        assert!(!s.flush_was_busy);
+        assert!(s.is_busy_for_new_ui());
+        assert!(s.busy_stop());
+        assert!(!s.is_busy_for_new_ui());
     }
 }

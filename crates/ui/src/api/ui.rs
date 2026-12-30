@@ -1296,8 +1296,8 @@ fn with_ui_mut<R>(
     Some(f(&mut ui, e))
 }
 
-pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
-    let Some(owned) = lookup(id, e) else {
+pub(crate) fn disconnect(id: u64, mut e: Option<&mut ApiError>, error_exit: bool) {
+    let Some(owned) = lookup(id, e.as_deref_mut()) else {
         return;
     };
     if error_exit {
@@ -1309,7 +1309,12 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
     }
     let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
     clipboard_screens::detached(id);
-    crate::ui::reovim_ui_detach_impl(id);
+    if crate::ui::reovim_ui_detach_impl(id).is_err()
+        && let Some(e) = e
+    {
+        let text = format!("UI not attached to channel: {}", id as i64);
+        helpers::set_error(e, 0, text.as_bytes());
+    }
     drop(owned);
 }
 
@@ -1662,7 +1667,12 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
     let owned = Rc::new(RefCell::new(ui));
     CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, Rc::clone(&owned)));
     reovim_base::editor_globals::set_current_ui(id);
-    crate::ui::reovim_ui_attach_impl(owned, id);
+    if let Err(msg) = crate::ui::reovim_ui_attach_impl(owned, id) {
+        let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
+        clipboard_screens::detached(id);
+        helpers::set_error(e, 0, msg);
+        return;
+    }
     may_trigger_vim_suspend_resume(false);
 }
 

@@ -413,8 +413,11 @@ pub mod upcall_exports {
         rpc::write_raw(id, bytes)
     }
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_ev_rpc_set_client_info(id: u64, info: ApiOwned<ApiDict>) {
-        rpc::set_info(id, info);
+    pub fn reovim_upcall_ev_rpc_set_client_info(
+        id: u64,
+        info: ApiOwned<ApiDict>,
+    ) -> Result<(), &'static core::ffi::CStr> {
+        rpc::set_info(id, info)
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_rpc_get_client_info(id: u64, key: &[u8]) -> Option<HeapText> {
