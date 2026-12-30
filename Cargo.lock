@@ -175,6 +175,7 @@ dependencies = [
  "reovim-features",
  "reovim-lpeg",
  "reovim-options",
+ "reovim-review",
  "reovim-state",
  "reovim-ui",
  "xdiff",
@@ -188,6 +189,10 @@ dependencies = [
  "reovim-base",
  "reovim-state",
 ]
+
+[[package]]
+name = "reovim-review"
+version = "0.1.0"
 
 [[package]]
 name = "reovim-runtime"
@@ -210,6 +215,7 @@ version = "0.1.0"
 dependencies = [
  "memchr",
  "reovim-base",
+ "reovim-review",
  "reovim-storage",
  "reovim-text",
  "xdiff",

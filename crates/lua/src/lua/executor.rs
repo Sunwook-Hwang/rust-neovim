@@ -1790,6 +1790,7 @@ fn state_init(lua: LuaStack) -> bool {
     }
     crate::lua::rvim_explorer::register_on_vim(lua);
     crate::lua::rvim_whichkey::register_on_vim(lua);
+    crate::lua::rvim_review::register_on_vim(lua);
     super::treesitter::highlight::register_on_vim(lua);
     lua.get_field(-1, c"rvim");
     if lua.type_at(-1) == TABLE {

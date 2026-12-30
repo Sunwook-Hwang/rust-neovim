@@ -100,6 +100,11 @@ fn initialize(params: &mut Params) {
         }
         reovim_lua_run_script(&arguments_from(2));
     }
+    if args.get(1).is_some_and(|arg| arg.as_c_str() == c"--comments") {
+        let rest = args[2..].iter();
+        let rest: Vec<String> = rest.map(|arg| arg.to_string_lossy().into_owned()).collect();
+        std::process::exit(reovim_review::comments_command(&rest));
+    }
     super::init_startuptime(&args);
     params.clean = args
         .iter()

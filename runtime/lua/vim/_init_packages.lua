@@ -98,3 +98,16 @@ if vim.api and not vim.is_thread() then
   require('vim._core.editor')
   require('vim._core.system')
 end
+
+-- rvim: the modules of `vim.rvim`, loaded when they are first used
+if vim.rvim and vim.api and not vim.is_thread() then
+  local modules = { comments = true, restore = true }
+  setmetatable(vim.rvim, {
+    __index = function(t, key)
+      if modules[key] then
+        t[key] = require('vim.rvim.' .. key)
+        return t[key]
+      end
+    end,
+  })
+end

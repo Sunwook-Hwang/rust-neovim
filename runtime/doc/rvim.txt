@@ -59,4 +59,151 @@ vim.rvim.git.index_stamp({root} [, {alternate_index}])
     A missing index has its own stamp. Returns nil if the index path cannot
     be resolved. Callers must not parse stamps or persist them across runs.
 
+==============================================================================
+Comments on code                               *rvim-comments* *vim.rvim.comments*
+
+Comments on lines of code that an AI agent, or a person, is to read. They do
+not change the text of a buffer or a file. They are in one file for each
+project in the state folder: "$XDG_STATE_HOME/rvim/comments", or
+"~/.local/state/rvim/comments". $NVIM_APPNAME does not count, so that an agent
+in another terminal finds them. Only the user can read them.
+
+A project is the Git working folder around a file. Without Git it is the
+|current-directory| if the file is in it, else the folder of the file.
+
+A comment follows its code. In a loaded buffer |extmarks| do that. Otherwise,
+and after a buffer was read again, the code is looked for: a comment is where
+the only copy of its code is, else at the only copy with the same three lines
+before and after it, else at what is now between these lines. A file that is
+gone is looked for under the new name that Git detects. If none of this gives
+exactly one place, the position is lost: the comment stays, with its code, and
+no place is guessed.
+
+A comment is a table with: ~
+  id        number; the comment is called "c" and this number
+  file      name of the file from the root of the project on
+  first     first line of the code, counted from 1
+  last      last line of the code
+  found     true, false if the position is lost, nil if nobody looked
+  state     "draft", "sent", "changed" (sent, and the code is another one
+            now), "answered" or "resolved"
+  changed   whether the code is another one than when it was sent
+  text      what the user wrote
+  code      the code that it is about
+  current   the code when it was seen the last time
+  session   the session that it belongs to, or nil
+  batch     number of the batch in which it was sent, or nil
+  created   seconds since 1970
+  replies   list of { by = "user" or "agent", text, time }
+
+{opts} says which project is meant: `buf`, a buffer, or `path`, a file or a
+folder. Default: the file of the current buffer, else the working directory.
+The functions raise an error when they cannot do their work.
+
+                                                     *vim.rvim.comments.add()*
+vim.rvim.comments.add({text} [, {opts}])
+    Adds a draft and returns it. {opts}: `buf`, `first` and `last` (default:
+    the line of the cursor) and `session`.
+
+                                                    *vim.rvim.comments.list()*
+vim.rvim.comments.list([{opts}])
+    Returns the comments of the project, or with `buf` those of a buffer.
+    Does not look into files that are not loaded.
+
+                                                  *vim.rvim.comments.locate()*
+vim.rvim.comments.locate({opts}, {callback})
+    Looks for the code in the files that are not loaded too, without blocking,
+    and remembers where it is. Calls {callback}(err, comments).
+
+                                                    *vim.rvim.comments.edit()*
+vim.rvim.comments.edit({id}, {text} [, {opts}])
+    Changes the text of a draft.
+
+                                                   *vim.rvim.comments.reply()*
+vim.rvim.comments.reply({id}, {text} [, {opts}])
+    Adds a reply of the user.
+
+                                                    *vim.rvim.comments.sent()*
+vim.rvim.comments.sent({ids}, {session} [, {opts}])
+    Writes down that the comments were sent to {session}, and returns the
+    number of the batch. This function sends nothing itself.
+
+                                                  *vim.rvim.comments.assign()*
+vim.rvim.comments.assign({ids}, {session} [, {opts}])
+    Gives the comments to another session.
+
+                                                 *vim.rvim.comments.resolve()*
+vim.rvim.comments.resolve({id} [, {resolved} [, {opts}]])
+    Marks a comment as resolved, or as open again if {resolved} is false.
+
+                                                  *vim.rvim.comments.delete()*
+vim.rvim.comments.delete({id} [, {opts}])
+    Removes a comment. Nothing else removes one.
+
+                                                 *vim.rvim.comments.project()*
+vim.rvim.comments.project([{opts}])
+    Returns the `root` of the project and `log`, the file that changes with
+    every comment, reply and state, also when another process writes it.
+
+                                                             *rvim---comments*
+rvim --comments [list] [--json] [--batch {number}]
+rvim --comments reply {number} {text}
+    Shows the comments on the project in the working directory, or adds an
+    answer to one. No editor has to run. "--comments" must be the first
+    argument. With "--batch" only the comments of one batch are shown.
+
+==============================================================================
+Restore points                                *rvim-restore* *vim.rvim.restore*
+
+A restore point has the files of a project as they were at a moment, so that
+what an AI agent did to them can be taken back. The repository of the project
+stays as it is: its index, objects, branches and commits are only read. The
+points are in "restore" in the same folder as the comments, |rvim-comments|.
+Only the user can read them. They can contain secrets, such as a file ".env"
+that Git does not ignore, and are removed after 14 days.
+
+Recorded are the files that Git knows or would add, as they are on the disk,
+with their permissions and symbolic links. Files that Git ignores are neither
+recorded nor removed. Without Git the files of the loaded buffers are
+recorded, and restoring removes nothing. Files larger than 10 MiB and other
+repositories in the project are not recorded, but listed in `left_out`, a list
+of { file, reason }.
+
+Content that is in the repository is not copied. When Git has removed it there
+later, for example after a commit was undone, that file cannot be restored.
+
+{opts} says which project is meant, as for the comments. All functions work in
+a thread and then call {callback}(err, result). File names in results start at
+the root of the project, and can be given like this too.
+
+                                                   *vim.rvim.restore.record()*
+vim.rvim.restore.record({opts}, {callback})
+    Records the project. {opts}: `label`, a text for the point. The result is
+    the point, a table with `id`, `time` (seconds since 1970), `label`, `head`
+    (the commit that was checked out), `undoes` and `left_out`.
+
+                                                     *vim.rvim.restore.list()*
+vim.rvim.restore.list({opts}, {callback})
+    The result has the `root` of the project and `points`, the newest first.
+
+                                                  *vim.rvim.restore.changes()*
+vim.rvim.restore.changes({id}, {opts}, {callback})
+    The result has `changes`, a list of { file, status } with the files that
+    are not as they were at the point. `status` is "added", "modified" or
+    "deleted".
+
+                                                     *vim.rvim.restore.read()*
+vim.rvim.restore.read({id}, {file}, {opts}, {callback})
+    The result has the `content` of a file at the point, or none if there was
+    no such file.
+
+                                                  *vim.rvim.restore.restore()*
+vim.rvim.restore.restore({id}, {opts}, {callback})
+    Brings the files back to the point, or only those in the list `files` in
+    {opts}. Records before how they are: the result has the number of that
+    point in `undo`, and restoring it undoes this. The other lists in the
+    result are `written`, `removed` and `skipped`, a list of { file, reason }.
+    Skipped are files with changes in a buffer that are not saved, files that
+    were not recorded, and files that change at the same time.
+
  vim:tw=78:ts=8:noet:ft=help:norl:

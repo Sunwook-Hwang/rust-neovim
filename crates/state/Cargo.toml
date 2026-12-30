@@ -21,6 +21,7 @@ selftest = []
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-review = { path = "../review" }
 reovim-storage = { path = "../storage" }
 reovim-text = { path = "../text" }
 xdiff = { path = "../xdiff" }

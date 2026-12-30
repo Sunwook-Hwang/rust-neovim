@@ -7,6 +7,7 @@ mod lpeg_match;
 mod luv;
 mod rvim_explorer;
 mod rvim_git;
+mod rvim_review;
 mod rvim_whichkey;
 pub(crate) mod stack;
 

@@ -17,4 +17,5 @@ reovim-edit = { path = "../edit" }
 reovim-state = { path = "../state" }
 reovim-ui = { path = "../ui" }
 reovim-lpeg = { path = "../lpeg" }
+reovim-review = { path = "../review" }
 xdiff = { path = "../xdiff" }
