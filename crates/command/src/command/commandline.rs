@@ -246,7 +246,10 @@ fn run(
     }
     // The command that ran already can have ended the function.
     let stopped = goes_on && stops_commands() && stack.try_level == 0;
-    while !stopped {
+    loop {
+        if stopped {
+            break;
+        }
         if copy.next.is_none()
             && !reovim_base::editor_globals::force_abort()
             && stack.is_empty()
