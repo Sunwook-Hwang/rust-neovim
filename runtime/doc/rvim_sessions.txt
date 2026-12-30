@@ -1,0 +1,140 @@
+*rvim_sessions.txt*	rvim: sessions of AI agents
+
+				RVIM REFERENCE
+
+Sessions of AI agents			*rvim-sessions* *vim.rvim.sessions*
+
+rvim finds the sessions of Claude Code, Codex and agy that work on the same
+repository, and sends them text, such as the comments on code. A session runs
+in a pane of herdr, or in a |terminal| of this editor. A Codex conversation can
+also run anywhere else: it gets messages through "codex queue".
+
+Nothing is sent unless one of the functions |vim.rvim.sessions.send()| and
+|vim.rvim.sessions.flush()| is called, and a user interface should call them
+only when the user asks for it. No settings file of these tools is changed.
+
+                                      Type |gO| to see the table of contents.
+
+==============================================================================
+States					*rvim-session-states*
+
+  working   It works.
+  waiting   It waits for input. Only now something is sent.
+  approval  It asks the user something, such as whether it may run a command.
+  ended     It does not run any more.
+  unknown   Nothing tells. The user is asked before something is sent.
+
+herdr knows the state of the agents in its panes. In a |terminal| of the editor
+only a Claude Code session that rvim started tells it, through hooks that it
+gets on its command line. The state of another agent there is "unknown".
+
+==============================================================================
+The queue				*rvim-session-queue*
+
+A batch that cannot be sent now stays in a queue on the disk, in
+"$XDG_STATE_HOME/rvim/sessions" or "~/.local/state/rvim/sessions", which only
+the user can read. It is not sent by itself when the session is ready.
+
+A batch is sent once, whichever editor sends it. If an editor or herdr ended
+while a batch was sent, nobody can tell whether it arrived: it is "unsure", and
+is sent again only if the user says so.
+
+Right before the sending rvim looks whether the session is still the one that
+the user chose: with its conversation if the tool or herdr tells it, else with
+its process. A pane that got another agent gets nothing.
+
+==============================================================================
+Functions				*rvim-session-functions*
+
+{opts} says which project is meant: `buf`, a buffer, `path`, a file or a
+folder, or `root`, the root as |vim.rvim.comments.project()| gives it. Default:
+the file of the current buffer, else the working directory.
+
+{callback} gets an error, or nil and the result. No function waits.
+
+A session is a table with: ~
+  tool          "claude", "codex", "agy", or another one that herdr knows
+  where         "herdr", "terminal", or "codex" for "codex queue"
+  state         see |rvim-session-states|
+  conversation  its id for the tool, if it is known
+  cwd           its working directory
+  title         what it shows as its title
+  buf           the buffer of the |terminal|
+  pane          the pane of herdr
+
+						*vim.rvim.sessions.find()*
+vim.rvim.sessions.find({opts}, {callback})
+    Looks for the sessions of the project. The result has:
+      root      the root of the project
+      sessions  the sessions in the repository, with those in its other
+                worktrees. Without Git: those in the folder.
+      session   the one to use: the one that the user chose, or the only one
+                if none was chosen
+      gone      the one that the user chose, if it ended
+      problems  what kept sessions from being found, a list of messages
+
+						*vim.rvim.sessions.select()*
+vim.rvim.sessions.select({opts}, {callback})
+    Gives the session to use. Asks with |vim.ui.select()| if there are several,
+    if the chosen one ended or if there is none: the user can then also start
+    one. With `again` in {opts} it always asks. The result is nil if the user
+    chose nothing.
+
+						*vim.rvim.sessions.choose()*
+vim.rvim.sessions.choose({session} [, {opts} [, {callback}]])
+    Uses this session for the project from now on, also in the next editor. For
+    a Codex conversation that is not found: >lua
+	vim.rvim.sessions.choose({
+	  tool = 'codex', where = 'codex', conversation = id })
+<
+						*vim.rvim.sessions.start()*
+vim.rvim.sessions.start({tool} [, {opts} [, {callback}]])
+    Starts "claude", "codex" or "agy" in the root of the project and chooses the
+    session. It is in a new pane if the editor runs in herdr, else in a new
+    |terminal| window. The current window keeps the focus.
+
+						*vim.rvim.sessions.resume()*
+vim.rvim.sessions.resume({session} [, {opts} [, {callback}]])
+    The same, but goes on with the conversation of a session that ended.
+
+						*vim.rvim.sessions.send()*
+vim.rvim.sessions.send({batch}, {text} [, {opts} [, {callback}]])
+    Sends {text} to the session. {batch} is the number that
+    |vim.rvim.comments.sent()| gives. The result has:
+      status   "sent", "queued", or "unsure" if it may have arrived
+      reason   why it is in the queue: "working", "approval", "unknown",
+               "ended", "none" (no session is chosen), "busy" (another editor
+               sends it) or "refused"
+      message  what herdr or codex said
+      session  the session
+    Control characters are taken out of {text}, but no tabs and line breaks. In
+    the place of a text of more than 24000 bytes the session gets the command
+    "rvim --comments --batch" with the number. A text that starts with "/" or
+    "!" is an error, an agent would take it for a command.
+
+						*vim.rvim.sessions.flush()*
+vim.rvim.sessions.flush([{opts} [, {callback}]])
+    Sends all that is "queued" as one message. The result is as above, or nil
+    if there was nothing.
+
+						*vim.rvim.sessions.queue()*
+vim.rvim.sessions.queue({opts}, {callback})
+    Gives the batches that did not arrive for sure, a list of tables with
+    `batch`, `text` and `state`: "queued", "sending" or "unsure".
+
+						*vim.rvim.sessions.remove()*
+vim.rvim.sessions.remove({batch}, {is_sent} [, {opts} [, {callback}]])
+    Takes a batch out of the queue. {is_sent} says whether it arrived.
+
+						*vim.rvim.sessions.status()*
+vim.rvim.sessions.status([{opts}])
+    Returns what is known now, a table with `session` and `queued`, the number
+    of batches in the queue. Does no work, so it can be used in 'statusline'.
+    Returns nil before one of the other functions was used for the project.
+
+							*RvimSession*
+The |User| event "RvimSession" comes when the state of the session or the number
+of batches changes. Its data is what status() returns, and `root`. The status
+lines are drawn again after it.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

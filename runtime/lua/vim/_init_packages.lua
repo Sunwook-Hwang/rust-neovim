@@ -101,7 +101,7 @@ end
 
 -- rvim: the modules of `vim.rvim`, loaded when they are first used
 if vim.rvim and vim.api and not vim.is_thread() then
-  local modules = { comments = true, restore = true }
+  local modules = { comments = true, restore = true, sessions = true }
   setmetatable(vim.rvim, {
     __index = function(t, key)
       if modules[key] then
