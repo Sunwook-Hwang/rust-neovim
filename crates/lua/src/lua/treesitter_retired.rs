@@ -88,6 +88,7 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
         .name("ts-tree-reaper".into())
         .stack_size(256 * 1024)
         .spawn(|| {
+            reovim_base::worker_pool::run_below_main_thread();
             let mut batch: Vec<super::OwnedTsTree> = Vec::with_capacity(64);
             loop {
                 {
@@ -128,23 +129,13 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
     }
 }
 
-/// Trees with at least this many visible nodes (about 10k lines of code) are deleted on
-/// the calling thread instead of the reaper. A fresh parse of this size also pays the
-/// Lua GC ahead (`reovim_ts_parser_parse`).
-pub(super) const SYNC_DELETE_MIN_NODES: u32 = 100_000;
-
+/// Deletes a tree in the reaper, because all nodes of a large one take 20 to 65 ms.
 pub(super) fn reaper_delete_tree(tree: super::OwnedTsTree) {
     if tree.is_null() {
         return;
     }
     #[cfg(not(test))]
     {
-        // A large tree's last owner frees its nodes here, on the main thread, like
-        // `lua/treesitter.c`. Freed from the reaper thread, those blocks are not reused by
-        // the parse that follows on the main thread and the footprint keeps growing
-        // (perf v3 `open_large`). Shared copies (`tree:edit()`, `tree:copy()`) count every
-        // node but only drop references, so they stay cheap.
-        let large = tree.descendant_count() >= SYNC_DELETE_MIN_NODES;
         #[cfg(feature = "alloc-hooks")]
         let uses_default_free = unsafe {
             ptr::eq(
@@ -154,7 +145,7 @@ pub(super) fn reaper_delete_tree(tree: super::OwnedTsTree) {
         };
         #[cfg(not(feature = "alloc-hooks"))]
         let uses_default_free = true;
-        if uses_default_free && !large {
+        if uses_default_free {
             let mut guard = match TREE_REAPER.state.lock() {
                 Ok(g) => g,
                 Err(e) => e.into_inner(),

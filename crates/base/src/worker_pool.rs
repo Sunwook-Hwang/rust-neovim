@@ -115,6 +115,27 @@ pub fn shut_down(limit: Duration) -> bool {
     POOL.get().is_none_or(|pool| pool.shut_down(limit))
 }
 
+/// From now on the main thread goes before the calling one where both want the same CPU, so that no key waits for
+/// work in the background.
+///
+/// It is a small step, because other programs go before this thread too: with `QOS_CLASS_UTILITY` a parse of
+/// 0.6 s took 10 s beside a compiler.
+pub fn run_below_main_thread() {
+    #[cfg(target_os = "macos")]
+    {
+        const QOS_CLASS_DEFAULT: u32 = 0x15;
+        crate::libc_ext::pthread_set_qos_class_self_np(QOS_CLASS_DEFAULT, -2);
+    }
+    // Each thread has its own nice value there.
+    #[cfg(target_os = "linux")]
+    {
+        use crate::uv_native::os::{os_getpriority, uv_os_setpriority};
+        if let Ok(nice) = os_getpriority(0) {
+            uv_os_setpriority(0, (nice + 2).min(19));
+        }
+    }
+}
+
 impl WorkerPool {
     fn new(cpus: usize) -> Self {
         let cpus = cpus.min(MAX_THREADS);
@@ -305,6 +326,7 @@ impl WorkerPool {
 
     /// The life of a worker.
     fn work(&self) {
+        run_below_main_thread();
         let mut state = self.state();
         while !state.is_shut_down {
             state = self.run_waiting_jobs(state);

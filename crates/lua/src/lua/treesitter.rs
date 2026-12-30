@@ -1233,6 +1233,9 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
 /// Bytes of `heap` per visible node of a parsed tree (about 116 measured on the 60k-line Lua
 /// file, rounded down).
 const TREE_BYTES_PER_NODE: u32 = 112;
+/// About 10,000 lines of code.
+const LARGE_TREE_MIN_NODES: u32 = 100_000;
+
 /// Upper bound of the GC step debt in KiB. `LUA_GCSTEP` stops early when a cycle ends.
 const GC_STEP_MAX_KIB: u32 = 64 * 1024;
 
@@ -1243,7 +1246,7 @@ const GC_STEP_MAX_KIB: u32 = 64 * 1024;
 /// arguments are on the stack, so finalizers that run here cannot free them.
 /// Pure Safe Rust GC debt calculation in KiB for a newly parsed tree.
 pub(super) const fn large_tree_gc_step_kib(nodes: u32) -> Option<i32> {
-    if nodes < retired::SYNC_DELETE_MIN_NODES {
+    if nodes < LARGE_TREE_MIN_NODES {
         return None;
     }
     let kib = (nodes as u64 * TREE_BYTES_PER_NODE as u64) / 1024;
@@ -1543,11 +1546,8 @@ mod parser_host_tests {
     #[test]
     fn large_tree_gc_step_kib_respects_threshold_and_cap() {
         assert_eq!(large_tree_gc_step_kib(0), None);
-        assert_eq!(
-            large_tree_gc_step_kib(retired::SYNC_DELETE_MIN_NODES - 1),
-            None
-        );
-        let at_threshold = large_tree_gc_step_kib(retired::SYNC_DELETE_MIN_NODES);
+        assert_eq!(large_tree_gc_step_kib(LARGE_TREE_MIN_NODES - 1), None);
+        let at_threshold = large_tree_gc_step_kib(LARGE_TREE_MIN_NODES);
         assert!(at_threshold.is_some_and(|kib| kib > 0));
         assert_eq!(
             large_tree_gc_step_kib(u32::MAX),

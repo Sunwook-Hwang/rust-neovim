@@ -419,3 +419,19 @@ fn the_process_exits_while_a_job_runs_on() {
     };
     assert_eq!(status.code(), Some(7));
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_worker_runs_below_the_thread_that_submits() {
+    use crate::uv_native::os::os_getpriority;
+    let (send, got) = channel();
+    let main = os_getpriority(0).unwrap();
+    pool_of(2).submit(
+        Lane::Interactive,
+        &CancelToken::new(),
+        |_| os_getpriority(0).unwrap(),
+        move |nice| send.send(nice.unwrap()).unwrap(),
+    );
+    assert_eq!(got.recv_timeout(LONG), Ok((main + 2).min(19)));
+    assert_eq!(os_getpriority(0), Ok(main));
+}

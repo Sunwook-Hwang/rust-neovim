@@ -724,6 +724,16 @@ extern "C-unwind" fn ts_parse_async_resume(lua: LuaStack) -> i32 {
     0
 }
 
+/// The nodes of a large tree take a while to free.
+fn drop_in_worker(garbage: impl Send + 'static) {
+    pool().submit(
+        Lane::Background,
+        &CancelToken::new(),
+        move |_| drop(garbage),
+        drop,
+    );
+}
+
 /// `vim.rvim.ts_parse_async_cancel(job_id)`
 extern "C-unwind" fn ts_parse_async_cancel(lua: LuaStack) -> i32 {
     if lua.type_at(1) == LUA_TNIL {
@@ -732,19 +742,17 @@ extern "C-unwind" fn ts_parse_async_cancel(lua: LuaStack) -> i32 {
     let job_id = lua.to_integer(1) as u64;
     if let Some(job) = IN_FLIGHT.with_borrow_mut(|m| m.remove(&job_id)) {
         job.cancel.cancel();
+        // It has the nodes of all that was parsed.
         if let Some(parse) = job.halted {
-            // It has the nodes of all that was parsed, and they take a while to free.
-            pool().submit(
-                Lane::Background,
-                &CancelToken::new(),
-                move |_| drop(parse),
-                drop,
-            );
+            drop_in_worker(parse);
         }
     }
-    if let Ok(mut map) = ready_map().lock() {
-        // Removing drops any already-finished `TsAsyncResult`, freeing `TSTree` and `Range*`.
-        map.remove(&job_id);
+    let ended = ready_map()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&job_id));
+    if let Some(result) = ended {
+        drop_in_worker(result);
     }
     0
 }

@@ -1486,6 +1486,9 @@ unsafe extern "C" {
         thread: CurrentThread,
         name: crate::cstr_arg::CStrArg<'_>,
     ) -> c_int;
+    /// Changes the calling thread alone.
+    #[cfg(target_os = "macos")]
+    pub safe fn pthread_set_qos_class_self_np(class: c_uint, relative_priority: c_int) -> c_int;
     #[cfg(target_os = "linux")]
     pub safe fn sched_getcpu() -> c_int;
     #[cfg(target_os = "linux")]
