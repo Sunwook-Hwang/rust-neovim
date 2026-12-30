@@ -360,7 +360,8 @@ pub extern "C-unwind" fn reovim_ts_node_root(lua: LuaStack) -> i32 {
 pub extern "C-unwind" fn reovim_ts_node_tree(lua: LuaStack) -> i32 {
     node_check(lua, 1);
     lua.get_fenv(1);
-    lua.raw_geti(2, 1);
+    // Not index 2: that is an argument of the caller when there is one.
+    lua.raw_geti(-1, 1);
     1
 }
 
