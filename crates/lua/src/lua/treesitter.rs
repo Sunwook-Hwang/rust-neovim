@@ -15,6 +15,7 @@ use core::{
 };
 use reovim_base::text_scan::until_nul;
 use std::rc::Rc;
+use std::sync::Arc;
 const LUA_NOREF: i32 = -2;
 
 #[repr(usize)]
@@ -167,13 +168,13 @@ fn with_parser_box_mut<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut LuaTsPa
     }
 }
 
-/// Borrows the `Rc<OwnedTsQuery>` at `index` (raising Lua arg error if deleted or wrong type).
+/// Borrows the `Arc<OwnedTsQuery>` at `index` (raising Lua arg error if deleted or wrong type).
 pub(super) fn with_query_rc<R>(
     lua: LuaStack,
     index: i32,
-    f: impl FnOnce(&Rc<OwnedTsQuery>) -> R,
+    f: impl FnOnce(&Arc<OwnedTsQuery>) -> R,
 ) -> R {
-    match lua.with_boxed_ref::<Rc<OwnedTsQuery>, _>(index, TsMeta::Query.name(), f) {
+    match lua.with_boxed_ref::<Arc<OwnedTsQuery>, _>(index, TsMeta::Query.name(), f) {
         Some(res) => res,
         None => {
             lua.arg_error(index, c"TSQuery expected");
@@ -755,7 +756,7 @@ fn range_error(lua: LuaStack) -> ! {
     lua.raise_error("Ranges can only be made from 6 element long tables or nodes.")
 }
 
-fn range_from_lua(lua: LuaStack) -> Range {
+pub(super) fn range_from_lua(lua: LuaStack) -> Range {
     if lua.type_at(-1) == TABLE {
         if lua.obj_len(-1) != 6 {
             range_error(lua);
@@ -914,7 +915,7 @@ pub extern "C-unwind" fn reovim_ts_parser_get_logger(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_query_gc(lua: LuaStack) -> i32 {
-    if let Some(q) = lua.take_boxed::<Rc<OwnedTsQuery>>(1, TsMeta::Query.name()) {
+    if let Some(q) = lua.take_boxed::<Arc<OwnedTsQuery>>(1, TsMeta::Query.name()) {
         highlight::purge_ts_hl_cache_query(q.as_addr());
     }
     0
@@ -929,8 +930,9 @@ pub extern "C-unwind" fn reovim_ts_query_disable_capture(lua: LuaStack) -> i32 {
     with_query(lua, 1, |_| ());
     let name = lua.check_lstring(2);
     with_query(lua, 1, |q| {
-        q.disable_capture(name);
+        // First: the change waits for the workers that use the query.
         highlight::purge_ts_hl_cache_query(q.as_addr());
+        q.disable_capture(name);
     });
     0
 }
@@ -939,8 +941,9 @@ pub extern "C-unwind" fn reovim_ts_query_disable_pattern(lua: LuaStack) -> i32 {
     with_query(lua, 1, |_| ());
     let index = lua.check_integer(2) as u32;
     with_query(lua, 1, |q| {
-        q.disable_pattern(index.wrapping_sub(1));
+        // First: the change waits for the workers that use the query.
         highlight::purge_ts_hl_cache_query(q.as_addr());
+        q.disable_pattern(index.wrapping_sub(1));
     });
     0
 }
@@ -1164,6 +1167,20 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
         let finish = |old_tree: Option<&TsTree>| {
             let new_text = text.map(|text| text.in_place_of(old_tree));
             let old_tree = old_tree.filter(|old| text.is_none_or(|text| old.describes(text)));
+            // A parser with a logger tells what it does.
+            let region = buffer
+                .filter(|_| old_tree.is_none() && parser.logger.is_none())
+                .zip(new_text)
+                .zip(p.language())
+                .map(|(((number, _), text), language)| (number, text, language))
+                .filter(|&(_, text, _)| regions::is_kept(text, p.included_ranges()));
+            let known = region.and_then(|(number, text, language)| {
+                regions::known_tree(number, text, language, p.included_ranges())
+            });
+            if let Some(known) = known {
+                let ranges = known.as_tree().map(TsTree::included_ranges);
+                return (known, ranges, true, false);
+            }
             let owned_tree = run_parse(p, old_tree).describing(new_text);
             let Some(new_ref) = owned_tree.as_tree() else {
                 let unset = p.language().is_none();
@@ -1178,7 +1195,9 @@ pub extern "C-unwind" fn reovim_ts_parser_parse(lua: LuaStack) -> i32 {
             let is_same = old_tree.is_some_and(|old| {
                 changed.is_empty() && owned_tree.descendant_count() == old.descendant_count()
             });
-            if !is_same && let Some((bufnr, _)) = buffer {
+            if let Some((number, text, language)) = region {
+                regions::keep_tree(number, text, language, p.included_ranges(), new_ref.copy());
+            } else if !is_same && let Some((bufnr, _)) = buffer {
                 highlight::drop_ts_hl_cache_tree(bufnr, p.included_ranges());
             }
             (owned_tree, Some(changed), old_tree.is_none(), false)
@@ -1284,7 +1303,7 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
     if let Some(limit) = match_limit {
         cursor.set_match_limit(limit);
     }
-    let query_rc = with_query_rc(lua, 2, Rc::clone);
+    let query_rc = with_query_rc(lua, 2, Arc::clone);
     lua.get_fenv(1);
     lua.raw_geti(-1, 1);
     let tree_rc = lua
@@ -1402,6 +1421,8 @@ pub(crate) mod language;
 pub(crate) mod async_parse;
 #[path = "treesitter_highlight.rs"]
 pub(crate) mod highlight;
+#[path = "treesitter_regions.rs"]
+mod regions;
 
 #[path = "treesitter_runtime.rs"]
 mod runtime;

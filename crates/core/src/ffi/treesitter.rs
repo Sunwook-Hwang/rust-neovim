@@ -1,5 +1,6 @@
 //! Centralized `Tree-sitter` external C bindings and typed RAII handles.
 
+use crate::storage::text_view::BufferSnapshot;
 use core::{
     cell::{Cell, UnsafeCell},
     ffi::{CStr, c_void},
@@ -11,6 +12,10 @@ use reovim_base::{
     SyncCell,
     c_memory::{CArray, CText},
     cstr_arg::CStrArg,
+};
+use std::{
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    thread::{self, ThreadId},
 };
 
 #[repr(C)]
@@ -115,11 +120,11 @@ pub struct Metadata {
     pub patch: u8,
 }
 
-/// Opaque Tree-sitter `TSLanguage` table (static lifetime, immutable).
+/// Opaque Tree-sitter `TSLanguage` table (static lifetime, immutable, so for all threads).
 #[repr(C)]
 pub struct TsLanguage {
-    _data: UnsafeCell<[u8; 0]>,
-    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+    _data: [u8; 0],
+    _marker: PhantomData<PhantomPinned>,
 }
 
 /// `TSParser` of C.
@@ -191,6 +196,17 @@ impl TsDelete for CCursor {
 /// The one owner of an object that Tree-sitter made; dropping it deletes the object.
 pub struct OwnedHandle<T: TsDelete>(NonNull<T>);
 
+// SAFETY: for each of the four objects the owner has the only address of it that is used, so it is in one
+// thread at a time, and C keeps nothing about threads: `lib/src` has no variable outside of its objects.
+// - `CTree`: its parts are shared with its copies. Nobody writes to a part that has two owners, and their
+//   count is atomic.
+// - `CParser`: its lexer, stack, pool and the state of the scanner are its own. It reads its input and calls
+//   the progress callback during a parse only. For its logger see `ts_parser_set_logger`.
+// - `CQuery`: tables that `ts_query_new` made.
+// - `CCursor`: while it runs it is in an `Execution`, which stays in its thread. Outside of one it has old
+//   addresses of a query and a tree, which the next `ts_query_cursor_exec` replaces unread.
+unsafe impl<T: TsDelete> Send for OwnedHandle<T> {}
+
 impl<T: TsDelete> OwnedHandle<T> {
     #[inline]
     const fn owning(raw: RawHandle<T>) -> Self {
@@ -225,7 +241,64 @@ impl<T> Copy for Live<'_, T> {}
 pub struct TsParser(OwnedHandle<CParser>);
 
 /// A query with its owner.
-pub struct TsQuery(OwnedHandle<CQuery>);
+pub struct TsQuery(OwnedHandle<CQuery>, QueryUse);
+
+// SAFETY: C writes to a query in `ts_query_disable_pattern` and `ts_query_disable_capture` only, both called by
+// `TsQuery::change`. What they write is read by a running cursor only, and `change` runs in the thread that made
+// the query and while no cursor of another thread runs on it (`QueryUse`). All else is as `ts_query_new` left it.
+unsafe impl Sync for TsQuery {}
+
+/// Where cursors run on a query.
+struct QueryUse {
+    owner: ThreadId,
+    /// How many run in other threads than that of the owner.
+    elsewhere: Mutex<u32>,
+    is_free: Condvar,
+}
+
+impl QueryUse {
+    fn new() -> Self {
+        Self {
+            owner: thread::current().id(),
+            elsewhere: Mutex::new(0),
+            is_free: Condvar::new(),
+        }
+    }
+
+    fn elsewhere(&self) -> MutexGuard<'_, u32> {
+        self.elsewhere
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A query that a cursor of this thread runs on.
+struct QueryInUse {
+    query: Arc<TsQuery>,
+    is_elsewhere: bool,
+}
+
+impl QueryInUse {
+    fn new(query: Arc<TsQuery>) -> Self {
+        let is_elsewhere = thread::current().id() != query.1.owner;
+        if is_elsewhere {
+            *query.1.elsewhere() += 1;
+        }
+        Self {
+            query,
+            is_elsewhere,
+        }
+    }
+}
+
+impl Drop for QueryInUse {
+    fn drop(&mut self) {
+        if self.is_elsewhere {
+            *self.query.1.elsewhere() -= 1;
+            self.query.1.is_free.notify_all();
+        }
+    }
+}
 
 /// A query cursor with its owner.
 pub struct TsQueryCursor(OwnedHandle<CCursor>);
@@ -499,7 +572,8 @@ pub unsafe fn ts_parser_parse_with_options(
 /// C `ts_parser_set_logger()`.
 ///
 /// # Safety
-/// `logger.callback` can be called with `logger.payload` until the parser has another logger or is gone.
+/// `logger.callback` can be called with `logger.payload` until the parser has another logger or is gone, in
+/// each thread that the parser is moved to.
 pub unsafe fn ts_parser_set_logger(parser: &TsParser, logger: Logger) {
     set_logger(parser.0.live(), UsableLogger(logger));
 }
@@ -861,14 +935,15 @@ impl Deref for TsRanges {
 #[derive(Clone, Copy)]
 pub struct TsLanguageRef(&'static TsLanguage);
 
-// SAFETY: `TSLanguage` is a static immutable descriptor table safe to share across threads.
-unsafe impl Send for TsLanguageRef {}
-unsafe impl Sync for TsLanguageRef {}
-
 impl TsLanguageRef {
     #[inline]
     pub const fn new(lang: &'static TsLanguage) -> Self {
         Self(lang)
+    }
+
+    #[inline]
+    pub fn as_addr(self) -> usize {
+        ptr::from_ref(self.0) as usize
     }
 
     #[inline]
@@ -940,7 +1015,7 @@ impl TsLanguageRef {
         paired::slice(source, |source, length| {
             ts_query_new(self.0, source, length, &mut offset, &mut kind)
         })
-        .map(|query| TsQuery(OwnedHandle::owning(query)))
+        .map(|query| TsQuery(OwnedHandle::owning(query), QueryUse::new()))
         .ok_or((offset, kind))
     }
 }
@@ -1151,8 +1226,12 @@ impl TsTree {
 /// A tree or none, movable across threads.
 pub struct OwnedTsTree(Option<TsTree>);
 
-// SAFETY: Exclusively owned `TSTree*` may move across threads (async parse + reaper).
-unsafe impl Send for OwnedTsTree {}
+const _: () = {
+    const fn is_for_another_thread<T: Send>() {}
+    is_for_another_thread::<OwnedTsTree>();
+    is_for_another_thread::<OwnedTsParser>();
+    is_for_another_thread::<Arc<OwnedTsQuery>>();
+};
 
 impl OwnedTsTree {
     pub fn from_option(raw: Option<RawHandle<CTree>>) -> Self {
@@ -1274,15 +1353,34 @@ impl TsQuery {
         ts_query_string_count(self.0.live())
     }
 
+    /// Changes the query when no worker runs a cursor on it.
+    ///
+    /// # Panics
+    /// In another thread than the one that made the query.
+    fn change(&self, change: impl FnOnce(Live<'_, CQuery>)) {
+        assert_eq!(
+            thread::current().id(),
+            self.1.owner,
+            "a query is changed in its own thread"
+        );
+        let _nobody_runs = self
+            .1
+            .is_free
+            .wait_while(self.1.elsewhere(), |running| *running > 0);
+        change(self.0.live());
+    }
+
     #[inline]
     pub fn disable_pattern(&self, index: u32) {
-        ts_query_disable_pattern(self.0.live(), index);
+        self.change(|query| ts_query_disable_pattern(query, index));
     }
 
     #[inline]
     pub fn disable_capture(&self, name: &[u8]) {
-        paired::slice(name, |name, length| {
-            ts_query_disable_capture(self.0.live(), name, length);
+        self.change(|query| {
+            paired::slice(name, |name, length| {
+                ts_query_disable_capture(query, name, length);
+            });
         });
     }
 
@@ -1485,16 +1583,16 @@ impl MatchCaptureCache {
 mod execution {
     use super::{
         CCursor, Live, LiveCapture, LiveNode, NodeTree, OwnedTsCursor, OwnedTsQuery, OwnedTsTree,
-        QueryMatch, TsQueryCursor, ts_query_cursor_exec,
+        QueryInUse, QueryMatch, TsQueryCursor, ts_query_cursor_exec,
     };
     use core::{marker::PhantomData, slice};
-    use std::rc::Rc;
+    use std::{rc::Rc, sync::Arc};
 
     /// The cursor in C keeps the addresses of the query and the tree, so both are held until the
     /// next [`Self::exec`]. What reads them asks for a [`Running`].
     pub struct Execution {
         cursor: OwnedTsCursor,
-        bound: Option<(Rc<OwnedTsQuery>, Rc<OwnedTsTree>)>,
+        bound: Option<(QueryInUse, Rc<OwnedTsTree>)>,
     }
 
     /// `TSQueryCursor *` of an [`Execution`] whose query and tree live for `'c`. One call uses it up,
@@ -1528,7 +1626,12 @@ mod execution {
         }
 
         /// Starts `query` on `node`, which is a node of `tree`.
-        pub fn exec(&mut self, query: Rc<OwnedTsQuery>, tree: Rc<OwnedTsTree>, node: LiveNode<'_>) {
+        pub fn exec(
+            &mut self,
+            query: Arc<OwnedTsQuery>,
+            tree: Rc<OwnedTsTree>,
+            node: LiveNode<'_>,
+        ) {
             let live_tree = tree
                 .as_tree()
                 .expect("BoundTsCursor::exec requires a live tree");
@@ -1536,8 +1639,9 @@ mod execution {
                 node.tree() == NodeTree::from(live_tree),
                 "BoundTsCursor::exec node does not belong to bound tree"
             );
+            let query = QueryInUse::new(query);
             // SAFETY: `self.bound` retains `query` and `tree` until the next `exec` or drop.
-            unsafe { ts_query_cursor_exec(self.cursor.0.live(), query.0.live(), node) };
+            unsafe { ts_query_cursor_exec(self.cursor.0.live(), query.query.0.live(), node) };
             self.bound = Some((query, tree));
         }
 
@@ -1578,7 +1682,7 @@ mod execution {
 }
 use execution::{Execution, Match, Running};
 
-/// Query cursor paired with strong `Rc` references to the `OwnedTsQuery` and `OwnedTsTree`
+/// Query cursor paired with strong references to the `OwnedTsQuery` and `OwnedTsTree`
 /// it is executing against, guaranteeing neither is freed while iteration continues.
 pub struct BoundTsCursor {
     execution: Execution,
@@ -1613,7 +1717,7 @@ impl BoundTsCursor {
     /// Binds `query` and `tree` and starts executing on `node` (which must belong to `tree`).
     pub fn exec(
         &mut self,
-        query: std::rc::Rc<OwnedTsQuery>,
+        query: Arc<OwnedTsQuery>,
         tree: std::rc::Rc<OwnedTsTree>,
         node: LiveNode<'_>,
     ) {
@@ -1767,6 +1871,33 @@ pub fn reovim_ts_input_chunk(
     crate::storage::memline::with_stored_line(live_buf, number, |line| {
         line_chunk(line, position.column as usize, has_eol, output)
     })
+}
+
+/// The text of a snapshot for a parse in any thread, in the same parts as [`reovim_ts_input_chunk`] gives.
+pub struct SnapshotInput {
+    snapshot: Arc<BufferSnapshot>,
+    chunk: [u8; INPUT_BUFFER_SIZE],
+}
+
+impl SnapshotInput {
+    pub const fn new(snapshot: Arc<BufferSnapshot>) -> Self {
+        Self {
+            snapshot,
+            chunk: [0; INPUT_BUFFER_SIZE],
+        }
+    }
+
+    /// The text at `position`, empty behind the end.
+    pub fn read(&mut self, position: Point) -> &[u8] {
+        let Self { snapshot, chunk } = self;
+        let number = (position.row as i32).saturating_add(1);
+        let Some(line) = snapshot.stored_line(number) else {
+            return &[];
+        };
+        let has_eol = number != snapshot.line_count() || snapshot.ends_with_newline();
+        let length = line_chunk(line, position.column as usize, has_eol, chunk);
+        &chunk[..length]
+    }
 }
 
 /// Shared Tree-sitter `TSInput::read` callback reading directly from a `buf_T *`.

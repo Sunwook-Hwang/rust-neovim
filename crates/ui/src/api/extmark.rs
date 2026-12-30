@@ -957,7 +957,11 @@ fn range(err: &mut Error, name: &CStr) -> bool {
 }
 
 fn resolve_conceal_char(conceal: String) -> Option<u32> {
-    let raw = helpers::string_bytes(&conceal);
+    conceal_glyph(helpers::string_bytes(&conceal))
+}
+
+/// The glyph that `conceal` of a mark shows, 0 for none. `None` if it cannot be printed.
+pub fn conceal_glyph(raw: &[u8]) -> Option<u32> {
     if raw.is_empty() {
         return Some(0);
     }
@@ -1863,6 +1867,8 @@ pub fn add_ephemeral_ts_highlight(
     hl_id: i32,
     priority: u16,
     spell: i8,
+    conceal: Option<u32>,
+    url: Option<&[u8]>,
     subpriority: u16,
 ) {
     let mut hl = crate::decoration::InlineHighlight::NONE;
@@ -1873,9 +1879,15 @@ pub fn add_ephemeral_ts_highlight(
     } else if spell < 0 {
         hl.flags |= HL_FLAG_SPELL_DISABLE;
     }
-    if hl.highlight <= 0 && spell == 0 {
+    if let Some(glyph) = conceal {
+        hl.flags |= HL_FLAG_CONCEAL;
+        hl.conceal_char = glyph;
+    }
+    if hl.highlight <= 0 && spell == 0 && conceal.is_none() && url.is_none() {
         return;
     }
+    let mut sh = decoration::SignHighlight::from(hl);
+    sh.url = url.map(|url| boxed_text(url.to_vec()).into());
     decoration::decor_range_add_sh(
         decoration::MarkPos {
             row: start_row,
@@ -1885,7 +1897,7 @@ pub fn add_ephemeral_ts_highlight(
             row: end_row,
             col: end_col,
         },
-        &hl.into(),
+        &sh,
         ns,
         0,
         subpriority,
