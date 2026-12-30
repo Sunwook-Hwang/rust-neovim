@@ -638,6 +638,10 @@ pub fn close_main_loop(wait: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, PoisonError};
+
+    /// The process has one main loop: the tests that start it take turns.
+    static ONE_LOOP: Mutex<()> = Mutex::new(());
 
     #[test]
     fn poll_and_close_run_modes_and_timeout_match_contract() {
@@ -652,6 +656,7 @@ mod tests {
 
     #[test]
     fn the_loop_takes_the_calls_of_another_thread_and_ends() {
+        let _turn = ONE_LOOP.lock().unwrap_or_else(PoisonError::into_inner);
         start_main_loop();
         let (done, waits) = std::sync::mpsc::channel();
         std::thread::spawn(move || schedule_fast(move || done.send(()).unwrap()))
@@ -681,6 +686,7 @@ mod tests {
             }
         }
 
+        let _turn = ONE_LOOP.lock().unwrap_or_else(PoisonError::into_inner);
         start_main_loop();
         CALLS.set(0);
         MAIN_RAN.set(0);
