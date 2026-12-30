@@ -979,12 +979,12 @@ pub fn reovim_ui_attach_impl(
     retired::do_autocmd_uienter(channel, true);
     Ok(())
 }
-/// Detaches the attached UI for `channel` from UI state and the compositor.
-pub fn reovim_ui_detach_impl(channel: u64) -> Result<(), ()> {
+/// Detaches the attached UI for `channel` from UI state and the compositor. False when there is none.
+pub fn reovim_ui_detach_impl(channel: u64) -> bool {
     // `UiRuntimeState::attach_ui` keeps `attached_count() <= MAX_UI_COUNT` on every insert.
     let Some((attached, new_count, ui_ext)) = with_ui_state(|s| s.detach_ui_by_channel(channel))
     else {
-        return Err(());
+        return false;
     };
     retired::set_ui_count(new_count);
     if new_count != 0 && !reovim_base::editor_globals::exiting() {
@@ -995,7 +995,7 @@ pub fn reovim_ui_detach_impl(channel: u64) -> Result<(), ()> {
     }
     drop(attached);
     retired::do_autocmd_uienter(channel, false);
-    Ok(())
+    true
 }
 
 pub fn update_callback_extensions() {

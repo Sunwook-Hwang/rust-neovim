@@ -1309,7 +1309,7 @@ pub(crate) fn disconnect(id: u64, mut e: Option<&mut ApiError>, error_exit: bool
     }
     let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
     clipboard_screens::detached(id);
-    if crate::ui::reovim_ui_detach_impl(id).is_err()
+    if !crate::ui::reovim_ui_detach_impl(id)
         && let Some(e) = e
     {
         let text = format!("UI not attached to channel: {}", id as i64);
