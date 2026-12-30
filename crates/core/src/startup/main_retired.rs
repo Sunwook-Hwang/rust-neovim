@@ -483,7 +483,7 @@ pub(super) fn entry_unnamed_clipboard() -> bool {
 
 pub(super) fn event_init() {
     reovim_event_init();
-    reovim_base::async_flush::install_scheduler(|call| crate::event::loop_state::defer(call));
+    reovim_base::async_flush::install_scheduler(crate::event::loop_state::defer);
     startup_time_msg(c"event init");
 }
 
