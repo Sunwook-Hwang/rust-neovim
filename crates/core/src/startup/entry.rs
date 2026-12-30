@@ -235,6 +235,7 @@ fn configure(params: &mut Params, has_fname: bool) {
         reovim_base::option_values::LOADPLUGINS.set(params.clean);
     }
     if !none && !params.clean {
+        reovim_base::live_files::allow();
         reovim_base::clipboard_screens::allow();
     }
     commands::exe_pre_commands(params);

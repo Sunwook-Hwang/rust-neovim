@@ -758,71 +758,80 @@ pub(crate) fn set_lines(
         return;
     }
     let texts: Vec<&[u8]> = helpers::string_contents(helpers::array_items(&replacement)).collect();
-    let lines = NewLines {
-        texts: &texts,
-        first: None,
-        last: None,
-    };
     with_try(e, |e| {
         if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
             return;
         }
-        let mut mutated = None;
         if undo::reovim_undo_save(b.as_ptr(), start as i32 - 1, end as i32) == 0 {
             error(e, b"Failed to save undo information");
-        } else {
-            let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
-            if let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) {
-                value::marks::reovim_mark_adjust_buf(
-                    b,
-                    start as i32,
-                    end as i32 - 1,
-                    if end > start {
-                        crate::api::helpers::helpers_hf::max_line() as i32
-                    } else {
-                        0
-                    },
-                    extra,
-                    true,
-                    1i32,
-                    0i32,
-                );
-                if is_visual_active_on(b, reovim_base::editor_globals::visual_active()) {
-                    let visual = &reovim_base::editor_globals::VISUAL;
-                    if visual.get().line >= start as i32 {
-                        if visual.get().line >= end as i32 {
-                            visual.update(|p| p.line += extra);
-                        }
-                        cursor::reovim_check_visual_pos();
-                    }
-                }
-                extmark::extmark_splice(
-                    &mut b.to_mut(),
-                    start as i32 - 1,
-                    0,
-                    Extent {
-                        rows: (end - start) as i32,
-                        cols: 0,
-                        bytes: deleted as isize,
-                    },
-                    Extent {
-                        rows: texts.len() as i32,
-                        cols: 0,
-                        bytes: stored_bytes(&texts),
-                    },
-                    1i32,
-                );
-                change::views::lines_changed(b, start as i32, 0, end as i32, extra, true);
-                mutated = Some(extra);
-            }
+            return;
         }
-        if let Some(extra) = mutated {
-            for_each_window_for_buf_mut(b, |win| {
-                fix_cursor(win, start as i32, end as i32, extra);
-            });
-        }
+        put_lines(b, start, end, &texts, e);
     });
+}
+/// Puts `texts` in the place of the lines from `start` to before `end`, which are saved for undo. Marks, extmarks and
+/// windows follow. False with an error in `e` when a line could not be stored.
+pub(crate) fn put_lines(
+    b: LiveBuffer<'_>,
+    start: i64,
+    end: i64,
+    texts: &[&[u8]],
+    e: &mut Error,
+) -> bool {
+    let lines = NewLines {
+        texts,
+        first: None,
+        last: None,
+    };
+    let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
+    let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) else {
+        return false;
+    };
+    value::marks::reovim_mark_adjust_buf(
+        b,
+        start as i32,
+        end as i32 - 1,
+        if end > start {
+            crate::api::helpers::helpers_hf::max_line() as i32
+        } else {
+            0
+        },
+        extra,
+        true,
+        1i32,
+        0i32,
+    );
+    if is_visual_active_on(b, reovim_base::editor_globals::visual_active()) {
+        let visual = &reovim_base::editor_globals::VISUAL;
+        if visual.get().line >= start as i32 {
+            if visual.get().line >= end as i32 {
+                visual.update(|p| p.line += extra);
+            }
+            cursor::reovim_check_visual_pos();
+        }
+    }
+    extmark::extmark_splice(
+        &mut b.to_mut(),
+        start as i32 - 1,
+        0,
+        Extent {
+            rows: (end - start) as i32,
+            cols: 0,
+            bytes: deleted as isize,
+        },
+        Extent {
+            rows: texts.len() as i32,
+            cols: 0,
+            bytes: stored_bytes(texts),
+        },
+        1i32,
+    );
+    change::views::lines_changed(b, start as i32, 0, end as i32, extra, true);
+    for_each_window_for_buf_mut(b, |win| {
+        fix_cursor(win, start as i32, end as i32, extra);
+    });
+    true
 }
 fn set_text(
     c: u64,
@@ -879,8 +888,6 @@ fn set_text(
     if texts.is_empty() {
         texts.push(b"");
     }
-    let n = texts.len();
-    let last_len = texts[n - 1].len() as i32;
     let new_text = NewText::between(b, [(sr, sc), (er, ec)], &texts);
     with_try(e, |e| {
         if b.modifiable() == 0 {
@@ -891,54 +898,89 @@ fn set_text(
             error(e, b"Failed to save undo information");
             return;
         }
-        let Some(extra) = new_text.put(b.raw(), sr, er + 1, e) else {
-            return;
-        };
-        let [sr, sc, er, ec] = [sr as i32, sc as i32, er as i32, ec as i32];
-        value::marks::reovim_mark_adjust_buf(
-            b,
-            sr,
-            er - 1,
-            crate::api::helpers::helpers_hf::max_line() as i32,
-            extra,
-            true,
-            1i32,
-            0i32,
-        );
-        if is_visual_active_on(b, reovim_base::editor_globals::visual_active())
-            && reovim_base::editor_globals::visual_mode() != 22
-        {
-            let mut visual = reovim_base::editor_globals::VISUAL.get();
-            fix_position(b, &mut visual, sr, sc, er, ec, n as i32, last_len, 1);
-            reovim_base::editor_globals::VISUAL.set(visual);
-            cursor::reovim_check_visual_pos();
-        }
-        extmark::extmark_splice(
-            &mut b.to_mut(),
-            sr - 1,
-            sc,
-            Extent {
-                rows: er - sr,
-                cols: ec - if er == sr { sc } else { 0 },
-                bytes: old_byte,
-            },
-            Extent {
-                rows: n as i32 - 1,
-                cols: last_len,
-                bytes: stored_bytes(&texts) - 1,
-            },
-            1i32,
-        );
-        change::views::lines_changed(b, sr, sc, er + 1, extra, true);
-        for_each_window_for_buf_mut(b, |win| {
-            let line = win.read(win_fields::CURSOR).line;
-            if line >= sr && line <= er {
-                fix_columns(win, sr, sc, er, ec, n as i32, last_len);
-            } else {
-                fix_cursor(win, sr, er, extra);
-            }
-        });
+        put_text(b, [(sr, sc), (er, ec)], old_byte, &texts, new_text, e);
     });
+}
+/// Puts `texts`, which `new_text` was made of, between two places, each a line and a column of `b`, that have `old_byte`
+/// bytes between them. The lines are saved for undo. Marks, extmarks and windows follow. False with an error in `e` when a line could not be stored.
+fn put_text(
+    b: LiveBuffer<'_>,
+    [(sr, sc), (er, ec)]: [(i64, usize); 2],
+    old_byte: isize,
+    texts: &[&[u8]],
+    new_text: NewText<'_>,
+    e: &mut Error,
+) -> bool {
+    let n = texts.len();
+    let last_len = texts[n - 1].len() as i32;
+    let Some(extra) = new_text.put(b.raw(), sr, er + 1, e) else {
+        return false;
+    };
+    let [sr, sc, er, ec] = [sr as i32, sc as i32, er as i32, ec as i32];
+    value::marks::reovim_mark_adjust_buf(
+        b,
+        sr,
+        er - 1,
+        crate::api::helpers::helpers_hf::max_line() as i32,
+        extra,
+        true,
+        1i32,
+        0i32,
+    );
+    if is_visual_active_on(b, reovim_base::editor_globals::visual_active())
+        && reovim_base::editor_globals::visual_mode() != 22
+    {
+        let mut visual = reovim_base::editor_globals::VISUAL.get();
+        fix_position(b, &mut visual, sr, sc, er, ec, n as i32, last_len, 1);
+        reovim_base::editor_globals::VISUAL.set(visual);
+        cursor::reovim_check_visual_pos();
+    }
+    extmark::extmark_splice(
+        &mut b.to_mut(),
+        sr - 1,
+        sc,
+        Extent {
+            rows: er - sr,
+            cols: ec - if er == sr { sc } else { 0 },
+            bytes: old_byte,
+        },
+        Extent {
+            rows: n as i32 - 1,
+            cols: last_len,
+            bytes: stored_bytes(texts) - 1,
+        },
+        1i32,
+    );
+    change::views::lines_changed(b, sr, sc, er + 1, extra, true);
+    for_each_window_for_buf_mut(b, |win| {
+        let line = win.read(win_fields::CURSOR).line;
+        if line >= sr && line <= er {
+            fix_columns(win, sr, sc, er, ec, n as i32, last_len);
+        } else {
+            fix_cursor(win, sr, er, extra);
+        }
+    });
+    true
+}
+/// Puts `text` in the place of `columns` of `line`, which is saved for undo, as [`put_lines`].
+pub(crate) fn put_in_line(
+    b: LiveBuffer<'_>,
+    line: i64,
+    columns: core::ops::Range<usize>,
+    text: &[u8],
+    e: &mut Error,
+) -> bool {
+    let places = [(line, columns.start), (line, columns.end)];
+    let texts = [text];
+    let old_byte = columns.len() as isize;
+    put_text(
+        b,
+        places,
+        old_byte,
+        &texts,
+        NewText::between(b, places, &texts),
+        e,
+    )
 }
 fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
     let Some(b) = helpers::find_buffer_live(id, e) else {

@@ -60,6 +60,66 @@ vim.rvim.git.index_stamp({root} [, {alternate_index}])
     be resolved. Callers must not parse stamps or persist them across runs.
 
 ==============================================================================
+Files changed by other programs                  *rvim-live* *vim.rvim.live*
+
+What another program, such as an AI agent, writes to an open file appears in
+its buffer at once, also in a hidden one. Only the lines that changed are
+changed in the buffer: marks, extmarks, folds, the cursor and the view of each
+window stay on their lines, and the undo history stays. "u" gives back the
+text before the change; changes without an edit of yours between them are one
+undo step.
+
+A buffer with changes of your own is not touched. That is a conflict, and it
+is shown, see |:RvimConflict|. |:write| asks, as always when a file is newer.
+
+A file that became shorter or is gone can be one that is being written. It is
+looked at again until it stays the same for 0.6 seconds.
+
+'noautoread', global or for the buffer, |--clean| and "-u NONE" switch this
+off: then files are checked only at the moments in |timestamp|.
+
+|FileChangedShellPost| comes after each change. |FileChangedShell| comes for a
+conflict and for a file that is gone, and |v:fcs_choice| counts. |BufReadPost|
+comes only when the whole file has to be read again: with 'binary', or with
+another encoding or other line endings than before.
+
+The buffer variable `b:rvim_file` is "conflict" or "gone" as long as there is
+such a problem, for example for 'statusline'.
+
+								*:RvimConflict*
+:RvimConflict [{choice}]
+    Ends the conflict of the current buffer. Exists after the first conflict.
+    Without {choice} it asks. {choice} is one of:
+	mine	Keep the text of the buffer. The next |:write| does not ask.
+	file	Take the text of the file. "u" gives the text of the buffer
+		back.
+	merge	Put the changes of both into the buffer. Where both changed
+		the same lines, both texts are there between "<<<<<<<" and
+		">>>>>>>", and so on for each such place.
+	compare	Show the file beside the buffer, in |diff-mode|.
+
+						     *vim.rvim.live.status()*
+vim.rvim.live.status([{buf}])
+    Returns nil when nobody looks for changes of the file of {buf} (default:
+    the current buffer). Otherwise a table:
+	shown		"conflict", "gone" or nil
+	settled		false while a change is looked at or waits
+	can_merge	whether the text that both came from is known. It is
+			not for files of 16 MiB and more.
+	applied		number of changes that were put into the lines
+	reloaded	number of times that the whole file was read again
+	conflicts	number of conflicts
+	repaired	number of times that the lines were not those of the
+			file after a change, so that all of it was read again
+	last_us		microseconds from the message of the system to the
+			lines of the buffer, for the last change
+
+						    *vim.rvim.live.resolve()*
+vim.rvim.live.resolve({buf}, {choice})
+    Does what |:RvimConflict| does. {choice} is "mine", "file" or "merge".
+    Returns the number of places with both texts, or nil and what is wrong.
+
+==============================================================================
 Comments on code                               *rvim-comments* *vim.rvim.comments*
 
 Comments on lines of code that an AI agent, or a person, is to read. They do

@@ -95,6 +95,7 @@ pub mod line_cache;
 pub mod line_shift;
 pub mod line_source;
 pub mod literal_replace;
+pub mod live_files;
 pub mod live_state;
 pub mod logging_records;
 pub mod main_stack;

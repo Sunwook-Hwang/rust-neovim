@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 const UV_ASYNC: i32 = 1;
+const UV_FS_EVENT: i32 = 3;
 const UV_IDLE: i32 = 6;
 const UV_PIPE: i32 = 7;
 const UV_PROCESS: i32 = 10;
@@ -64,6 +65,7 @@ pub type FsCallback = Option<unsafe extern "C" fn(*mut c_void)>;
 /// Marker types for libuv handle kinds checked at compile time.
 pub enum Handle {}
 pub enum Async {}
+pub enum FsEvent {}
 pub enum Idle {}
 pub enum Pipe {}
 pub enum Process {}
@@ -147,6 +149,15 @@ impl Native<'_, Idle> {
 impl Native<'_, Signal> {
     pub(crate) fn start(self, received: OnStatus<Signal>, signum: i32) -> i32 {
         if_open(self, |signal| uv_signal_start(signal, received, signum))
+    }
+}
+
+impl Native<'_, FsEvent> {
+    /// Calls `changed` for what happens in the folder `path`, or to the file.
+    pub(crate) fn start(self, changed: OnFsEvent, path: &core::ffi::CStr) -> i32 {
+        if_open(self, |watch| {
+            uv_fs_event_start(watch, changed, CStrArg::new(path), 0)
+        })
     }
 }
 
@@ -404,6 +415,12 @@ impl OpenHandle<Tty> {
 impl OpenHandle<Signal> {
     pub fn init_signal(loop_: Loop<'_>) -> Result<Self, i32> {
         Self::init_with(UV_SIGNAL, |fresh| uv_signal_init(loop_, fresh))
+    }
+}
+
+impl OpenHandle<FsEvent> {
+    pub fn init_fs_event(loop_: Loop<'_>) -> Result<Self, i32> {
+        Self::init_with(UV_FS_EVENT, |fresh| uv_fs_event_init(loop_, fresh))
     }
 }
 
@@ -1224,6 +1241,8 @@ pub(crate) fn submit_write<T: 'static>(
 pub type OnClose = extern "C" fn(ClosedHandle<'_>);
 pub type OnEvent<K> = extern "C" fn(Native<'_, K>);
 pub type OnStatus<K> = extern "C" fn(Native<'_, K>, i32);
+/// The name in the folder is not always known.
+pub type OnFsEvent = extern "C" fn(Native<'_, FsEvent>, Option<CStrArg<'_>>, i32, i32);
 pub type OnDone = extern "C" fn(DoneReq<'_>, i32);
 pub type OnAlloc<K> = extern "C" fn(Native<'_, K>, usize, &mut ReadSpace);
 pub type OnRead = extern "C" fn(Native<'_, Stream>, isize, &Buffer);
@@ -1461,6 +1480,13 @@ unsafe extern "C" {
     ) -> i32;
     pub safe fn uv_read_stop(stream: Native<'_, Stream>) -> i32;
     pub safe fn uv_recv_buffer_size(handle: Native<'_>, value: &mut i32) -> i32;
+    safe fn uv_fs_event_init(loop_: Loop<'_>, handle: Fresh<'_, FsEvent>) -> i32;
+    safe fn uv_fs_event_start(
+        handle: Open<'_, FsEvent>,
+        cb: OnFsEvent,
+        path: CStrArg<'_>,
+        flags: u32,
+    ) -> i32;
     pub safe fn uv_signal_init(loop_: Loop<'_>, handle: Fresh<'_, Signal>) -> i32;
     safe fn uv_signal_start(handle: Open<'_, Signal>, cb: OnStatus<Signal>, signum: i32) -> i32;
     pub safe fn uv_signal_stop(handle: Native<'_, Signal>) -> i32;

@@ -16,7 +16,8 @@ use crate::{
 use core::ptr;
 use reovim_base::{buffer_store::BufferNumber, typed_refs::LiveBuffer};
 
-pub(crate) fn reload(live_buf: LiveBuffer<'_>, mode: i32, options: bool) {
+/// With `keep_history` the old text is saved for undo however long it is, else only up to 'undoreload' lines.
+pub fn reload(live_buf: LiveBuffer<'_>, mode: i32, options: bool, keep_history: bool) {
     use reovim_base::typed_refs::{BufferRef, LiveWindow, buf as bf, win as wf};
     let buf = live_buf.as_ptr();
     // Reading the file runs autocommands, which can wipe the buffer out.
@@ -43,7 +44,8 @@ pub(crate) fn reload(live_buf: LiveBuffer<'_>, mode: i32, options: bool) {
     let mut flags = 1; // READ_NEW
     let lines = |buffer| LiveBuffer::find(buffer).map_or(0, |b| b.read(bf::LINES));
     let undo_limit = retired::undo_limit();
-    if undo_limit < 0
+    if keep_history
+        || undo_limit < 0
         || i64::from(lines(reovim_base::live_state::current_buffer_ptr())) <= undo_limit
     {
         undo::reovim_undo_sync(false);

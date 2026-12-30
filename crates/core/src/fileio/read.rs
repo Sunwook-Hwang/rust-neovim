@@ -15,12 +15,14 @@ use crate::{
     message::{emsg_cstr, reovim_msg_end},
     storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
     upcalls_features::reovim_upcall_feat_ex_aborting,
+    upcalls_l6_api::reovim_upcall_l6a_live_files,
     value::abi_types::{Exarg, LinesToRead},
     value::window::bt_dontwrite,
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::heap_text::HeapText;
+use reovim_base::live_files;
 
 pub(super) use crate::upcalls_l8_l9::reovim_upcall_l8_shada_check_marks_read as check_marks_read;
 pub(super) struct Reader<'a> {
@@ -277,6 +279,9 @@ impl Reader<'_> {
             }
             let flags = live_b.read(buf::FLAGS);
             live_b.write(buf::FLAGS, flags | crate::value::window::BUFFER_NEW_FLAG);
+            if live_files::is_allowed() && self.i.flags & 0x10 == 0 {
+                reovim_upcall_l6a_live_files(live_files::Event::NewFile(names.buffer));
+            }
             if !bt_dontwrite(LiveBuffer::find(b)) {
                 reovim_storage_check_swap(true);
                 if names.changed() {

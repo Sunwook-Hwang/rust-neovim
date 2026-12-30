@@ -1685,6 +1685,7 @@ fn hold_forever(lua: LuaStack, thread: bool) {
 /// Fills `vim`, the table at the top of the stack, with what every state has.
 fn common_vim_init(lua: LuaStack, thread: bool, standalone: bool) {
     crate::lua::rvim_git::register(lua);
+    crate::lua::rvim_live::register(lua);
     crate::lua::diagnostic_store::register(lua);
     lua.push_bool(thread);
     lua.set_field(REGISTRY, c"nvim.thread");

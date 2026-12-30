@@ -487,13 +487,16 @@ fn check_mtime(
     info: &crate::filesystem::Stat,
 ) -> i32 {
     use reovim_base::typed_refs::buf;
-    let seconds = live_buf.read(buf::MTIME_READ);
+    let (seconds, nanos) = reovim_base::live_files::base_time(reovim_base::buffer_store::BufferNumber::of(live_buf)).unwrap_or((
+        live_buf.read(buf::MTIME_READ),
+        live_buf.read(buf::MTIME_READ_NS),
+    ));
     let (sec, nsec) = info.modified_time();
     #[cfg(target_os = "linux")]
     const SLOP: u64 = 1;
     #[cfg(not(target_os = "linux"))]
     const SLOP: u64 = 0;
-    if seconds != 0 && (nsec != live_buf.read(buf::MTIME_READ_NS) || sec.abs_diff(seconds) > SLOP) {
+    if seconds != 0 && (nsec != nanos || sec.abs_diff(seconds) > SLOP) {
         reovim_base::editor_globals::set_msg_scroll(1);
         reovim_base::editor_globals::set_msg_silent(0);
         super::host::write_changed_warning();
@@ -1892,6 +1895,15 @@ pub fn buf_write(
                         !super::BUFFER_WRITE_MASK
                     },
             );
+            if reovim_base::live_files::is_allowed()
+                && reset_changed
+                && whole
+                && !append
+                && state.conversion_error == 0
+            {
+                let number = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
+                crate::upcalls_l6_api::reovim_upcall_l6a_live_files(reovim_base::live_files::Event::Written(number));
+            }
         }
         if reovim_base::option_values::PATCHMODE.first_byte() != 0 && do_backup {
             let original = crate::upcalls_l2::reovim_upcall_l2_modname(

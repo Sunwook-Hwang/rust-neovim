@@ -15,9 +15,10 @@ use crate::{
     },
     upcalls_features::reovim_upcall_feat_ex_aborting,
     upcalls_l4_display::reovim_upcall_l4d_diff_invalidate,
+    upcalls_l6_api::reovim_upcall_l6a_live_files,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
 };
-use reovim_base::deleted_text::DeletedText;
+use reovim_base::{buffer_store::BufferNumber, deleted_text::DeletedText, live_files};
 impl Reader<'_> {
     pub(super) fn finish(&self, mut s: Output) -> i32 {
         use reovim_base::typed_refs::{buf, win};
@@ -173,6 +174,19 @@ impl Reader<'_> {
         if s.read_undo {
             let hash = reovim_sha256_finish(&mut s.hash);
             read_undo_file(None, &hash, i.name);
+        }
+        if live_files::is_allowed()
+            && i.newfile()
+            && !i.stdin()
+            && !i.fifo()
+            && !i.buffer()
+            && !i.filter()
+            && i.flags & 0x10 == 0
+            && !s.error
+            && !reovim_base::editor_globals::recoverymode()
+        {
+            let current = reovim_base::live_state::current_buffer();
+            reovim_upcall_l6a_live_files(live_files::Event::Read(BufferNumber::of_opt(current)));
         }
         if !i.stdin() && !i.fifo() && (!i.buffer() || self.short.is_some()) {
             let saved = reovim_base::editor_globals::msg_scroll();

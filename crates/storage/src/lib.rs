@@ -23,6 +23,7 @@ pub mod filesystem_descriptors;
 pub mod highlight_init_tables;
 pub mod large_file;
 pub mod linematch;
+pub mod live;
 pub mod memfile;
 pub mod memline;
 pub mod parallel_search;

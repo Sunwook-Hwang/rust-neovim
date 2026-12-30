@@ -550,6 +550,7 @@ pub mod extmark;
 pub use extmark::UndoObject;
 pub mod io;
 pub mod lines;
+pub mod outside;
 pub mod replay;
 pub mod report;
 pub mod save;
