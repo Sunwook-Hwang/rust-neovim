@@ -1,4 +1,6 @@
 //! Clipboard provider conversion and deferred batch ownership compose Rust register/value kernels.
+pub mod screen;
+
 use super::register::{self, YankRegister};
 use crate::value::expression::evaluator::provider;
 use crate::value::shared::OwnedList;
@@ -10,6 +12,7 @@ use crate::{
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use core::{ffi::CStr, ptr};
 use reovim_base::{
+    clipboard_screens::Selection,
     registers::{self, Slot},
     yank_register::RegisterLine,
 };
@@ -61,8 +64,9 @@ fn cb_flags() -> u32 {
     reovim_base::editor_globals::CB_FLAGS.get()
 }
 
+/// Whether `""` is a system register, as 'clipboard' says. With the clipboard of the screen it never is.
 pub(crate) fn unnamed_clipboard_active() -> bool {
-    cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0
+    cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0 && !provider::screen_clipboard()
 }
 
 /// The system register that `name` means now, if there is a clipboard; `name` becomes the one that
@@ -73,6 +77,9 @@ pub(crate) fn clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> Op
     let implicit = *name == 0 && flags & (UNNAMED | UNNAMED_PLUS) != 0;
     if !explicit && !implicit {
         return None;
+    }
+    if provider::screen_clipboard() {
+        return if explicit { Slot::of_name(*name) } else { None };
     }
     let has_provider = provider::provider_has(b"clipboard", false);
     if !has_provider {
@@ -124,7 +131,14 @@ pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> 
     let slot = clipboard_adjust(&mut name, quiet, false)?;
     registers::clear(slot);
     let motion = registers::shape(slot).motion;
-    let (register, success) = provided_register(name as u8, motion);
+    let of_screen = Selection::of_register(name).filter(|_| provider::screen_clipboard());
+    let (register, success) = match of_screen {
+        Some(selection) => match screen::paste(selection, quiet) {
+            Some(register) => (register, true),
+            None => (YankRegister::EMPTY, false),
+        },
+        None => provided_register(name as u8, motion),
+    };
     registers::set(slot, register);
     Some((slot, success))
 }
@@ -220,6 +234,12 @@ pub(crate) fn clipboard_set(mut name: i32, slot: Slot) {
         return;
     }
     let register = registers::get(slot);
+    if let Some(selection) = Selection::of_register(name)
+        && provider::screen_clipboard()
+    {
+        screen::copy(selection, register);
+        return;
+    }
     let kind = match register.motion {
         MOTION_LINE => b"V",
         MOTION_CHAR => b"v",
@@ -236,6 +256,13 @@ pub(crate) fn clipboard_set(mut name: i32, slot: Slot) {
     args.append_bytes(kind);
     args.append_bytes(&[name as u8]);
     clipboard_provider(true, &args);
+}
+
+/// Every yank without a register goes to the clipboard of the screen.
+pub(crate) fn yanked(slot: Slot) {
+    if provider::screen_clipboard() {
+        screen::copy(Selection::Clipboard, registers::get(slot));
+    }
 }
 
 /// Nested batches defer provider writes until the outermost batch ends.

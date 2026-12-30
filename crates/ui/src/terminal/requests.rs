@@ -16,6 +16,7 @@ use crate::{
 use core::{cell::RefCell, ffi::CStr};
 use reovim_base::{
     buffer_store::BufferNumber,
+    clipboard_screens::Selection,
     typed_refs::{LiveBuffer, LiveBufferMut, buf},
 };
 use std::{collections::VecDeque, rc::Rc};
@@ -272,8 +273,14 @@ fn set_clipboard(mask: i32, text: &[u8]) {
     } else {
         b'+'
     };
-    let lines = crate::value::shared::OwnedList::with_capacity(-3);
     let bytes = text.split(|&b| b == 0).next().unwrap_or(&[]);
+    if provider::screen_clipboard()
+        && let Some(selection) = Selection::of_register(reg.into())
+    {
+        crate::input::clipboard::screen::copy_text(selection, bytes);
+        return;
+    }
+    let lines = crate::value::shared::OwnedList::with_capacity(-3);
     for line in bytes.split(|&b| b == b'\n') {
         lines.append_bytes(line);
     }

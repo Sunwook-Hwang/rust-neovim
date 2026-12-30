@@ -1096,6 +1096,10 @@ pub fn reovim_ui_flush() {
     if with_ui_state(|s| s.attached_count()) == 0 {
         return;
     }
+    if reovim_base::editor_globals::exiting() {
+        // The editor does not wait for a key any more.
+        crate::input::clipboard::screen::send_copied();
+    }
     let trace_t0 = crate::key_trace::enter_stage();
     debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
     let win_busy =

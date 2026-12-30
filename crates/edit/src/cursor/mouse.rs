@@ -1,6 +1,7 @@
 //! Mouse byte/virtual-column and screen-line decisions reuse the window text owner.
 pub mod click;
 pub mod control;
+mod copy;
 pub mod jump;
 pub mod retired;
 use super::viewport::{col_off, col_off2};

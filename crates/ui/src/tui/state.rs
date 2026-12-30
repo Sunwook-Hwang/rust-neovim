@@ -1,5 +1,7 @@
 //! The terminal UI's state: one owned `Tui`, created by `start` and dropped by `free_all_mem`.
-use super::{output::OUTBUF_SIZE, render::events, style::CursorShape, tty::Tty};
+use super::{
+    clipboard::Clipboard, output::OUTBUF_SIZE, render::events, style::CursorShape, tty::Tty,
+};
 use crate::{
     grid::tui::Grid,
     highlight::HlAttrs,
@@ -16,6 +18,7 @@ pub(crate) struct Tui {
     pub(super) startup_delay_timer: Option<TimerId>,
     pub(super) input: TermInput,
     pub(super) tty: Tty,
+    pub(super) clipboard: Clipboard,
     /// Highlight definitions by attribute id; id 0 is the default.
     pub(super) attrs: Vec<HlAttrs>,
     pub(super) clear_attrs: HlAttrs,
@@ -91,6 +94,7 @@ impl Tui {
             startup_delay_timer: None,
             input: TermInput::default(),
             tty: Tty::new(),
+            clipboard: Clipboard::default(),
             attrs: vec![events::DEFAULT_HL_ATTRS],
             clear_attrs: HlAttrs {
                 rgb_ae_attr: 0,

@@ -72,6 +72,8 @@ pub enum Role {
     Paste,
     ResizeUi,
     Redraw,
+    TermEvent,
+    InputMouse,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Handler {

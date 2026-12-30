@@ -48,6 +48,7 @@ use reovim_state::event::channel_facade::NO_REF;
 use reovim_state::option_callbacks::HeldCallback;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 thread_local! {
     /// Nothing drops it at the end of the thread: a callback could not give its function back then.
@@ -541,7 +542,25 @@ pub(crate) fn close(id: u64, part: i32) -> Result<(), &'static CStr> {
     }
     Ok(())
 }
+/// Waits until the screen that got the last copy has it, as closing its channel drops what is not written. One that
+/// reads nothing for two seconds has no more time.
+fn finish_copy() {
+    let limit = Duration::from_secs(2);
+    let start = Instant::now();
+    let unwritten = || {
+        let input = find(reovim_base::clipboard_screens::copied_to()?)?.instream()?;
+        (input.unwritten() > 0).then_some(())
+    };
+    while unwritten().is_some() {
+        let left = limit.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        loop_state::run_fast_or_poll(left.as_millis().max(1) as i64);
+    }
+}
 pub(crate) fn teardown() {
+    finish_copy();
     for id in sorted_ids() {
         let _ = close(id, ClosePart::All as i32);
     }
@@ -559,7 +578,10 @@ pub(crate) fn send(id: u64, bytes: &[u8]) -> Result<usize, &'static CStr> {
     let ch = find(id).ok_or(E_INVCHAN)?;
     match ch.transport.get() {
         Transport::Stderr { closed: true } => Err(CLOSED_STREAM),
-        Transport::Stderr { closed: false } => Ok(retired::write_all(2, bytes)),
+        Transport::Stderr { closed: false } => {
+            reovim_base::clipboard_screens::script_sent(bytes);
+            Ok(retired::write_all(2, bytes))
+        }
         Transport::Internal { closed, .. } => {
             if ch.is_rpc() {
                 return Err(RAW_TO_RPC);

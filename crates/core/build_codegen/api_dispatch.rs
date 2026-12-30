@@ -972,6 +972,8 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
                 "nvim_paste" => "Paste",
                 "nvim_ui_try_resize" => "ResizeUi",
                 "ui_client_redraw" => "Redraw",
+                "nvim_ui_term_event" => "TermEvent",
+                "nvim_input_mouse" => "InputMouse",
                 _ => "Call",
             }
         )

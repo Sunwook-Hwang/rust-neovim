@@ -99,6 +99,25 @@ fn report(trouble: &Trouble<'_>) {
     }
 }
 
+/// Whether the clipboard is the one of the screen where a key was pressed last
+/// ([`reovim_base::clipboard_screens`]), and `provider#clipboard#Call()` has nothing to do.
+///
+/// Whoever chose a provider keeps it, and gets nothing sent twice: with `g:clipboard` (but `v:false`, which asks for
+/// the default), or with `g:loaded_clipboard_provider` set by something else than the script of nvim.
+pub fn screen_clipboard() -> bool {
+    if reovim_base::clipboard_screens::current().is_none() {
+        return false;
+    }
+    let mut own = Value::unknown();
+    if parser::read_variable(b"g:clipboard", &mut own, false)
+        && !matches!(own.view(), ValueView::Bool(0))
+    {
+        return false;
+    }
+    !parser::read_variable(b"g:loaded_clipboard_provider", &mut Value::unknown(), false)
+        || crate::value::function::exists(b"provider#clipboard#Executable")
+}
+
 /// `eval_has_provider()`: whether there is a provider for `feature`. With `throw_fast` it is an error
 /// to ask where no script may run.
 pub fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
@@ -111,6 +130,9 @@ pub fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
             &[crate::message::FormatArg::Str(c"Vimscript function")],
         );
         return false;
+    }
+    if name == b"clipboard" && screen_clipboard() {
+        return true;
     }
     let variable = [b"g:loaded_", name, b"_provider"].concat();
     let function = || [b"provider#", name, b"#Call"].concat();

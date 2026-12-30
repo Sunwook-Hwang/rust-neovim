@@ -206,4 +206,34 @@ vim.rvim.restore.restore({id}, {opts}, {callback})
     Skipped are files with changes in a buffer that are not saved, files that
     were not recorded, and files that change at the same time.
 
+==============================================================================
+Clipboard                                                     *rvim-clipboard*
+
+Every yank without a register, and every selection made by dragging the mouse,
+goes to the clipboard of the screen where a key was pressed last.  Other
+registers, |d|, |x| and |c| leave the clipboard alone.  |p| puts what was yanked
+or deleted last in rvim, and "+p what is in the clipboard now.  No external
+program and no option is needed; 'clipboard' has no effect.
+
+With SSH, or in a pane of herdr, the terminal gets the text (OSC 52).  In tmux
+that needs "set -g set-clipboard on".  When a text is too large for the
+terminal rvim says so and sends nothing.
+
+All of this is off, and the clipboard is the one of |provider-clipboard|, when
+|g:clipboard| or another provider is set, and with |--clean| and "-u NONE".  A
+|TextYankPost| autocommand that writes OSC 52 with |nvim_ui_send()| goes first:
+rvim does not send the text again.
+
+					*rvim-ui-clipboard*
+A |ui| with the option "rvim_clipboard" gets these events:
+
+	["clipboard_set", selection, text, regtype]
+	["clipboard_get", selection, id]
+
+"selection" is "clipboard" or "primary", "regtype" is as for |getregtype()|.
+The answer to "clipboard_get" is >
+	nvim_ui_term_event("clipboard", [id, text, nil])
+	nvim_ui_term_event("clipboard", [id, nil, reason])
+With the id 0 the reason is a message for the user.
+
  vim:tw=78:ts=8:noet:ft=help:norl:

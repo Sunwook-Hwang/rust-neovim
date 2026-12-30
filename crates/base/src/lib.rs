@@ -27,6 +27,7 @@ pub mod aucmd_windows;
 pub mod c_memory;
 pub mod c_register;
 pub mod click_table;
+pub mod clipboard_screens;
 pub mod cmdmod;
 pub mod codec;
 pub mod command_text;

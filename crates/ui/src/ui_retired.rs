@@ -593,6 +593,7 @@ pub fn ui_call_restart(listen_addr: ApiString) {
 }
 
 pub fn ui_call_suspend() {
+    crate::input::clipboard::screen::send_copied();
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Suspend);
 }
 

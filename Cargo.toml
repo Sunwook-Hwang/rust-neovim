@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/base", "crates/command", "crates/core", "crates/display", "crates/edit", "crates/eval", "crates/events", "crates/expr", "crates/features", "crates/lpeg", "crates/lua", "crates/options", "crates/pty-helper", "crates/review", "crates/runtime", "crates/rvi", "crates/state", "crates/storage", "crates/text", "crates/ui", "crates/value", "crates/xdiff"]
+members = ["crates/base", "crates/clipboard", "crates/command", "crates/core", "crates/display", "crates/edit", "crates/eval", "crates/events", "crates/expr", "crates/features", "crates/lpeg", "crates/lua", "crates/options", "crates/pty-helper", "crates/review", "crates/runtime", "crates/rvi", "crates/state", "crates/storage", "crates/text", "crates/ui", "crates/value", "crates/xdiff"]
 default-members = ["crates/core"]
 resolver = "3"
 

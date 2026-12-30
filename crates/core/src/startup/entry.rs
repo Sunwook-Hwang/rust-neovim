@@ -231,6 +231,9 @@ fn configure(params: &mut Params, has_fname: bool) {
     if none {
         reovim_base::option_values::LOADPLUGINS.set(params.clean);
     }
+    if !none && !params.clean {
+        reovim_base::clipboard_screens::allow();
+    }
     commands::exe_pre_commands(params);
     if !none || params.clean {
         filetype_plugin_enable();
@@ -345,6 +348,8 @@ fn enter(luaf: Option<&CStr>, remote: bool) {
 }
 
 pub(super) fn main_entry(args: Rc<[CString]>) {
+    #[cfg(target_os = "linux")]
+    reovim_clipboard::hold_if_asked();
     crate::allocation::configure_startup_allocator();
     let mut params = Params::new(args);
     initialize(&mut params);

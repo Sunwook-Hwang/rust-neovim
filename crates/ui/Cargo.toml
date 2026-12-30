@@ -13,6 +13,7 @@ reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-eval = { path = "../eval" }
 reovim-base = { path = "../base" }
+reovim-clipboard = { path = "../clipboard" }
 reovim-display = { path = "../display" }
 reovim-edit = { path = "../edit" }
 reovim-expr = { path = "../expr" }

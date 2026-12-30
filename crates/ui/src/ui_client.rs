@@ -128,6 +128,7 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     ASCII_RUNS.store(ascii_runs, Relaxed);
     if ascii_runs {
         opts.push((b"rvi_ascii_runs", Item::Boolean(true)));
+        opts.push((b"rvim_clipboard", Item::Boolean(true)));
     }
     if let Some(term) = term {
         opts.push((b"term_name", Item::Text(term.to_bytes())));
@@ -157,6 +158,13 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     );
     editor_globals::set_ui_client_attached(true);
     crate::profile::startup::show_message(c"nvim_ui_attach", None);
+    if !ascii_runs {
+        // Another server can be an nvim, which refuses an unknown option here without refusing the screen.
+        send(
+            c"nvim_ui_set_option",
+            &[Item::Text(b"rvim_clipboard"), Item::Boolean(true)],
+        );
+    }
     let m = crate::api::incoming::reovim_api_direct_api_metadata();
     let Some(ApiValue::Dict(version)) = ApiValue::decode(&m)
         .and_then(|metadata| match metadata {

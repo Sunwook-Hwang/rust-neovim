@@ -503,6 +503,7 @@ pub fn enqueue_raw(keys: &[u8]) {
 }
 pub fn reovim_input_enqueue(channel: u64, keys: &[u8]) -> usize {
     reovim_base::editor_globals::set_current_ui(channel);
+    reovim_base::clipboard_screens::typed_at(channel);
     let mut pos = 0usize;
     let key_bytes = os_hf::key_bytes();
     while reovim_input_space() >= 19 && pos < keys.len() {
@@ -619,6 +620,13 @@ pub fn reovim_inbuf_poll(
 ) -> i32 {
     if reovim_os_input_ready(events) {
         return 1;
+    }
+    // Events run first: a script can have scheduled one that copies by itself.
+    if milliseconds != 0
+        && super::clipboard::screen::any_copied()
+        && main_events().is_none_or(|events| events.is_empty())
+    {
+        super::clipboard::screen::send_copied();
     }
     if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
         os_hf::profile_start();

@@ -531,13 +531,24 @@ fn handle(ch: &Rc<Channel>, message: unpacker::Message) -> bool {
     }
     true
 }
+/// The editor can be waiting for this one, and runs nothing else meanwhile.
+fn is_clipboard_answer(request: &Request) -> bool {
+    request.handler.role == unpacker::Role::TermEvent
+        && matches!(
+            array_items(&request.args).first().and_then(ApiValue::decode),
+            Some(ApiValue::String(event)) if text_bytes(event) == b"clipboard"
+        )
+}
 fn dispatch(request: Request) {
     let handler = request.handler;
     let events = request.channel.events;
     // The request has a reference of its own.
     request.channel.incref();
+    if handler.role == unpacker::Role::InputMouse {
+        reovim_base::clipboard_screens::typed_at(request.channel.id());
+    }
     let route = classify_dispatch(
-        handler.fast,
+        handler.fast || is_clipboard_answer(&request),
         handler.role == unpacker::Role::GetMode,
         input_blocking(),
         handler.role == unpacker::Role::ResizeUi,

@@ -1,8 +1,8 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 //! Retired `ui_client.c` (`REOVIM_RUST_CORE`): file-scope TUI/restart state,
-//! `reovim_ui_client_host`, the 27-entry `event_handlers` table +
-//! `ui_client_handler_hash`, all 10 core C entry points, and all 28
-//! `ui_client_event_*` handlers (22 generated + 6 manual).
+//! `reovim_ui_client_host`, the `event_handlers` table +
+//! `ui_client_handler_hash`, all 10 core C entry points, and all
+//! `ui_client_event_*` handlers.
 
 use super::reovim_ui_client_dict2hlattrs;
 pub use super::{
@@ -66,7 +66,7 @@ use crate::{
 };
 
 /// The functions of the events in `EVENT_HANDLER_NAMES`, in the same order.
-pub(crate) static EVENT_HANDLERS: [extern "C" fn(crate::script::api_object::ApiArray); 27] = [
+pub(crate) static EVENT_HANDLERS: [extern "C" fn(crate::script::api_object::ApiArray); 29] = [
     ui_client_event_bell,
     ui_client_event_chdir,
     ui_client_event_flush,
@@ -94,6 +94,8 @@ pub(crate) static EVENT_HANDLERS: [extern "C" fn(crate::script::api_object::ApiA
     ui_client_event_hl_attr_define,
     ui_client_event_grid_cursor_goto,
     ui_client_event_default_colors_set,
+    ui_client_event_clipboard_get,
+    ui_client_event_clipboard_set,
 ];
 
 /// Starts the server of the UI client, and gives its channel, 0 after the error message.
@@ -208,7 +210,7 @@ pub(super) fn reovim_ui_client_process_events() {
     process_or_poll_main_loop(-1);
 }
 
-const EVENT_HANDLER_NAMES: [&[u8]; 27] = [
+const EVENT_HANDLER_NAMES: [&[u8]; 29] = [
     b"bell",
     b"chdir",
     b"flush",
@@ -236,6 +238,8 @@ const EVENT_HANDLER_NAMES: [&[u8]; 27] = [
     b"hl_attr_define",
     b"grid_cursor_goto",
     b"default_colors_set",
+    b"clipboard_get",
+    b"clipboard_set",
 ];
 
 pub(crate) fn ui_client_handler_hash_bytes(s: &[u8]) -> i32 {
@@ -281,7 +285,12 @@ pub(crate) fn ui_client_handler_hash_bytes(s: &[u8]) -> i32 {
             b's' => 22,
             _ => -1,
         },
-        13 => 23,
+        13 => match (s[0], s[10]) {
+            (b'm', _) => 23,
+            (b'c', b'g') => 27,
+            (b'c', b's') => 28,
+            _ => -1,
+        },
         14 => 24,
         16 => 25,
         18 => 26,
@@ -405,6 +414,22 @@ pub extern "C" fn ui_client_event_ui_send(args: ApiArray) {
     }
 }
 
+pub extern "C" fn ui_client_event_clipboard_set(args: ApiArray) {
+    if let Some([Arg::Str(selection), Arg::Str(text), Arg::Str(_)]) = leading(&args) {
+        with_active(|tui| tui.clipboard_set(selection, text));
+    } else {
+        log_event_error(c"ui_client_event_clipboard_set");
+    }
+}
+
+pub extern "C" fn ui_client_event_clipboard_get(args: ApiArray) {
+    if let Some([Arg::Str(selection), Arg::Int(request)]) = leading(&args) {
+        with_active(|tui| tui.clipboard_get(selection, request));
+    } else {
+        log_event_error(c"ui_client_event_clipboard_get");
+    }
+}
+
 pub extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
     if let Some(
         [
@@ -487,7 +512,7 @@ mod tests {
     use super::{EVENT_HANDLER_NAMES, EVENT_HANDLERS, UiLogKind, ui_client_handler_hash_bytes};
 
     #[test]
-    fn ui_client_handler_hash_matches_all_27_handlers() {
+    fn ui_client_handler_hash_matches_all_handlers() {
         assert_eq!(EVENT_HANDLERS.len(), EVENT_HANDLER_NAMES.len());
         for (idx, name) in EVENT_HANDLER_NAMES.iter().enumerate() {
             assert_eq!(ui_client_handler_hash_bytes(name), idx as i32);

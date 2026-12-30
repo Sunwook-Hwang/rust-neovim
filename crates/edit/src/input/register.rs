@@ -483,7 +483,7 @@ pub(super) fn set_previous_by_name(name: i8) -> bool {
 }
 
 /// Makes a block as wide as its widest line.
-pub(super) fn widen_block(register: &mut YankRegister) {
+pub(crate) fn widen_block(register: &mut YankRegister) {
     if register.motion == 2 {
         let width = register
             .lines()
@@ -1256,6 +1256,9 @@ pub fn op_yank(operator: &mut OperatorArguments, message: bool) -> bool {
     }
     let slot = yank_register(name, 1);
     controller::op_yank_reg(operator, message, slot, matches!(name, 65..=90));
+    if name == 0 {
+        super::clipboard::yanked(slot);
+    }
     tell_yanked(operator, slot);
     true
 }
