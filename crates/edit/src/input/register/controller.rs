@@ -343,16 +343,19 @@ pub fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
         if !wanted(name as u8) {
             continue;
         }
-        let kind = match super::register_type(name) {
-            Some((1, _)) => b'l',
-            Some((0, _)) => b'c',
-            _ => b'b',
-        };
+        let mut motion = super::register_type(name).map(|(motion, _)| motion);
         let previous = registers::previous();
         let mut shown = slot.or(previous).unwrap_or(Slot::YANKED);
         if let Some((provided, _)) = super::super::clipboard::clipboard_get(name, true) {
             shown = provided;
+            // The type belongs to the text that is shown, not to the answer before.
+            motion = Some(registers::shape(shown).motion);
         }
+        let kind = match motion {
+            Some(1) => b'l',
+            Some(0) => b'c',
+            _ => b'b',
+        };
         if name == value::mbyte::reovim_mb_tolower(reovim_base::editor_globals::redir_reg())
             || (reovim_base::editor_globals::redir_reg() == 34 && Some(shown) == previous)
         {

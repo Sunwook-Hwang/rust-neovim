@@ -224,7 +224,8 @@ pub(crate) fn clipboard_set(mut name: i32, slot: Slot) {
         MOTION_LINE => b"V",
         MOTION_CHAR => b"v",
         MOTION_BLOCK => b"b",
-        _ => std::process::abort(),
+        // An answer of the provider that was not valid emptied it after it was written.
+        _ => return,
     };
     let lines = register::controller::list_of_lines(&register);
     if register.motion != MOTION_CHAR {

@@ -499,10 +499,23 @@ pub(super) fn widen_block(register: &mut YankRegister) {
 /// afterwards), or to put it when `"*` and `"+` are empty without a clipboard (2). Asks the
 /// clipboard provider for its text.
 pub fn yank_register(name: i32, mode: i32) -> Slot {
+    let provided = if mode == 1 {
+        None
+    } else {
+        provided_register(name)
+    };
+    provided.unwrap_or_else(|| stored_register(name, mode))
+}
+
+/// The register `name` with the text that the clipboard provider gives for it now. `None` when it
+/// is not asked for this name or gave nothing usable; [`stored_register`] says what to use then.
+pub(crate) fn provided_register(name: i32) -> Option<Slot> {
+    super::clipboard::clipboard_get(name, false).and_then(|(slot, valid)| valid.then_some(slot))
+}
+
+/// [`yank_register`] without the clipboard provider.
+pub(crate) fn stored_register(name: i32, mode: i32) -> Slot {
     if mode != 1 {
-        if let Some((slot, true)) = super::clipboard::clipboard_get(name, false) {
-            return slot;
-        }
         if mode == 2 && matches!(name, 42 | 43) {
             return Slot::NOTHING;
         }
@@ -818,6 +831,30 @@ fn wrap_one_line(
     let list = crate::value::shared::OwnedList::with_capacity(1);
     list.append_owned_text(text);
     reovim_state::upcalls_l5_input::RegisterContents::List(Some(list))
+}
+
+/// The lines of the register `name` and its type, for `getreginfo()`: both of the same answer when
+/// a clipboard provider gives them. `None` when there is no text.
+pub(crate) fn register_info(name: i32) -> Option<(crate::value::shared::OwnedList, i32, i32)> {
+    use reovim_state::upcalls_l5_input::RegisterContents;
+    if is_charwise_special_reg(name) {
+        // The expression of "=, not its value.
+        let RegisterContents::List(list) = register_contents(name, 2 | 4) else {
+            return None;
+        };
+        return list.map(|list| (list, 0, 0));
+    }
+    if name != 0 && !is_valid_yank_register(name, false) {
+        return None;
+    }
+    let register = registers::get(yank_register(name, 2));
+    register.is_set().then(|| {
+        (
+            controller::list_of_lines(&register),
+            register.motion,
+            register.width,
+        )
+    })
 }
 
 /// What the register `name` holds, as a string or (`flags` 4) a list that the caller owns.

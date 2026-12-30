@@ -180,16 +180,13 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     let Some(dict) = ret.alloc_dict() else {
         return;
     };
-    let RegContents::List(Some(list)) = reg_contents(name, GREG_EXPR_SRC, true) else {
+    let Some((list, kind, width)) = funcs_retired::native::get_reg_info(name) else {
         return;
     };
     let dict: &Dict = dict;
     dict.add_list(b"regcontents", list);
     let mut buf = [0u8; 67];
-    let (kind, width) = reg_type(name);
-    let Some(len) = format_regtype_bytes(kind, width, &mut buf) else {
-        std::process::abort();
-    };
+    let len = format_regtype_bytes(kind, width, &mut buf).unwrap_or(0);
     dict.add_bytes(b"regtype", &buf[..len]);
     let unnamed = registers_funcs_retired::unnamed_name() as u8;
     if name == i32::from(b'"') {

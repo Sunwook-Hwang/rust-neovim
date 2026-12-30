@@ -95,6 +95,7 @@ pub mod native {
     pub(crate) use crate::upcalls_l5_input::{
         reovim_upcall_l5i_compl_active as ins_compl_active,
         reovim_upcall_l5i_reg_get_contents as get_reg_contents,
+        reovim_upcall_l5i_reg_get_info as get_reg_info,
         reovim_upcall_l5i_reg_get_type as get_reg_type,
         reovim_upcall_l5i_reg_get_unname as get_unname_register,
         reovim_upcall_l5i_reg_get_yank as get_yank_register,

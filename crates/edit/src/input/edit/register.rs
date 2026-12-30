@@ -36,19 +36,23 @@ pub fn reovim_ins_reg() {
         crate::input::edit::movement::beep(BEEP_FLAGS);
         redraw = true;
     } else {
-        let line_count = registers::get(register::yank_register(name, 0))
-            .lines()
-            .len();
+        // The clipboard provider is asked once: a second answer can be another one, or none.
+        let provided = register::provided_register(name).map(registers::get);
+        let provided = provided.as_deref();
+        let line_count = match provided {
+            Some(register) => register.lines().len(),
+            None => registers::shape(register::stored_register(name, 0)).lines,
+        };
         if matches!(literal, 15 | 16) {
             buffer::reovim_append_char_to_redobuff(18);
             buffer::reovim_append_char_to_redobuff(literal);
             buffer::reovim_append_char_to_redobuff(name);
-            register::put::do_put(name, None, -1, 1, if literal == 16 { 3 } else { 2 });
+            register::put::do_put(name, provided, -1, 1, if literal == 16 { 3 } else { 2 });
         } else if line_count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
             buffer::reovim_append_char_to_redobuff(18);
             buffer::reovim_append_char_to_redobuff(name);
-            register::put::do_put(name, None, -1, 1, 2);
-        } else if !register::insert_reg(name, None, literal != 0) {
+            register::put::do_put(name, provided, -1, 1, 2);
+        } else if !register::insert_reg(name, provided, literal != 0) {
             crate::input::edit::movement::beep(BEEP_FLAGS);
             redraw = true;
         } else if reovim_base::editor_globals::stop_insert_mode() {

@@ -304,6 +304,12 @@ pub fn reovim_upcall_l5i_reg_get_contents(
 pub fn reovim_upcall_l5i_reg_get_type(register: N) -> Option<(N, Option<N>)> {
     ir::register_type(register)
 }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_get_info(
+    register: N,
+) -> Option<(reovim_state::value::shared::OwnedList, N, N)> {
+    ir::register_info(register)
+}
 e!(safe reovim_upcall_l5i_reg_get_unname, () -> N, irr::entry_get_unname_register());
 e!(safe reovim_upcall_l5i_reg_get_yank, (a: N, b: N), {
     crate::input::register::yank_register(a, b);

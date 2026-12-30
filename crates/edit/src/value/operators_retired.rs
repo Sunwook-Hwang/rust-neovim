@@ -436,10 +436,9 @@ pub(crate) fn reovim_ops_delete_yank(oap: &mut OperatorArguments) -> bool {
             op_yank_reg(oap, false, slot, false);
             written = Some(slot);
         }
-        let Some(slot) = written else {
-            std::process::abort();
-        };
-        tell_yanked(oap, slot);
+        if let Some(slot) = written {
+            tell_yanked(oap, slot);
+        }
     }
     true
 }

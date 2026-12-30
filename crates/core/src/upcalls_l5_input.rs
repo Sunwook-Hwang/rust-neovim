@@ -295,6 +295,10 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5i_reg_get_contents(register: N, flags: N) -> RegisterContents;
     /// Returns the motion type and optional block width of `register`, or `None` when empty.
     pub safe fn reovim_upcall_l5i_reg_get_type(register: N) -> Option<(N, Option<N>)>;
+    /// The lines, motion type and block width of `register`, all of one look at it.
+    pub safe fn reovim_upcall_l5i_reg_get_info(
+        register: N,
+    ) -> Option<(crate::value::shared::OwnedList, N, N)>;
     /// Adds a line to history `kind`: `in_mapping`, `separator`.
     pub safe fn reovim_upcall_l5i_h_add(
         kind: N,
@@ -419,6 +423,11 @@ mod link_test_stubs {
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_reg_get_type(_: N) -> Option<(N, Option<N>)> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_reg_get_info(_: N) -> Option<(crate::value::shared::OwnedList, N, N)> {
         None
     }
 

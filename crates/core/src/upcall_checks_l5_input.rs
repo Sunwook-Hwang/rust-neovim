@@ -187,6 +187,10 @@ c!(
     reovim_upcall_l5i_reg_get_type,
     rust(N) -> Option<(N, Option<N>)>
 );
+c!(
+    reovim_upcall_l5i_reg_get_info,
+    rust(N) -> Option<(reovim_state::value::shared::OwnedList, N, N)>
+);
 c!(reovim_upcall_l5i_reg_get_unname, () -> N);
 c!(reovim_upcall_l5i_reg_get_yank, (N, N));
 c!(reovim_upcall_l5i_reg_op_set_previous, (i8) -> B);
