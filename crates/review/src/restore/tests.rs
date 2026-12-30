@@ -633,7 +633,8 @@ fn an_object_that_the_user_removed_is_missed_alone() {
     let object = project.git(&["rev-parse", ":a"]);
     let (group, rest) = object.trim().split_at(2);
     project.remove(&format!(".git/objects/{group}/{rest}"));
-    project.write("a", "2\n");
+    // Other sizes: Git may know times in whole seconds only, and the index is "later" than this too.
+    project.write("a", "second\n");
     project.write("b", "2\n");
     let done = project.restore(id, vec![]);
     assert_eq!(
