@@ -23,6 +23,7 @@ pub mod api_object;
 pub mod api_string;
 pub mod arena;
 pub mod arglist;
+pub mod async_flush;
 pub mod aucmd_windows;
 pub mod c_memory;
 pub mod c_register;

@@ -54,7 +54,7 @@ use crate::runtime_rs::uv::os::{getgid, getuid};
 fn message(e: Error) -> &'static CStr {
     retired::write_message(e as i32)
 }
-fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
+fn publish(writer: &mut File, temp: &CStr, file: &CStr, status: i32) -> bool {
     if status != 0 {
         let err = if status == 1 {
             Error::NotShada
@@ -94,6 +94,8 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
             return false;
         }
     }
+    // Close and barrier-sync the temporary file before renaming so data lands before the name.
+    reovim_shada_close_file(writer);
     if !rename(temp, file) {
         report_semsg(
             message(Error::Rename),
@@ -208,7 +210,7 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     if let Some(ref temp_bytes) = temp {
         let temp_cstr =
             CStr::from_bytes_with_nul(temp_bytes).expect("temp path stays NUL-terminated");
-        if !publish(writer.as_ref(), temp_cstr, file.as_c_str(), status) {
+        if !publish(writer.as_mut(), temp_cstr, file.as_c_str(), status) {
             report_semsg(
                 message(Error::Retained),
                 &[FormatArg::Str(temp_cstr), FormatArg::Str(file.as_c_str())],

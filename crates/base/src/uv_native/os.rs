@@ -4,7 +4,9 @@
 use crate::cstr_arg::CStrArg;
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
 use core::ptr;
+use std::borrow::Cow;
 use std::ffi::CString;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
@@ -357,6 +359,7 @@ pub fn uv_available_parallelism() -> u32 {
 }
 
 /// The account of the user, as the password database gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PasswdRecord {
     pub username: CString,
     pub uid: u32,
@@ -400,9 +403,10 @@ pub(crate) fn account<T>(
     found.map(read).ok_or(-ENOENT)
 }
 
-/// The account of the user that runs the editor.
-pub fn current_passwd() -> Result<PasswdRecord, i32> {
-    account(Account::Number(libc_ext::getuid()), |account| {
+static CURRENT_PASSWD: OnceLock<(u32, PasswdRecord)> = OnceLock::new();
+
+fn lookup_passwd_by_uid(uid: u32) -> Result<PasswdRecord, i32> {
+    account(Account::Number(uid), |account| {
         let owned = |text: CStrArg<'_>| text.text().to_owned();
         Some(PasswdRecord {
             username: account.name.map(owned)?,
@@ -413,6 +417,54 @@ pub fn current_passwd() -> Result<PasswdRecord, i32> {
         })
     })?
     .ok_or(-ENOENT)
+}
+
+/// Pure helper: returns cached value for `uid` when already populated, otherwise calls `lookup`
+/// and caches ONLY a successful answer so transient directory-service failures retry next time.
+fn cached_or_lookup<T: Clone, E>(
+    cell: &OnceLock<(u32, T)>,
+    uid: u32,
+    lookup: impl FnOnce(u32) -> Result<T, E>,
+) -> Result<T, E> {
+    if let Some((cached_uid, record)) = cell.get()
+        && *cached_uid == uid
+    {
+        return Ok(record.clone());
+    }
+    let record = lookup(uid)?;
+    let _ = cell.set((uid, record.clone()));
+    Ok(record)
+}
+
+/// Returns the username for `uid`, reusing the per-process cache for the current process's UID.
+/// Only successful lookups are cached; errors are not cached so the next caller retries.
+pub(crate) fn lookup_username_for_uid(uid: u32) -> Option<Cow<'static, CStr>> {
+    if let Some((cached_uid, record)) = CURRENT_PASSWD.get()
+        && *cached_uid == uid
+    {
+        return Some(Cow::Borrowed(record.username.as_c_str()));
+    }
+    if uid == libc_ext::getuid() {
+        let record = lookup_passwd_by_uid(uid).ok()?;
+        let _ = CURRENT_PASSWD.set((uid, record.clone()));
+        if let Some((cached_uid, cached)) = CURRENT_PASSWD.get()
+            && *cached_uid == uid
+        {
+            return Some(Cow::Borrowed(cached.username.as_c_str()));
+        }
+        return Some(Cow::Owned(record.username));
+    }
+    account(Account::Number(uid), |it| {
+        it.name.map(|name| name.text().to_owned())
+    })
+    .ok()
+    .flatten()
+    .map(Cow::Owned)
+}
+
+/// The account of the user that runs the editor, cached per process after the first success.
+pub fn current_passwd() -> Result<PasswdRecord, i32> {
+    cached_or_lookup(&CURRENT_PASSWD, libc_ext::getuid(), lookup_passwd_by_uid)
 }
 
 /// The name of this machine.
@@ -666,6 +718,49 @@ mod tests {
         assert!(!hostname().unwrap().is_empty());
         let user = current_passwd().unwrap();
         assert!(!user.username.is_empty());
+        assert_eq!(current_passwd().unwrap(), user);
+        assert_eq!(
+            lookup_username_for_uid(user.uid).as_deref(),
+            Some(user.username.as_c_str())
+        );
+
+        // Errors must not be cached; subsequent caller retries and caches once it succeeds.
+        let cell: OnceLock<(u32, &'static str)> = OnceLock::new();
+        let mut attempts = 0;
+        assert_eq!(
+            cached_or_lookup(&cell, 501, |_| {
+                attempts += 1;
+                Err(-ENOENT)
+            }),
+            Err(-ENOENT)
+        );
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            cached_or_lookup(&cell, 501, |_| {
+                attempts += 1;
+                Ok::<_, i32>("alice")
+            }),
+            Ok("alice")
+        );
+        assert_eq!(attempts, 2);
+        // Cached hit for same UID does not invoke lookup again.
+        assert_eq!(
+            cached_or_lookup(&cell, 501, |_| {
+                attempts += 1;
+                Ok::<_, i32>("should-not-run")
+            }),
+            Ok("alice")
+        );
+        assert_eq!(attempts, 2);
+        // Different UID bypasses cache.
+        assert_eq!(
+            cached_or_lookup(&cell, 502, |_| {
+                attempts += 1;
+                Ok::<_, i32>("bob")
+            }),
+            Ok("bob")
+        );
+        assert_eq!(attempts, 3);
         let by_name = account(Account::Name(&user.username), |it| (it.uid, it.gid));
         assert_eq!(by_name, Ok((user.uid, user.gid)));
         assert!(account(Account::Name(c"nobody has this name"), |_| ()).is_err());

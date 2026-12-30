@@ -11,7 +11,7 @@ use std::{
 #[cfg(unix)]
 use crate::{
     libc_ext::{endpwent, getpwent, getuid, setpwent},
-    uv_native::os::{Account, account},
+    uv_native::os::{Account, account, lookup_username_for_uid},
 };
 
 enum UserCache {
@@ -145,9 +145,8 @@ pub fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
         return 0;
     }
     #[cfg(unix)]
-    if let Some(name) = text_of(Account::Number(uid), |it| {
-        it.name.map(|name| name.text().to_owned())
-    }) && !name.is_empty()
+    if let Some(name) = lookup_username_for_uid(uid)
+        && !name.is_empty()
     {
         write_cstr_truncated(name.to_bytes(), out);
         return 1;

@@ -483,6 +483,7 @@ pub(super) fn entry_unnamed_clipboard() -> bool {
 
 pub(super) fn event_init() {
     reovim_event_init();
+    reovim_base::async_flush::install_scheduler(|call| crate::event::loop_state::defer(call));
     startup_time_msg(c"event init");
 }
 
@@ -513,6 +514,8 @@ pub extern "C" fn main() -> c_int {
 
 pub(super) fn exit_process(r: c_int) -> ! {
     crate::key_trace::flush();
+    // Wait up to 1 s for background undo/swap flushes before stopping the worker pool.
+    reovim_base::async_flush::drain(std::time::Duration::from_secs(1));
     // A job that looks at its token ends at once. The exit waits for no other one.
     reovim_base::worker_pool::shut_down(std::time::Duration::from_millis(50));
     let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);

@@ -136,7 +136,7 @@ fn configure_open_options(flags: i32, mode: i32, o_nofollow: i32) -> OpenOptions
 
 /// Returns `true` for `fsync` error codes that indicate an unsyncable descriptor (e.g. pipe/rofs).
 #[inline]
-fn is_ignorable_fsync_error(status: i32) -> bool {
+pub(crate) fn is_ignorable_fsync_error(status: i32) -> bool {
     status == UV_EINVAL || status == UV_EROFS || status == UV_ENOTSUP
 }
 
@@ -531,13 +531,40 @@ impl<'a> BufferedFile<'a> {
         }
     }
 
-    /// Writes what is left, on demand down to the disk, and closes the file. Answers 0 or the error of
-    /// libuv, that of closing before that of writing. A second call does nothing.
-    pub fn close(&mut self, do_fsync: bool) -> i32 {
+    /// Orders buffered writes before subsequent renames (`F_BARRIERFSYNC` on macOS), falling back
+    /// to [`Self::fsync`] where a write barrier is unavailable or refused.
+    fn fsync_barrier(&mut self) -> i32 {
+        if !self.writing {
+            return 0;
+        }
+        let flush = self.flush();
+        if flush != 0 {
+            return flush;
+        }
+        let fd = self.descriptor();
+        if fd < 0 {
+            return 0;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use reovim_base::libc_ext::{DescriptorCommand, control_descriptor};
+            if control_descriptor(fd, DescriptorCommand::WriteBarrier) != -1 {
+                return 0;
+            }
+        }
+        let status = reovim_os_fsync_fd(fd);
+        if is_ignorable_fsync_error(status) {
+            0
+        } else {
+            status
+        }
+    }
+
+    fn close_with(&mut self, flush_fn: impl FnOnce(&mut Self) -> i32) -> i32 {
         if self.file.is_none() {
             return 0;
         }
-        let flushed = if do_fsync { self.fsync() } else { self.flush() };
+        let flushed = flush_fn(self);
         let Some(file) = self.file.take() else {
             return flushed;
         };
@@ -552,6 +579,24 @@ impl<'a> BufferedFile<'a> {
             0
         };
         if closed != 0 { closed } else { flushed }
+    }
+
+    /// Writes what is left, on demand down to the disk, and closes the file. Answers 0 or the error of
+    /// libuv, that of closing before that of writing. A second call does nothing.
+    pub fn close(&mut self, do_fsync: bool) -> i32 {
+        self.close_with(|file| if do_fsync { file.fsync() } else { file.flush() })
+    }
+
+    /// Like [`Self::close`], but uses a write barrier (`F_BARRIERFSYNC` on macOS, with full-fsync
+    /// fallback) instead of a full device flush when `do_fsync` is true. Used only for ShaDa.
+    pub fn close_barrier(&mut self, do_fsync: bool) -> i32 {
+        self.close_with(|file| {
+            if do_fsync {
+                file.fsync_barrier()
+            } else {
+                file.flush()
+            }
+        })
     }
 }
 

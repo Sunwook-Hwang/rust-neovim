@@ -35,6 +35,9 @@ const LOCKED: u32 = 2;
 /// With `4` (fsync): order the swap writes before later writes instead of flushing the device
 /// (`RS-180`). `:w` uses it because the target file's own full fsync follows and makes both durable.
 pub const MFS_BARRIER: i32 = 0x20;
+/// With `4` (fsync): hand the full fsync to the shared worker pool (coalesced per swap file)
+/// instead of blocking the main thread while typing or idle.
+pub const MFS_ASYNC: i32 = 0x40;
 
 /// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
@@ -441,6 +444,11 @@ impl MemFileId {
     fn next() -> Self {
         static MADE: AtomicU64 = AtomicU64::new(0);
         Self(MADE.fetch_add(1, Ordering::Relaxed))
+    }
+
+    #[inline]
+    pub fn as_u64(self) -> u64 {
+        self.0
     }
 }
 
