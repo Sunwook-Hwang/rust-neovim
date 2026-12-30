@@ -790,7 +790,7 @@ fn refresh_impl(attaching: Option<&AttachedUi>) {
         return;
     }
     if let Some(ui) = attaching
-        && with_ui_state(UiRuntimeState::is_busy_for_new_ui)
+        && with_ui_state(|s| s.is_busy_for_new_ui())
     {
         crate::api::ui::push_event(&mut ui.borrow_mut(), c"busy_start", &mut []);
         reovim_ui_log_cstr(c"busy_start");
