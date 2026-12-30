@@ -157,6 +157,7 @@ fn connect(params: &mut Params) -> bool {
         reovim_base::editor_globals::set_ui_client_channel_id(channel);
     }
     if reovim_base::editor_globals::ui_client_channel_id() != 0 {
+        reovim_base::worker_pool::run_before_other_programs();
         ui_client_run();
     }
     debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);

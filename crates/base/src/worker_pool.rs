@@ -115,6 +115,16 @@ pub fn shut_down(limit: Duration) -> bool {
     POOL.get().is_none_or(|pool| pool.shut_down(limit))
 }
 
+/// The calling thread is the one whose answers the user waits for: it goes before other programs that fill the CPUs,
+/// such as a build or an agent. Processes that it starts run as always.
+pub fn run_before_other_programs() {
+    #[cfg(target_os = "macos")]
+    {
+        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+        crate::libc_ext::pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    }
+}
+
 /// From now on the main thread goes before the calling one where both want the same CPU, so that no key waits for
 /// work in the background.
 ///

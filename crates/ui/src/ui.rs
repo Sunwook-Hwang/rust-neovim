@@ -941,6 +941,7 @@ pub fn reovim_ui_attach_impl(
     let Ok(count) = with_ui_state(|s| s.attach_ui(attached.clone())) else {
         return Err(b"Maximum UI count reached");
     };
+    reovim_base::worker_pool::run_before_other_programs();
     if !ui_ext[6] && !ui_ext[9] && reovim_base::editor_globals::ui_client_channel_id() == 0 {
         crate::compositor::attach_composed(&mut attached.borrow_mut().composed);
     }
