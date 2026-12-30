@@ -4,7 +4,7 @@
 //! of the handle and the owner was told, so what is asked of an id later finds nothing: a stream that is gone
 //! is a closed one, without requests.
 use crate::runtime_rs::uv::{
-    error::UvResult,
+    error::{UvError, UvResult},
     legacy::{self, StreamHandle},
 };
 use core::{
@@ -16,7 +16,6 @@ use std::{collections::BTreeMap, rc::Rc};
 pub use legacy::set_blocking;
 
 const FILE_TYPE: i32 = 17;
-const PIPE_TYPE: i32 = 7;
 const TTY_TYPE: i32 = 14;
 
 /// The name of a stream. Its owners are records that start as zeroed bytes, and those are `None`.
@@ -118,12 +117,15 @@ impl StreamId {
 
     /// A stream over an open descriptor, which it takes over unless that is a file.
     pub fn from_fd(fd: i32) -> UvResult<Self> {
-        assert!(fd >= 0);
+        if fd < 0 {
+            return Err(UvError::INVALID);
+        }
         match legacy::guess_handle(fd) {
             FILE_TYPE => StreamHandle::file().map(|handle| add(handle, Some(fd))),
             TTY_TYPE if cfg!(windows) => StreamHandle::tty(fd).map(|handle| add(handle, None)),
-            kind => {
-                assert!(kind == PIPE_TYPE || kind == TTY_TYPE);
+            // A pipe or a terminal. A directory or a device is read as one too: its first read fails,
+            // and that ends the stream.
+            _ => {
                 let pipe = StreamHandle::pipe()?;
                 pipe.open(fd);
                 Ok(add(pipe, None))
