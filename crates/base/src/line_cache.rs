@@ -21,7 +21,7 @@
 //!
 //! **Who owns the text.** A line that was read is a [`LineText`]: a count of the page that has it and
 //! a place in that page. The cache holds one, and so does everybody who keeps the line. A page
-//! that somebody holds is never changed: [`Rc::make_mut`] copies it first. So that this does not
+//! that somebody holds is never changed: [`Arc::make_mut`] copies it first. So that this does not
 //! happen in ordinary work the cache lets go of a page before the page is changed
 //! ([`Lines::change_block`]). A reader who looks at the line for one closure takes it out of the cache and
 //! gives it back ([`Lines::lend`]), which counts nothing.
@@ -42,7 +42,7 @@ use crate::records::Blank;
 use core::cell::{Cell, RefCell};
 use core::ops::{BitOr, Deref, Range};
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The bits of `ml_flags` that describe the locked block.
 #[derive(Clone, Copy)]
@@ -134,18 +134,18 @@ pub struct LineText {
 impl LineText {
     /// The line of a buffer that is not loaded.
     pub fn empty() -> Self {
-        thread_local!(static EMPTY: Page = Rc::new(vec![0]));
+        thread_local!(static EMPTY: Page = Arc::new(vec![0]));
         Self {
-            page: EMPTY.with(Rc::clone),
+            page: EMPTY.with(Arc::clone),
             place: Place(0),
         }
     }
 
     /// What nvim shows for a line that does not exist.
     pub fn missing() -> Self {
-        thread_local!(static MISSING: Page = Rc::new(b"???\0".to_vec()));
+        thread_local!(static MISSING: Page = Arc::new(b"???\0".to_vec()));
         Self {
-            page: MISSING.with(Rc::clone),
+            page: MISSING.with(Arc::clone),
             place: Place(3 << 32),
         }
     }
@@ -186,7 +186,7 @@ const SPARE_MAX: usize = 1 << 16;
 /// The text of a line that is about to be edited: `parts` one behind the other, and the NUL.
 pub fn new_line(parts: &[&[u8]]) -> Page {
     let mut page = SPARE.take().unwrap_or_default();
-    let text: &mut Vec<u8> = Rc::make_mut(&mut page);
+    let text: &mut Vec<u8> = Arc::make_mut(&mut page);
     text.clear();
     text.reserve(parts.iter().map(|part| part.len()).sum::<usize>() + 1);
     for part in parts {
@@ -212,7 +212,7 @@ impl EditedLine {
 
     /// The line is stored, and the cache does not show this text any more.
     pub fn done(self) {
-        if Rc::strong_count(&self.text) == 1 && self.text.capacity() <= SPARE_MAX {
+        if Arc::strong_count(&self.text) == 1 && self.text.capacity() <= SPARE_MAX {
             SPARE.set(Some(self.text));
         }
     }
@@ -397,7 +397,7 @@ impl Lines {
         }
         let page = self.page.take()?;
         let line = LineText {
-            page: Rc::clone(&page),
+            page: Arc::clone(&page),
             place: self.place.get(),
         };
         // The cell was emptied above, so there is nothing to drop in it: this saves the look.
@@ -448,7 +448,7 @@ impl Lines {
     /// there and must leave it.
     pub fn show_edited(&self) {
         if let Some(text) = self.edited.take() {
-            self.show_page(Rc::clone(&text));
+            self.show_page(Arc::clone(&text));
             self.edited.set(Some(text));
         }
     }
@@ -489,7 +489,7 @@ impl Lines {
     pub fn edited_line(&self) -> Option<LineText> {
         let text = self.edited.take()?;
         let place = Place::of(&text, 0..text.len());
-        let page = Rc::clone(&text);
+        let page = Arc::clone(&text);
         self.edited.set(Some(text));
         Some(LineText {
             page,
@@ -515,14 +515,14 @@ impl Lines {
         if self.is_edited() {
             self.show_edited();
             return Some(LineText {
-                page: Rc::clone(page),
+                page: Arc::clone(page),
                 place,
             });
         }
         let page = match self.page.take() {
             // The next line is mostly in the same page: this saves two counts.
-            Some(same) if Rc::ptr_eq(&same, page) => same,
-            _ => Rc::clone(page),
+            Some(same) if Arc::ptr_eq(&same, page) => same,
+            _ => Arc::clone(page),
         };
         self.place.set(place);
         self.stored.set(len);
@@ -567,7 +567,7 @@ impl Lines {
         let len = i32::try_from(text.len()).expect("a line of C's length");
         self.stored.set(len);
         self.set_number(number);
-        self.show_page(Rc::clone(&text));
+        self.show_page(Arc::clone(&text));
         self.edited.set(Some(text));
         text_changed();
         self.flags.set(self.flags.get() & !NO_LINES | EDITED);
@@ -586,7 +586,7 @@ impl Lines {
         }
         self.hide_text();
         let mut text = self.edited.take()?;
-        let result = change(Rc::make_mut(&mut text));
+        let result = change(Arc::make_mut(&mut text));
         self.own(number, text);
         Some(result)
     }
@@ -642,7 +642,7 @@ impl Lines {
             text_changed();
             if held {
                 if texts == Texts::Stay {
-                    self.page.set(Some(Rc::clone(block.page())));
+                    self.page.set(Some(Arc::clone(block.page())));
                 } else {
                     self.shown.set(NO_LINE);
                 }
@@ -684,14 +684,14 @@ impl Lines {
         self.with_text_tree(|file| {
             let block = file.block_mut(id);
             let held = self.let_go_of(block.page());
-            let done = if Rc::strong_count(block.page()) == 1 {
+            let done = if Arc::strong_count(block.page()) == 1 {
                 change(block)
             } else {
                 None
             };
             let Some((stored, result)) = done else {
                 if held {
-                    self.page.set(Some(Rc::clone(block.page())));
+                    self.page.set(Some(Arc::clone(block.page())));
                 }
                 return None;
             };
@@ -714,7 +714,7 @@ impl Lines {
     #[inline]
     fn let_go_of(&self, page: &Page) -> bool {
         match self.page.take() {
-            Some(held) if Rc::ptr_eq(&held, page) => true,
+            Some(held) if Arc::ptr_eq(&held, page) => true,
             None => {
                 self.shown.set(NO_LINE);
                 false
@@ -927,10 +927,10 @@ mod tests {
     use super::{Blank, LineText, Lines, Texts};
     use crate::memfile::{BlockId, MemFile, OpenMode, Page};
     use core::ops::Range;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn page(text: &[u8]) -> Page {
-        Rc::new(text.to_vec())
+        Arc::new(text.to_vec())
     }
 
     #[test]
@@ -963,7 +963,7 @@ mod tests {
         assert_eq!((lines.cached_len(1), lines.cached_len(2)), (Some(3), None));
         lines.forget_line();
         assert!(lines.cached(1).is_none());
-        Rc::make_mut(&mut block).fill(b'x');
+        Arc::make_mut(&mut block).fill(b'x');
         assert_eq!(&line[..], b"one");
     }
 
@@ -1023,7 +1023,7 @@ mod tests {
 
     /// Shows the bytes `stored` of block `id` as line `number`.
     fn show_in_block(lines: &Lines, id: BlockId, number: i32, stored: Range<usize>) {
-        let page = lines.with_file(|file| Rc::clone(file.block(id).page()));
+        let page = lines.with_file(|file| Arc::clone(file.block(id).page()));
         let line = lines.show(number, &page.expect("the block"), stored);
         lines.give_back(number, line.expect("the line"));
     }
@@ -1031,7 +1031,7 @@ mod tests {
     #[test]
     fn a_lent_line_goes_back_only_when_the_cache_waits_for_it() {
         let (lines, id) = lines_with_block();
-        let count = || lines.with_file(|file| Rc::strong_count(file.block(id).page()));
+        let count = || lines.with_file(|file| Arc::strong_count(file.block(id).page()));
         show_in_block(&lines, id, 1, 4..8);
         let lent = lines.lend(1).expect("the line");
         assert_eq!(&lent[..], b"one");
@@ -1137,7 +1137,7 @@ mod tests {
         for (start, end) in [(0, 5), (4, 4), (5, 6), (3, 1), (0, 3)] {
             assert!(lines.show(1, &block, start..end).is_none());
         }
-        assert_eq!((lines.number(), Rc::strong_count(&block)), (0, 1));
+        assert_eq!((lines.number(), Arc::strong_count(&block)), (0, 1));
     }
 
     #[test]

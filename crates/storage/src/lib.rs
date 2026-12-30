@@ -28,5 +28,6 @@ pub mod memline;
 pub mod parallel_search;
 pub mod paths;
 mod sum_tree;
+pub mod text_view;
 pub mod undo;
 pub mod upcalls;

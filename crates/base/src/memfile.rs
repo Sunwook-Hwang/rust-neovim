@@ -24,11 +24,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
-    rc::Rc,
+    sync::Arc,
 };
 
-/// Bytes with an owner for each one who looks at them.
-pub type Page = Rc<Vec<u8>>;
+/// Bytes with an owner for each one who looks at them, on any thread.
+pub type Page = Arc<Vec<u8>>;
 
 const DIRTY: u32 = 1;
 const LOCKED: u32 = 2;
@@ -122,7 +122,7 @@ impl Block {
     /// The bytes, to be changed. Copies them first if somebody else holds the page.
     #[inline]
     pub fn data_mut(&mut self) -> &mut [u8] {
-        let data: &mut Vec<u8> = Rc::make_mut(&mut self.data);
+        let data: &mut Vec<u8> = Arc::make_mut(&mut self.data);
         data
     }
 
@@ -792,7 +792,7 @@ impl MemFile {
 
     /// A new locked, dirty block of zeros. A `negative` one gets its page when it is written.
     pub fn new_block(&mut self, negative: bool, pages: u32) -> BlockId {
-        let data = Rc::new(self.zeroed(pages));
+        let data = Arc::new(self.zeroed(pages));
         let number = if negative {
             let number = self.minimum;
             self.minimum -= 1;
@@ -851,7 +851,7 @@ impl MemFile {
         {
             return Ok(None);
         }
-        let data = Rc::new(self.read(nr, pages)?);
+        let data = Arc::new(self.read(nr, pages)?);
         Ok(Some(self.insert(Block {
             number: nr,
             pages,
@@ -966,6 +966,13 @@ impl MemFile {
             self.negative -= 1;
             BlockNr(number)
         })
+    }
+
+    /// The page that negative block `old` got; `old` itself if it has none.
+    pub fn translated(&self, old: BlockNr) -> BlockNr {
+        self.translations
+            .get(&old.0)
+            .map_or(old, |&number| BlockNr(number))
     }
 
     /// Whether there is any block.

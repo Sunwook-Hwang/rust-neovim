@@ -558,7 +558,7 @@ pub struct LockedPointerBlock<'a> {
 /// The entries in use of a pointer block that is only read. `None` if it is not one or does not hold
 /// what its header says.
 #[inline]
-fn pointer_entries(data: &[u8]) -> Option<&[[u8; ENTRY_BYTES]]> {
+pub(crate) fn pointer_entries(data: &[u8]) -> Option<&[[u8; ENTRY_BYTES]]> {
     let PointerHeader { id, count, maximum } = PointerHeader::read(data)?;
     if id != POINTER || count > maximum {
         return None;
@@ -4009,6 +4009,34 @@ mod tests {
         assert_eq!(counts_above(&lines), after);
         assert!(super::count_on_stack(&lines, -1).is_ok());
         assert_eq!(counts_above(&lines), before);
+    }
+
+    #[test]
+    fn a_snapshot_counts_what_the_tree_does_not_count_yet() {
+        use crate::text_view::last_lines;
+        let lines = tree_of_100_lines();
+        let fives: Vec<i32> = (1..=20).map(|block| block * 5).collect();
+        assert_eq!(last_lines(&lines).as_ref(), Some(&fives));
+        // One line more in the locked block 71..=75, which the entries above it learn when it is unlocked.
+        let id = super::lock_block_of(&lines, 72, 0).ok().unwrap();
+        assert_eq!(super::locked_block_of(&lines, 72, 1), Some(id));
+        lines.lines_added(1);
+        let more = |last: &i32| last + i32::from(*last >= 75);
+        let sixes: Vec<i32> = fives.iter().map(more).collect();
+        assert_eq!(last_lines(&lines).as_ref(), Some(&sixes));
+        // A block that got its page in the swap file, while its entry still has the negative number.
+        let entry = super::BlockNr(-20);
+        let old = lines.with_file(|file| {
+            let id = file.get(entry, 1).unwrap().unwrap();
+            file.put(id, true, true).unwrap();
+            (file.find(entry), file.translated(entry))
+        });
+        let (found, page) = old.unwrap();
+        assert!(found.is_none() && page.0 > 0);
+        assert_eq!(last_lines(&lines), Some(sixes));
+        // A tree with another number of lines than the buffer has no snapshot.
+        lines.filled(100);
+        assert_eq!(last_lines(&lines), None);
     }
 
     #[test]
