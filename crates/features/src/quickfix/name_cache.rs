@@ -274,7 +274,7 @@ mod tests {
         let mut cache = NameCache::new();
         cache.enter();
         let resolves = Cell::new(0usize);
-        let mut run = |st: CacheStamp, target: &CStr| {
+        let run = |cache: &mut NameCache, st: CacheStamp, target: &CStr| {
             cache.resolve_entry_filename(
                 st,
                 c"a.rs",
@@ -288,27 +288,27 @@ mod tests {
             )
         };
 
-        assert_eq!(run(stamp(1, 1, false), c"/d1/a.rs"), None);
-        assert_eq!(run(stamp(1, 1, false), c"/d1/a.rs"), None);
+        assert_eq!(run(&mut cache, stamp(1, 1, false), c"/d1/a.rs"), None);
+        assert_eq!(run(&mut cache, stamp(1, 1, false), c"/d1/a.rs"), None);
         assert_eq!(resolves.get(), 1);
 
         // Autocmd ran (e.g. BufAdd retargeted a symlink or renamed a file): must recompute.
         assert_eq!(
-            run(stamp(2, 1, false), c"/d2/a.rs").as_deref(),
+            run(&mut cache, stamp(2, 1, false), c"/d2/a.rs").as_deref(),
             Some(c"/d2/a.rs")
         );
         assert_eq!(resolves.get(), 2);
 
         // :cd / :lcd / :tcd / vim.uv.chdir bumped cwd_gen: must recompute.
         assert_eq!(
-            run(stamp(2, 2, false), c"/d3/a.rs").as_deref(),
+            run(&mut cache, stamp(2, 2, false), c"/d3/a.rs").as_deref(),
             Some(c"/d3/a.rs")
         );
         assert_eq!(resolves.get(), 3);
 
         // 'fileignorecase' changed: must recompute.
         assert_eq!(
-            run(stamp(2, 2, true), c"/d3/a.rs").as_deref(),
+            run(&mut cache, stamp(2, 2, true), c"/d3/a.rs").as_deref(),
             Some(c"/d3/a.rs")
         );
         assert_eq!(resolves.get(), 4);
@@ -316,13 +316,13 @@ mod tests {
         // Nested enter/leave keeps cache alive until outermost leave.
         cache.enter();
         assert_eq!(
-            run(stamp(2, 2, true), c"/d3/a.rs").as_deref(),
+            run(&mut cache, stamp(2, 2, true), c"/d3/a.rs").as_deref(),
             Some(c"/d3/a.rs")
         );
         assert_eq!(resolves.get(), 4);
         cache.leave();
         assert_eq!(
-            run(stamp(2, 2, true), c"/d3/a.rs").as_deref(),
+            run(&mut cache, stamp(2, 2, true), c"/d3/a.rs").as_deref(),
             Some(c"/d3/a.rs")
         );
         assert_eq!(resolves.get(), 4);
@@ -330,7 +330,7 @@ mod tests {
         // Outermost leave drops cache completely; next batch starts empty.
         cache.leave();
         cache.enter();
-        assert_eq!(run(stamp(2, 2, true), c"/d1/a.rs"), None);
+        assert_eq!(run(&mut cache, stamp(2, 2, true), c"/d1/a.rs"), None);
         assert_eq!(resolves.get(), 5);
         cache.leave();
     }
