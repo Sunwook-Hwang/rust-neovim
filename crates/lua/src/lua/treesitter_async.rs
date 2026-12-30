@@ -56,7 +56,7 @@ struct TsAsyncJob {
 }
 
 enum WorkerMessage {
-    Start(TsAsyncJob),
+    Start(Box<TsAsyncJob>),
     /// Goes on with a halted job.
     Resume(u64, Duration),
     /// The job was cancelled. Its parse is given up if it is halted.
@@ -161,7 +161,7 @@ fn worker_tx() -> &'static mpsc::Sender<WorkerMessage> {
                 let mut halted: HashMap<u64, RunningParse> = HashMap::new();
                 while let Ok(message) = rx.recv() {
                     let parse = match message {
-                        WorkerMessage::Start(job) => begin_parse(job),
+                        WorkerMessage::Start(job) => begin_parse(*job),
                         WorkerMessage::Resume(job_id, budget) => {
                             halted.remove(&job_id).map(|mut parse| {
                                 parse.job.budget = budget;
@@ -413,7 +413,10 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
         cancel,
         waker,
     };
-    if worker_tx().send(WorkerMessage::Start(job)).is_err() {
+    if worker_tx()
+        .send(WorkerMessage::Start(Box::new(job)))
+        .is_err()
+    {
         IN_FLIGHT.with_borrow_mut(|m| {
             m.remove(&job_id);
         });
