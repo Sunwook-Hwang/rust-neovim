@@ -59,9 +59,27 @@ thread_local! {
         const { ManuallyDrop::new(RefCell::new(BTreeMap::new())) };
     /// Shared per-turn time budget and round-robin paused list for `:terminal` PTY streams.
     static TERM_THROTTLE: RefCell<TerminalThrottle> = const { RefCell::new(TerminalThrottle::new()) };
+    /// Guards against re-entrant `resume_throttled_terminals` if a watcher polls the loop.
+    static RESUMING_TERMINALS: Cell<bool> = const { Cell::new(false) };
+}
+
+struct TerminalResumeGuard;
+
+impl Drop for TerminalResumeGuard {
+    fn drop(&mut self) {
+        RESUMING_TERMINALS.set(false);
+    }
 }
 
 fn resume_throttled_terminals() {
+    if RESUMING_TERMINALS.replace(true) {
+        let needs_event = TERM_THROTTLE.with_borrow_mut(TerminalThrottle::schedule_if_needed);
+        if needs_event {
+            loop_state::schedule_terminal_resume(resume_throttled_terminals);
+        }
+        return;
+    }
+    let _guard = TerminalResumeGuard;
     begin_loop_turn();
     let turn = loop_turn_gen();
     let now = reovim_base::uv_native::os::uv_hrtime();
@@ -89,7 +107,7 @@ fn resume_throttled_terminals() {
         (!throttle.is_empty(), needs_event)
     });
     if needs_event {
-        loop_state::queue(resume_throttled_terminals);
+        loop_state::schedule_terminal_resume(resume_throttled_terminals);
     }
     if has_more {
         request_yield_to_loop();
@@ -640,12 +658,14 @@ fn finish_copy() {
 pub(crate) fn teardown() {
     finish_copy();
     TERM_THROTTLE.with_borrow_mut(TerminalThrottle::reset);
+    loop_state::clear_terminal_resume();
     for id in sorted_ids() {
         let _ = close(id, ClosePart::All as i32);
     }
 }
 pub(crate) fn init() {
     TERM_THROTTLE.with_borrow_mut(TerminalThrottle::reset);
+    loop_state::clear_terminal_resume();
     server::on_client(from_connection);
     alloc(ChannelKind::Stderr);
 }
@@ -714,7 +734,7 @@ fn output(ch: &Rc<Channel>, bytes: &[u8], eof: bool, slot: ReaderSlot) -> usize 
             let schedule_resume =
                 TERM_THROTTLE.with_borrow_mut(|throttle| throttle.enqueue_paused(ch.id()));
             if schedule_resume {
-                loop_state::queue(resume_throttled_terminals);
+                loop_state::schedule_terminal_resume(resume_throttled_terminals);
             }
         }
     }
@@ -931,8 +951,10 @@ fn term_delayed(ch: Rc<Channel>) {
     decref(&ch);
 }
 fn destroy_terminal(ch: &Channel) {
-    if ch.throttle_paused.replace(false) {
-        TERM_THROTTLE.with_borrow_mut(|throttle| throttle.remove(ch.id()));
+    if ch.throttle_paused.replace(false)
+        && TERM_THROTTLE.with_borrow_mut(|throttle| throttle.remove(ch.id()))
+    {
+        loop_state::clear_terminal_resume();
     }
     if ch.term.get().is_some_and(retired::terminal_destroy) {
         ch.term.set(None);

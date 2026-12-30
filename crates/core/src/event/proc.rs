@@ -211,8 +211,10 @@ fn until(loop_: MainLoop, queue: Option<Queue>, ms: i64, mut done: impl FnMut() 
         let Some(next) = advance_wait_remaining(remaining, before, now) else {
             break;
         };
+        if next != remaining {
+            before = before.wrapping_add(((remaining - next) as u64) * 1_000_000);
+        }
         remaining = next;
-        before = now;
     }
 }
 

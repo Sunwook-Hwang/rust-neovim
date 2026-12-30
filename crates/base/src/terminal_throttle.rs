@@ -147,9 +147,16 @@ impl TerminalThrottle {
     }
 
     /// Removes a paused channel on close/teardown. Called only when the channel's paused flag was
-    /// set.
-    pub fn remove(&mut self, channel_id: u64) {
+    /// set. Returns `true` when the paused queue became empty (clearing `resume_scheduled` so the
+    /// caller can cancel any pending loop hook).
+    pub fn remove(&mut self, channel_id: u64) -> bool {
         self.paused_order.retain(|&id| id != channel_id);
+        if self.paused_order.is_empty() {
+            self.resume_scheduled = false;
+            true
+        } else {
+            false
+        }
     }
 
     /// Starts a resume turn with a fresh time budget and returns how many paused channels to visit
@@ -310,9 +317,15 @@ mod tests {
         let mut t = TerminalThrottle::new();
         assert!(t.enqueue_paused(7));
         assert!(!t.enqueue_paused(8));
-        t.remove(7);
+        assert!(!t.remove(7));
         assert_eq!(t.begin_resume_turn(5, 1_000), 1);
         assert_eq!(t.pop_next_to_resume(1_000, false), Some(8));
         assert_eq!(t.pop_next_to_resume(1_000, false), None);
+
+        // Removing the last paused channel clears `resume_scheduled` so a later pause reschedules.
+        assert!(t.enqueue_paused(9));
+        assert!(t.remove(9));
+        assert!(t.is_empty());
+        assert!(t.enqueue_paused(10));
     }
 }

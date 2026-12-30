@@ -154,10 +154,13 @@ pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
             break;
         } else if remaining > 0 {
             let now = super::ex_docmd_retired::os_hrtime();
-            remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
-            before = now;
-            if remaining <= 0 {
-                break;
+            let elapsed_ms = (now.wrapping_sub(before) / 1_000_000) as i64;
+            if elapsed_ms > 0 {
+                remaining = remaining.wrapping_sub(elapsed_ms);
+                before = before.wrapping_add((elapsed_ms as u64) * 1_000_000);
+                if remaining <= 0 {
+                    break;
+                }
             }
         }
     }
